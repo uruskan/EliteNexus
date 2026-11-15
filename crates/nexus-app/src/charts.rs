@@ -372,7 +372,8 @@ fn describe(resp: &Response, what: &str, hovered: Option<(&str, &[String])>) {
     resp.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, s.clone()));
 }
 
-/// A point on a line: a disc in its colour with a ring of the card around it, so it stands off the line.
+/// A point on a line under the crosshair: a disc in its colour with a ring of the card around it, so it stands off
+/// the line.
 fn dot(p: &egui::Painter, at: Pos2, r: f32, c: Color32) {
     p.circle_filled(at, r + 2.0, pal::CARD);
     p.circle_filled(at, r, c);
@@ -511,7 +512,9 @@ pub fn line(ui: &mut Ui, id: impl Hash + Debug, c: &Line) -> Response {
     for (s, end) in c.series.iter().zip(&ends) {
         let Some(q) = s.points.iter().rev().find(|q| q[1].is_finite()) else { continue };
         let at = Pos2::new(px(q[0]), py(q[1]));
-        dot(&p, at, if single { 5.0 } else { 4.0 }, series_color(s.color));
+        // Without the ring the crosshair's dots have: the line runs into its end, so a step at the last point shows
+        // (a price that changed at the newest report steps at the chart's right edge).
+        p.circle_filled(at, if single { 5.0 } else { 4.0 }, series_color(s.color));
         if let Some(g) = end {
             if single {
                 // A pill over the end (under it when there's no room above).
