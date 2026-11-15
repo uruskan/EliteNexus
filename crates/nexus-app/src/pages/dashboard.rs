@@ -6,7 +6,7 @@ use crate::pages::carrier::{carrier_name, decommission_line, jump_timer_line, PE
 use crate::theme::{corner, pal, role, space, Role, Weight};
 use crate::widgets::{self, Figure, FeedRow, Tone, GAP};
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
-use egui::{Align, Color32, Layout, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
+use egui::{Align, Color32, Layout, Pos2, Rect, RichText, Sense, Ui, Vec2};
 use egui_phosphor::regular as icon;
 use nexus_data::names::{compact_credits, group_digits};
 use nexus_data::ranks::RankKind;
@@ -34,9 +34,7 @@ pub enum Goto {
     Logbook,
 }
 
-/// Space between the blocks of a card, as the canvas spaces them.
-const BLOCK: f32 = 18.0;
-/// A row's figure and a meter's amount: 13 pt Medium with tabular figures.
+/// A row's figure: 13 pt Medium with tabular figures.
 const VALUE: Role = Role { weight: Weight::Medium, color: pal::TEXT, ..role::SECONDARY }.tabular();
 /// A rank's name: 13 pt Medium.
 const STRONG: Role = Role { weight: Weight::Medium, color: pal::TEXT, ..role::SECONDARY };
@@ -91,7 +89,7 @@ fn commander(ui: &mut Ui, gs: &GameState, goto: &mut Option<Goto>) {
             let amount = signed_credits(delta);
             let change = (!s.start.is_zero() && delta != 0).then(|| widgets::Change { amount: &amount, good: delta > 0, period: "this session" });
             widgets::hero(ui, &widgets::short_credits(c.credits), &widgets::credits(c.credits), change);
-            divider(ui);
+            widgets::divider(ui);
             ranks(ui, c);
             let mut more: Vec<(&str, RichText)> = Vec::new();
             if let Some(sq) = &c.squadron {
@@ -103,10 +101,10 @@ fn commander(ui: &mut Ui, gs: &GameState, goto: &mut Option<Goto>) {
                 more.push(("Power", RichText::new(format!("{} · rank {} · {} merits", pp.power, pp.rank, group_digits(pp.merits)))));
             }
             if !more.is_empty() {
-                divider(ui);
+                widgets::divider(ui);
                 widgets::facts(ui, more);
             }
-            gap(ui);
+            widgets::block_gap(ui);
             let n = c.unlocked_engineers().count();
             let unlocked = if n == 1 { "1 engineer unlocked".to_string() } else { format!("{n} engineers unlocked") };
             if widgets::card_footer(ui, &format!("{} {unlocked}", icon::WRENCH), "Engineering") {
@@ -150,7 +148,7 @@ fn ship(ui: &mut Ui, gs: &GameState, goto: &mut Option<Goto>) {
                 ui.add(egui::Label::new(role::HEADING.text(if named { s.name.trim() } else { &s.type_name })).wrap());
                 ui.add(egui::Label::new(role::SECONDARY.paragraph(capitalised(&sub.join(" · ")))).wrap());
             });
-            gap(ui);
+            widgets::block_gap(ui);
             let jump = format!("{:.1} ly", s.max_jump_range);
             let value = widgets::short_credits(s.total_value());
             let rebuy = widgets::short_credits(s.rebuy);
@@ -162,22 +160,22 @@ fn ship(ui: &mut Ui, gs: &GameState, goto: &mut Option<Goto>) {
                     Figure::new(&rebuy, "Rebuy").zero(s.rebuy == 0),
                 ],
             );
-            divider(ui);
+            widgets::divider(ui);
             let fuel = gs.fleet.fuel_main;
             let fuel_frac = if s.fuel_main_capacity > 0.0 { (fuel / s.fuel_main_capacity) as f32 } else { 0.0 };
             let hull = s.hull_health as f32;
             let cargo = gs.inventory.cargo.total();
             ui.scope(|ui| {
                 ui.spacing_mut().item_spacing.y = 14.0;
-                meter(ui, "Fuel", &low(fuel_frac, format!("{fuel:.1} / {:.0} t", s.fuel_main_capacity)), fuel_frac, (fuel_frac < 0.25).then_some(pal::BAD));
-                meter(ui, "Hull", &low(hull, format!("{:.0}%", s.hull_health * 100.0)), hull, (hull < 0.25).then_some(pal::BAD));
+                widgets::meter(ui,"Fuel", &low(fuel_frac, format!("{fuel:.1} / {:.0} t", s.fuel_main_capacity)), fuel_frac, (fuel_frac < 0.25).then_some(pal::BAD));
+                widgets::meter(ui,"Hull", &low(hull, format!("{:.0}%", s.hull_health * 100.0)), hull, (hull < 0.25).then_some(pal::BAD));
                 if s.cargo_capacity > 0 {
-                    meter(ui, "Cargo", &format!("{cargo} / {} t", s.cargo_capacity), cargo as f32 / s.cargo_capacity as f32, None);
+                    widgets::meter(ui,"Cargo", &format!("{cargo} / {} t", s.cargo_capacity), cargo as f32 / s.cargo_capacity as f32, None);
                 } else {
-                    pair(ui, "Cargo", role::SECONDARY.text("No cargo racks"));
+                    widgets::kv_line(ui,"Cargo", role::SECONDARY.text("No cargo racks"));
                 }
             });
-            gap(ui);
+            widgets::block_gap(ui);
             let seen = if s.loadout_ts.is_zero() { "No loadout seen yet".to_string() } else { format!("Loadout seen {}", s.loadout_ts.to_local_string("%-d %b %Y")) };
             if widgets::card_footer(ui, &seen, "Fleet") {
                 *goto = Some(Goto::Fleet);
@@ -213,12 +211,12 @@ fn location(ui: &mut Ui, gs: &GameState, now: Timestamp) {
                 widgets::copy_icon(ui, &l.system);
             });
             ui.add(egui::Label::new(whereabouts(gs, now)).wrap());
-            divider(ui);
+            widgets::divider(ui);
             let facts = system_facts(l);
             widgets::facts(ui, facts.iter().map(|(k, v)| (*k, RichText::new(v))));
             let route = gs.route_remaining();
             if l.fsd_target.is_some() || !route.is_empty() {
-                gap(ui);
+                widgets::block_gap(ui);
             }
             if let Some(t) = &l.fsd_target {
                 let left = t.remaining_jumps.map(|j| if j == 1 { " · 1 jump left".to_string() } else { format!(" · {j} jumps left") }).unwrap_or_default();
@@ -230,7 +228,7 @@ fn location(ui: &mut Ui, gs: &GameState, now: Timestamp) {
                 ui.add(egui::Label::new(role::SECONDARY.text(format!("{} Route: {jumps} to {}", icon::PATH, dest.star_system))).wrap());
             }
             if let Some(st) = l.station.as_ref().filter(|_| l.docked) {
-                gap(ui);
+                widgets::block_gap(ui);
                 widgets::card_bottom(ui, |ui| station_chips(ui, st));
             }
         },
@@ -257,8 +255,8 @@ fn session(ui: &mut Ui, gs: &GameState, now: Timestamp) {
                 ui,
                 &[Figure::new(&time, "Time").zero(secs <= 0), Figure::new(&jumps, "Jumps").zero(s.jumps == 0), Figure::new(&travelled, "Travelled").zero(s.distance_ly < 0.5)],
             );
-            gap(ui);
-            hairline(ui);
+            widgets::block_gap(ui);
+            widgets::hairline(ui);
             let delta = gs.cmdr.credits - s.start_credits;
             widgets::kv_list(
                 ui,
@@ -296,15 +294,15 @@ fn system(ui: &mut Ui, gs: &GameState, goto: &mut Option<Goto>) {
                 }
             }
             if l.info.population > 0 && !l.system.is_empty() {
-                gap(ui);
+                widgets::block_gap(ui);
                 let detail = "Every body here was discovered long ago, so scanning pays very little. Explorers earn in unpopulated space.";
                 if widgets::callout(ui, Tone::Info, &format!("{} is populated.", l.system), detail, "Find valuable bodies") {
                     *goto = Some(Goto::FindBodies);
                 }
             }
-            gap(ui);
+            widgets::block_gap(ui);
             widgets::card_bottom(ui, |ui| {
-                hairline(ui);
+                widgets::hairline(ui);
                 let carto = gs.exploration.unsold_value();
                 let exo = gs.exobio.unsold_value();
                 widgets::kv_list(
@@ -346,10 +344,10 @@ fn scanned(ui: &mut Ui, sys: &SystemScan) {
     if worth.is_empty() {
         return;
     }
-    gap(ui);
+    widgets::block_gap(ui);
     ui.label(role::LABEL.text("Worth the most, mapped"));
     for (b, tags) in worth {
-        pair(ui, b.short_name(&sys.name), VALUE.text(widgets::short_credits(b.value.mapped)));
+        widgets::kv_line(ui,b.short_name(&sys.name), VALUE.text(widgets::short_credits(b.value.mapped)));
         if !tags.is_empty() {
             widgets::badge_wrap(ui, tags.iter().take(2).map(|t| (t.label(), pal::TEXT)));
         }
@@ -374,19 +372,19 @@ fn holdings(ui: &mut Ui, gs: &GameState, hidden_depots: &[u64], now: Timestamp, 
                     ("Active missions", quiet(missions.to_string(), missions == 0)),
                 ],
             );
-            gap(ui);
+            widgets::block_gap(ui);
             materials(ui, gs);
             for d in gs.colonisation.active_depots(now).filter(|d| !hidden_depots.contains(&d.market_id)).take(2) {
-                gap(ui);
+                widgets::block_gap(ui);
                 let name = d.station.clone().unwrap_or_else(|| d.system.clone());
-                meter(ui, &format!("{} {name}", icon::BUILDINGS), &format!("{:.0}% built", d.progress * 100.0), d.progress as f32, None);
+                widgets::meter(ui,&format!("{} {name}", icon::BUILDINGS), &format!("{:.0}% built", d.progress * 100.0), d.progress as f32, None);
             }
             // The commander's own carrier and their squadron's; a scrapped one isn't a holding any more.
             let carriers = gs.carriers(now);
             if !carriers.is_empty() {
-                gap(ui);
+                widgets::block_gap(ui);
                 widgets::card_bottom(ui, |ui| {
-                    hairline(ui);
+                    widgets::hairline(ui);
                     ui.add_space(space::S16);
                     for (i, (kind, c)) in carriers.iter().enumerate() {
                         if i > 0 {
@@ -408,7 +406,7 @@ fn materials(ui: &mut Ui, gs: &GameState) {
     let m = &gs.inventory.materials;
     let parts = [("Raw", m.total(MaterialCategory::Raw)), ("Manufactured", m.total(MaterialCategory::Manufactured)), ("Encoded", m.total(MaterialCategory::Encoded))];
     let total: i64 = parts.iter().map(|p| p.1).sum();
-    pair(ui, "Materials", if total > 0 { VALUE.text(group_digits(total)) } else { VALUE.with_color(pal::DIM).text("0") });
+    widgets::kv_line(ui,"Materials", if total > 0 { VALUE.text(group_digits(total)) } else { VALUE.with_color(pal::DIM).text("0") });
     if total <= 0 {
         return;
     }
@@ -453,9 +451,9 @@ fn carrier(ui: &mut Ui, kind: CarrierKind, c: &Carrier, now: Timestamp) {
     ui.add_space(space::S4);
     if squadron {
         // A squadron carrier's tank isn't a personal one's 1,000 t.
-        pair(ui, "Tritium in the tank", VALUE.text(format!("{} t", group_digits(c.fuel))));
+        widgets::kv_line(ui,"Tritium in the tank", VALUE.text(format!("{} t", group_digits(c.fuel))));
     } else {
-        meter(ui, "Tritium in the tank", &format!("{} / {} t", group_digits(c.fuel), group_digits(PERSONAL_TANK_T as i64)), c.fuel as f32 / PERSONAL_TANK_T, None);
+        widgets::meter(ui,"Tritium in the tank", &format!("{} / {} t", group_digits(c.fuel), group_digits(PERSONAL_TANK_T as i64)), c.fuel as f32 / PERSONAL_TANK_T, None);
     }
     if let Some(line) = decommission_line(c) {
         ui.add(egui::Label::new(role::SECONDARY.with_color(pal::BAD_TEXT).text(line)).wrap());
@@ -513,54 +511,6 @@ fn feed_row(ui: &mut Ui, f: &FeedItem) {
 
 // ---------------------------------------------------------------------------------------------
 // Parts of the cards
-
-/// Space between two blocks of a card.
-fn gap(ui: &mut Ui) {
-    ui.add_space(BLOCK - ui.spacing().item_spacing.y);
-}
-
-/// A hairline across the card where the cursor is, taking no room.
-fn hairline(ui: &mut Ui) {
-    let r = ui.available_rect_before_wrap();
-    ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, pal::CARD_HI));
-}
-
-/// A block's end: the canvas's border between blocks, 16 above the next.
-fn divider(ui: &mut Ui) {
-    gap(ui);
-    hairline(ui);
-    ui.add_space(space::S16);
-}
-
-/// What a line is and its value at the right, on one line as tall as its text.
-fn pair(ui: &mut Ui, label: &str, value: RichText) {
-    ui.scope(|ui| {
-        ui.spacing_mut().interact_size.y = 0.0;
-        ui.horizontal(|ui| {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(value);
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    ui.add(egui::Label::new(role::SECONDARY.text(label)).truncate());
-                });
-            });
-        });
-    });
-}
-
-/// A meter as the canvas draws one: what it is and its amount on one line, the bar 7 under it. Neutral until it needs
-/// you: then `alarm`'s colour, the amount saying why.
-fn meter(ui: &mut Ui, label: &str, value: &str, frac: f32, alarm: Option<Color32>) {
-    let (fill, ink) = match alarm {
-        Some(c) if c == pal::BAD => (pal::BAD, pal::BAD_TEXT),
-        Some(c) => (c, c),
-        None => (widgets::neutral(), pal::TEXT),
-    };
-    ui.scope(|ui| {
-        ui.spacing_mut().item_spacing.y = 7.0;
-        pair(ui, label, VALUE.with_color(ink).text(value));
-        widgets::bar(ui, frac, fill, 6.0, None);
-    });
-}
 
 /// A ship meter's amount, with the word that says it's low under a quarter.
 fn low(frac: f32, amount: String) -> String {

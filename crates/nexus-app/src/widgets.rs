@@ -2773,6 +2773,67 @@ pub fn facts<'a>(ui: &mut Ui, items: impl IntoIterator<Item = (&'a str, RichText
     });
 }
 
+/// Space between two blocks of a card (docs/DESIGN.md › Card: the canvas's cards space their blocks 18 apart).
+pub const BLOCK: f32 = 18.0;
+
+/// Moves down to where a card's next block starts: [`BLOCK`] below the last item, whatever the item spacing.
+pub fn block_gap(ui: &mut Ui) {
+    ui.add_space(BLOCK - ui.spacing().item_spacing.y);
+}
+
+/// A hairline across the room at the cursor (`CARD_HI`, as between [`kv_list`] rows), taking no room itself.
+pub fn hairline(ui: &mut Ui) {
+    let r = ui.available_rect_before_wrap();
+    ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, pal::CARD_HI));
+}
+
+/// The line between two blocks of a card, as the canvas draws it under the Commander's balance and the Ship's figures:
+/// [`BLOCK`] below the last item, a [`hairline`], and 16 before the next block.
+pub fn divider(ui: &mut Ui) {
+    block_gap(ui);
+    hairline(ui);
+    ui.add_space(space::S16);
+}
+
+/// One key and its value on a line as tall as its text: the key 13 pt `DIM` at the left (cut short if it must be), the
+/// value at the right as given. A [`meter`]'s head, a total under a chart; for a list of them with hairlines between,
+/// [`kv_list`].
+pub fn kv_line(ui: &mut Ui, key: &str, value: impl Into<RichText>) {
+    let value = value.into();
+    ui.scope(|ui| {
+        ui.spacing_mut().interact_size.y = 0.0;
+        ui.horizontal(|ui| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(value);
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    ui.add(egui::Label::new(role::SECONDARY.text(key)).truncate());
+                });
+            });
+        });
+    });
+}
+
+/// A [`meter`]'s amount: 13 pt Medium with tabular figures.
+const METER_VALUE: Role = FACT_VALUE.tabular();
+
+/// A meter as the canvas draws one (the Dashboard's fuel, hull and cargo): what it measures and its amount on one line
+/// ([`kv_line`], the amount 13 pt Medium), the 6-pt [`bar`] 7 under it. [`neutral`] while all is well; past a
+/// threshold the page passes `alarm`, the colour that says so (`pal::BAD`, `pal::WARN`), and words the amount to say
+/// why ("Low · 3.1 / 16 t"); a `BAD` alarm writes the amount in `BAD_TEXT`. The canvas stacks meters 14 apart: set
+/// `item_spacing.y` to 14 around a stack.
+pub fn meter(ui: &mut Ui, label: &str, value: &str, frac: f32, alarm: Option<Color32>) {
+    let (fill, ink) = match alarm {
+        Some(c) if c == pal::BAD => (pal::BAD, pal::BAD_TEXT),
+        Some(c) => (c, c),
+        None => (neutral(), pal::TEXT),
+    };
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 7.0;
+        kv_line(ui, label, METER_VALUE.with_color(ink).text(value));
+        bar(ui, frac, fill, 6.0, None);
+    });
+}
+
 /// A note inside a card on a `FIELD` well (docs/DESIGN.md: a callout; the canvas's Current system): `tone`'s icon in its
 /// colour, `lead` in `TEXT` SemiBold and `detail` in `DIM` as one paragraph, and a [`link`] under it when `link_text`
 /// isn't empty. True when the link is clicked. For what a card's figures mean here; news about the whole page is a

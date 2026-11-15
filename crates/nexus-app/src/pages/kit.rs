@@ -878,7 +878,7 @@ fn patterns(ui: &mut Ui) {
                 widgets::figure_row(
                     ui,
                     &[
-                        widgets::Figure::new("19.6 ly", "Max jump").tip("Laden, with the fuel you carry"),
+                        widgets::Figure::new("19.6 ly", "Max jump").tip("With no cargo and the fuel for one jump"),
                         widgets::Figure::new("35.5 M Cr", "Value"),
                         widgets::Figure::new("0 Cr", "Rebuy").zero(true),
                     ],
@@ -893,18 +893,23 @@ fn patterns(ui: &mut Ui) {
             });
         });
         c.add(|ui| {
-            widgets::card(ui, "Facts, chips at the bottom", |ui| {
+            widgets::card(ui, "Facts, meters, chips at the bottom", |ui| {
                 widgets::facts(
                     ui,
                     [
                         ("Population", egui::RichText::new("17,120")),
                         ("Allegiance", egui::RichText::new("Independent")),
-                        ("Government", egui::RichText::new("Democracy")),
-                        ("Security", egui::RichText::new("Low")),
                         ("Economy", egui::RichText::new("Agriculture, Colony")),
                         ("From Sol", egui::RichText::new("156.4 ly")),
                     ],
                 );
+                widgets::divider(ui);
+                ui.scope(|ui| {
+                    ui.spacing_mut().item_spacing.y = 14.0;
+                    widgets::meter(ui, "Tritium in the tank", "306 / 1,000 t", 0.306, None);
+                    widgets::meter(ui, "Hull", "Low · 18%", 0.18, Some(pal::BAD));
+                });
+                widgets::block_gap(ui);
                 widgets::card_bottom(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         widgets::badge(ui, "Fleet carrier", pal::TEXT);
