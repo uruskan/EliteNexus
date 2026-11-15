@@ -35,7 +35,8 @@
 #        activity-all and ships-all open it for that period, activity-table with its charts as
 #        tables.
 #        With -Page Logbook: journal, travel, docking or ledger opens that tab; journal-open opens
-#        Every event with the newest event's JSON showing.
+#        Every event with the newest event's JSON showing, journal-search:Sol with a search of
+#        every line for those words run.
 #        On any page: support shows the support card of each start with its countdown running,
 #        support-close with the countdown over and Close showing (other shots never show it).
 #        On any page: update, update-blocked, update-download, update-ready, update-failed,

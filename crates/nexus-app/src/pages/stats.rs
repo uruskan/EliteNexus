@@ -169,7 +169,7 @@ fn rank_meter(ui: &mut Ui, gs: &GameState, kind: RankKind) {
 }
 
 /// The first letter of `s` as a capital, for a caption under a figure.
-fn capital(s: &str) -> String {
+pub(super) fn capital(s: &str) -> String {
     let mut c = s.chars();
     c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
 }
@@ -236,7 +236,7 @@ fn next_block(ui: &mut Ui) {
 }
 
 /// An amount with its sign, "+245.4 M Cr" or "−786 k Cr" (a true minus), and "0 Cr" for none.
-fn signed_credits(v: i64) -> String {
+pub(super) fn signed_credits(v: i64) -> String {
     match v.signum() {
         1 => format!("+{}", short_credits(v)),
         -1 => format!("\u{2212}{}", short_credits(-v)),
@@ -244,7 +244,7 @@ fn signed_credits(v: i64) -> String {
     }
 }
 
-fn plural(n: usize, one: &str, many: &str) -> String {
+pub(super) fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{} {}", group_digits(n as i64), if n == 1 { one } else { many })
 }
 

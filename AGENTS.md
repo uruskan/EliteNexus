@@ -119,8 +119,9 @@ a layout changes.
   `merc`, `rolls` (Engineering; `rolls`: four hull reinforcement packages with the rolls at each grade open), `where`, `where:Monazite`, `where-route` (Mining > Where to mine: near
   you, near you for that material, or along a route towards Colonia), `career`, `activity`, `ships`, `all` (Statistics;
   `activity-7`, `activity-all`, `ships-all`: that period; `activity-table`: Activity's charts as tables), `journal`,
-  `journal-open`, `travel`, `docking`, `ledger` (Logbook: that tab; `journal-open`: Every event with the newest event's
-  JSON open), `support`, `support-close` (any page: the support card shown at
+  `journal-open`, `journal-search:Sol`, `travel`, `docking`, `ledger` (Logbook: that tab; `journal-open`: Every event
+  with the newest event's JSON open; `journal-search:Sol`: with a search of every line for those words, run on the
+  first frame), `support`, `support-close` (any page: the support card shown at
   each start, which screenshot runs otherwise never show; its countdown running, or over with Close showing), `update`,
   `update-blocked`, `update-download`, `update-ready`, `update-failed`, `update-notes`, `updated` (any page: the update
   banner's states, a next version made up, the notes from CHANGELOG.md; with `-Page Settings`, About's Updates row too), `glare`, `cockpit` or a preset name such as `mocha` (Hud: that tab, or HUD colours starting from that
