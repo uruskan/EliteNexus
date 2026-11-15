@@ -1,10 +1,11 @@
 use crate::theme::{display, pal, size};
 use crate::widgets::{self, GAP, badge, button, card_tinted, cards, credits, empty, footnote, kv, short_credits, th};
 use egui::{Color32, Grid, Pos2, RichText, Sense, Stroke, Ui, Vec2};
-use egui_extras::{Column, TableBuilder};
+use egui_extras::Column;
 use egui_phosphor::regular as icon;
 use nexus_journal::Timestamp;
 use nexus_model::exobio::{ExoBio, SampleInProgress};
+use nexus_model::exploration::Body;
 use nexus_model::location::surface_distance;
 use nexus_model::GameState;
 use serde::{Deserialize, Serialize};
@@ -132,6 +133,8 @@ impl Default for ExobioUi {
 
 /// Rows of results shown at a time.
 const ROWS: usize = 25;
+/// The unsold Vista Genomics list's tallest: about eight samples, more scroll inside it.
+const UNSOLD_LIST_HEIGHT: f32 = 200.0;
 /// Planets on a bonus-hunt tour.
 const TOUR_PLANETS: usize = 15;
 
@@ -610,17 +613,21 @@ fn unsold(ui: &mut Ui, bio: &ExoBio, confirm: &mut bool) -> Option<Timestamp> {
                     *confirm = true;
                 }
                 ui.add_space(8.0);
-                Grid::new("unsoldbio").max_col_width(ui.available_width()).num_columns(3).striped(true).spacing([10.0, 3.0]).show(ui, |ui| {
-                    for r in bio.unsold.iter().rev() {
-                        ui.label(RichText::new(&r.species).color(pal::TEXT));
-                        ui.label(RichText::new(&r.body_name).color(pal::DIM));
-                        let mut t = RichText::new(short_credits(r.expected_payout())).color(pal::GOLD);
-                        if r.bonus_expected {
-                            t = t.strong();
+                // A long list scrolls inside the card, so the card beside it keeps its height and the biological signals
+                // below stay in reach (GitHub discussion #21).
+                widgets::capped_list(ui, "exobio-unsold", UNSOLD_LIST_HEIGHT, |ui| {
+                    Grid::new("unsoldbio").max_col_width(ui.available_width()).num_columns(3).striped(true).spacing([10.0, 3.0]).show(ui, |ui| {
+                        for r in bio.unsold.iter().rev() {
+                            ui.label(RichText::new(&r.species).color(pal::TEXT));
+                            ui.label(RichText::new(&r.body_name).color(pal::DIM));
+                            let mut t = RichText::new(short_credits(r.expected_payout())).color(pal::GOLD);
+                            if r.bonus_expected {
+                                t = t.strong();
+                            }
+                            ui.label(t).on_hover_text(if r.bonus_expected { "Includes the first-logged bonus (5× total)" } else { "Base value" });
+                            ui.end_row();
                         }
-                        ui.label(t).on_hover_text(if r.bonus_expected { "Includes the first-logged bonus (5× total)" } else { "Base value" });
-                        ui.end_row();
-                    }
+                    });
                 });
             }
             ui.add_space(4.0);
@@ -741,80 +748,52 @@ fn bio_bodies(ui: &mut Ui, gs: &GameState) {
             return;
         }
         bodies.sort_by(|a, b| a.distance_ls.total_cmp(&b.distance_ls));
-        TableBuilder::new(ui)
-            .striped(true)
-            .resizable(false)
-            .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-            .column(Column::initial(110.0).clip(true))
-            .column(Column::initial(70.0))
-            .column(Column::initial(76.0))
-            .column(Column::initial(70.0))
-            .column(Column::initial(170.0).clip(true))
-            .column(Column::remainder().clip(true))
-            .header(30.0, |mut h| {
-                for t in ["Body", "Signals", "Gravity", "Temp", "Atmosphere", "Genera / species"] {
-                    h.col(|ui| th(ui, t));
-                }
-            })
-            .body(|body| {
-                body.rows(32.0, bodies.len(), |mut row| {
-                    let b = bodies[row.index()];
-                    row.col(|ui| {
-                        ui.label(b.short_name(&sys.name));
-                    });
-                    row.col(|ui| {
-                        ui.label(RichText::new(b.bio_signals.to_string()).color(pal::GOOD));
-                    });
-                    row.col(|ui| {
-                        if let Some(g) = b.gravity_g() {
-                            ui.label(format!("{g:.2} g"));
-                        }
-                    });
-                    row.col(|ui| {
-                        if let Some(t) = b.temperature_k {
-                            ui.label(format!("{t:.0} K"));
-                        }
-                    });
-                    row.col(|ui| {
-                        ui.label(RichText::new(b.atmosphere.clone().unwrap_or_else(|| "—".into())).color(pal::DIM));
-                    });
-                    row.col(|ui| {
-                        ui.horizontal(|ui| {
-                            if b.genuses.is_empty() && b.organics.is_empty() {
-                                let likely = b.likely_species();
-                                if likely.is_empty() {
-                                    ui.label(RichText::new("Map with the DSS to reveal the genera").color(pal::DIM));
-                                }
-                                for p in likely.iter().take(4) {
-                                    badge(ui, &format!("{} {:.0}%", p.species, p.likelihood * 100.0), pal::FAINT).on_hover_text(format!("{} Cr · colony {} m", nexus_data::names::group_digits(p.value), p.colony_range_m));
-                                }
-                            }
-                            for (i, g) in b.genuses.iter().enumerate() {
-                                match b.organics.iter().find(|o| o.genus.eq_ignore_ascii_case(g)) {
-                                    Some(o) if o.analysed => {
-                                        badge(ui, &format!("{} {}", icon::CHECK, o.species), pal::GOOD);
-                                    }
-                                    Some(o) => {
-                                        badge(ui, &format!("{} {}/3", o.species, o.samples), pal::WARN);
-                                    }
-                                    None => {
-                                        // Not sampled yet: show the most likely species of this genus. Predictions name genera
-                                        // as the exobiology data does (English); `g` is in the game's language.
-                                        let known = b.dss_genus(i);
-                                        let key = known.map_or(g.as_str(), |x| x.name);
-                                        let guess = b.predictions.iter().find(|p| p.genus.eq_ignore_ascii_case(key));
-                                        let range = known.map(|x| x.colony_range_m).or_else(|| nexus_data::exobio::colony_range_m(g)).map(|r| format!(" · {r} m")).unwrap_or_default();
-                                        match guess {
-                                            Some(p) => badge(ui, &format!("{}? {}{range}", p.species, short_credits(p.value)), pal::CYAN),
-                                            None => badge(ui, &format!("{g}{range}"), pal::CYAN),
-                                        };
-                                    }
-                                }
+        // Each body's genera and species as badges, worked out once: they wrap onto more lines rather than run off the
+        // card, and the row takes its height from them (GitHub discussion #21).
+        let tags: Vec<Vec<(String, Color32, String)>> = bodies.iter().map(|b| genus_tags(b)).collect();
+        let ctx = ui.ctx().clone();
+        widgets::table(ui, "exobio-bodies", |t| {
+            t.vscroll(false)
+                .column(Column::initial(110.0).clip(true))
+                .column(Column::initial(70.0))
+                .column(Column::initial(76.0))
+                .column(Column::initial(70.0))
+                .column(Column::initial(170.0).clip(true))
+                .column(widgets::flex_column(200.0))
+                .header(30.0, |mut h| {
+                    for t in ["Body", "Signals", "Gravity", "Temp", "Atmosphere", "Genera / species"] {
+                        h.col(|ui| th(ui, t));
+                    }
+                })
+                .body(|body| {
+                    let width = body.widths().get(5).copied().unwrap_or(200.0);
+                    let heights: Vec<f32> = tags.iter().map(|t| (widgets::badge_wrap_height(&ctx, t.iter().map(|(s, _, _)| s.as_str()), width) + 12.0).max(32.0)).collect();
+                    body.heterogeneous_rows(heights.into_iter(), |mut row| {
+                        let i = row.index();
+                        let b = bodies[i];
+                        row.col(|ui| {
+                            ui.label(b.short_name(&sys.name));
+                        });
+                        row.col(|ui| {
+                            ui.label(RichText::new(b.bio_signals.to_string()).color(pal::GOOD));
+                        });
+                        row.col(|ui| {
+                            if let Some(g) = b.gravity_g() {
+                                ui.label(format!("{g:.2} g"));
                             }
                         });
+                        row.col(|ui| {
+                            if let Some(t) = b.temperature_k {
+                                ui.label(format!("{t:.0} K"));
+                            }
+                        });
+                        row.col(|ui| {
+                            ui.label(RichText::new(b.atmosphere.clone().unwrap_or_else(|| "—".into())).color(pal::DIM));
+                        });
+                        row.col(|ui| widgets::badge_wrap_tips(ui, tags[i].iter().map(|(s, c, tip)| (s.as_str(), *c, tip.as_str()))));
                     });
                 });
-            });
+        });
     });
     ui.add_space(GAP);
     card_tinted(ui, icon::CHART_BAR, "Totals", pal::BLUE, |ui| {
@@ -825,6 +804,40 @@ fn bio_bodies(ui: &mut Ui, gs: &GameState) {
         });
         let _ = surface_distance;
     });
+}
+
+/// A body's genera and species as badges (text, colour, tooltip): what you analysed, what you're sampling, and for each
+/// genus not sampled yet its most likely species; before a DSS map, the species likely there.
+fn genus_tags(b: &Body) -> Vec<(String, Color32, String)> {
+    let mut out = Vec::new();
+    if b.genuses.is_empty() && b.organics.is_empty() {
+        let likely = b.likely_species();
+        if likely.is_empty() {
+            out.push(("Map with the DSS to reveal the genera".to_string(), pal::DIM, String::new()));
+        }
+        for p in likely.iter().take(4) {
+            out.push((format!("{} {:.0}%", p.species, p.likelihood * 100.0), pal::FAINT, format!("{} Cr · colony {} m", nexus_data::names::group_digits(p.value), p.colony_range_m)));
+        }
+    }
+    for (i, g) in b.genuses.iter().enumerate() {
+        match b.organics.iter().find(|o| o.genus.eq_ignore_ascii_case(g)) {
+            Some(o) if o.analysed => out.push((format!("{} {}", icon::CHECK, o.species), pal::GOOD, String::new())),
+            Some(o) => out.push((format!("{} {}/3", o.species, o.samples), pal::WARN, String::new())),
+            None => {
+                // Not sampled yet: the most likely species of this genus. Predictions name genera as the exobiology data
+                // does (English); `g` is in the game's language.
+                let known = b.dss_genus(i);
+                let key = known.map_or(g.as_str(), |x| x.name);
+                let guess = b.predictions.iter().find(|p| p.genus.eq_ignore_ascii_case(key));
+                let range = known.map(|x| x.colony_range_m).or_else(|| nexus_data::exobio::colony_range_m(g)).map(|r| format!(" · {r} m")).unwrap_or_default();
+                match guess {
+                    Some(p) => out.push((format!("{}? {}{range}", p.species, short_credits(p.value)), pal::CYAN, String::new())),
+                    None => out.push((format!("{g}{range}"), pal::CYAN, String::new())),
+                }
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
