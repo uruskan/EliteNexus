@@ -721,38 +721,42 @@ fn picked<'a>(choices: &'a [Choice], label: &str) -> Option<&'a Choice> {
 #[allow(clippy::too_many_arguments)]
 fn compare_panel(ui: &mut Ui, hull: &Hull, figures: &Figures, with: &CompareWith, others: &[Choice], setup: &Setup, text: &mut String) -> Option<(Pick, String)> {
     let mut picked_now = None;
-    card(ui, "Compare with", |ui| {
-        ui.add(Label::new(RichText::new("Put the plan beside your ship as it is, the hull as a shipyard sells it, a saved build or another of your ships.").color(pal::DIM)).wrap());
-        ui.add_space(6.0);
-        let width = (ui.available_width() - 44.0).clamp(200.0, 420.0);
-        let done = ui
-            .horizontal(|ui| {
-                widgets::combobox_grouped(ui, "plan-compare-with", text, &with.label, width, |typed| compare::rows(others, typed))
-            })
-            .inner;
-        if let Some(c) = done.picked.and_then(|name| picked(others, &name)) {
-            text.clear();
-            picked_now = Some((c.pick.clone(), c.label.clone()));
-        }
+    // What to compare with scopes the table under it: a card above it, the control under its label.
+    widgets::filter_card(ui, |f| {
+        f.field("Compare with", "Your ship as it is, the hull as a shipyard sells it, a saved build or another of your ships", |ui| {
+            let width = (ui.available_width() - 44.0).clamp(200.0, 420.0);
+            let done = ui
+                .horizontal(|ui| {
+                    widgets::combobox_grouped(ui, "plan-compare-with", text, &with.label, width, |typed| compare::rows(others, typed))
+                })
+                .inner;
+            if let Some(c) = done.picked.and_then(|name| picked(others, &name)) {
+                text.clear();
+                picked_now = Some((c.pick.clone(), c.label.clone()));
+            }
+        });
     });
-    ui.add_space(widgets::GAP);
+    widgets::results_line(ui, "Put the plan beside your ship as it is, the hull as a shipyard sells it, a saved build or another of your ships.", "");
+    gap(ui);
     let theirs_hull = fitting::hull(&with.plan.hull);
-    card(ui, "Side by side", |ui| match fitting::figures_with(&with.plan, setup) {
+    match fitting::figures_with(&with.plan, setup) {
         Some(theirs) => {
             // Another hull's build says which.
             let label = match theirs_hull {
                 Some(h) if !h.symbol.eq_ignore_ascii_case(&hull.symbol) && !with.label.contains(&h.name) => format!("{} ({})", with.label, h.name),
                 _ => with.label.clone(),
             };
-            ui.add(Label::new(RichText::new(format!("This plan beside {}", lower_first(&label))).color(pal::DIM)).wrap());
-            ui.add_space(4.0);
-            compare::table(ui, figures, &label, &with.short, &theirs);
-            footnote(ui, "Green where this plan does better, red where it does worse. Both at the same pips, cargo, fuel and discount.");
+            widgets::panel(ui, "Side by side", &format!("This plan beside {}", lower_first(&label)), |_| {}, |ui| {
+                compare::table(ui, figures, &label, &with.short, &theirs);
+                footnote(ui, "Green where this plan does better, red where it does worse. Both at the same pips, cargo, fuel and discount.");
+            });
         }
         None => {
-            ui.label(RichText::new("This version of Elite Nexus has no figures for that hull.").color(pal::DIM));
+            card(ui, "Side by side", |ui| {
+                ui.label(role::BODY.with_color(pal::DIM).text("This version of Elite Nexus has no figures for that hull."));
+            });
         }
-    });
+    }
     picked_now
 }
 
@@ -1372,26 +1376,40 @@ fn materials_card(ui: &mut Ui, gs: &GameState, plan: &Plan) {
     let have = |symbol: &str| gs.inventory.materials.count(symbol).max(0) as u32;
     // What they're short of first, then by name.
     need.sort_by_key(|(s, n)| (have(s) >= *n, nexus_data::engineering::Ingredient { symbol: s.clone(), count: 0 }.name()));
-    ui.add_space(widgets::GAP);
-    card(ui, "Materials for the engineering", |ui| {
-        let short = need.iter().filter(|(s, n)| have(s) < *n).count();
-        let summary = if short == 0 { format!("You have all {} materials", need.len()) } else { format!("Short of {short} of {} materials", need.len()) };
-        ui.label(RichText::new(summary).font(display(size::CALLOUT)).color(if short == 0 { pal::GOOD } else { pal::WARN }));
-        ui.add_space(4.0);
-        egui::Grid::new("plan-materials").num_columns(3).spacing([16.0, 4.0]).show(ui, |ui| {
-            for (symbol, n) in &need {
-                let h = have(symbol);
-                ui.label(nexus_data::engineering::Ingredient { symbol: symbol.clone(), count: *n }.name());
-                ui.label(RichText::new(format!("{h} / {n}")).color(if h >= *n { pal::GOOD } else { pal::TEXT }));
-                if h < *n {
-                    ui.label(RichText::new(format!("{} short", n - h)).color(pal::WARN));
-                } else {
-                    ui.label("");
-                }
-                ui.end_row();
-            }
+    gap(ui);
+    let short = need.iter().filter(|(s, n)| have(s) < *n).count();
+    let summary = if short == 0 { format!("You have all {} materials", need.len()) } else { format!("Short of {short} of {} materials", need.len()) };
+    widgets::panel(ui, "Materials for the engineering", "", |_| {}, |ui| {
+        // The state in its colour with the words that say it: all there, or how many short.
+        ui.label(role::BODY.semibold().with_color(if short == 0 { pal::GOOD } else { pal::WARN }).text(summary));
+        widgets::table(ui, "plan-materials", |t| {
+            t.vscroll(false)
+                .column(widgets::flex_column(140.0))
+                .column(egui_extras::Column::exact(96.0))
+                .column(egui_extras::Column::exact(96.0))
+                .header(panels::HEAD_H, |mut h| {
+                    h.col(|ui| widgets::th(ui, "Material"));
+                    h.col(|ui| widgets::right(ui, |ui| widgets::th(ui, "You have")));
+                    h.col(|ui| widgets::right(ui, |ui| widgets::th(ui, "Short")));
+                })
+                .body(|body| {
+                    body.rows(panels::LINE_ROW_H, need.len(), |mut row| {
+                        let Some((symbol, n)) = need.get(row.index()) else { return };
+                        let h = have(symbol);
+                        row.col(|ui| {
+                            ui.add(Label::new(nexus_data::engineering::Ingredient { symbol: symbol.clone(), count: *n }.name()).truncate());
+                        });
+                        row.col(|ui| {
+                            widgets::td_num(ui, RichText::new(format!("{h} / {n}")).color(if h >= *n { pal::GOOD } else { pal::TEXT }));
+                        });
+                        row.col(|ui| {
+                            if h < *n {
+                                widgets::td_num(ui, RichText::new(format!("{} short", n - h)).color(pal::WARN));
+                            }
+                        });
+                    });
+                });
         });
-        ui.add_space(4.0);
         footnote(
             ui,
             &format!("Each planned blueprint from the grade above the one the module has of it, {} rolls a grade as the Engineering page plans, and each new experimental effect. The figures include planned engineering at the roll set, and Share takes it to EDSY and Coriolis. Materials as your journal last listed them.", fitting::ROLLS_PER_GRADE),
@@ -1434,50 +1452,62 @@ fn whats_new(ui: &mut Ui, hull: &Hull, reference: Option<&Plan>, owned: bool, so
         },
         |ui| {
             if !anything && left.is_empty() {
-                ui.label(RichText::new("No other modules yet: open a slot and pick one.").color(pal::DIM));
+                ui.label(role::BODY.with_color(pal::DIM).text("No other modules yet: open a slot and pick one."));
                 return;
             }
-            let row = |ui: &mut Ui, name: String, price: f64| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(icon::PLUS).color(pal::GOOD));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(RichText::new(short_credits(price as i64)).color(pal::GOLD));
-                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            ui.add(Label::new(name).truncate());
+            // Rows as tall as their text, hairlines between them (docs/DESIGN.md › Key and value rows): what you'd buy
+            // with its price at the right, then what comes out, dimmed.
+            let mut rows = 0;
+            let mut line = |ui: &mut Ui, glyph: &str, name: String, price: Option<f64>| {
+                if rows > 0 {
+                    widgets::hairline(ui);
+                }
+                rows += 1;
+                ui.scope(|ui| {
+                    ui.spacing_mut().interact_size.y = 0.0;
+                    ui.add_space(space::S8);
+                    ui.horizontal(|ui| {
+                        let ink = if price.is_some() { pal::TEXT } else { pal::DIM };
+                        ui.label(role::BODY.with_color(ink).text(glyph));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if let Some(p) = price {
+                                ui.label(role::BODY.tabular().text(short_credits(p as i64)));
+                            }
+                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                ui.add(Label::new(role::BODY.with_color(ink).text(name)).truncate());
+                            });
                         });
                     });
+                    ui.add_space(space::S8);
                 });
             };
-            let gone = |ui: &mut Ui, name: String| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(icon::MINUS).color(pal::DIM));
-                    ui.add(Label::new(RichText::new(name).color(pal::DIM)).truncate());
-                });
-            };
+            ui.spacing_mut().item_spacing.y = 0.0;
             let mut total = 0.0;
             if let Some(price) = hull_price {
                 total += price;
-                row(ui, format!("{} with its standard modules", hull.name), price);
+                line(ui, icon::PLUS, format!("{} with its standard modules", hull.name), Some(price));
             }
             if let Some(b) = new_bh {
                 total += b.cost * keep;
-                row(ui, format!("{} bulkheads", b.name), b.cost * keep);
+                line(ui, icon::PLUS, format!("{} bulkheads", b.name), Some(b.cost * keep));
             }
             for f in &new {
                 let price = fitting::module(&f.item).map_or(0.0, |m| m.cost) * keep;
                 total += price;
-                row(ui, outfitting::display_name(&f.item), price);
+                line(ui, icon::PLUS, outfitting::display_name(&f.item), Some(price));
             }
             if let (Some(_), Some(w)) = (new_bh, was_bh) {
-                gone(ui, format!("{} bulkheads come out", w.name));
+                line(ui, icon::MINUS, format!("{} bulkheads come out", w.name), None);
             }
             for item in &left {
-                gone(ui, format!("{} comes out", outfitting::display_name(item)));
+                line(ui, icon::MINUS, format!("{} comes out", outfitting::display_name(item)), None);
             }
+            ui.spacing_mut().item_spacing.y = space::S8;
             if anything {
-                ui.add_space(4.0);
+                widgets::divider(ui);
                 let at = if discount > 0.0 { format!("{:.0}\u{a0}% off list prices", discount * 100.0) } else { "list prices".into() };
-                ui.label(RichText::new(format!("{} at {at}", short_credits(total as i64))).font(display(size::CALLOUT)).color(pal::GOLD));
+                widgets::kv_line(ui, &format!("In all, at {at}"), role::BODY.semibold().tabular().text(short_credits(total as i64)));
+                widgets::block_gap(ui);
             }
             footnote(
                 ui,
