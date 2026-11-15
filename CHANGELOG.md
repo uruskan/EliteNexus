@@ -70,6 +70,19 @@ release time that section becomes the new version and the release workflow publi
   two cards, A ship or module and A whole build; its settings sit in one card above the stations it finds, each with
   its kind, state, system (with a copy button), distance, how fresh its data is and the price; two stops, items no
   station sells and prices Spansh doesn't have are notes among the results. Copying a build says so.
+- **Statistics is redesigned.** **Activity** says which days its period covers; its four tiles compare each figure
+  with as long a stretch just before and show a trend; Balance fills its card; **Money in and out** is one chart,
+  money in to the right of a line and money out to the left, under In, Out and Net, and names every category (no more
+  "1 more"); By day names its best day. **Career** shows where your credits came from and went, each activity's rank
+  as a meter, who you carried most and rolls by grade as ranked bars, and records and milestones in three cards.
+  **Ships** is a sortable table with the numbers lined up, and a click anywhere on a row opens the ship (a click on its
+  words used to select them instead). **All statistics** has Find a statistic and Show zeros at the top, and says how
+  many figures show.
+- **The Logbook is redesigned.** Each tab has its filter at the top and a line saying what the list shows and how
+  many. **Activity** is the Dashboard's Activity in full, by day, each system with a copy button. **Every event** says
+  how long a search took and shows the event you open as JSON beside the list, with Copy JSON. **Travel** opens with
+  your jumps, distance, systems visited and the system farthest from Sol, each system with a copy button; **Docking**
+  shows each station over its system and what kind it is; the **Credits ledger** adds up what it lists, in and out.
 - **Monospaced text** (the HUD colour matrix you paste in, a Logbook event's JSON, the likelihoods of a body's
   predicted species on Exploration) is set in Hack, the font that comes with Elite Nexus, on Windows too. It was
   Cascadia Mono or Consolas from Windows, so it looked different there than on Linux and macOS.
