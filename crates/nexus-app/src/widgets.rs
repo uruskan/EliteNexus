@@ -67,7 +67,7 @@ pub fn panel<R>(ui: &mut Ui, title: &str, note: &str, right: impl FnOnce(&mut Ui
                         ui.spacing_mut().item_spacing.y = 2.0;
                         ui.label(role::PANEL_TITLE.text(title));
                         if !note.is_empty() {
-                            ui.add(egui::Label::new(role::SECONDARY.text(note)).wrap());
+                            ui.add(egui::Label::new(role::SECONDARY.paragraph(note)).wrap());
                         }
                     });
                 });
@@ -1059,7 +1059,7 @@ pub fn table<R>(ui: &mut Ui, id: &str, build: impl FnOnce(Table<'_>) -> R) -> R 
         }
         // A table scrolls in whatever height is left (egui_extras would take at least 200 points, past what's below).
         let inner = egui_extras::TableBuilder::new(ui).id_salt(id).striped(false).min_scrolled_height(0.0).cell_layout(Layout::left_to_right(Align::Center));
-        build(Table { inner })
+        build(Table { inner, clicks: false })
     })
     .inner
 }
@@ -1068,26 +1068,32 @@ pub fn table<R>(ui: &mut Ui, id: &str, build: impl FnOnce(Table<'_>) -> R) -> R 
 /// `TableBuilder` calls the pages make; another is a one-line addition here.
 pub struct Table<'a> {
     inner: egui_extras::TableBuilder<'a>,
+    /// Whether its rows take clicks (`sense`): then the words in them can't be selected, since a selectable label
+    /// would take the click from its row (a click on a name would select it instead of opening the row).
+    clicks: bool,
 }
 
 impl<'a> Table<'a> {
+    fn map(self, f: impl FnOnce(egui_extras::TableBuilder<'a>) -> egui_extras::TableBuilder<'a>) -> Self {
+        Table { inner: f(self.inner), clicks: self.clicks }
+    }
     pub fn sense(self, sense: Sense) -> Self {
-        Table { inner: self.inner.sense(sense) }
+        Table { inner: self.inner.sense(sense), clicks: sense.senses_click() }
     }
     pub fn vscroll(self, vscroll: bool) -> Self {
-        Table { inner: self.inner.vscroll(vscroll) }
+        self.map(|t| t.vscroll(vscroll))
     }
     pub fn min_scrolled_height(self, height: f32) -> Self {
-        Table { inner: self.inner.min_scrolled_height(height) }
+        self.map(|t| t.min_scrolled_height(height))
     }
     pub fn max_scroll_height(self, height: f32) -> Self {
-        Table { inner: self.inner.max_scroll_height(height) }
+        self.map(|t| t.max_scroll_height(height))
     }
     pub fn auto_shrink(self, auto_shrink: impl Into<egui::Vec2b>) -> Self {
-        Table { inner: self.inner.auto_shrink(auto_shrink) }
+        self.map(|t| t.auto_shrink(auto_shrink))
     }
     pub fn column(self, column: egui_extras::Column) -> Self {
-        Table { inner: self.inner.column(column) }
+        self.map(|t| t.column(column))
     }
     /// The heading row (egui_extras' own `TableRow`; put [`th`] or [`th_sort`] in its cells), with a hairline under
     /// it. The line is drawn here, outside the rows' scroll area, which would clip it.
@@ -1099,20 +1105,22 @@ impl<'a> Table<'a> {
         let x = ui.min_rect().x_range();
         let y = ui.cursor().top() - spacing.y / 2.0;
         ui.painter().hline(egui::Rangef::new(x.min - spacing.x / 2.0, x.max + spacing.x / 2.0), y, Stroke::new(1.0, pal::CARD_HI));
-        HeadedTable { inner }
+        HeadedTable { inner, clicks: self.clicks }
     }
     /// The rows, with no heading above them.
     pub fn body<F>(self, add: F) -> egui::scroll_area::ScrollAreaOutput<()>
     where
         F: for<'b> FnOnce(Body<'b>),
     {
-        self.inner.body(|b| add(Body::new(b)))
+        let clicks = self.clicks;
+        self.inner.body(|b| add(Body::new(b, clicks)))
     }
 }
 
 /// A [`table`] with its heading row.
 pub struct HeadedTable<'a> {
     inner: egui_extras::Table<'a>,
+    clicks: bool,
 }
 
 impl HeadedTable<'_> {
@@ -1120,7 +1128,8 @@ impl HeadedTable<'_> {
     where
         F: for<'b> FnOnce(Body<'b>),
     {
-        self.inner.body(|b| add(Body::new(b)))
+        let clicks = self.clicks;
+        self.inner.body(|b| add(Body::new(b, clicks)))
     }
 }
 
@@ -1142,7 +1151,11 @@ struct Hairline {
 }
 
 impl<'a> Body<'a> {
-    fn new(mut inner: egui_extras::TableBody<'a>) -> Self {
+    fn new(mut inner: egui_extras::TableBody<'a>, clicks: bool) -> Self {
+        if clicks {
+            // Rows that open on a click: their words can't be selected (the cells inherit this from the body's Ui).
+            inner.ui_mut().style_mut().interaction.selectable_labels = false;
+        }
         // This frame's geometry, as egui_extras lays the cells out (a cell's Response holds last frame's rect).
         let left = inner.max_rect().left();
         let (columns, width) = (inner.widths().len(), inner.widths().iter().sum::<f32>());
@@ -3570,6 +3583,17 @@ pub fn credits(v: i64) -> String {
 
 pub fn short_credits(v: i64) -> String {
     format!("{} Cr", nexus_data::names::compact_credits(v))
+}
+
+/// An amount with its sign, "+245.4 M Cr" or "−786 k Cr" (a true minus), and "0 Cr" for none. Under 10,000 it keeps
+/// every digit, grouped, as an exact amount reads ("−5,564 Cr").
+pub fn signed_credits(v: i64) -> String {
+    let size = |v: i64| if v < 10_000 { credits(v) } else { short_credits(v) };
+    match v.signum() {
+        1 => format!("+{}", size(v)),
+        -1 => format!("\u{2212}{}", size(v.saturating_neg())),
+        _ => short_credits(0),
+    }
 }
 
 /// "3 m ago", "2 h ago" for a unix timestamp.

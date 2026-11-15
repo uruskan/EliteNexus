@@ -6,7 +6,7 @@
 
 use crate::charts;
 use crate::theme::{pal, role, space, Role, Weight};
-use crate::widgets::{self, Figure, GAP, StatTile, cards, footnote, section, short_credits};
+use crate::widgets::{self, Figure, GAP, StatTile, cards, footnote, section, short_credits, signed_credits};
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{Color32, Pos2, Sense, Ui, Vec2};
 use egui_phosphor::regular as icon;
@@ -233,17 +233,6 @@ fn compared(now: f64, before: f64, period: &str) -> Option<(String, Option<bool>
 /// Space between two blocks of a tab: [`GAP`], whatever the item spacing.
 fn next_block(ui: &mut Ui) {
     ui.add_space(GAP - ui.spacing().item_spacing.y);
-}
-
-/// An amount with its sign, "+245.4 M Cr" or "−786 k Cr" (a true minus), and "0 Cr" for none.
-pub(super) fn signed_credits(v: i64) -> String {
-    // Under 10,000 the short form keeps every digit: grouped, they read as an exact amount does ("5,564 Cr").
-    let size = |v: i64| if v < 10_000 { format!("{} Cr", group_digits(v)) } else { short_credits(v) };
-    match v.signum() {
-        1 => format!("+{}", size(v)),
-        -1 => format!("\u{2212}{}", size(v.saturating_neg())),
-        _ => short_credits(0),
-    }
 }
 
 pub(super) fn plural(n: usize, one: &str, many: &str) -> String {
@@ -1514,8 +1503,6 @@ fn ships_table(ui: &mut Ui, rows: &[ShipRow], selected: Option<u64>) -> Option<O
     let wide = ui.available_width() >= 980.0;
     let mut sort = widgets::TableSort::load(ui, TABLE);
     let mut clicked = None;
-    // Words that could be selected would take the click from their row: a click on a name or a figure opens it too.
-    ui.style_mut().interaction.selectable_labels = false;
     // Sortable columns: 0 ship, 1 time, 2 jumps, 3 distance, 4 earned, 5 kills, 6 deaths, 7 costs, 8 bought, 9 sold.
     let mut heads: Vec<(&str, u8, bool, f32)> =
         vec![("Time", 1, true, 84.0), ("Jumps", 2, true, 60.0), ("Distance", 3, true, 84.0), ("Earned", 4, true, 92.0), ("Kills", 5, true, 52.0), ("Deaths", 6, true, 60.0), ("Costs", 7, true, 84.0)];

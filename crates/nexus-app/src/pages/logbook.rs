@@ -3,11 +3,13 @@
 //! under it saying what the list shows (docs/DESIGN.md › Page anatomy). The page doesn't scroll: each list scrolls
 //! inside its card, under filters that stay put.
 
-use super::stats::{plural, signed_credits};
+use super::dashboard::event_icon;
+use super::stats::plural;
+use crate::widgets::signed_credits;
 use crate::jobs::Slot;
 use crate::theme::{corner, pal, role, space, Role, Weight};
 use crate::widgets::{self, FeedRow, Figure, GAP};
-use egui::{Align, Color32, Layout, Margin, Sense, Ui, Vec2};
+use egui::{Align, Layout, Margin, Sense, Ui, Vec2};
 use egui_extras::Column;
 use egui_phosphor::regular as icon;
 use nexus_data::names::group_digits;
@@ -264,46 +266,6 @@ fn feed_row(ui: &mut Ui, f: &FeedItem) {
     row.time_tip(&tip).ink(ink).show(ui);
 }
 
-/// An event's icon in the feed, and its colour: `TEXT`, or one that means something. The Dashboard's own
-/// (`dashboard::event_icon`), so a line looks the same on both pages.
-fn event_icon(event: &str) -> (&'static str, Color32) {
-    let glyph = match event {
-        "LoadGame" | "Shutdown" => icon::POWER,
-        "Promotion" => icon::MEDAL,
-        "Location" => icon::MAP_PIN,
-        "FSDJump" => icon::NAVIGATION_ARROW,
-        "CarrierJump" | "CarrierJumpRequest" => icon::ANCHOR,
-        "Docked" => icon::ANCHOR,
-        "Undocked" => icon::ARROW_UP_RIGHT,
-        "DockingGranted" => icon::CHECK_CIRCLE,
-        "DockingDenied" => icon::PROHIBIT,
-        "Died" => icon::SKULL,
-        "Interdicted" => icon::WARNING,
-        "FSSDiscoveryScan" => icon::BROADCAST,
-        "FSSAllBodiesFound" => icon::CHECK_CIRCLE,
-        "SAAScanComplete" => icon::GLOBE_HEMISPHERE_WEST,
-        "CodexEntry" => icon::BOOK_OPEN,
-        "SellOrganicData" | "SAASignalsFound" | "FSSBodySignals" => icon::PLANT,
-        "ScanOrganic" => icon::DNA,
-        "MultiSellExplorationData" | "SellExplorationData" => icon::MAP_TRIFOLD,
-        "MarketSell" => icon::COINS,
-        "EngineerCraft" => icon::WRENCH,
-        "MissionAccepted" => icon::SCROLL,
-        "MissionCompleted" => icon::CHECK,
-        "MissionRedirected" => icon::ARROW_BEND_UP_RIGHT,
-        "CarrierDecommission" => icon::TRASH,
-        "CarrierCancelDecommission" => icon::ARROWS_CLOCKWISE,
-        "ColonisationContribution" => icon::BUILDINGS,
-        _ => icon::PULSE,
-    };
-    let ink = match event {
-        "Died" | "CarrierDecommission" => pal::BAD_TEXT,
-        "Interdicted" | "DockingDenied" => pal::WARN,
-        _ => pal::TEXT,
-    };
-    (glyph, ink)
-}
-
 // ---------------------------------------------------------------------------------------------
 // Every event
 
@@ -431,8 +393,6 @@ fn journal(ui: &mut Ui, st: &mut LogbookUi, index: &Arc<RwLock<JournalIndex>>) {
 
 /// The events listed, newest first; a click anywhere on a row opens it.
 fn events_table(ui: &mut Ui, st: &mut LogbookUi, idx: &JournalIndex, rows: &[usize]) {
-    // Words that could be selected would take the click from their row.
-    ui.style_mut().interaction.selectable_labels = false;
     let wide = ui.available_width() >= 600.0;
     widgets::table(ui, if wide { "logbook-events/wide" } else { "logbook-events/narrow" }, |t| {
         let mut t = t.sense(Sense::click()).max_scroll_height(f32::INFINITY).column(Column::exact(SECOND_W)).column(widgets::flex_column(150.0));
