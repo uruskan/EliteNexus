@@ -260,7 +260,7 @@ impl NexusApp {
             eng: pages::engineering::EngineeringUi::new(ov.tab.as_deref()),
             missions: pages::missions::MissionsUi::default(),
             combat: pages::combat::CombatUi::new(ov.tab.as_deref()),
-            log: Default::default(),
+            log: pages::logbook::LogbookUi::new(ov.tab.as_deref()),
             map,
             binds: Default::default(),
             hud: pages::hud::HudUi::new(ov.tab.as_deref()),
