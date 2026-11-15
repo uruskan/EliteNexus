@@ -167,12 +167,12 @@ fn ship(ui: &mut Ui, gs: &GameState, goto: &mut Option<Goto>) {
             let cargo = gs.inventory.cargo.total();
             ui.scope(|ui| {
                 ui.spacing_mut().item_spacing.y = 14.0;
-                widgets::meter(ui,"Fuel", &low(fuel_frac, format!("{fuel:.1} / {:.0} t", s.fuel_main_capacity)), fuel_frac, (fuel_frac < 0.25).then_some(pal::BAD));
-                widgets::meter(ui,"Hull", &low(hull, format!("{:.0}%", s.hull_health * 100.0)), hull, (hull < 0.25).then_some(pal::BAD));
+                widgets::meter(ui, "Fuel", &low(fuel_frac, format!("{fuel:.1} / {:.0} t", s.fuel_main_capacity)), fuel_frac, (fuel_frac < 0.25).then_some(pal::BAD));
+                widgets::meter(ui, "Hull", &low(hull, format!("{:.0}%", s.hull_health * 100.0)), hull, (hull < 0.25).then_some(pal::BAD));
                 if s.cargo_capacity > 0 {
-                    widgets::meter(ui,"Cargo", &format!("{cargo} / {} t", s.cargo_capacity), cargo as f32 / s.cargo_capacity as f32, None);
+                    widgets::meter(ui, "Cargo", &format!("{cargo} / {} t", s.cargo_capacity), cargo as f32 / s.cargo_capacity as f32, None);
                 } else {
-                    widgets::kv_line(ui,"Cargo", role::SECONDARY.text("No cargo racks"));
+                    widgets::kv_line(ui, "Cargo", role::SECONDARY.text("No cargo racks"));
                 }
             });
             widgets::block_gap(ui);
@@ -347,7 +347,7 @@ fn scanned(ui: &mut Ui, sys: &SystemScan) {
     widgets::block_gap(ui);
     ui.label(role::LABEL.text("Worth the most, mapped"));
     for (b, tags) in worth {
-        widgets::kv_line(ui,b.short_name(&sys.name), VALUE.text(widgets::short_credits(b.value.mapped)));
+        widgets::kv_line(ui, b.short_name(&sys.name), VALUE.text(widgets::short_credits(b.value.mapped)));
         if !tags.is_empty() {
             widgets::badge_wrap(ui, tags.iter().take(2).map(|t| (t.label(), pal::TEXT)));
         }
@@ -377,7 +377,7 @@ fn holdings(ui: &mut Ui, gs: &GameState, hidden_depots: &[u64], now: Timestamp, 
             for d in gs.colonisation.active_depots(now).filter(|d| !hidden_depots.contains(&d.market_id)).take(2) {
                 widgets::block_gap(ui);
                 let name = d.station.clone().unwrap_or_else(|| d.system.clone());
-                widgets::meter(ui,&format!("{} {name}", icon::BUILDINGS), &format!("{:.0}% built", d.progress * 100.0), d.progress as f32, None);
+                widgets::meter(ui, &format!("{} {name}", icon::BUILDINGS), &format!("{:.0}% built", d.progress * 100.0), d.progress as f32, None);
             }
             // The commander's own carrier and their squadron's; a scrapped one isn't a holding any more.
             let carriers = gs.carriers(now);
@@ -406,7 +406,7 @@ fn materials(ui: &mut Ui, gs: &GameState) {
     let m = &gs.inventory.materials;
     let parts = [("Raw", m.total(MaterialCategory::Raw)), ("Manufactured", m.total(MaterialCategory::Manufactured)), ("Encoded", m.total(MaterialCategory::Encoded))];
     let total: i64 = parts.iter().map(|p| p.1).sum();
-    widgets::kv_line(ui,"Materials", if total > 0 { VALUE.text(group_digits(total)) } else { VALUE.with_color(pal::DIM).text("0") });
+    widgets::kv_line(ui, "Materials", if total > 0 { VALUE.text(group_digits(total)) } else { VALUE.with_color(pal::DIM).text("0") });
     if total <= 0 {
         return;
     }
@@ -451,9 +451,9 @@ fn carrier(ui: &mut Ui, kind: CarrierKind, c: &Carrier, now: Timestamp) {
     ui.add_space(space::S4);
     if squadron {
         // A squadron carrier's tank isn't a personal one's 1,000 t.
-        widgets::kv_line(ui,"Tritium in the tank", VALUE.text(format!("{} t", group_digits(c.fuel))));
+        widgets::kv_line(ui, "Tritium in the tank", VALUE.text(format!("{} t", group_digits(c.fuel))));
     } else {
-        widgets::meter(ui,"Tritium in the tank", &format!("{} / {} t", group_digits(c.fuel), group_digits(PERSONAL_TANK_T as i64)), c.fuel as f32 / PERSONAL_TANK_T, None);
+        widgets::meter(ui, "Tritium in the tank", &format!("{} / {} t", group_digits(c.fuel), group_digits(PERSONAL_TANK_T as i64)), c.fuel as f32 / PERSONAL_TANK_T, None);
     }
     if let Some(line) = decommission_line(c) {
         ui.add(egui::Label::new(role::SECONDARY.with_color(pal::BAD_TEXT).text(line)).wrap());
@@ -517,8 +517,19 @@ fn low(frac: f32, amount: String) -> String {
     if frac < 0.25 { format!("Low · {amount}") } else { amount }
 }
 
-/// The ranks, one a line as the canvas's grid has them.
+/// The ranks' grid, as the canvas has it: the ladder 92 wide, the rank, its bar (56) and how far along (40, room for
+/// "100%"), 10 apart.
+const LADDER: f32 = 92.0;
+const RANK_BAR: f32 = 56.0;
+const PCT: f32 = 40.0;
+const COL_GAP: f32 = 10.0;
+
+/// The ranks, one a line as the canvas's grid has them. In a card too narrow for the longest of these rank names
+/// beside the bars, the bars give way: the percentages say the same.
 fn ranks(ui: &mut Ui, c: &Commander) {
+    // Measured as rank_row paints them.
+    let widest = RANKS.iter().map(|&k| ui.painter().layout_job(LayoutJob::single_section(c.rank_name(k).to_owned(), STRONG.format())).size().x).fold(0.0, f32::max);
+    let with_bar = ui.available_width() - LADDER - RANK_BAR - PCT - 3.0 * COL_GAP >= widest;
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 9.0;
         for k in RANKS {
@@ -533,22 +544,15 @@ fn ranks(ui: &mut Ui, c: &Commander) {
                     None => (0.0, "—".to_string(), "Promoted since the game last reported your progress: it does again when you next log in.".to_string()),
                 }
             };
-            rank_row(ui, k.label(), c.rank_name(k), frac, &pct, &tip);
+            rank_row(ui, k.label(), c.rank_name(k), frac, &pct, &tip, with_bar);
         }
     });
 }
 
-/// One rank: the ladder (92 wide), the rank, its bar (56) and how far along (40, room for "100%"), 10 apart. In a
-/// card too narrow for the rank's name, the bar gives way: the percentage says the same.
-fn rank_row(ui: &mut Ui, ladder: &str, rank: &str, frac: f32, pct: &str, tip: &str) {
-    const LADDER: f32 = 92.0;
-    const PCT: f32 = 40.0;
-    const COL_GAP: f32 = 10.0;
-    // Room for "Mostly Harmless": the canvas's cards at 1440 wide keep their bars.
-    const NAME: f32 = 100.0;
+/// One rank: the ladder, the rank, its bar when `with_bar`, and how far along at the right.
+fn rank_row(ui: &mut Ui, ladder: &str, rank: &str, frac: f32, pct: &str, tip: &str, with_bar: bool) {
     let width = ui.available_width();
-    let with_bar = width - LADDER - 56.0 - PCT - 3.0 * COL_GAP >= NAME;
-    let bar = if with_bar { 56.0 } else { 0.0 };
+    let bar = if with_bar { RANK_BAR } else { 0.0 };
     let name_w = (width - LADDER - bar - PCT - if with_bar { 3.0 } else { 2.0 } * COL_GAP).max(24.0);
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, role::SECONDARY.line), Sense::hover());
     if ui.is_rect_visible(rect) {
