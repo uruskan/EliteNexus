@@ -112,8 +112,9 @@ a layout changes.
   `tables`, `messages`, `charts`, `patterns`, `filters`). It needs no journals. Check it after any change to `theme.rs` or `widgets.rs`, at
   100 % and 125 %.
 * `-Tab`: `abnormal`, `database`, ... (Market), `galaxy` (whole-galaxy map), `find`, `history`, `unsold`
-  (Exploration), `carrier`, `exact`, `neutron`, `route-carrier` (Navigation: that planner; `route-carrier` plots a
-  route for your ship to your carrier on the first frame), `untouched`, `known` (Exobiology > Find planets), `clear-unsold` (Exobiology > This system, with the unsold list's Clear list asking to confirm), `buy` (Fleet > Where to buy, from the current
+  (Exploration), `carrier`, `exact`, `neutron`, `route-carrier`, `route-neutron`, `plan-carrier` (Navigation: that
+  planner; on the first frame `route-carrier` plots a route for your ship to your carrier, `route-neutron` a neutron
+  route from where you are to the Witch Head Nebula, `plan-carrier` your carrier's jumps there), `untouched`, `known` (Exobiology > Find planets), `clear-unsold` (Exobiology > This system, with the unsold list's Clear list asking to confirm), `buy` (Fleet > Where to buy, from the current
   ship's build with every row ticked, as for a second ship like it; `buy-build`: nothing loaded), `buy-one` (Fleet > Where to buy, one module: a 6A frame shift drive), `plan`, `plan-fsd`, `plan-new`, `plan-hull` (Fleet > Plan a loadout with the current ship; `plan-fsd` opens its frame shift drive's list, with engineering planned for it; `plan-new`: its start, with saved builds and every hull; `plan-hull`: a new Python; `plan-defence`, `plan-weapons`, `plan-power`, `plan-travel`, `plan-compare`: the current ship on that panel, Compare beside the hull as a shipyard sells it, Weapons against an Anaconda as sold), `materials`, `engineers`
   (`engineers:selene`: with that engineer's whole way open, any part of a name without spaces), `suits`, `synthesis`,
   `merc`, `rolls` (Engineering; `rolls`: four hull reinforcement packages with the rolls at each grade open), `where`, `where:Monazite`, `where-route` (Mining > Where to mine: near
@@ -123,7 +124,7 @@ a layout changes.
   banner's states, a next version made up, the notes from CHANGELOG.md; with `-Page Settings`, About's Updates row too), `glare`, `cockpit` or a preset name such as `mocha` (Hud: that tab, or HUD colours starting from that
   theme; add `,options` to open the protection's options, or `,hue:120` to set the Colour slider to 120° on top of
   the theme; nothing is written). `find`, `untouched`, `known`, `buy`,
-  `buy-one`, the `where` tabs and `route-carrier` start their search on the first frame: add
+  `buy-one`, the `where` tabs, `route-carrier`, `route-neutron` and `plan-carrier` start their search on the first frame: add
   `-Delay 15` to `-Delay 25` for Spansh to answer. `routes` (Market › Trade routes) searches the local database on the
   first frame too, `station` (Market › Station) opens four markets side by side: your system's, then the nearest,
   `browse` opens Market › Find commodity with its search field's whole list open, and `trip` opens Market › Shopping

@@ -254,4 +254,12 @@ order, each step its own change:
      (`card_bottom`, `card_footer`, `link`, `icon_tile`, `hero`, `figure_row`, `facts`, `kv_line`, `meter`,
      `divider`, `callout`, `FeedRow`, `filter_card`, `results_line`, `NameCell`, `ratio_bar`, `status_dot`), each on
      the Kit's Patterns and Filters and results tabs.
+   * **Navigation and Galaxy map**: done, rebuilt to the canvas (`Navigation.dc.html`): planner cards, a form card with
+     36-pt fields (`widgets.rs` › Form fields: `text_field`, `number_field`, `whole_field`, `select`, `action_tall`),
+     the route card with its figure row, ribbon and waypoint table; the map's controls as the toolbar's, popover cards,
+     a legend, and marks in their meaning colours.
+   * **Fleet**: done (Ships, Plan a loadout, Where to buy): a ship list and a Ship card (`figure_row`, `facts`),
+     `widgets::choices` and a `filter_card` for Where to buy's search and Plan's pips, tables with two-line name cells
+     and right-aligned tabular figures, callouts for search outcomes, figure tiles with their change, meters neutral
+     until 90 %.
 5. **Screenshots.** Retake those in the README, on the site and in the user guide.

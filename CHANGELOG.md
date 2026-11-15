@@ -51,6 +51,25 @@ release time that section becomes the new version and the release workflow publi
   name; Logbook › Activity still has them all. Fuel and hull turn red and say **Low** under a quarter. The Commander
   card no longer runs under the Ship card in windows about 1,300 px wide. Activity lines for docking and undocking now
   say the system.
+- **Navigation is redesigned.** The planners are cards to pick from, and each planner's form is a card with labelled
+  fields. The route is a card of its own: its figures, a ribbon of its stops showing where you are (between
+  waypoints too, on a neutron route), and a table of waypoints with copy buttons and their state (done, you are here,
+  next). **Next** copies the next system and says "copied" while that is the last thing Elite Nexus copied. The line
+  under the title says where your route goes. The fleet carrier planner shows your carrier and the nearest carrier
+  administrations as two cards.
+- **Galaxy map**: its controls, its layers and the card of what you pick look like the rest of the app, and a legend
+  says what each mark is. Fleet carriers are indigo and squadron carriers gold (green and purple mean other things
+  now), and you are orange. Search finds your route's stops, carriers and ships too.
+- **Fleet is redesigned.** **Ships** lists your ships beside the one you pick: each with its ident, pad, engineered
+  modules, where it is, its value and jump range, the one you fly first and marked Active. The ship's card leads with
+  its jump range, value, rebuy and cargo, copies its system with a button, and lists its modules over their slots with
+  their engineering as chips. **Plan a loadout** puts the build's name, cost and actions in one card and its slots in
+  rows; the pips and discount sit in a card above the panels; each figure says how it changed with an arrow; power is
+  a meter that turns yellow past 90 % of what the power plant makes and red over it; the tables line their figures up
+  on the right, and a click anywhere on a hull's row in Every hull starts a plan from it. **Where to buy** starts from
+  two cards, A ship or module and A whole build; its settings sit in one card above the stations it finds, each with
+  its kind, state, system (with a copy button), distance, how fresh its data is and the price; two stops, items no
+  station sells and prices Spansh doesn't have are notes among the results. Copying a build says so.
 - **Monospaced text** (the HUD colour matrix you paste in, a Logbook event's JSON, the likelihoods of a body's
   predicted species on Exploration) is set in Hack, the font that comes with Elite Nexus, on Windows too. It was
   Cascadia Mono or Consolas from Windows, so it looked different there than on Linux and macOS.
@@ -122,6 +141,9 @@ release time that section becomes the new version and the release workflow publi
   after that deadline too). When the game lists a completed mission with no deadline at login, it now shows no expiry;
   Progress still says "Complete — hand in". Some missions, such as on-foot ones, keep their deadline after you complete
   the objective; the game lists that at login, and the page shows it.
+- **Galaxy map**: the distance to what you pick is the real one; it was measured across the flat map, leaving out how
+  far above or below the galactic plane it is. Shinrarta Dezhra was drawn in the wrong place, and a second landmark for
+  Colonia, under its old name, is gone.
 
 ## [0.8.1] - 2026-11-11
 
