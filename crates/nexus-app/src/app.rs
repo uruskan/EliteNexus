@@ -1474,7 +1474,7 @@ fn nav_item(ui: &mut Ui, page: Page, selected: bool, wide: bool, height: f32) ->
 fn page_heading(page: Page, gs: &nexus_model::GameState) -> (String, String) {
     let sub = match page {
         Page::Dashboard => pages::dashboard::header_line(gs),
-        Page::Exploration => format!("{} systems explored", gs.exploration.systems.len()),
+        Page::Exploration => pages::exploration::header_line(gs),
         Page::Exobiology => format!("Exobiologist: {}", gs.cmdr.rank_name(nexus_data::ranks::RankKind::Exobiologist)),
         Page::Engineering => format!("{} engineers unlocked", gs.cmdr.unlocked_engineers().count()),
         Page::Fleet => format!("{} ships", gs.fleet.ships.len()),
