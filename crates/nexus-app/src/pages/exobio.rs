@@ -491,14 +491,19 @@ fn candidates_table(ui: &mut Ui, list: &[&Candidate], action: &mut Option<ExoAct
                     let short = c.body.strip_prefix(&c.system).map(str::trim).filter(|s| !s.is_empty()).unwrap_or(&c.body);
                     let tag = if c.evidence == Evidence::NoTrace { pal::GOOD } else { pal::WARN };
                     row.col(|ui| {
-                        widgets::NameCell::new(icon::PLANET, short).tag(c.evidence.label(), tag).system(&c.system).show(ui).on_hover_text(format!(
-                            "{} · {:.0} K · {} biological signal{}\n\n{}",
+                        let name = widgets::NameCell::new(icon::PLANET, short).tag(c.evidence.label(), tag).system(&c.system).show(ui).on_hover_text(format!(
+                            "{} · {:.0} K · {} biological signal{}\n\n{}\n\nClick to copy the system's name.",
                             c.atmosphere,
                             c.temperature_k.unwrap_or(0.0),
                             c.bio_signals,
                             if c.bio_signals == 1 { "" } else { "s" },
                             c.evidence.explain()
                         ));
+                        // The name is a link: it copies the system, as the button under it does.
+                        if name.clicked() {
+                            ui.ctx().copy_text(c.system.clone());
+                            widgets::toast(ui.ctx(), format!("Copied {}", c.system));
+                        }
                     });
                     row.col(|ui| {
                         widgets::td_num(ui, format!("{:.0} ly", c.distance_ly));
