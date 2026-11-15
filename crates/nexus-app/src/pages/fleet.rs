@@ -281,10 +281,10 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut FleetUi, spansh: &Spansh, rt: 
 
 /// Below this width the ship list goes above the selected ship instead of beside it, which then keeps about 560 pt.
 const SHIPS_SIDE_BY_SIDE: f32 = 1020.0;
-/// The ship list beside the selected ship (a name, its ident and Active side by side), and how tall it may be above it
-/// in a narrow window (about four ships).
+/// The ship list beside the selected ship (a name, its ident and Active side by side), and how many ships it shows
+/// above it in a narrow window: the rest scroll.
 const SHIP_LIST_W: f32 = 440.0;
-const SHIP_LIST_H: f32 = 330.0;
+const SHIP_ROWS_NARROW: f32 = 3.0;
 /// A ship's row in the list (three lines beside its tile), and its tile.
 const SHIP_ROW_H: f32 = 80.0;
 const SHIP_TILE: f32 = 36.0;
@@ -315,7 +315,7 @@ fn ships_tab(ui: &mut Ui, gs: &GameState, st: &mut FleetUi) -> Option<u64> {
     if ui.available_width() < SHIPS_SIDE_BY_SIDE {
         // The list, a few ships high, above the selected one; the tab scrolls as a whole.
         egui::ScrollArea::vertical().id_salt("ships").auto_shrink([false, false]).show(ui, |ui| {
-            ship_list(ui, gs, &ships, selected, &mut st.selected, SHIP_LIST_H);
+            ship_list(ui, gs, &ships, selected, &mut st.selected, None);
             ui.add_space(widgets::GAP - ui.spacing().item_spacing.y);
             detail(ui, &mut plan);
         });
@@ -325,7 +325,7 @@ fn ships_tab(ui: &mut Ui, gs: &GameState, st: &mut FleetUi) -> Option<u64> {
         ui.vertical(|ui| {
             ui.set_width(SHIP_LIST_W);
             let height = ui.available_height();
-            ship_list(ui, gs, &ships, selected, &mut st.selected, height);
+            ship_list(ui, gs, &ships, selected, &mut st.selected, Some(height));
         });
         ui.add_space(widgets::GAP - ui.spacing().item_spacing.x);
         ui.vertical(|ui| {
@@ -337,14 +337,24 @@ fn ships_tab(ui: &mut Ui, gs: &GameState, st: &mut FleetUi) -> Option<u64> {
 
 /// Every ship, the one you fly first, as rows to pick from (docs/DESIGN.md › Table): its tile (the accent's for the one
 /// you fly), its name with its ident and state, what it is and where, and its value over its jump range. The card is
-/// at most `height` tall, its rows scrolling inside it.
-fn ship_list(ui: &mut Ui, gs: &GameState, ships: &[&Ship], selected: Option<u64>, pick: &mut Option<u64>, height: f32) {
+/// at most `height` tall (None: [`SHIP_ROWS_NARROW`] ships high), its rows scrolling inside it with the scroll bar
+/// showing, as `widgets::capped_list` shows it.
+fn ship_list(ui: &mut Ui, gs: &GameState, ships: &[&Ship], selected: Option<u64>, pick: &mut Option<u64>, height: Option<f32>) {
     let count = if ships.len() == 1 { "1 ship".to_string() } else { format!("{} ships", ships.len()) };
     let note = format!("{count} · {} with their modules", short_credits(gs.fleet.total_value()));
     let top = ui.cursor().top();
     widgets::panel(ui, "Your ships", &note, |_| {}, |ui| {
-        // What's left of `height` under the title, less the card's padding under the rows.
-        let rows = (height - (ui.cursor().top() - top) - space::CARD_PAD).max(SHIP_ROW_H);
+        let gap = ui.spacing().item_spacing.y;
+        let rows = match height {
+            // What's left of `height` under the title, less the card's padding under the rows.
+            Some(h) => (h - (ui.cursor().top() - top) - space::CARD_PAD).max(SHIP_ROW_H),
+            // Whole rows, so none is cut in half.
+            None => SHIP_ROWS_NARROW * (SHIP_ROW_H + gap) - gap,
+        };
+        // The theme's floating bars hide until hovered; this one shows that there are more ships.
+        let scroll = &mut ui.spacing_mut().scroll;
+        scroll.dormant_handle_opacity = 0.5;
+        scroll.floating_allocated_width = scroll.bar_width + space::S4;
         widgets::table(ui, "fleet-ships", |t| {
             t.sense(Sense::click())
                 .vscroll(true)
