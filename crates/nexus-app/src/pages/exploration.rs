@@ -2,8 +2,8 @@ use crate::jobs::Slot;
 use crate::pages::navigation::PlannedRoute;
 use crate::theme::{display, pal, role, size, space, Role, Weight};
 use crate::tours::{self, Tour, limits};
-use crate::widgets::{self, Figure, Tone, GAP, Steps, badge, card_tinted, empty, footnote, short_credits, th};
-use egui::{Align, Color32, Grid, Layout, RichText, Sense, Ui, Vec2};
+use crate::widgets::{self, Figure, Tone, GAP, Steps, badge, empty, footnote, short_credits, th};
+use egui::{Align, Color32, Layout, RichText, Sense, Ui, Vec2};
 use egui_extras::{Column, TableBuilder};
 use egui_phosphor::regular as icon;
 use nexus_model::exploration::{interesting, Body, BodyKind, DataStatus, FssSignal, Interest, SystemScan};
@@ -53,6 +53,9 @@ pub struct FindBodies {
     max_ls: u32,
     /// Rank by the DSS mapping value.
     mapping: bool,
+    /// `mapping` as the search running was asked, and as the tour shown was: its values are labelled with it.
+    searched: bool,
+    shown: bool,
     /// Jump range, ly (0 = the current ship's).
     range: f64,
     /// The ship's range `range` was last set to: while it holds that, it follows the ship you fly.
@@ -72,6 +75,8 @@ impl Default for FindBodies {
             min_value: 1_000_000,
             max_ls: 50_000,
             mapping: true,
+            searched: true,
+            shown: true,
             range: 0.0,
             auto_range: 0.0,
             job: Slot::default(),
@@ -383,151 +388,254 @@ fn keep(f: HistoryFilter, s: DataStatus) -> bool {
     }
 }
 
-/// Road to Riches: a tour of systems with valuable bodies to scan.
+/// Round values the Find valuable bodies settings step through: light years, stops, millions of credits, light seconds.
+const RADII: [f64; 7] = [10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0];
+const STOPS: [f64; 9] = [5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0, 2000.0];
+const WORTH: [f64; 9] = [0.25, 0.5, 1.0, 2.0, 3.0, 5.0, 10.0, 20.0, 50.0];
+const FURTHEST: [f64; 10] = [1000.0, 2500.0, 5000.0, 10_000.0, 25_000.0, 50_000.0, 100_000.0, 250_000.0, 500_000.0, 1_000_000.0];
+
+/// What Find valuable bodies looks for, before the first search.
+const RICHES_INTRO: &str = "A tour of systems with bodies worth scanning: Earth-likes, water and ammonia worlds, terraformables (Spansh's Road to Riches). Spansh skips populated systems, so from the bubble the search widens until it finds some.";
+
+/// Road to Riches: a tour of systems with valuable bodies to scan. Its settings and Search in a filter card, then the
+/// tour found.
 fn find_bodies(ui: &mut Ui, gs: &GameState, f: &mut FindBodies, spansh: &nexus_spansh::Spansh, rt: &tokio::runtime::Handle) -> Option<PlannedRoute> {
-    f.job.tick();
+    if f.job.tick() {
+        f.shown = f.searched;
+    }
     tours::follow_range(&mut f.range, &mut f.auto_range, gs);
-    let mut follow = None;
-    card_tinted(ui, icon::COINS, "Find valuable bodies", pal::GOLD, |ui| {
-        ui.add(
-            egui::Label::new(
-                RichText::new("A tour of systems with bodies worth scanning: Earth-likes, water and ammonia worlds, terraformables (Spansh's Road to Riches). Spansh skips populated systems, so from the bubble the search widens until it finds some.")
-                    .color(pal::DIM),
-            )
-            .wrap(),
-        );
-        ui.add_space(10.0);
-        // The simple surface: from where, what, go. Every setting is in the bar under it.
-        let busy = f.job.busy();
-        let mut search = std::mem::take(&mut f.autorun);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(10.0, 10.0);
-            ui.add(egui::TextEdit::singleline(&mut f.from).hint_text(format!("From {}", gs.location.system)).desired_width(200.0).margin(egui::Margin::symmetric(10, 6)))
-                .on_hover_text("Where the tour starts: empty for where you are now.");
+    let busy = f.job.busy();
+    let mut search = std::mem::take(&mut f.autorun);
+    let ship = gs.fleet.current().map(|s| s.type_name.clone()).filter(|n| !n.is_empty()).map_or_else(|| "your ship".to_string(), |n| format!("your {n}"));
+    widgets::filter_card(ui, |c| {
+        c.field("From", "Where the tour starts: empty for where you are now.", |ui| {
+            ui.add(egui::TextEdit::singleline(&mut f.from).hint_text(format!("From {}", gs.location.system)).desired_width(200.0).margin(egui::Margin::symmetric(10, 6)));
+        });
+        c.field("Bodies", "Which bodies the tour looks for", |ui| {
             widgets::segmented(ui, &mut f.kind, &[(BodyFilter::All, "All valuable"), (BodyFilter::EarthLike, "Earth-likes"), (BodyFilter::Ammonia, "Ammonia worlds"), (BodyFilter::RockyHmc, "Rocky & metal-rich")]);
-            let label = if busy { format!("{} Searching…", icon::HOURGLASS) } else { format!("{} Search", icon::MAGNIFYING_GLASS) };
-            search |= ui.add_enabled_ui(!busy, |ui| widgets::primary_button(ui, &label)).inner.clicked();
-            if busy {
-                ui.spinner();
-            }
         });
-        ui.add_space(10.0);
-        let ship = gs.fleet.current().map(|s| s.type_name.clone()).filter(|n| !n.is_empty()).map_or_else(|| "your ship".to_string(), |n| format!("your {n}"));
-        widgets::settings_bar(ui, |bar| {
-            bar.field("Within", "How far from the start Spansh looks, up to 1,000 ly. When it finds nothing (it skips populated systems), the search widens by itself.", |ui| {
-                widgets::whole(ui, &mut f.radius, limits::RADIUS_LY, Steps::Through(&[10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0]), " ly");
-            });
-            bar.field("Stops", "Systems in the tour: Spansh plans up to 2,000.", |ui| {
-                widgets::whole(ui, &mut f.systems, limits::SYSTEMS, Steps::Through(&[5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0, 2000.0]), "");
-            });
-            bar.field("Jump range", &format!("Follows {ship}'s range until you change it. Spansh plans with 10 to 100 ly."), |ui| {
-                widgets::number(ui, &mut f.range, limits::RANGE_LY, Steps::By(1.0), 1, " ly");
-            });
-            if f.kind == BodyFilter::All {
-                bar.field("Bodies worth at least", "Bodies worth less than this are left out of the tour.", |ui| {
-                    let mut m = f.min_value as f64 / 1e6;
-                    if widgets::number(ui, &mut m, 0.0..=50.0, Steps::Through(&[0.25, 0.5, 1.0, 2.0, 3.0, 5.0, 10.0, 20.0, 50.0]), 2, " M Cr").changed() {
-                        f.min_value = (m * 1e6).round() as u64;
-                    }
-                });
-            }
-            bar.field("Furthest from the star", "Bodies further out take long to reach in supercruise.", |ui| {
-                widgets::whole(ui, &mut f.max_ls, 100..=1_000_000, Steps::Through(&[1000.0, 2500.0, 5000.0, 10_000.0, 25_000.0, 50_000.0, 100_000.0, 250_000.0, 500_000.0, 1_000_000.0]), " ls");
-            });
-            bar.field("Values", "What a body is worth to you: once mapped with the Detailed Surface Scanner, or from the FSS scan alone (quicker, but it pays much less).", |ui| {
-                widgets::segmented(ui, &mut f.mapping, &[(true, "If I map them"), (false, "Scan only")]);
-            });
+        c.field("Within", "How far from the start Spansh looks, up to 1,000 ly. When it finds nothing (it skips populated systems), the search widens by itself.", |ui| {
+            widgets::whole(ui, &mut f.radius, limits::RADIUS_LY, Steps::Through(&RADII), " ly");
         });
-        if search && !busy {
-            let from = match f.from.trim() {
-                "" => gs.location.system.clone(),
-                s => s.to_string(),
-            };
-            let range = f.range.clamp(*limits::RANGE_LY.start(), *limits::RANGE_LY.end());
-            let base = match f.kind {
-                BodyFilter::All => RichesRouteRequest::road_to_riches(from, range).min_value(f.min_value),
-                BodyFilter::EarthLike => RichesRouteRequest::earth_likes(from, range),
-                BodyFilter::Ammonia => RichesRouteRequest::ammonia_worlds(from, range),
-                BodyFilter::RockyHmc => RichesRouteRequest::rocky_hmc(from, range),
-            };
-            let req = base.radius(f.radius).max_results(f.systems).max_distance(f.max_ls).use_mapping_value(f.mapping);
-            let sp = spansh.clone();
-            f.job.run_async(ui.ctx(), rt, async move { tours::riches(&sp, req).await });
+        c.field("Stops", "Systems in the tour: Spansh plans up to 2,000.", |ui| {
+            widgets::whole(ui, &mut f.systems, limits::SYSTEMS, Steps::Through(&STOPS), "");
+        });
+        c.field("Jump range", &format!("Follows {ship}'s range until you change it. Spansh plans with 10 to 100 ly."), |ui| {
+            widgets::number(ui, &mut f.range, limits::RANGE_LY, Steps::By(1.0), 1, " ly");
+        });
+        if f.kind == BodyFilter::All {
+            c.field("Bodies worth at least", "Bodies worth less than this are left out of the tour.", |ui| {
+                let mut m = f.min_value as f64 / 1e6;
+                if widgets::number(ui, &mut m, 0.0..=50.0, Steps::Through(&WORTH), 2, " M Cr").changed() {
+                    f.min_value = (m * 1e6).round() as u64;
+                }
+            });
         }
-        ui.add_space(10.0);
-        match &f.job.last {
-            None => {}
-            Some(Err(e)) => {
-                ui.add(egui::Label::new(RichText::new(format!("{} {e}", icon::WARNING_CIRCLE)).color(pal::BAD)).wrap());
+        c.field("Furthest from the star", "Bodies further out take long to reach in supercruise.", |ui| {
+            widgets::whole(ui, &mut f.max_ls, 100..=1_000_000, Steps::Through(&FURTHEST), " ls");
+        });
+        c.field("Values", "What a body is worth to you: once mapped with the Detailed Surface Scanner, or from the FSS scan alone (quicker, but it pays much less).", |ui| {
+            widgets::segmented(ui, &mut f.mapping, &[(true, "If I map them"), (false, "Scan only")]);
+        });
+        c.action(|ui| {
+            if busy {
+                widgets::busy_button(ui, "Searching…");
+            } else {
+                search |= widgets::primary_button(ui, &format!("{} Search", icon::MAGNIFYING_GLASS)).clicked();
             }
-            Some(Ok(t)) if t.is_empty() => {
+        });
+    });
+    if search && !busy {
+        let from = match f.from.trim() {
+            "" => gs.location.system.clone(),
+            s => s.to_string(),
+        };
+        let range = f.range.clamp(*limits::RANGE_LY.start(), *limits::RANGE_LY.end());
+        let base = match f.kind {
+            BodyFilter::All => RichesRouteRequest::road_to_riches(from, range).min_value(f.min_value),
+            BodyFilter::EarthLike => RichesRouteRequest::earth_likes(from, range),
+            BodyFilter::Ammonia => RichesRouteRequest::ammonia_worlds(from, range),
+            BodyFilter::RockyHmc => RichesRouteRequest::rocky_hmc(from, range),
+        };
+        let req = base.radius(f.radius).max_results(f.systems).max_distance(f.max_ls).use_mapping_value(f.mapping);
+        f.searched = f.mapping;
+        let sp = spansh.clone();
+        f.job.run_async(ui.ctx(), rt, async move { tours::riches(&sp, req).await });
+    }
+    ui.add_space(space::S12);
+    let busy = f.job.busy();
+    let looking = "Asking Spansh for a tour";
+    let mut follow = None;
+    match &f.job.last {
+        None if busy => widgets::loading(ui, true, looking, "", |_| {}),
+        None => widgets::results_line(ui, RICHES_INTRO, ""),
+        Some(Err(e)) => widgets::loading(ui, busy, looking, "", |ui| widgets::banner(ui, Tone::Warn, "The search failed.", e)),
+        Some(Ok(t)) if t.is_empty() => widgets::loading(ui, busy, looking, "", |ui| {
+            widgets::card(ui, "", |ui| {
                 empty(
                     ui,
                     icon::PLANET,
                     &format!("Nothing worth scanning within {} ly", t.radius),
                     "Spansh skips populated systems and found no bodies that match, even with the search widened. Lower \"Bodies worth at least\", or start from somewhere further out.",
                 );
-            }
-            Some(Ok(t)) => follow = tour_results(ui, t, f.mapping),
-        }
-        ui.add_space(2.0);
-        ui.label(RichText::new("Route data © Spansh (spansh.co.uk)").size(size::CAPTION).color(pal::FAINT));
-    });
+            });
+        }),
+        Some(Ok(t)) => widgets::loading(ui, busy, looking, "The tour found last stays until the new one comes", |ui| follow = tour_results(ui, t, f.shown)),
+    }
     follow
 }
 
-/// The systems of a Road to Riches tour and the bodies to scan in each.
+/// The tour found: how far it reaches, whether the search was widened, then a panel with what it holds, Follow this
+/// route and Open on Spansh, its systems in order and where the data comes from. `mapping`: values once mapped.
 fn tour_results(ui: &mut Ui, t: &Tour, mapping: bool) -> Option<PlannedRoute> {
-    let mut follow = None;
-    let stops: Vec<_> = t.route.systems.iter().filter(|s| !s.bodies.is_empty()).collect();
-    ui.horizontal_wrapped(|ui| {
-        ui.label(
-            RichText::new(format!(
-                "{} systems · {} bodies · ~{} {} · about {} jumps",
-                stops.len(),
-                t.route.body_count(),
-                short_credits(t.route.total_value() as i64),
-                if mapping { "if you map them" } else { "from FSS scans" },
-                t.route.total_jumps()
-            ))
-            .font(display(size::HEADLINE))
-            .color(pal::GOLD),
-        );
-        if widgets::primary_button(ui, &format!("{} Follow this route", icon::NAVIGATION_ARROW)).on_hover_text("Shows it on the Navigation page and copies the next system after every jump").clicked() {
-            follow = Some(t.planned("Road to riches"));
-        }
-        ui.hyperlink_to(format!("{} Open on Spansh", icon::ARROW_SQUARE_OUT), &t.web_url);
-    });
+    let stops: Vec<&nexus_spansh::ScanSystem> = t.route.systems.iter().filter(|s| !s.bodies.is_empty()).collect();
+    widgets::results_line(ui, &format!("Systems within {} ly with bodies worth scanning, in the order to fly them.", group(t.radius as usize)), &count(stops.len(), "system", "systems"));
     if let Some(asked) = t.widened_from {
-        ui.add(egui::Label::new(RichText::new(format!("{} Nothing within {asked} ly (Spansh skips populated systems), so the search was widened to {} ly.", icon::INFO, t.radius)).color(pal::WARN)).wrap());
+        ui.add_space(space::S12);
+        widgets::banner(ui, Tone::Info, &format!("Nothing within {asked} ly (Spansh skips populated systems), so the search was widened to {} ly.", t.radius), "");
     }
-    ui.add_space(6.0);
-    // The wrapping column goes last: a grid gives the last column the width that's left.
-    Grid::new("riches").max_col_width(ui.available_width()).num_columns(5).striped(true).spacing([14.0, 8.0]).show(ui, |ui| {
-        for h in ["#", "System", "Jumps", "Value", "Bodies to scan"] {
-            th(ui, h);
-        }
-        ui.end_row();
-        for (i, s) in stops.iter().enumerate() {
-            ui.label(RichText::new((i + 1).to_string()).color(pal::FAINT));
-            if ui.link(RichText::new(&s.name).color(pal::TEXT)).on_hover_text("Click to copy").clicked() {
-                ui.ctx().copy_text(s.name.clone());
-            }
-            ui.label(RichText::new(s.jumps.max(1).to_string()).color(pal::DIM));
-            ui.label(RichText::new(short_credits(s.value() as i64)).color(pal::GOLD));
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                for b in &s.bodies {
-                    let short = b.name.strip_prefix(&s.name).map(str::trim).filter(|n| !n.is_empty()).unwrap_or(&b.name);
-                    let kind = b.subtype.as_deref().unwrap_or("Body");
-                    let terra = if b.is_terraformable { " (terraformable)" } else { "" };
-                    ui.add(egui::Label::new(RichText::new(format!("{short} · {kind}{terra} · {:.0} ls · {}", b.distance_to_arrival, short_credits(b.exploration_value() as i64))).color(pal::DIM)).wrap());
-                }
+    ui.add_space(space::S12);
+    let (mut follow, mut open) = (false, false);
+    widgets::panel(
+        ui,
+        "The tour",
+        "The bodies worth scanning in each system, in the order to fly them",
+        |ui| {
+            ui.horizontal(|ui| {
+                follow = widgets::button(ui, &format!("{} Follow this route", icon::NAVIGATION_ARROW)).on_hover_text("Shows it on the Navigation page and copies the next system after every jump").clicked();
+                ui.add_space(space::S8);
+                open = widgets::link(ui, &format!("Open on Spansh {}", icon::ARROW_SQUARE_OUT)).on_hover_text(&t.web_url).clicked();
             });
-            ui.end_row();
+        },
+        |ui| {
+            let systems = stops.len().to_string();
+            let bodies = t.route.body_count().to_string();
+            let value = short_credits(t.route.total_value() as i64);
+            let jumps = t.route.total_jumps().to_string();
+            let (label, tip) = if mapping {
+                ("If you map them", "About what they pay together once mapped, as Spansh estimates it")
+            } else {
+                ("From FSS scans", "About what they pay together from the FSS scan alone, as Spansh estimates it")
+            };
+            widgets::figure_row(
+                ui,
+                &[
+                    Figure::new(&systems, "Systems"),
+                    Figure::new(&bodies, "Bodies"),
+                    Figure::new(&value, label).tip(tip),
+                    Figure::new(&jumps, "Jumps").tip("About how many, as Spansh estimates them for your jump range"),
+                ],
+            );
+            widgets::block_gap(ui);
+            tour_table(ui, &stops);
+            widgets::block_gap(ui);
+            footnote(ui, "Route data © Spansh (spansh.co.uk)");
+        },
+    );
+    if open {
+        ui.ctx().open_url(egui::OpenUrl::new_tab(&t.web_url));
+    }
+    follow.then(|| t.planned("Road to riches"))
+}
+
+/// Space between two bodies of a tour system.
+const LINE_GAP: f32 = 4.0;
+
+/// The tour's systems: the order, the system with its copy button, the jumps to it, what its bodies pay together, and
+/// each body on a line of its own, the row as tall as they need.
+fn tour_table(ui: &mut Ui, stops: &[&nexus_spansh::ScanSystem]) {
+    let ctx = ui.ctx().clone();
+    let lines: Vec<Vec<(String, String)>> = stops.iter().map(|s| tour_bodies(s)).collect();
+    widgets::table(ui, "riches", |t| {
+        t.vscroll(false)
+            .column(Column::exact(32.0))
+            .column(Column::exact(230.0).clip(true))
+            .column(Column::exact(56.0))
+            .column(Column::exact(96.0))
+            .column(widgets::flex_column(240.0))
+            .header(HEAD, |mut h| {
+                h.col(|ui| widgets::right(ui, |ui| th(ui, "#")));
+                h.col(|ui| th(ui, "System"));
+                h.col(|ui| widgets::right(ui, |ui| th(ui, "Jumps")));
+                h.col(|ui| widgets::right(ui, |ui| th(ui, "Value")));
+                h.col(|ui| {
+                    ui.add_space(TAGS_LEAD);
+                    th(ui, "Bodies to scan");
+                });
+            })
+            .body(|body| {
+                let width = body.widths().get(4).copied().unwrap_or(240.0) - TAGS_LEAD;
+                let heights: Vec<f32> = lines.iter().map(|l| (lines_height(&ctx, l, width) + 2.0 * space::S12).max(ROW)).collect();
+                body.heterogeneous_rows(heights.into_iter(), |mut row| {
+                    let i = row.index();
+                    let s = stops[i];
+                    row.col(|ui| {
+                        widgets::td_num(ui, role::SECONDARY.text((i + 1).to_string()));
+                    });
+                    row.col(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = space::S4;
+                            ui.label(NAME.text(&s.name));
+                            widgets::copy_icon(ui, &s.name);
+                        });
+                    });
+                    row.col(|ui| {
+                        widgets::td_num(ui, s.jumps.max(1).to_string());
+                    });
+                    row.col(|ui| {
+                        widgets::right(ui, |ui| ui.label(VALUE.text(short_credits(s.value() as i64))));
+                    });
+                    row.col(|ui| {
+                        ui.add_space(TAGS_LEAD);
+                        lines_cell(ui, &lines[i], width);
+                    });
+                });
+            });
+    });
+}
+
+/// A tour system's bodies, each as its name and the rest of its line: what it is, how far from the star, what it pays.
+fn tour_bodies(s: &nexus_spansh::ScanSystem) -> Vec<(String, String)> {
+    s.bodies
+        .iter()
+        .map(|b| {
+            let short = b.name.strip_prefix(&s.name).map(str::trim).filter(|n| !n.is_empty()).unwrap_or(&b.name);
+            let kind = b.subtype.as_deref().unwrap_or("Body");
+            let terra = if b.is_terraformable { ", terraformable" } else { "" };
+            let ls = group(b.distance_to_arrival.max(0.0).round() as usize);
+            (short.to_string(), format!("{kind}{terra} · {ls} ls · {}", short_credits(b.exploration_value() as i64)))
+        })
+        .collect()
+}
+
+/// A line of [`lines_cell`]: the name in Medium, the rest in `DIM`, wrapping in `width`.
+fn line_job(name: &str, rest: &str, width: f32) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    job.append(name, 0.0, NAME.format());
+    job.append(&format!("  {rest}"), 0.0, role::SECONDARY.format());
+    job.wrap.max_width = width;
+    job
+}
+
+/// The height [`lines_cell`] takes for `lines` in `width`.
+fn lines_height(ctx: &egui::Context, lines: &[(String, String)], width: f32) -> f32 {
+    let text: f32 = lines.iter().map(|(name, rest)| ctx.fonts_mut(|f| f.layout_job(line_job(name, rest, width)).size().y)).sum();
+    text + LINE_GAP * lines.len().saturating_sub(1) as f32
+}
+
+/// Lines one under the other, each a name and the rest of its line, as tall as [`lines_height`] says.
+fn lines_cell(ui: &mut Ui, lines: &[(String, String)], width: f32) {
+    let h = lines_height(ui.ctx(), lines, width);
+    ui.allocate_ui_with_layout(Vec2::new(width, h), Layout::top_down(Align::Min), |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.spacing_mut().interact_size.y = 0.0;
+        for (i, (name, rest)) in lines.iter().enumerate() {
+            if i > 0 {
+                ui.add_space(LINE_GAP);
+            }
+            ui.add(egui::Label::new(line_job(name, rest, width)).wrap());
         }
     });
-    follow
 }
 
 fn systems_list(ui: &mut Ui, mut list: Vec<&SystemScan>, st: &mut ExplorationUi, empty_text: &str) {
