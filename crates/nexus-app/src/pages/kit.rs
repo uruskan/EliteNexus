@@ -78,7 +78,14 @@ pub struct KitUi {
     age: u8,
     radius: u32,
     jump: u32,
+    from: String,
+    range: f64,
+    efficiency: u32,
+    pad_pick: usize,
 }
+
+/// The landing pads the form fields' select offers.
+const PADS: [&str; 3] = ["Small", "Medium", "Large"];
 
 impl KitUi {
     pub fn new(tab: Option<&str>) -> KitUi {
@@ -100,6 +107,10 @@ impl KitUi {
             age: 0,
             radius: 100,
             jump: 42,
+            from: "Orrere".into(),
+            range: 19.6,
+            efficiency: 60,
+            pad_pick: 2,
         }
     }
 }
@@ -459,7 +470,40 @@ fn components(ui: &mut Ui, st: &mut KitUi) {
                 label(ui, "Find commodity");
                 ui.add_space(space::S4);
                 widgets::search_field(ui, &mut st.search, "Commodity", ui.available_width().min(360.0));
+                ui.add_space(space::S16);
+                label(ui, "A form's row (Navigation's planners): fields 36 high, numbers you can type, drag or step");
+                ui.add_space(space::S8);
+                form_row(ui, st);
             });
+        });
+    });
+}
+
+/// A form's row as Navigation's planners draw it: each field under its label, the action at the end as tall as they are.
+/// Two rows here, to fit half the kit's width (a wrapping layout would squeeze a field instead of moving it down).
+fn form_row(ui: &mut Ui, st: &mut KitUi) {
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = space::S12;
+        widgets::labelled(ui, "From", |ui| widgets::text_field(ui, &mut st.from, "Where you start", 200.0));
+        widgets::labelled(ui, "To", |ui| widgets::text_field(ui, &mut st.to, "Destination system", 200.0));
+    });
+    ui.add_space(space::S12);
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = space::S12;
+        widgets::labelled(ui, "Jump range", |ui| widgets::number_field(ui, &mut st.range, 10.0..=100.0, widgets::Steps::By(1.0), 1, " ly"));
+        widgets::labelled(ui, "Efficiency", |ui| widgets::whole_field(ui, &mut st.efficiency, 1..=100, widgets::Steps::By(5.0), " %"));
+        widgets::labelled(ui, "Landing pad", |ui| {
+            widgets::select(ui, "kit-pad", PADS[st.pad_pick], 120.0, |ui| {
+                for (i, p) in PADS.iter().enumerate() {
+                    ui.selectable_value(&mut st.pad_pick, i, *p);
+                }
+            })
+        });
+        // An empty label's room above it, so the button stands level with the fields.
+        widgets::labelled(ui, " ", |ui| {
+            if widgets::action_tall(ui, "Plot route", widgets::Action::Primary).clicked() {
+                clicked(ui, "Plot route");
+            }
         });
     });
 }

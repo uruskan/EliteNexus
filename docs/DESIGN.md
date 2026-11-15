@@ -169,6 +169,7 @@ sidebar) shows each one in each of its states with sample data.
 | Checkbox, chip toggle | `chip_toggle` | Options inside a form; accent when on |
 | Stepper | `stepper` | Fixed steps; never a slider that rescales the page while it's dragged |
 | Fields and search | `search_field`, `combobox_grouped` | Label above, help or error below; a search is one box with its results grouped under it |
+| Form fields | `text_field`, `number_field`, `whole_field`, `select`, `action_tall` (`FIELD_H`) | A form's row: fields 36 high, each under its label (`labelled`); numbers in a stepper box (type, drag or step); the action ending the row as tall as the fields |
 | Buttons | `primary_button`, `button`, `ghost_button`, `destructive_button`, `busy_button`, `icon_button` | One primary per view; destructive is red text with a red hairline; icon buttons have a tooltip |
 | Badge | `badge`, `badge_dot`, `badge_mono` | A state or a tag: tinted only when the colour means something |
 | Tags that wrap | `badge_wrap`, `badge_wrap_height` | Badges wrap onto more lines and the row grows with them, never cut off; a table row takes its height from `badge_wrap_height` (`Body::heterogeneous_rows`) |
