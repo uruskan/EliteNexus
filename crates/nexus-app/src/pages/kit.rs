@@ -14,20 +14,28 @@ pub enum Tab {
     Foundations,
     Components,
     Data,
+    Tables,
     Messages,
     Charts,
 }
 
 impl Tab {
-    const ALL: [(Tab, &'static str); 5] =
-        [(Tab::Foundations, "Foundations"), (Tab::Components, "Components"), (Tab::Data, "Showing data"), (Tab::Messages, "Telling you things"), (Tab::Charts, "Charts")];
+    const ALL: [(Tab, &'static str); 6] = [
+        (Tab::Foundations, "Foundations"),
+        (Tab::Components, "Components"),
+        (Tab::Data, "Showing data"),
+        (Tab::Tables, "Tables and lists"),
+        (Tab::Messages, "Telling you things"),
+        (Tab::Charts, "Charts"),
+    ];
 
-    /// `--tab` names: `foundations`, `components`, `data`, `messages`, `charts`.
+    /// `--tab` names: `foundations`, `components`, `data`, `tables`, `messages`, `charts`.
     fn from_name(name: &str) -> Option<Tab> {
         Some(match name.to_ascii_lowercase().as_str() {
             "foundations" => Tab::Foundations,
             "components" => Tab::Components,
             "data" => Tab::Data,
+            "tables" => Tab::Tables,
             "messages" => Tab::Messages,
             "charts" => Tab::Charts,
             _ => return None,
@@ -79,6 +87,7 @@ pub fn show(ui: &mut Ui, st: &mut KitUi) {
         Tab::Foundations => foundations(ui),
         Tab::Components => components(ui, st),
         Tab::Data => data(ui),
+        Tab::Tables => tables(ui),
         Tab::Messages => messages(ui),
         Tab::Charts => charts(ui),
     }
@@ -550,44 +559,50 @@ fn data(ui: &mut Ui) {
             });
         });
     });
-    ui.add_space(space::CARD_GAP);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tables and lists.
+
+fn tables(ui: &mut Ui) {
+    heading(ui, "Tables and lists", "Hairlines between rows instead of stripes; headings 12 pt DIM with the sort arrow; numbers right-aligned with tabular figures; a name over its system in a two-line cell.");
     widgets::panel(ui, "Table", "Rows at rest, hovered and selected; the amount sorted, biggest first", |_| {}, table);
 }
 
-/// The table anatomy: a sorted amount, a factor, a name over its system, a state; rows at rest, hovered and selected.
+/// The table anatomy: a state, a name, a name over its system, a factor and a sorted amount; rows at rest, hovered
+/// and selected. Columns of numbers go last, so a right-aligned figure never runs into the start of a name.
 fn table(ui: &mut Ui) {
     let rows = [
-        ("Meta-Alloys", "19,457,200", "100.0×", "HNJ-12M", "Zibal", "At rest"),
-        ("Articulation Motors", "103,916", "14.0×", "W8G-3XT", "Tionisla", "Hovered"),
-        ("Bauxite", "42,219", "38.5×", "Lazutkin Settlement", "Eme", "Selected"),
+        ("At rest", "Meta-Alloys", "HNJ-12M", "Zibal", "100.0×", "19,457,200"),
+        ("Hovered", "Articulation Motors", "W8G-3XT", "Tionisla", "14.0×", "103,916"),
+        ("Selected", "Bauxite", "Lazutkin Settlement", "Eme", "38.5×", "42,219"),
     ];
-    let mut sort = widgets::TableSort { column: Some(1), descending: true };
+    let mut sort = widgets::TableSort { column: Some(4), descending: true };
     widgets::table(ui, "kit-table", |t| {
-        t.column(egui_extras::Column::exact(200.0))
-            .column(egui_extras::Column::exact(130.0))
+        // Clickable, as a table whose rows you pick: egui_extras fills a hovered row only then.
+        t.sense(egui::Sense::click())
             .column(egui_extras::Column::exact(110.0))
+            .column(egui_extras::Column::exact(220.0))
             .column(widgets::flex_column(160.0))
-            .column(egui_extras::Column::exact(120.0))
-            .header(36.0, |mut h| {
-                h.col(|ui| widgets::th(ui, "Commodity"));
-                h.col(|ui| widgets::th_sort(ui, "They pay, Cr", 1, &mut sort, "kit-table", true));
-                h.col(|ui| widgets::th(ui, "× average"));
-                h.col(|ui| widgets::th(ui, "Station"));
+            .column(egui_extras::Column::exact(110.0))
+            .column(egui_extras::Column::exact(140.0))
+            .header(40.0, |mut h| {
                 h.col(|ui| widgets::th(ui, "State shown"));
+                h.col(|ui| widgets::th(ui, "Commodity"));
+                h.col(|ui| widgets::th(ui, "Station"));
+                h.col(|ui| widgets::right(ui, |ui| widgets::th(ui, "× average")));
+                h.col(|ui| widgets::right(ui, |ui| widgets::th_sort(ui, "They pay, Cr", 4, &mut sort, "kit-table", true)));
             })
             .body(|mut body| {
-                for (i, (c, pay, x, station, system, state)) in rows.into_iter().enumerate() {
-                    body.row(48.0, |mut row| {
+                for (i, (state, c, station, system, x, pay)) in rows.into_iter().enumerate() {
+                    body.row(54.0, |mut row| {
                         row.set_hovered(i == 1);
                         row.set_selected(i == 2);
                         row.col(|ui| {
+                            ui.label(role::LABEL.text(state));
+                        });
+                        row.col(|ui| {
                             ui.label(role::BODY.text(c));
-                        });
-                        row.col(|ui| {
-                            ui.label(role::BODY.semibold().tabular().text(pay));
-                        });
-                        row.col(|ui| {
-                            ui.label(role::BODY.tabular().text(x));
                         });
                         row.col(|ui| {
                             ui.vertical(|ui| {
@@ -597,7 +612,10 @@ fn table(ui: &mut Ui) {
                             });
                         });
                         row.col(|ui| {
-                            ui.label(role::LABEL.text(state));
+                            widgets::td_num(ui, x);
+                        });
+                        row.col(|ui| {
+                            widgets::td_num(ui, role::BODY.semibold().text(pay));
                         });
                     });
                 }

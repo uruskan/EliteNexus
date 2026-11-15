@@ -102,7 +102,7 @@ a layout changes.
 
 * `-Page`: a sidebar page (`Dashboard`, `Exploration`, `Exobiology`, `Navigation`, `Market`, `Settings`, ...), or
   `Kit`: the UI kit, not in the sidebar, showing every token, type role, component and state of `docs/DESIGN.md` with
-  sample data, one screenful per tab (`-Tab foundations`, `components`, `data`, `messages`, `charts`). It needs no
+  sample data, one screenful per tab (`-Tab foundations`, `components`, `data`, `tables`, `messages`, `charts`). It needs no
   journals. Check it after any change to `theme.rs` or `widgets.rs`, at 100 % and 125 %.
 * `-Tab`: `abnormal`, `database`, ... (Market), `galaxy` (whole-galaxy map), `find`, `history`, `unsold`
   (Exploration), `carrier`, `exact`, `neutron`, `route-carrier` (Navigation: that planner; `route-carrier` plots a

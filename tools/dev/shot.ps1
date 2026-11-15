@@ -3,7 +3,7 @@
 #   powershell -File tools\dev\shot.ps1 -Page Exobiology -Tab untouched -Out bonus -Size 1300x900 -Delay 20
 # -Page: a sidebar page (Dashboard, Exploration, Exobiology, Navigation, Market, ...), or Kit: the UI
 #        kit, every token and component of docs/DESIGN.md with sample data (-Tab foundations,
-#        components, data, messages or charts).
+#        components, data, tables, messages or charts).
 # -Tab:  market sections (abnormal, database, ...), galaxy (whole-galaxy map), find / history /
 #        unsold (Exploration), untouched / known (Exobiology > Find planets), where / where:Monazite /
 #        where-route (Mining > Where to mine: near you, near you for that material, or along a route

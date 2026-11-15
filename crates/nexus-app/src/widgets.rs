@@ -425,8 +425,17 @@ pub fn split_unit(value: &str) -> (&str, &str) {
 }
 
 #[cfg(test)]
-mod figure_tests {
-    use super::split_unit;
+mod component_tests {
+    use super::{split_unit, tab_lines};
+
+    #[test]
+    fn tabs_wrap_onto_rows_that_fit() {
+        assert_eq!(tab_lines(&[100.0, 100.0, 100.0], 400.0, 2.0), vec![vec![0, 1, 2]]);
+        assert_eq!(tab_lines(&[100.0, 100.0, 100.0], 250.0, 2.0), vec![vec![0, 1], vec![2]]);
+        // One wider than the room still gets a row of its own.
+        assert_eq!(tab_lines(&[300.0, 50.0], 200.0, 2.0), vec![vec![0], vec![1]]);
+        assert!(tab_lines(&[], 200.0, 2.0).is_empty());
+    }
 
     /// Values as the pages pass them to `stat`: compact credits, light years, tonnes, durations, ranks and powers.
     #[test]
@@ -514,25 +523,221 @@ pub fn empty_with(ui: &mut Ui, icon: &str, title: &str, hint: &str, action: Opti
     clicked
 }
 
-/// A table column heading.
+/// A table column heading: 12 pt SemiBold in `DIM`.
 pub fn th(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).font(display(size::FOOTNOTE)).color(pal::DIM));
+    ui.label(TH.text(text));
 }
 
-/// A table: striped rows, cells centred, the columns as wide as the page sets them. `id` keeps its scroll position
-/// apart from other tables': give every table its own, and a table that lays out other columns in a narrow window one
-/// per layout.
+const TH: Role = role::LABEL.semibold();
+
+/// A cell's content against its right edge: a column of numbers, and its heading.
+pub fn right<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.with_layout(Layout::right_to_left(Align::Center), add).inner
+}
+
+/// A number in a table cell, right-aligned with tabular figures, so a column of them lines up.
+pub fn td_num(ui: &mut Ui, text: impl Into<RichText>) -> Response {
+    right(ui, |ui| ui.label(text.into().font(role::BODY.tabular().font())))
+}
+
+/// A table: hairlines between rows instead of stripes, cells centred, digits tabular, the columns as wide as the page
+/// sets them. `id` keeps its scroll position apart from other tables': give every table its own, and a table that lays
+/// out other columns in a narrow window one per layout.
 ///
 /// Give it a [`flex_column`], or two that share the room equally: it takes the room the others leave, so the table
 /// still fits the window, as long as the other columns add up to less than a 1,000-pixel window leaves. A last column
 /// that is `Column::remainder()` does the same.
-pub fn table<R>(ui: &mut Ui, id: &str, build: impl FnOnce(egui_extras::TableBuilder<'_>) -> R) -> R {
+///
+/// `build` gets a [`Table`], which takes egui_extras' `TableBuilder` calls; body rows come as a [`Row`], which takes
+/// `TableRow`'s.
+pub fn table<R>(ui: &mut Ui, id: &str, build: impl FnOnce(Table<'_>) -> R) -> R {
     // An id of its own, so the table doesn't depend on what the page shows above it.
     ui.scope_builder(egui::UiBuilder::new().id(egui::Id::new(("nexus-table", id))), |ui| {
+        // Within the table: a selected row on the accent's tint with its text left `TEXT` (egui_extras would colour
+        // it), a hovered row one step lighter than the card, and every digit tabular.
+        let v = ui.visuals_mut();
+        v.selection.bg_fill = pal::ACCENT_BG;
+        v.selection.stroke.color = pal::TEXT;
+        v.widgets.hovered.bg_fill = lerp_color(pal::CARD, pal::CARD_HI, 0.5);
+        let tabular = role::BODY.tabular().font().family;
+        for (style, size) in [(egui::TextStyle::Body, size::BODY), (egui::TextStyle::Button, size::CALLOUT), (egui::TextStyle::Small, size::FOOTNOTE)] {
+            ui.style_mut().text_styles.insert(style, FontId::new(size, tabular.clone()));
+        }
         // A table scrolls in whatever height is left (egui_extras would take at least 200 points, past what's below).
-        build(egui_extras::TableBuilder::new(ui).id_salt(id).striped(true).min_scrolled_height(0.0).cell_layout(Layout::left_to_right(Align::Center)))
+        let inner = egui_extras::TableBuilder::new(ui).id_salt(id).striped(false).min_scrolled_height(0.0).cell_layout(Layout::left_to_right(Align::Center));
+        build(Table { inner })
     })
     .inner
+}
+
+/// A [`table`] being set up: egui_extras' `TableBuilder`, whose stripes give way to hairlines. It takes the
+/// `TableBuilder` calls the pages make; another is a one-line addition here.
+pub struct Table<'a> {
+    inner: egui_extras::TableBuilder<'a>,
+}
+
+impl<'a> Table<'a> {
+    pub fn sense(self, sense: Sense) -> Self {
+        Table { inner: self.inner.sense(sense) }
+    }
+    pub fn vscroll(self, vscroll: bool) -> Self {
+        Table { inner: self.inner.vscroll(vscroll) }
+    }
+    pub fn min_scrolled_height(self, height: f32) -> Self {
+        Table { inner: self.inner.min_scrolled_height(height) }
+    }
+    pub fn max_scroll_height(self, height: f32) -> Self {
+        Table { inner: self.inner.max_scroll_height(height) }
+    }
+    pub fn auto_shrink(self, auto_shrink: impl Into<egui::Vec2b>) -> Self {
+        Table { inner: self.inner.auto_shrink(auto_shrink) }
+    }
+    pub fn column(self, column: egui_extras::Column) -> Self {
+        Table { inner: self.inner.column(column) }
+    }
+    /// The heading row (egui_extras' own `TableRow`; put [`th`] or [`th_sort`] in its cells), with a hairline under
+    /// it. The line is drawn here, outside the rows' scroll area, which would clip it.
+    pub fn header(self, height: f32, add: impl FnOnce(egui_extras::TableRow<'_, '_>)) -> HeadedTable<'a> {
+        let mut inner = self.inner.header(height, add);
+        let ui = inner.ui_mut();
+        let spacing = ui.spacing().item_spacing;
+        // The table's own scope holds only the heading so far: its width is the row's.
+        let x = ui.min_rect().x_range();
+        let y = ui.cursor().top() - spacing.y / 2.0;
+        ui.painter().hline(egui::Rangef::new(x.min - spacing.x / 2.0, x.max + spacing.x / 2.0), y, Stroke::new(1.0, pal::CARD_HI));
+        HeadedTable { inner }
+    }
+    /// The rows, with no heading above them.
+    pub fn body<F>(self, add: F) -> egui::scroll_area::ScrollAreaOutput<()>
+    where
+        F: for<'b> FnOnce(Body<'b>),
+    {
+        self.inner.body(|b| add(Body::new(b)))
+    }
+}
+
+/// A [`table`] with its heading row.
+pub struct HeadedTable<'a> {
+    inner: egui_extras::Table<'a>,
+}
+
+impl HeadedTable<'_> {
+    pub fn body<F>(self, add: F) -> egui::scroll_area::ScrollAreaOutput<()>
+    where
+        F: for<'b> FnOnce(Body<'b>),
+    {
+        self.inner.body(|b| add(Body::new(b)))
+    }
+}
+
+/// A [`table`]'s rows: egui_extras' `TableBody`, whose rows draw a hairline between them.
+pub struct Body<'a> {
+    inner: egui_extras::TableBody<'a>,
+    line: Hairline,
+}
+
+/// Where a body's rows draw their hairlines.
+#[derive(Clone)]
+struct Hairline {
+    painter: egui::Painter,
+    /// The rows' left and right: the cells, and the half gap beside them that egui_extras fills too.
+    x: egui::Rangef,
+    gap: f32,
+    /// Whether the row drawn last was selected: its ring is the line under it.
+    above_selected: std::rc::Rc<std::cell::Cell<bool>>,
+}
+
+impl<'a> Body<'a> {
+    fn new(mut inner: egui_extras::TableBody<'a>) -> Self {
+        // This frame's geometry, as egui_extras lays the cells out (a cell's Response holds last frame's rect).
+        let left = inner.max_rect().left();
+        let (columns, width) = (inner.widths().len(), inner.widths().iter().sum::<f32>());
+        let ui = inner.ui_mut();
+        let spacing = ui.spacing().item_spacing;
+        let right = left + width + spacing.x * columns.saturating_sub(1) as f32;
+        let line = Hairline {
+            painter: ui.painter().clone(),
+            x: egui::Rangef::new(left - spacing.x / 2.0, right + spacing.x / 2.0),
+            gap: spacing.y,
+            above_selected: Default::default(),
+        };
+        Body { inner, line }
+    }
+
+    /// One row `height` tall.
+    pub fn row(&mut self, height: f32, add: impl FnOnce(Row<'a, '_>)) {
+        let line = self.line.clone();
+        self.inner.row(height, |r| add(Row::new(r, line)));
+    }
+    /// `total` rows `height` tall; only those in view are drawn.
+    pub fn rows(self, height: f32, total: usize, mut add: impl FnMut(Row<'_, '_>)) {
+        let line = self.line;
+        self.inner.rows(height, total, |r| add(Row::new(r, line.clone())));
+    }
+}
+
+/// A [`table`]'s row: egui_extras' `TableRow` (anything else it does is reached through it), with a hairline drawn
+/// above it once its cells are in, and a ring around it when it's selected.
+pub struct Row<'a, 'b> {
+    inner: egui_extras::TableRow<'a, 'b>,
+    line: Hairline,
+    /// The first cell's rect: the row's top and bottom.
+    cell: Option<Rect>,
+    selected: bool,
+}
+
+impl<'a, 'b> Row<'a, 'b> {
+    fn new(inner: egui_extras::TableRow<'a, 'b>, line: Hairline) -> Self {
+        Row { inner, line, cell: None, selected: false }
+    }
+    /// The next cell.
+    pub fn col(&mut self, add: impl FnOnce(&mut Ui)) -> (Rect, Response) {
+        let mut cell = None;
+        let out = self.inner.col(|ui| {
+            cell = Some(ui.max_rect());
+            add(ui)
+        });
+        self.cell = self.cell.or(cell);
+        out
+    }
+    /// Selects the cells added after this call (call it before the first): the accent's tint, and a ring.
+    pub fn set_selected(&mut self, selected: bool) {
+        self.selected = selected;
+        self.inner.set_selected(selected);
+    }
+}
+
+impl<'a, 'b> std::ops::Deref for Row<'a, 'b> {
+    type Target = egui_extras::TableRow<'a, 'b>;
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
+}
+
+impl std::ops::DerefMut for Row<'_, '_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.inner
+    }
+}
+
+impl Drop for Row<'_, '_> {
+    /// The hairline goes on last, over the row's own fill, halfway between it and the row above (the heading draws
+    /// the first). A selected row gets a ring instead, which also stands for the line under it.
+    fn drop(&mut self) {
+        let above_selected = self.line.above_selected.replace(self.selected);
+        let Some(cell) = self.cell else { return };
+        let half = self.line.gap / 2.0;
+        if self.selected {
+            // The rect egui_extras fills, kept inside what's in view (the heading's line sits just above row 0).
+            let mut ring = Rect::from_x_y_ranges(self.line.x, cell.top() - half..=cell.bottom() + half);
+            if self.inner.index() == 0 {
+                ring.min.y = ring.min.y.max(self.line.painter.clip_rect().top());
+            }
+            self.line.painter.rect_stroke(ring, 0.0, Stroke::new(1.0, pal::ACCENT.gamma_multiply(0.55)), egui::StrokeKind::Inside);
+        } else if self.inner.index() > 0 && !above_selected {
+            self.line.painter.hline(self.line.x, cell.top() - half, Stroke::new(1.0, pal::CARD_HI));
+        }
+    }
 }
 
 /// The flexible column of a [`table`]: it takes the width the other columns leave (at least `min`; two of them share
@@ -592,7 +797,7 @@ pub fn th_sort(ui: &mut Ui, text: &str, column: u8, sort: &mut TableSort, table:
         _ => String::new(),
     };
     let r = ui
-        .add(egui::Label::new(RichText::new(format!("{text}{arrow}")).font(display(size::FOOTNOTE)).color(if on { pal::TEXT } else { pal::DIM })).sense(Sense::click()))
+        .add(egui::Label::new(TH.with_color(if on { pal::TEXT } else { pal::DIM }).text(format!("{text}{arrow}"))).sense(Sense::click()))
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(if on { "Click to reverse; a third click goes back to the usual order" } else { "Click to sort by this column" });
     if r.clicked() {
@@ -774,9 +979,10 @@ pub fn badge_size(ui: &Ui, text: &str) -> Vec2 {
 // ---------------------------------------------------------------------------------------------
 // Controls
 
-/// Apple-style segmented control. Returns true when the value changed.
+/// A segmented control, for a few exclusive options (a period, a view): a `FIELD` track with the chosen segment in
+/// `CONTROL`, sliding to the one clicked. Returns true when the value changed.
 pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str)]) -> bool {
-    match tabs(ui, *value, options) {
+    match segments(ui, *value, options) {
         Some(v) if v != *value => {
             *value = v;
             true
@@ -785,19 +991,18 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T,
     }
 }
 
-/// Segmented control used for a page's sections. Returns the segment clicked this frame, including
-/// the one already selected (pages use that to reset a drill-down). The selection pill slides.
-pub fn tabs<T: PartialEq + Copy>(ui: &mut Ui, value: T, options: &[(T, &str)]) -> Option<T> {
-    const INSET: f32 = 2.0;
+/// [`segmented`]'s control. Returns the segment clicked this frame. Too narrow for one control, the options wrap as
+/// pills instead of overflowing.
+fn segments<T: PartialEq + Copy>(ui: &mut Ui, value: T, options: &[(T, &str)]) -> Option<T> {
+    const INSET: f32 = 3.0;
     const H: f32 = 26.0;
-    let sel_font = display(size::CALLOUT);
-    let font = FontId::proportional(size::CALLOUT);
+    let sel_font = role::SECONDARY.semibold().font();
+    let font = UNIT.font();
     // Width from the semibold face, so segments don't shift as the selection moves.
     let text_w: Vec<f32> = options.iter().map(|(_, l)| ui.painter().layout_no_wrap((*l).to_owned(), sel_font.clone(), pal::TEXT).size().x).collect();
     let n = options.len().max(1) as f32;
     let room = ui.available_width() - 2.0 * INSET - text_w.iter().sum::<f32>();
     if room < 2.0 * n * 6.0 {
-        // Too narrow for one control: wrap the choices as pills instead of overflowing.
         let mut clicked = None;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
@@ -809,7 +1014,7 @@ pub fn tabs<T: PartialEq + Copy>(ui: &mut Ui, value: T, options: &[(T, &str)]) -
         });
         return clicked;
     }
-    let pad = (room / (2.0 * n)).clamp(6.0, 14.0);
+    let pad = (room / (2.0 * n)).clamp(6.0, 13.0);
     let widths: Vec<f32> = text_w.iter().map(|w| w + 2.0 * pad).collect();
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(widths.iter().sum::<f32>() + 2.0 * INSET, H + 2.0 * INSET), Sense::hover());
     let mut clicked = None;
@@ -818,6 +1023,7 @@ pub fn tabs<T: PartialEq + Copy>(ui: &mut Ui, value: T, options: &[(T, &str)]) -
     for (i, w) in widths.iter().enumerate() {
         let seg = Rect::from_min_size(Pos2::new(x, rect.top() + INSET), Vec2::new(*w, H));
         let r = ui.interact(seg, resp.id.with(i), Sense::click());
+        r.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, options[i].0 == value, options[i].1));
         if r.clicked() {
             clicked = Some(options[i].0);
         }
@@ -828,27 +1034,97 @@ pub fn tabs<T: PartialEq + Copy>(ui: &mut Ui, value: T, options: &[(T, &str)]) -
         return clicked;
     }
     let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(9), Color32::from_white_alpha(14));
-    let sel = options.iter().position(|(v, _)| *v == value);
-    if let Some(i) = sel {
+    p.rect_filled(rect, CornerRadius::same(9), pal::FIELD);
+    if let Some(i) = options.iter().position(|(v, _)| *v == value) {
         let target = segs[i].0;
         let ctx = ui.ctx();
         let x0 = ctx.animate_value_with_time(resp.id.with("x0"), target.left(), 0.16);
         let x1 = ctx.animate_value_with_time(resp.id.with("x1"), target.right(), 0.16);
         let pill = Rect::from_x_y_ranges(x0..=x1, target.y_range());
-        p.add(Shadow { offset: [0, 1], blur: 3, spread: 0, color: Color32::from_black_alpha(80) }.as_shape(pill, CornerRadius::same(7)));
-        p.rect_filled(pill, CornerRadius::same(7), Color32::from_rgb(99, 99, 102));
+        p.add(Shadow { offset: [0, 1], blur: 2, spread: 0, color: Color32::from_black_alpha(90) }.as_shape(pill, CornerRadius::same(6)));
+        p.rect_filled(pill, CornerRadius::same(6), pal::CONTROL);
     }
-    for (i, ((v, label), (seg, hovered))) in options.iter().zip(&segs).enumerate() {
+    for ((v, label), (seg, hovered)) in options.iter().zip(&segs) {
         let selected = *v == value;
-        // Hairline separators between unselected neighbours, as in macOS.
-        if i > 0 && !selected && sel != Some(i - 1) {
-            p.vline(seg.left(), seg.y_range().shrink(7.0), Stroke::new(1.0, Color32::from_white_alpha(22)));
-        }
-        let col = if selected || *hovered { pal::TEXT } else { Color32::from_rgb(206, 206, 210) };
+        let col = if selected || *hovered { pal::TEXT } else { pal::DIM };
         p.text(seg.center(), Align2::CENTER_CENTER, *label, if selected { sel_font.clone() } else { font.clone() }, col);
     }
     clicked
+}
+
+/// Section tabs under a page's header: underline tabs, the selected one in `TEXT` with an accent bar under it, the
+/// others in `DIM`, over a hairline. Returns the tab clicked this frame, including the one already selected (pages use
+/// that to reset a drill-down). Tabs that don't fit the width wrap onto another row. In a row of other controls they
+/// take only their own width; on their own, the hairline runs the whole width.
+pub fn tabs<T: PartialEq + Copy>(ui: &mut Ui, value: T, options: &[(T, &str)]) -> Option<T> {
+    const H: f32 = 40.0;
+    const PAD: f32 = 12.0;
+    const GAP: f32 = 2.0;
+    let sel_font = role::BODY.semibold().font();
+    let font = BUTTON_LABEL.font();
+    // Widths from the semibold face, so tabs don't shift as the selection moves.
+    let widths: Vec<f32> = options.iter().map(|(_, l)| ui.painter().layout_no_wrap((*l).to_owned(), sel_font.clone(), pal::TEXT).size().x + 2.0 * PAD).collect();
+    let avail = ui.available_width();
+    let lines = tab_lines(&widths, avail, GAP);
+    let alone = !ui.layout().is_horizontal();
+    let id = ui.id().with(("tabs", ui.next_auto_id()));
+    let mut clicked = None;
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for line in &lines {
+            let used: f32 = line.iter().map(|i| widths[*i]).sum::<f32>() + GAP * line.len().saturating_sub(1) as f32;
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(if alone { avail } else { used }, H), Sense::hover());
+            let visible = ui.is_rect_visible(rect);
+            if visible {
+                ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, pal::SEPARATOR));
+            }
+            let mut x = rect.left();
+            for &i in line {
+                let (v, label) = options[i];
+                let tab = Rect::from_min_size(Pos2::new(x, rect.top()), Vec2::new(widths[i], H));
+                x += widths[i] + GAP;
+                let selected = v == value;
+                let r = ui.interact(tab, id.with(i), Sense::click());
+                r.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, label));
+                if r.clicked() {
+                    clicked = Some(v);
+                }
+                if !visible {
+                    continue;
+                }
+                let p = ui.painter();
+                let col = if selected || r.hovered() { pal::TEXT } else { pal::DIM };
+                p.text(tab.center() - Vec2::new(0.0, 1.0), Align2::CENTER_CENTER, label, if selected { sel_font.clone() } else { font.clone() }, col);
+                if selected {
+                    let bar = Rect::from_min_max(Pos2::new(tab.left() + PAD, tab.bottom() - 2.0), Pos2::new(tab.right() - PAD, tab.bottom()));
+                    p.rect_filled(bar, CornerRadius::same(1), pal::ACCENT);
+                }
+                if r.has_focus() {
+                    p.rect_stroke(tab.shrink(2.0), corner::CHIP, Stroke::new(2.0, pal::ACCENT), egui::StrokeKind::Inside);
+                }
+            }
+        }
+    });
+    clicked
+}
+
+/// Which tabs go on each row: as many as fit `width`, in order (one at least, however wide).
+fn tab_lines(widths: &[f32], width: f32, gap: f32) -> Vec<Vec<usize>> {
+    let mut lines: Vec<Vec<usize>> = Vec::new();
+    let mut x = 0.0;
+    for (i, w) in widths.iter().enumerate() {
+        match lines.last_mut() {
+            Some(line) if x + gap + w <= width => {
+                line.push(i);
+                x += gap + w;
+            }
+            _ => {
+                lines.push(vec![i]);
+                x = *w;
+            }
+        }
+    }
+    lines
 }
 
 /// A bare switch (iOS/macOS style). The response reports `changed()` when flipped.
