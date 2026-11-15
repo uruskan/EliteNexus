@@ -5,10 +5,10 @@
 //! searchable, with the zeros put away. Every chart fits the period shown, and amounts read as "19.1 B".
 
 use crate::charts;
-use crate::theme::{pal, role, size, space, Role, Weight};
+use crate::theme::{pal, role, space, Role, Weight};
 use crate::widgets::{self, Figure, GAP, StatTile, cards, footnote, section, short_credits};
 use egui::text::{LayoutJob, TextWrapping};
-use egui::{Align, Color32, Layout, Pos2, RichText, Sense, Ui, Vec2};
+use egui::{Color32, Pos2, Sense, Ui, Vec2};
 use egui_phosphor::regular as icon;
 use nexus_data::names::{compact_credits, group_digits};
 use nexus_data::ranks::RankKind;
@@ -107,24 +107,6 @@ fn plain_tile(ui: &mut Ui, label: &str, value: &str, note: &str) {
 
 /// A name in a table: 14 pt Medium.
 const NAME: Role = Role { weight: Weight::Medium, ..role::BODY };
-
-/// A label on the left and its value on the right, on one line. The value keeps up to two thirds of the row and the
-/// label the rest; past that, either ends in "…" and shows whole on hover.
-fn fact(ui: &mut Ui, label: &str, value: &str) {
-    ui.horizontal(|ui| {
-        ui.set_min_height(21.0);
-        let room = ui.available_width();
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.scope(|ui| {
-                ui.set_max_width(room * 0.66);
-                ui.add(egui::Label::new(RichText::new(value).color(pal::TEXT)).truncate());
-            });
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                ui.add(egui::Label::new(RichText::new(label).color(pal::DIM)).truncate());
-            });
-        });
-    });
-}
 
 /// A row's value: 13 pt Medium with tabular figures.
 const VALUE: Role = Role { weight: Weight::Medium, color: pal::TEXT, ..role::SECONDARY }.tabular();
@@ -1715,24 +1697,18 @@ fn all_tab(ui: &mut Ui, gs: &GameState) {
     let search_id = egui::Id::new("stats-search");
     let mut zeros: bool = ui.data_mut(|d| *d.get_persisted_mut_or(zeros_id, false));
     let mut search: String = ui.data(|d| d.get_temp::<String>(search_id)).unwrap_or_default();
-    ui.horizontal(|ui| {
-        if widgets::search_field(ui, &mut search, "Find a statistic", 280.0).changed() {
-            ui.data_mut(|d| d.insert_temp(search_id, search.clone()));
-        }
-        ui.add_space(12.0);
-        if widgets::toggle(ui, &mut zeros, "Show zeros").changed() {
-            ui.data_mut(|d| d.insert_persisted(zeros_id, zeros));
-        }
+    widgets::filter_card(ui, |f| {
+        f.field("Find a statistic", "Matches a figure's name, or its group's", |ui| {
+            if widgets::search_field(ui, &mut search, "A name or a group", 280.0).changed() {
+                ui.data_mut(|d| d.insert_temp(search_id, search.clone()));
+            }
+        });
+        f.field("Show zeros", "Figures at zero are put away, and each group says how many: this lists them too (remembered)", |ui| {
+            if widgets::switch(ui, &mut zeros).changed() {
+                ui.data_mut(|d| d.insert_persisted(zeros_id, zeros));
+            }
+        });
     });
-    let when = as_of(gs);
-    footnote(
-        ui,
-        &format!(
-            "Every figure the game keeps about your career{}, in plain words. The game updates them only at login, so today's play shows from your next one.",
-            if when.is_empty() { String::new() } else { format!(", as it wrote them at your last login ({when})") }
-        ),
-    );
-    ui.add_space(6.0);
     let needle = search.trim().to_lowercase();
     let mut quiet: Vec<&str> = Vec::new();
     let mut groups: Vec<(&str, Vec<career::Figure>, usize)> = Vec::new();
@@ -1751,6 +1727,15 @@ fn all_tab(ui: &mut Ui, gs: &GameState) {
             groups.push((g.title, matching, zero));
         }
     }
+    let when = as_of(gs);
+    let what = format!(
+        "Every figure the game keeps about your career{}, in plain words. The game updates them only at login, so today's play shows from your next one.",
+        if when.is_empty() { String::new() } else { format!(", as it wrote them at your last login ({when})") }
+    );
+    let shown: usize = groups.iter().map(|(_, f, zero)| if zeros { f.len() } else { f.len() - zero }).sum();
+    ui.add_space(space::S12 - ui.spacing().item_spacing.y);
+    widgets::results_line(ui, &what, &plural(shown, "figure", "figures"));
+    next_block(ui);
     if groups.is_empty() {
         let hint = match (needle.is_empty(), quiet.is_empty()) {
             (true, _) => "Every figure the game wrote is zero so far: turn on Show zeros to list them.".to_string(),
@@ -1762,12 +1747,13 @@ fn all_tab(ui: &mut Ui, gs: &GameState) {
     }
     widgets::masonry(ui, 3, 300.0, &groups, |ui, (title, figures, zero)| {
         widgets::card(ui, title, |ui| {
-            for f in figures.iter().filter(|f| zeros || !f.is_zero()) {
-                fact(ui, &f.label, &f.shown());
-            }
+            let rows: Vec<(String, String)> = figures.iter().filter(|f| zeros || !f.is_zero()).map(|f| (f.label.clone(), f.shown())).collect();
+            // The rows' own padding stands in for part of the gap under the title.
+            ui.add_space(-7.0);
+            facts(ui, &rows);
             if !zeros && *zero > 0 {
-                ui.add_space(2.0);
-                ui.label(RichText::new(format!("and {zero} at zero")).size(size::FOOTNOTE).color(pal::FAINT));
+                ui.add_space(space::S4);
+                ui.label(role::SECONDARY.text(format!("and {zero} at zero")));
             }
         });
     });
