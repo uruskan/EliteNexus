@@ -1,10 +1,11 @@
-//! Charts, drawn as docs/DESIGN.md › Charts says. Five forms, each with a table view and the same quiet frame:
+//! Charts, drawn as docs/DESIGN.md › Charts says. Six forms, each with a table view and the same quiet frame:
 //!
 //! * [`line`]: a trend; an area for a single series (a wash under 25 % that fades downwards), lines and a [`legend`]
 //!   for more. A crosshair snaps to the nearest day and lists every series.
 //! * [`columns`]: amounts by day, at most 24 points wide with 4-point rounded tops and 2-point gaps; the highest is
 //!   labelled and each column has its own tooltip.
-//! * [`in_out`]: in against out, bars either side of a baseline.
+//! * [`bars`]: amounts by name, ranked or in their own order, each bar followed by its amount.
+//! * [`in_out`]: in against out, bars either side of a baseline; [`in_out_table`] heads it as a table.
 //! * [`share_bar`] and [`share_list`]: a part of a whole as a segmented bar, never a doughnut.
 //! * [`heat_map`]: an amount over a grid of days.
 //!
@@ -62,6 +63,8 @@ const MORE: Role = role::BODY.tabular();
 const MARK_LABEL: Role = role::LABEL.semibold().tabular().with_color(pal::TEXT);
 /// Figures in a chart's table and beside its bars.
 const FIGURE: Role = role::SECONDARY.tabular().with_color(pal::TEXT);
+/// A column's heading over a chart drawn as a table ([`in_out_table`]): 12 pt SemiBold `DIM`, as a table's.
+const TH: Role = role::LABEL.semibold();
 
 /// The colour of series `i`, in docs/DESIGN.md's order (`pal::data::SERIES`). A chart shows six at most: more are
 /// folded into "Other" first.
@@ -724,15 +727,49 @@ pub struct Flow {
 pub fn in_out(ui: &mut Ui, id: impl Hash + Debug, names: (&str, &str), rows: &[Flow]) -> Response {
     legend_of(ui, &[(pal::data::IN, names.0), (pal::data::OUT, names.1)], Mark::Square);
     ui.add_space(8.0);
-    let row_h = 32.0;
+    let what = format!("{} and {} by category", names.0, names.1);
+    flow_rows(ui, id, rows, FlowLook { row_h: 32.0, names: 0.3, head: None }, &|_| (names.0.to_string(), names.1.to_string()), &what)
+}
+
+/// [`in_out`] as a table, the way the redesign canvas draws Money in and out: a heading row over the rows (`head`: the
+/// rows' column, then out's and in's: "Category", "Out", "In") in place of the legend, since the figures above it
+/// carry the colour keys; names get up to 40 % of the width. `sides(i)` says what in and out are called in row `i`'s
+/// tooltip ("Trade profit", "Trade at a loss"), and `what` says what the chart shows, for a screen reader.
+pub fn in_out_table(ui: &mut Ui, id: impl Hash + Debug, head: [&str; 3], rows: &[Flow], sides: &dyn Fn(usize) -> (String, String), what: &str) -> Response {
+    flow_rows(ui, id, rows, FlowLook { row_h: 30.0, names: 0.4, head: Some(head) }, sides, what)
+}
+
+/// How [`flow_rows`] lays out in against out: a row's height, the most of the width names take, and the heading row
+/// if there is one.
+struct FlowLook<'a> {
+    row_h: f32,
+    names: f32,
+    head: Option<[&'a str; 3]>,
+}
+
+/// The rows of [`in_out`] and [`in_out_table`]: a name, out's bar to the left of the baseline, in's to the right, each
+/// with its figure; the hovered row (or the keyboard's) with its tooltip.
+fn flow_rows(ui: &mut Ui, id: impl Hash + Debug, rows: &[Flow], look: FlowLook, sides: &dyn Fn(usize) -> (String, String), what: &str) -> Response {
+    let row_h = look.row_h;
     let width = ui.available_width().max(160.0);
+    let name_w = rows.iter().map(|r| text(ui, r.name.clone(), FIGURE).size().x).fold(0.0, f32::max).min(width * look.names) + 10.0;
+    let half = (width - name_w) / 2.0;
+    if let Some([rows_head, out_head, in_head]) = look.head {
+        // The heading row: the names' column, out's heading against the baseline, in's after it.
+        let (_, top) = ui.allocate_space(Vec2::new(width, text(ui, "0", TH).size().y + 6.0));
+        let mid = sharp(ui, top.left() + name_w + half, hairline(ui));
+        let p = ui.painter();
+        for (s, x, right) in [(rows_head, top.left(), false), (out_head, mid - 8.0, true), (in_head, mid + 8.0, false)] {
+            let g = text(ui, s, TH);
+            p.galley(Pos2::new(if right { x - g.size().x } else { x }, top.top()), g, pal::DIM);
+        }
+        ui.add_space(-ui.spacing().item_spacing.y);
+    }
     let (_, rect) = ui.allocate_space(Vec2::new(width, row_h * rows.len() as f32));
     let resp = ui.interact(rect, Id::new(("chart", id)), Sense::hover() | Sense::FOCUSABLE);
     if !ui.is_rect_visible(rect) || rows.is_empty() {
         return resp;
     }
-    let name_w = rows.iter().map(|r| text(ui, r.name.clone(), FIGURE).size().x).fold(0.0, f32::max).min(width * 0.3) + 10.0;
-    let half = (width - name_w) / 2.0;
     let mid = sharp(ui, rect.left() + name_w + half, hairline(ui));
     let most = rows.iter().map(|r| r.inflow.max(r.outflow)).fold(0.0, f64::max).max(1e-9);
     let len = |v: f64| if v > 0.0 { ((v / most) as f32 * half * 0.7).max(2.0) } else { 0.0 };
@@ -766,16 +803,83 @@ pub fn in_out(ui: &mut Ui, id: impl Hash + Debug, names: (&str, &str), rows: &[F
     p.vline(mid, rect.y_range(), Stroke::new(hairline(ui), pal::data::BASELINE));
     if let Some(i) = sel {
         let r = &rows[i];
+        let (in_name, out_name) = sides(i);
         let mut lines: Vec<TipLine> = Vec::new();
         if r.inflow > 0.0 {
-            lines.push((Some(pal::data::IN), format!("{} {}", names.0, r.in_text)));
+            lines.push((Some(pal::data::IN), format!("{in_name} {}", r.in_text)));
         }
         if r.outflow > 0.0 {
-            lines.push((Some(pal::data::OUT), format!("{} {}", names.1, r.out_text)));
+            lines.push((Some(pal::data::OUT), format!("{out_name} {}", r.out_text)));
         }
         tooltip(ui, resp.id, Pos2::new(mid, rect.top() + i as f32 * row_h), Place::Above, &r.name, &lines, Mark::Square, true, None);
     }
-    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, format!("{} and {} by category", names.0, names.1)));
+    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, what));
+    resp
+}
+
+// ---------------------------------------------------------------------------------------------
+// Bars
+
+/// One bar of a [`bars`] chart: what it stands for, its amount, how the amount reads beside the bar ("1,204",
+/// "41.2 M Cr"), and what its tooltip says ("1,204 delivered · 38 % of them").
+pub struct Bar {
+    pub name: String,
+    pub value: f64,
+    pub text: String,
+    pub detail: String,
+}
+
+/// A row of [`bars`].
+const BAR_ROW: f32 = 28.0;
+/// A bar's thickness: thinner than in against out's, as the rows are.
+const BAR_H: f32 = 12.0;
+
+/// Amounts compared as bars, one a row in the order given: largest first for a ranking ("Who you carried most"), or
+/// their own order when it means something (grades 1 to 5). Each row has its name, a bar from a baseline against the
+/// largest amount, rounded at its end, and its amount after the bar. One series, so one colour and no legend. Hovering
+/// a row, or the arrow keys with the chart focused, shows its tooltip.
+pub fn bars(ui: &mut Ui, id: impl Hash + Debug, rows: &[Bar]) -> Response {
+    let width = ui.available_width().max(160.0);
+    let (_, rect) = ui.allocate_space(Vec2::new(width, BAR_ROW * rows.len() as f32));
+    let resp = ui.interact(rect, Id::new(("chart", id)), Sense::hover() | Sense::FOCUSABLE);
+    if !ui.is_rect_visible(rect) || rows.is_empty() {
+        return resp;
+    }
+    let name_w = rows.iter().map(|r| text(ui, r.name.clone(), FIGURE).size().x).fold(0.0, f32::max).min(width * 0.4) + 12.0;
+    let amounts: Vec<Arc<Galley>> = rows.iter().map(|r| text(ui, r.text.clone(), role::AXIS)).collect();
+    let amount_w = amounts.iter().map(|g| g.size().x).fold(0.0, f32::max);
+    let base = sharp(ui, rect.left() + name_w, hairline(ui));
+    let room = (rect.right() - base - 6.0 - amount_w).max(8.0);
+    let most = rows.iter().map(|r| r.value).filter(|v| v.is_finite()).fold(0.0, f64::max).max(1e-9);
+    let len = |v: f64| if v > 0.0 && v.is_finite() { ((v / most) as f32 * room).max(2.0) } else { 0.0 };
+    let pointer = resp.hover_pos().map(|q| (((q.y - rect.top()) / BAR_ROW) as usize).min(rows.len() - 1));
+    let sel = selection(ui, &resp, rows.len(), pointer, None);
+    let p = ui.painter().with_clip_rect(rect);
+    let r4 = COLUMN_ROUND as u8;
+    for (i, (r, amount)) in rows.iter().zip(amounts).enumerate() {
+        let y = rect.top() + (i as f32 + 0.5) * BAR_ROW;
+        if sel == Some(i) {
+            p.rect_filled(Rect::from_x_y_ranges(rect.x_range(), (y - BAR_ROW / 2.0)..=(y + BAR_ROW / 2.0)), CornerRadius::same(4), pal::CARD_HI.gamma_multiply(0.5));
+        }
+        let mut job = egui::text::LayoutJob::single_section(r.name.clone(), FIGURE.format());
+        job.wrap = egui::text::TextWrapping::truncate_at_width(name_w - 12.0);
+        let g = p.layout_job(job);
+        p.galley(Pos2::new(rect.left(), y - g.size().y / 2.0), g, pal::TEXT);
+        let l = len(r.value);
+        if l > 0.0 {
+            let colour = if sel == Some(i) { lit(series_color(0)) } else { series_color(0) };
+            p.rect_filled(Rect::from_x_y_ranges(base..=(base + l), (y - BAR_H / 2.0)..=(y + BAR_H / 2.0)), CornerRadius { nw: 0, sw: 0, ne: r4, se: r4 }, colour);
+        }
+        p.galley(Pos2::new(base + l + 6.0, y - amount.size().y / 2.0), amount, pal::DIM);
+    }
+    p.vline(base, rect.y_range(), Stroke::new(hairline(ui), pal::data::BASELINE));
+    let words: Vec<String> = rows.iter().map(|r| format!("{} {}", r.name, r.text)).collect();
+    if let Some(i) = sel {
+        let r = &rows[i];
+        let at = Pos2::new(base + len(r.value) / 2.0, rect.top() + i as f32 * BAR_ROW);
+        tooltip(ui, resp.id, at, Place::Above, &r.name, &[(Some(series_color(0)), r.detail.clone())], Mark::Square, true, None);
+    }
+    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, words.join(", ")));
     resp
 }
 
@@ -1105,7 +1209,7 @@ impl Seed {
 }
 
 /// Every chart form with sample data, for the Kit page: the data colours, a line with its table, lines with a legend,
-/// columns, in and out, parts of a whole and a heat map. The line and the columns show their crosshair and tooltip
+/// columns, in and out, parts of a whole, a heat map, bars and in and out as a table. The line and the columns show their crosshair and tooltip
 /// without a pointer, so a screenshot shows them too.
 pub fn kit(ui: &mut Ui) {
     use nexus_data::names::{compact_credits, group_digits};
@@ -1276,6 +1380,25 @@ pub fn kit(ui: &mut Ui) {
                     weeks.push(days);
                 }
                 heat_map(ui, "kit-heat", &weeks, &months, &format!("{} jumps on {active} days", count(total)));
+            });
+        });
+        cs.add(|ui| {
+            widgets::panel(ui, "Bars", "Engineering rolls by grade, in the grades' own order; a ranking goes largest first. One series, so one colour and no legend.", |_| {}, |ui| {
+                let grades = [412.0, 318.0, 205.0, 96.0, 41.0];
+                let total: f64 = grades.iter().sum();
+                let rows: Vec<Bar> = grades.iter().enumerate().map(|(g, v)| Bar { name: format!("Grade {}", g + 1), value: *v, text: count(*v), detail: format!("{} rolls · {}", count(*v), share_text(*v, total)) }).collect();
+                bars(ui, "kit-bars", &rows);
+            });
+        });
+        cs.add(|ui| {
+            widgets::panel(ui, "In and out, as a table", "Headed like a table, under figures that carry the colour keys (Statistics › Activity's Money in and out).", |_| {}, |ui| {
+                let m = |v: f64| if v >= 1000.0 { format!("{:.2} B", v / 1000.0) } else { format!("{v} M") };
+                let rows: Vec<Flow> = [("Trade", 1860.0, 120.0), ("Ships", 0.0, 301.0), ("Exobiology", 241.0, 0.0), ("Outfitting", 0.0, 227.0), ("Repairs", 0.0, 7.0)]
+                    .iter()
+                    .map(|(n, i, o)| Flow { name: (*n).into(), inflow: *i, outflow: *o, in_text: if *i > 0.0 { format!("+{}", m(*i)) } else { String::new() }, out_text: if *o > 0.0 { format!("\u{2212}{}", m(*o)) } else { String::new() } })
+                    .collect();
+                let sides = |i: usize| if i == 0 { ("Sold at a profit".to_string(), "Sold at a loss".to_string()) } else { ("In".to_string(), "Out".to_string()) };
+                in_out_table(ui, "kit-in-out-table", ["Category", "Out", "In"], &rows, &sides, "Money in and out by category");
             });
         });
     });
