@@ -91,6 +91,14 @@ def format12(mapping):
     return struct.pack(">HHIII", 12, 0, 16 + len(body), 0, len(groups)) + body
 
 
+def cmap_table(mapping):
+    """A cmap table for {code: glyph}: Unicode BMP and full, Windows BMP and full (sorted by platform, encoding)."""
+    f4, f12 = format4(mapping), format12(mapping)
+    o4 = 4 + 8 * 4
+    o12 = o4 + len(f4)
+    return struct.pack(">HH", 0, 4) + b"".join(struct.pack(">HHI", p, e, o) for p, e, o in [(0, 3, o4), (0, 4, o12), (3, 1, o4), (3, 10, o12)]) + f4 + f12
+
+
 def checksum(b):
     b = b + b"\0" * (-len(b) % 4)
     return sum(struct.unpack(">%dI" % (len(b) // 4), b)) & 0xFFFFFFFF
@@ -122,11 +130,7 @@ def strip(path):
     cmap = next(b for t, b in tables if t == b"cmap")
     mapping = read_cmap(cmap)
     kept = {c: g for c, g in mapping.items() if c not in PUA}
-    f4, f12 = format4(kept), format12(kept)
-    # Encoding records: Unicode BMP and full, Windows BMP and full (sorted by platform, encoding).
-    o4 = 4 + 8 * 4
-    o12 = o4 + len(f4)
-    new = struct.pack(">HH", 0, 4) + b"".join(struct.pack(">HHI", p, e, o) for p, e, o in [(0, 3, o4), (0, 4, o12), (3, 1, o4), (3, 10, o12)]) + f4 + f12
+    new = cmap_table(kept)
     for t in tables:
         if t[0] == b"cmap":
             t[1] = new

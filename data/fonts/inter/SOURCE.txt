@@ -6,8 +6,13 @@ Modified:  the character map no longer lists Private Use Area code points (U+E00
            745 of them to stylistic alternates, which would shadow the Phosphor icon font that uses the
            same range. Done with tools/fonts/strip_private_use.py; outlines, metrics and every other
            table are unchanged. The licence declares no Reserved Font Name, so the name is kept.
+Derived:   Inter-Regular-tnum.ttf, Inter-Medium-tnum.ttf, Inter-SemiBold-tnum.ttf (2026-11-15): copies
+           of the three files above whose character map sends the digits 0-9 to Inter's tabular
+           digits (zero.tf to nine.tf, the glyphs its `tnum` feature substitutes), so every digit is
+           as wide as the next. Made with tools/fonts/freeze_tabular.py from the files above; only the
+           character map differs.
 LICENSE:   SIL Open Font License 1.1 (LICENSE.txt). Bundling the fonts inside the program is allowed;
            the licence text must ship with it (it is in this folder and in NOTICE.md). The fonts are
            not sold on their own and their names are unchanged.
 Used for:  all interface text (theme.rs embeds them with include_bytes!), the closest open match to
-           Apple's SF Pro.
+           Apple's SF Pro; the -tnum copies for numbers in table columns and on chart axes.

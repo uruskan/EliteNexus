@@ -69,8 +69,8 @@ a shadow.
 |---|---|---|
 | `GOOD` | `#30D158` | Fine, done, open, fresh; a switch that is on |
 | `WARN` | `#FFD60A` | Check this: stale prices, low fuel |
-| `BAD` | `#FF453A` | Danger, loss, wanted. As text use `#FF6961`: `BAD` is only 4.1:1 on a card |
-| `BLUE` | `#0A84FF` | Information. As text on a card use `#409CFF`: `BLUE` is 3.8:1 there |
+| `BAD` | `#FF453A` | Danger, loss, wanted. As text use `BAD_TEXT` (`#FF6961`): `BAD` is only 4.1:1 on a card |
+| `BLUE` | `#0A84FF` | Information. As text on a card use `BLUE_TEXT` (`#409CFF`): `BLUE` is 3.8:1 there |
 | `CYAN` | `#64D2FF` | Neutron stars, fuel |
 | `INDIGO` | `#7D7AFF` | Fleet carriers |
 | `GOLD` | `#FFCC00` | Squadron carriers |
@@ -80,7 +80,7 @@ A tinted badge is the colour at 14 to 18% behind the same colour as text. Banner
 
 ### Data colours (charts only)
 
-Series take these in this order and keep them when a filter removes others:
+Series take these in this order (`pal::data::SERIES`) and keep them when a filter removes others:
 
 | # | Hex | From |
 |---|---|---|
@@ -97,13 +97,16 @@ deuteranopia on `CARD`), and the first three stay apart from each other too: a s
 than six series: fold the rest into "Other" or split the chart.
 
 - One series: `#0A84FF`.
-- Amount (heat maps), none to most: `CARD_HI`, then `#004389` `#0058B0` `#056FD8` `#1786FF` `#63A6FE`.
-- In and out: in `#0A84FF`, out `#CE7F06`, either side of a `#48484A` line.
+- Amount (heat maps), none to most (`pal::data::HEAT`): `CARD_HI`, then `#004389` `#0058B0` `#056FD8` `#1786FF`
+  `#63A6FE`.
+- In and out (`pal::data::IN`, `OUT`): in `#0A84FF`, out `#CE7F06`, either side of a `#48484A` line
+  (`pal::data::BASELINE`).
 - Status colours never stand for a series, and series colours never stand for a status.
 
 ## Type
 
-Inter, bundled, in its static weights. The canvas's 550 is Medium and its 650 is SemiBold.
+Inter, bundled, in its static weights. The canvas's 550 is Medium and its 650 is SemiBold. Each role is a constant in
+`theme::role` (`role::CARD_TITLE.text("Commander")`, `role::FIGURE.font()`), so code names a role, not a size.
 
 | Role | Size / line | Weight | Example |
 |---|---|---|---|
@@ -119,19 +122,23 @@ Inter, bundled, in its static weights. The canvas's 550 is Medium and its 650 is
 
 - Nothing is smaller than 12 pt.
 - Letter spacing is `TextFormat::extra_letter_spacing`, only from 20 pt up.
-- Tabular figures: egui doesn't apply OpenType features, so `tnum` can't be switched on at run time. Ship a copy of
-  Inter with the feature frozen in (fonttools' `pyftfeatfreeze -f tnum`, next to `tools/fonts/strip_private_use.py`) as
-  its own family, for table columns and chart axes. Big standalone figures keep Inter's proportional digits.
-- Mono is for identifiers and times only. Today it comes from the system (Cascadia Mono or Consolas), which Linux and
-  macOS don't have; bundling an open mono font (JetBrains Mono in the canvas) makes it the same everywhere.
+- Tabular figures: egui shapes text with HarfRust, so a font's default features apply, but it can't ask for an
+  optional one such as `tnum`. `tools/fonts/freeze_tabular.py` (standard library only) writes copies of Inter Regular,
+  Medium and SemiBold whose character map sends the digits to Inter's tabular ones (`data/fonts/inter/*-tnum.ttf`).
+  Only the digits change: Inter's `tnum` would also widen the hyphen to a digit's width, which a date or an ident
+  doesn't want. `theme.rs` bundles the copies as families of their own: `role::BODY.tabular()` and the like for table
+  columns, `role::AXIS` for chart axes. Big standalone figures keep Inter's proportional digits.
+- Mono is for identifiers and times only. It is Hack, the monospace font egui bundles itself (eframe's
+  `default_fonts`), so it's the same on every system. The canvas shows JetBrains Mono, which would have to be
+  downloaded and bundled; Hack is already in the exe.
 
 ## Space and shape
 
-- Spacing on a 4-pt base: 4, 8, 12, 16, 20, 24, 32, 48.
-- Cards pad 20 and sit 16 apart (today `card_frame` pads 18 and `widgets::GAP` is 14). Rows inside a card are 9 to 12
-  apart with a hairline between them.
-- Corners: chips 6, controls 8, callouts 10, cards 14, sidebar 16, pills and toolbar buttons fully round (today cards
-  are 16).
+- Spacing on a 4-pt base: 4, 8, 12, 16, 20, 24, 32, 48 (`theme::space`, `S4` to `S48`, each named for its value).
+- Cards pad 20 and sit 16 apart (`space::CARD_PAD`, `CARD_GAP`; today `card_frame` pads 18 and `widgets::GAP` is 14).
+  Rows inside a card are 9 to 12 apart with a hairline between them.
+- Corners (`theme::corner`): chips 6, controls 8, callouts 10, cards 14, sidebar 16, pills and toolbar buttons fully
+  round (`corner::ROUND`; today cards are 16).
 
 ## Page anatomy
 
@@ -182,7 +189,7 @@ match this document; "new" means it doesn't exist yet.
 - **Thin marks.** 2-pt lines; columns at most 24 pt wide with 4-pt rounded tops; a 2-pt gap between touching marks; an
   area wash under 25% that fades downwards.
 - **Quiet frame.** Hairline grid in `CARD_HI`, baseline `#48484A`, 3 to 5 ticks at round values, axis labels 12 pt
-  `DIM` with tabular figures.
+  `DIM` with tabular figures (`role::AXIS`).
 - **Label the last point or the extreme, never every point.** A legend whenever there are two series or more. Labels
   stay `TEXT` or `DIM`; the coloured mark next to them carries the identity.
 - **Hover:** on lines, a crosshair snaps to the nearest day and lists every series; columns and cells show their own
@@ -206,10 +213,13 @@ match this document; "new" means it doesn't exist yet.
 
 ## Moving the app to this design
 
-Not started (5 November 2026). In order, each step its own change:
+In progress (15 November 2026) on the `ui-overhaul` branch, which goes into main whole, for the next major release. In
+order, each step its own change:
 
-1. **Tokens and fonts.** `theme.rs`: text tones for red and blue, the data colours, spacing and corner constants, the
-   type roles; Inter with tabular figures; the mono font.
+1. **Tokens and fonts.** Done. `theme.rs` has the text tones (`pal::BAD_TEXT`, `pal::BLUE_TEXT`), the data colours
+   (`pal::data`), spacing (`space`), corners (`corner`) and the type roles (`role`, each a `Role`); Inter with tabular
+   figures (`tools/fonts/freeze_tabular.py`); Hack for mono. Nothing uses the new tokens yet, so only monospaced text
+   changed, and only on Windows (Linux and macOS had Hack already).
 2. **Components.** Restyle and add the functions above in `widgets.rs`. `card_tinted` alone has 60 callers in 10 page
    files, so making it neutral changes most cards at once. Add a kit page (`--page Kit` for `tools\dev\shot.ps1`)
    showing every component and chart, so a change can be checked in one screenshot.

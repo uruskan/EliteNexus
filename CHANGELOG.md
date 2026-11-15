@@ -5,6 +5,11 @@ release time that section becomes the new version and the release workflow publi
 
 ## Unreleased
 
+### Changed
+- **Monospaced text** (the HUD colour matrix you paste in, a Logbook event's JSON, the likelihoods of a body's
+  predicted species on Exploration) is set in Hack, the font that comes with Elite Nexus, on Windows too. It was
+  Cascadia Mono or Consolas from Windows, so it looked different there than on Linux and macOS.
+
 ### Fixed
 - **Exobiology › Unsold Vista Genomics data** (found while looking into GitHub issue #20): samples you had sold could
   stay on the list, and in the estimated payout, when the sale named a species differently from the scan (the names

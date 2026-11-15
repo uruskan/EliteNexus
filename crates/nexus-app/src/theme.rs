@@ -3,8 +3,10 @@
 //! Charcoal layers rather than pure black, Apple's system colours for meaning, one accent (Elite
 //! orange, which is also Apple's system orange), hairline separators instead of boxes, and a clear
 //! type scale set in Inter (bundled; the open typeface closest to Apple's SF Pro).
+//!
+//! docs/DESIGN.md says how each token is used: `pal`, `space`, `corner` and the type roles in `role`.
 
-use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Margin, Shadow, Stroke, TextStyle};
+use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Margin, RichText, Shadow, Stroke, TextFormat, TextStyle};
 use std::sync::Arc;
 
 pub mod pal {
@@ -56,6 +58,15 @@ pub mod pal {
     /// Apple's indigo, in its lighter accessible tone: fleet carriers.
     pub const INDIGO: Color32 = Color32::from_rgb(125, 122, 255);
 
+    // Text tones of the two system colours too dark for text on a card (`BAD` is 4.1:1 there, `BLUE` 3.8:1); these
+    // reach 4.9:1.
+    /// `BAD` as text: danger, loss, wanted.
+    #[allow(dead_code, reason = "the UI overhaul's components and pages use it from step 2 on")]
+    pub const BAD_TEXT: Color32 = Color32::from_rgb(255, 105, 97);
+    /// `BLUE` as text: information.
+    #[allow(dead_code, reason = "the UI overhaul's components and pages use it from step 2 on")]
+    pub const BLUE_TEXT: Color32 = Color32::from_rgb(64, 156, 255);
+
     // The overlay's island: pure black, white text, and opaque equivalents of Apple's translucent greys on black.
     pub const ISLAND: Color32 = Color32::BLACK;
     /// Secondary text on the island (62 % white).
@@ -66,11 +77,46 @@ pub mod pal {
     pub const ISLAND_DIAL: Color32 = Color32::from_rgb(28, 28, 30);
     pub const ISLAND_LINE: Color32 = Color32::from_rgb(58, 58, 60);
     pub const ISLAND_TRACK: Color32 = Color32::from_rgb(41, 41, 42);
+
+    /// Chart colours (docs/DESIGN.md › Data colours), for charts only: a status colour never stands for a series, and
+    /// a series colour never stands for a status.
+    #[allow(dead_code, reason = "charts.rs and the Kit page use them")]
+    pub mod data {
+        use super::{BLUE, CARD_HI, PINK, PURPLE};
+        use egui::Color32;
+
+        /// Series take these in this order and keep them when a filter removes others. One series is `SERIES[0]`; a
+        /// scatter or a map uses only the first three, which stay apart for colour-blind readers too. More than six
+        /// series: fold the rest into "Other" or split the chart. Orange, teal and gold are a step darker than the
+        /// system colours, so they don't outweigh blue.
+        pub const SERIES: [Color32; 6] = [
+            BLUE,
+            Color32::from_rgb(206, 127, 6), // #CE7F06, the accent's hue
+            Color32::from_rgb(1, 166, 189), // #01A6BD, teal
+            PINK,
+            PURPLE,
+            Color32::from_rgb(180, 143, 0), // #B48F00, gold
+        ];
+        /// An amount on a heat map, none to most.
+        pub const HEAT: [Color32; 6] = [
+            CARD_HI,
+            Color32::from_rgb(0, 67, 137),   // #004389
+            Color32::from_rgb(0, 88, 176),   // #0058B0
+            Color32::from_rgb(5, 111, 216),  // #056FD8
+            Color32::from_rgb(23, 134, 255), // #1786FF
+            Color32::from_rgb(99, 166, 254), // #63A6FE
+        ];
+        /// In against out: bars either side of `BASELINE`.
+        pub const IN: Color32 = SERIES[0];
+        pub const OUT: Color32 = SERIES[1];
+        /// A chart's baseline (its grid is hairlines in `CARD_HI`).
+        pub const BASELINE: Color32 = Color32::from_rgb(72, 72, 74);
+    }
 }
 
 /// Semibold: headings, numbers, emphasis.
 pub fn display_family() -> FontFamily {
-    FontFamily::Name("semibold".into())
+    FontFamily::Name(SEMIBOLD.into())
 }
 
 /// Semibold text of `size` (headings, figures, emphasis).
@@ -80,12 +126,34 @@ pub fn display(size: f32) -> FontId {
 
 /// Bold text of `size` (large titles).
 pub fn bold(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name("bold".into()))
+    FontId::new(size, FontFamily::Name(BOLD.into()))
 }
 
 /// Medium text of `size` (the overlay's secondary lines).
 pub fn medium(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name("medium".into()))
+    FontId::new(size, FontFamily::Name(MEDIUM.into()))
+}
+
+// Font families of the bundled Inter: one per weight, and copies of three weights with tabular figures.
+const MEDIUM: &str = "medium";
+const SEMIBOLD: &str = "semibold";
+const BOLD: &str = "bold";
+const TABULAR: &str = "tabular";
+const TABULAR_MEDIUM: &str = "tabular-medium";
+const TABULAR_SEMIBOLD: &str = "tabular-semibold";
+
+/// The family of a weight, with Inter's tabular figures or its proportional ones.
+#[allow(dead_code, reason = "Role::font uses it, from the UI overhaul's step 2 on")]
+fn family(weight: Weight, tabular: bool) -> FontFamily {
+    match (weight, tabular) {
+        (Weight::Mono, _) => FontFamily::Monospace,
+        (Weight::Regular, false) => FontFamily::Proportional,
+        (Weight::Regular, true) => FontFamily::Name(TABULAR.into()),
+        (Weight::Medium, false) => FontFamily::Name(MEDIUM.into()),
+        (Weight::Medium, true) => FontFamily::Name(TABULAR_MEDIUM.into()),
+        (Weight::SemiBold, false) => FontFamily::Name(SEMIBOLD.into()),
+        (Weight::SemiBold, true) => FontFamily::Name(TABULAR_SEMIBOLD.into()),
+    }
 }
 
 /// Phosphor's filled icons at `size` (the overlay's glyphs; `egui_phosphor::fill` names them).
@@ -109,6 +177,142 @@ pub mod size {
     pub const CAPTION: f32 = 12.0;
 }
 
+/// Spacing on a 4-pt base (docs/DESIGN.md › Space and shape). Each step is named for its value in points.
+#[allow(dead_code, reason = "the UI overhaul's components use them from step 2 on")]
+pub mod space {
+    pub const S4: f32 = 4.0;
+    pub const S8: f32 = 8.0;
+    pub const S12: f32 = 12.0;
+    pub const S16: f32 = 16.0;
+    pub const S20: f32 = 20.0;
+    pub const S24: f32 = 24.0;
+    pub const S32: f32 = 32.0;
+    pub const S48: f32 = 48.0;
+    /// Inside a card, on every side.
+    pub const CARD_PAD: f32 = S20;
+    /// Between cards.
+    pub const CARD_GAP: f32 = S16;
+}
+
+/// Corner radii (docs/DESIGN.md › Space and shape): smaller things get smaller corners, so nested shapes stay
+/// concentric.
+#[allow(dead_code, reason = "the UI overhaul's components use them from step 2 on")]
+pub mod corner {
+    use egui::CornerRadius;
+
+    pub const CHIP: CornerRadius = CornerRadius::same(6);
+    /// Buttons, fields, the segmented control.
+    pub const CONTROL: CornerRadius = CornerRadius::same(8);
+    /// Callouts and wells inside a card.
+    pub const CALLOUT: CornerRadius = CornerRadius::same(10);
+    pub const CARD: CornerRadius = CornerRadius::same(14);
+    pub const SIDEBAR: CornerRadius = CornerRadius::same(16);
+    /// Pills and the round toolbar buttons: egui keeps a corner to half the shape's shorter side, so this is as round
+    /// as the shape allows.
+    pub const ROUND: CornerRadius = CornerRadius::same(u8::MAX);
+}
+
+/// A weight of the bundled Inter, or the monospace face.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Weight {
+    Regular,
+    Medium,
+    SemiBold,
+    /// Hack, egui's own monospace font: the same on every system.
+    Mono,
+}
+
+/// A type role of docs/DESIGN.md › Type: size, line height, weight, letter spacing and colour together, so code names
+/// a role rather than a size. The roles are in [`role`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Role {
+    /// Points.
+    pub size: f32,
+    /// Line height in points, for wrapped text ([`Role::paragraph`]). A single line keeps the font's own height: egui
+    /// puts a taller line's extra room under the text, so it would sit high beside other text.
+    pub line: f32,
+    pub weight: Weight,
+    /// Letter spacing in em (negative is tighter); only the roles from 20 pt up have any.
+    pub tracking: f32,
+    pub color: Color32,
+    /// Every digit equally wide (Inter's tabular figures), so numbers in a column and on a chart's axis line up. A big
+    /// figure on its own keeps Inter's proportional digits.
+    pub tabular_figures: bool,
+}
+
+#[allow(dead_code, reason = "the UI overhaul's components, its Kit page and charts.rs use them")]
+impl Role {
+    /// This role with tabular figures.
+    pub const fn tabular(self) -> Role {
+        Role { tabular_figures: true, ..self }
+    }
+
+    /// This role in SemiBold: the value that reads first in a row or a legend.
+    pub const fn semibold(self) -> Role {
+        Role { weight: Weight::SemiBold, ..self }
+    }
+
+    /// This role in another colour, one that means something (`pal::GOOD` for a gain, `pal::BAD_TEXT` for a loss).
+    pub const fn with_color(self, color: Color32) -> Role {
+        Role { color, ..self }
+    }
+
+    pub fn font(self) -> FontId {
+        FontId::new(self.size, family(self.weight, self.tabular_figures))
+    }
+
+    /// Letter spacing in points.
+    pub fn letter_spacing(self) -> f32 {
+        self.tracking * self.size
+    }
+
+    /// `text` in this role: its font, colour and letter spacing.
+    pub fn text(self, text: impl Into<String>) -> RichText {
+        RichText::new(text).font(self.font()).color(self.color).extra_letter_spacing(self.letter_spacing())
+    }
+
+    /// Wrapped text in this role, lines the role's line height apart.
+    pub fn paragraph(self, text: impl Into<String>) -> RichText {
+        self.text(text).line_height(Some(self.line))
+    }
+
+    /// A section of an `egui::text::LayoutJob` in this role (a value and its unit, for one).
+    pub fn format(self) -> TextFormat {
+        TextFormat { font_id: self.font(), color: self.color, extra_letter_spacing: self.letter_spacing(), ..Default::default() }
+    }
+}
+
+/// The type roles of docs/DESIGN.md › Type. The canvas's weights 550 and 650 are Medium and SemiBold here.
+#[allow(dead_code, reason = "the UI overhaul's components, its Kit page and charts.rs use them")]
+pub mod role {
+    use super::{Role, Weight, pal};
+    use egui::Color32;
+
+    const fn role(size: f32, line: f32, weight: Weight, tracking: f32, color: Color32) -> Role {
+        Role { size, line, weight, tracking, color, tabular_figures: false }
+    }
+
+    /// The one big figure of a card or a view (`27.63 B Cr`).
+    pub const FIGURE: Role = role(40.0, 44.0, Weight::SemiBold, -0.03, pal::TEXT);
+    /// A page's title in its header.
+    pub const PAGE_TITLE: Role = role(28.0, 34.0, Weight::SemiBold, -0.02, pal::TEXT);
+    /// The name a card is about: the ship, the system.
+    pub const HEADING: Role = role(20.0, 26.0, Weight::SemiBold, -0.015, pal::TEXT);
+    /// The title of a panel, a card that holds a chart or a table ("Money in and out").
+    pub const PANEL_TITLE: Role = role(15.0, 20.0, Weight::SemiBold, 0.0, pal::TEXT);
+    /// The title of a summary card ("Commander").
+    pub const CARD_TITLE: Role = role(13.0, 18.0, Weight::SemiBold, 0.0, pal::DIM);
+    pub const BODY: Role = role(14.0, 20.0, Weight::Regular, 0.0, pal::TEXT);
+    /// What qualifies the text above it ("Docked at TCG BARBAROS in Orrere"), notes and captions.
+    pub const SECONDARY: Role = role(13.0, 18.0, Weight::Regular, 0.0, pal::DIM);
+    /// The label of a control or a value ("Prices no older than").
+    pub const LABEL: Role = role(12.0, 16.0, Weight::Medium, 0.0, pal::DIM);
+    /// Identifiers and times only (`KFK-L3V`, `14:31`).
+    pub const MONO: Role = role(12.0, 16.0, Weight::Mono, 0.0, pal::TEXT);
+    /// A chart's axis labels (docs/DESIGN.md › Charts): 12 pt, `DIM`, tabular figures.
+    pub const AXIS: Role = role(12.0, 16.0, Weight::Regular, 0.0, pal::DIM).tabular();
+}
+
 /// The first font file found among `names`, in the user's or the system's font folder.
 fn find_font(names: &[&str]) -> Option<Vec<u8>> {
     let mut dirs = Vec::new();
@@ -127,10 +331,16 @@ const INTER_REGULAR: &[u8] = include_bytes!("../../../data/fonts/inter/Inter-Reg
 const INTER_MEDIUM: &[u8] = include_bytes!("../../../data/fonts/inter/Inter-Medium.ttf");
 const INTER_SEMIBOLD: &[u8] = include_bytes!("../../../data/fonts/inter/Inter-SemiBold.ttf");
 const INTER_BOLD: &[u8] = include_bytes!("../../../data/fonts/inter/Inter-Bold.ttf");
-/// Monospace from the system (Cascadia Mono on Windows 11, Consolas everywhere).
-const MONO: &[&str] = &["CascadiaMono.ttf", "consola.ttf"];
+/// Inter with tabular figures: copies whose character map sends the digits to Inter's tabular ones
+/// (tools/fonts/freeze_tabular.py), for numbers in columns and on chart axes.
+const INTER_REGULAR_TNUM: &[u8] = include_bytes!("../../../data/fonts/inter/Inter-Regular-tnum.ttf");
+const INTER_MEDIUM_TNUM: &[u8] = include_bytes!("../../../data/fonts/inter/Inter-Medium-tnum.ttf");
+const INTER_SEMIBOLD_TNUM: &[u8] = include_bytes!("../../../data/fonts/inter/Inter-SemiBold-tnum.ttf");
 
-pub fn install(ctx: &egui::Context) {
+/// The app's fonts: Inter for text, each weight and each tabular copy a family of its own; Phosphor's icons; Segoe UI
+/// and Segoe UI Emoji as fallbacks where the system has them. Monospace is Hack, egui's own (eframe's
+/// `default_fonts`, which `FontDefinitions::default` puts first), so it's the same on every system.
+fn font_definitions() -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
 
@@ -153,15 +363,17 @@ pub fn install(ctx: &egui::Context) {
             f.push("emoji".into());
         }
     }
-    if let Some(bytes) = find_font(MONO) {
-        fonts.font_data.insert("mono".into(), Arc::new(FontData::from_owned(bytes)));
-        if let Some(f) = fonts.families.get_mut(&FontFamily::Monospace) {
-            f.insert(0, "mono".into());
-        }
-    }
     // Each weight falls back to the regular stack (icons, emoji, missing glyphs).
     let proportional = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
-    for (family, bytes) in [("medium", INTER_MEDIUM), ("semibold", INTER_SEMIBOLD), ("bold", INTER_BOLD)] {
+    let weights = [
+        (MEDIUM, INTER_MEDIUM),
+        (SEMIBOLD, INTER_SEMIBOLD),
+        (BOLD, INTER_BOLD),
+        (TABULAR, INTER_REGULAR_TNUM),
+        (TABULAR_MEDIUM, INTER_MEDIUM_TNUM),
+        (TABULAR_SEMIBOLD, INTER_SEMIBOLD_TNUM),
+    ];
+    for (family, bytes) in weights {
         fonts.font_data.insert(family.into(), Arc::new(FontData::from_static(bytes)));
         let mut stack = vec![family.to_string()];
         stack.extend(proportional.iter().cloned());
@@ -170,7 +382,11 @@ pub fn install(ctx: &egui::Context) {
     // The filled icons share the regular set's code points, so they get a family of their own instead of joining the
     // text's fallbacks (Inter first: it answers for letters, the icons fall through to Phosphor).
     egui_phosphor::add_font_bytes_as_family(&mut fonts, ICON_FILL, egui_phosphor::Variant::Fill.font_bytes());
-    ctx.set_fonts(fonts);
+    fonts
+}
+
+pub fn install(ctx: &egui::Context) {
+    ctx.set_fonts(font_definitions());
     // A dark native title bar, so the window frame matches the app.
     ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(egui::SystemTheme::Dark));
 
@@ -262,4 +478,62 @@ pub fn install(ctx: &egui::Context) {
         w.open.fg_stroke = Stroke::new(1.0, pal::TEXT);
         w.open.corner_radius = r;
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::epaint::text::{Fonts, TextOptions};
+
+    /// Laid-out widths through egui's own shaping (HarfRust), so kerning and contextual alternates count too.
+    fn widths(fonts: &mut Fonts, pixels_per_point: f32, font: &FontId, texts: &[&str]) -> Vec<f32> {
+        let mut view = fonts.with_pixels_per_point(pixels_per_point);
+        texts.iter().map(|t| view.layout_no_wrap(t.to_string(), font.clone(), Color32::WHITE).size().x).collect()
+    }
+
+    #[test]
+    fn monospace_is_hack_on_every_system() {
+        let fonts = font_definitions();
+        assert_eq!(fonts.families[&FontFamily::Monospace].first().map(String::as_str), Some("Hack"));
+    }
+
+    #[test]
+    fn tabular_figures_line_up() {
+        let mut fonts = Fonts::new(TextOptions::default(), font_definitions());
+        let groups: [&[&str]; 3] = [&["0000", "1111", "1471", "7474"], &["1,111.11", "7,747.17", "0,000.00"], &["11:11", "00:00"]];
+        for pixels_per_point in [1.0, 1.25] {
+            for weight in [Weight::Regular, Weight::Medium, Weight::SemiBold] {
+                let font = FontId::new(14.0, family(weight, true));
+                for group in groups {
+                    let w = widths(&mut fonts, pixels_per_point, &font, group);
+                    assert!(w.iter().all(|x| (x - w[0]).abs() < 0.01), "{weight:?} at {pixels_per_point}x: {group:?} are {w:?} wide");
+                }
+            }
+        }
+        // Inter's own digits differ in width, so the test can tell the two apart.
+        let w = widths(&mut fonts, 1.0, &FontId::new(14.0, family(Weight::Regular, false)), &["1111", "0000"]);
+        assert!((w[0] - w[1]).abs() > 1.0, "proportional 1111 and 0000: {w:?}");
+    }
+
+    #[test]
+    fn every_role_has_its_fonts() {
+        let mut fonts = Fonts::new(TextOptions::default(), font_definitions());
+        let mut view = fonts.with_pixels_per_point(1.0);
+        let roles = [role::FIGURE, role::PAGE_TITLE, role::HEADING, role::PANEL_TITLE, role::CARD_TITLE, role::BODY, role::SECONDARY, role::LABEL, role::MONO, role::AXIS];
+        for r in roles {
+            assert!(r.size >= size::CAPTION, "{r:?} is below 12 pt");
+            for font in [r.font(), r.tabular().font(), r.semibold().font()] {
+                // A family egui doesn't know panics here.
+                assert!(view.layout_no_wrap("Ag 0".into(), font.clone(), r.color).size().x > 0.0, "{font:?}");
+                // egui's has_glyph says no for every glyph of the font that also holds the replacement glyph, as Hack
+                // does for monospace, so only Inter's families are asked.
+                if font.family != FontFamily::Monospace {
+                    assert!(view.has_glyphs(&font, "Ag 0"), "{font:?}");
+                }
+            }
+        }
+        // Mono is monospaced.
+        let w = widths(&mut fonts, 1.0, &role::MONO.font(), &["Ag 0", "MMMM", "iiii"]);
+        assert!(w.iter().all(|x| (x - w[0]).abs() < 0.01), "monospace: {w:?}");
+    }
 }
