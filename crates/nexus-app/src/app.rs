@@ -361,7 +361,11 @@ impl NexusApp {
         }
         if let Some(cb) = self.clipboard.as_mut() {
             match cb.set_text(next.clone()) {
-                Ok(()) => self.notify(Alert::new(nexus_journal::Timestamp::now(), nexus_model::AlertKind::Navigation, Priority::Low, format!("Next: {next}")).detail("Copied to clipboard")),
+                Ok(()) => {
+                    // The route's Next says "copied" while this is still next.
+                    self.nav.copied = Some(next.clone());
+                    self.notify(Alert::new(nexus_journal::Timestamp::now(), nexus_model::AlertKind::Navigation, Priority::Low, format!("Next: {next}")).detail("Copied to clipboard"));
+                }
                 Err(e) => tracing::warn!("clipboard: {e}"),
             }
         }
@@ -775,6 +779,12 @@ impl NexusApp {
             return;
         };
         let (title, mut subtitle) = page_heading(self.page, gs);
+        // Navigation says where the route it follows goes.
+        if self.page == Page::Navigation
+            && let Some(line) = pages::navigation::header_line(gs, &self.nav)
+        {
+            subtitle = line;
+        }
         drop(model);
         if self.page == Page::Settings {
             subtitle = self.settings_about().to_string();
@@ -1008,6 +1018,7 @@ impl NexusApp {
                 self.exo.tab = pages::exobio::Tab::Find;
                 self.page = Page::Exobiology;
             }
+            Some(pages::navigation::Goto::Carrier) => self.page = Page::Carrier,
             None => {}
         }
         self.after_settings(ui.ctx(), settings_changed, test_voice, restart);
