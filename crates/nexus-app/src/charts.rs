@@ -721,7 +721,6 @@ pub struct Flow {
 /// In against out on one scale, so a big trade run and a small repair bill compare honestly: out to the left of a
 /// baseline, in to the right, each row's figures by its bars; `names` are what in and out are called ("Money in",
 /// "Money out"), in the legend and the tooltips.
-#[allow(dead_code, reason = "the Kit page shows it; Statistics › Activity's Money in and out moves to it with its page (step 4)")]
 pub fn in_out(ui: &mut Ui, id: impl Hash + Debug, names: (&str, &str), rows: &[Flow]) -> Response {
     legend_of(ui, &[(pal::data::IN, names.0), (pal::data::OUT, names.1)], Mark::Square);
     ui.add_space(8.0);
@@ -963,7 +962,6 @@ pub struct HeatDay {
 }
 
 /// How much `v` is of `most`, for a heat map: 0 for nothing, else 1 to 5 by fifths.
-#[allow(dead_code, reason = "the Kit page shows the heat map; no page has one yet")]
 pub fn heat_level(v: f64, most: f64) -> u8 {
     if !(v > 0.0 && most > 0.0) {
         return 0;
@@ -974,7 +972,6 @@ pub fn heat_level(v: f64, most: f64) -> u8 {
 /// An amount over a grid of days: a column a week, Monday at the top, grey for none and brighter blue for more
 /// (`pal::data::HEAT`); `months` label the weeks they start in; `note` sums it up beside the key. A day outside the
 /// period is `None`.
-#[allow(dead_code, reason = "the Kit page shows it; no page has a heat map yet")]
 pub fn heat_map(ui: &mut Ui, id: impl Hash + Debug, weeks: &[[Option<HeatDay>; 7]], months: &[(usize, String)], note: &str) -> Response {
     let days = ["Mon", "", "Wed", "", "Fri", "", "Sun"];
     let side = days.iter().map(|d| text(ui, *d, role::AXIS).size().x).fold(0.0, f32::max) + 8.0;
@@ -1104,7 +1101,6 @@ impl Seed {
 /// Every chart form with sample data, for the Kit page: the data colours, a line with its table, lines with a legend,
 /// columns, in and out, parts of a whole and a heat map. The line and the columns show their crosshair and tooltip
 /// without a pointer, so a screenshot shows them too.
-#[allow(dead_code, reason = "the Kit page shows it; step 2 of the UI overhaul builds that page and the two branches merge together")]
 pub fn kit(ui: &mut Ui) {
     use nexus_data::names::{compact_credits, group_digits};
     use nexus_journal::time::LocalDays;

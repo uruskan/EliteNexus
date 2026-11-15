@@ -823,11 +823,9 @@ fn messages(ui: &mut Ui) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Charts: charts.rs's own kit, once it lands.
+// Charts: charts.rs's own kit.
 
 fn charts(ui: &mut Ui) {
-    heading(ui, "Charts", "Every chart form with sample data comes from charts.rs (charts::kit), in step 3 of the move to docs/DESIGN.md.");
-    widgets::card(ui, "", |ui| {
-        widgets::empty(ui, icon::CHART_BAR, "Charts go here", "charts::kit(ui) draws a line, an area, columns, in and out, a segmented bar and a heat map with sample data.");
-    });
+    heading(ui, "Charts", "Every chart form in charts.rs with sample data: hover one, or Tab to it and use the arrow keys.");
+    crate::charts::kit(ui);
 }
