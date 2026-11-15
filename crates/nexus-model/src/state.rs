@@ -38,7 +38,27 @@ pub enum GameGone {
 pub struct FeedItem {
     pub ts: Timestamp,
     pub event: String,
+    /// The whole line, as the logbook shows and searches it.
     pub text: String,
+    /// The system the line is about, when it's about one (an arrival, a dock, a carrier's jump): a page can set it apart,
+    /// with a copy button. It's in `text` too, from `system_at`.
+    pub system: Option<String>,
+    /// Where the system's name starts in `text`, in bytes; 0 when the line names none.
+    pub system_at: usize,
+}
+
+impl FeedItem {
+    /// The line around the system it's about: the words before the name and after it, without the spaces and
+    /// punctuation that joined them ("Jumped 5.12 ly to", "Orrere", "pop 17.1 k"). None when it names no system.
+    pub fn around_system(&self) -> Option<(&str, &str, &str)> {
+        let system = self.system.as_deref().filter(|s| !s.is_empty())?;
+        let end = self.system_at.checked_add(system.len())?;
+        if self.text.get(self.system_at..end) != Some(system) {
+            return None;
+        }
+        let joint = |c: char| c.is_whitespace() || matches!(c, '—' | '–' | ',' | ':');
+        Some((self.text[..self.system_at].trim_end_matches(joint), system, self.text[end..].trim_start_matches(joint)))
+    }
 }
 
 const FEED_LEN: usize = 300;
@@ -165,10 +185,21 @@ impl GameState {
     }
 
     fn feed(&mut self, ts: Timestamp, event: &str, text: String) {
+        self.push_feed(FeedItem { ts, event: event.to_string(), text, system: None, system_at: 0 });
+    }
+
+    /// A feed line about a system: `before`, the system's name, then `after`.
+    fn feed_in(&mut self, ts: Timestamp, event: &str, before: &str, system: &str, after: &str) {
+        let text = format!("{before}{system}{after}");
+        let system = (!system.is_empty()).then(|| system.to_string());
+        self.push_feed(FeedItem { ts, event: event.to_string(), text, system_at: if system.is_some() { before.len() } else { 0 }, system });
+    }
+
+    fn push_feed(&mut self, item: FeedItem) {
         if self.feed.len() >= FEED_LEN {
             self.feed.pop_front();
         }
-        self.feed.push_back(FeedItem { ts, event: event.to_string(), text });
+        self.feed.push_back(item);
     }
 
     /// Applies one journal event.
@@ -317,7 +348,8 @@ impl GameState {
                 self.exobio.on_system(a.system_address);
                 self.mining.at_body(a.system_address, a.body_id);
                 self.exploration.enter_system(a.system_address, &a.star_system, a.star_pos, ts);
-                self.feed(ts, "Location", format!("In {} — {}", a.star_system, self.location.situation()));
+                let situation = format!(" — {}", self.location.situation());
+                self.feed_in(ts, "Location", "In ", &a.star_system, &situation);
             }
             Event::FSDJump(a) => {
                 self.location.on_arrival(a, ts, ArrivalKind::Jump);
@@ -347,7 +379,7 @@ impl GameState {
                     self.nav_route.drain(..=i);
                 }
                 let pop = if a.population > 0 { format!(", pop {}", compact_credits(a.population as i64)) } else { String::new() };
-                self.feed(ts, "FSDJump", format!("Jumped {:.2} ly to {}{}", dist, a.star_system, pop));
+                self.feed_in(ts, "FSDJump", &format!("Jumped {dist:.2} ly to "), &a.star_system, &pop);
                 let star = self.pending_star_class.as_ref().filter(|(s, _)| *s == a.star_system).map(|(_, c)| nexus_data::exploration::star_description(c));
                 alerts.push_with(|| {
                     Alert::new(ts, AlertKind::Navigation, Priority::Low, format!("Arrived in {}", a.star_system))
@@ -376,7 +408,7 @@ impl GameState {
                 self.carrier.on_carrier_jump(a, ts);
                 self.squadron_carrier.on_carrier_jump(a, ts);
                 self.mining.leave_body();
-                self.feed(ts, "CarrierJump", format!("Carrier jumped to {}", a.star_system));
+                self.feed_in(ts, "CarrierJump", "Carrier jumped to ", &a.star_system, "");
             }
             Event::StartJump(s) => {
                 if s.jump_type == "Hyperspace" {
@@ -411,11 +443,18 @@ impl GameState {
                     market_id: d.market_id,
                 });
                 self.mining.end_session();
-                self.feed(ts, "Docked", format!("Docked at {station} ({})", d.star_system));
+                self.feed_in(ts, "Docked", &format!("Docked at {station} in "), &d.star_system, "");
             }
             Event::Undocked(u) => {
                 self.location.on_undocked();
-                self.feed(ts, "Undocked", format!("Undocked from {}", clean_station_name(&u.station_name)));
+                let station = clean_station_name(&u.station_name);
+                // The event doesn't say the system: it's the one you're in.
+                let system = self.location.system.clone();
+                if system.is_empty() {
+                    self.feed(ts, "Undocked", format!("Undocked from {station}"));
+                } else {
+                    self.feed_in(ts, "Undocked", &format!("Undocked from {station} in "), &system, "");
+                }
             }
             Event::DockingDenied(d) => {
                 let reason = crate::location::denied_reason(d.reason.as_deref().unwrap_or_default());
@@ -1015,7 +1054,7 @@ impl GameState {
                 }
                 let what = if squadron { "Squadron carrier" } else { "Carrier" };
                 let when = r.departure_time.as_deref().and_then(Timestamp::parse).map(|t| t.to_local_string("%H:%M")).unwrap_or_default();
-                self.feed(ts, "CarrierJumpRequest", format!("{what} jump to {} at {}", r.system_name, when));
+                self.feed_in(ts, "CarrierJumpRequest", &format!("{what} jump to "), &r.system_name, &format!(" at {when}"));
                 alerts.push_with(|| {
                     Alert::new(ts, AlertKind::Carrier, Priority::Normal, format!("{what} jump scheduled"))
                         .detail(format!("{} — departs {}", r.system_name, when))
