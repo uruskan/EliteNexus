@@ -35,6 +35,8 @@ pub struct Overrides {
     pub overlay_demo: Option<String>,
     /// The window renderer was set up for a see-through overlay (Settings › Overlay, read at start).
     pub overlay_see_through: bool,
+    /// `--updated <version>`: an update's Restart now started this run, from that version.
+    pub updated_from: Option<String>,
 }
 
 pub struct ScreenshotJob {
@@ -147,6 +149,8 @@ pub struct NexusApp {
     /// when the last was taken.
     eddn_trend: VecDeque<f64>,
     eddn_sampled: Option<Instant>,
+    /// Newer versions: the checks, the banner, the download (update.rs).
+    update: crate::update::Updater,
 }
 
 /// How often the toolbar's EDDN trend line takes the feed's rate, and how many it keeps: the last ten minutes.
@@ -156,7 +160,7 @@ const EDDN_SAMPLES: usize = 20;
 impl NexusApp {
     pub fn new(cc: &eframe::CreationContext<'_>, data_dir: PathBuf, start_page: Option<Page>, shot: Option<ScreenshotJob>, ov: Overrides) -> Self {
         crate::theme::install(&cc.egui_ctx);
-        let (settings, settings_problem) = Settings::load(&data_dir);
+        let (mut settings, settings_problem) = Settings::load(&data_dir);
         let settings_read_only = settings_problem.as_ref().is_some_and(|p| !p.can_save);
         let mut notices = Vec::new();
         if let Some(p) = settings_problem {
@@ -224,6 +228,9 @@ impl NexusApp {
                 alert_history.toggle();
             }
         }
+        // Test runs never check for updates; `--tab update` and its siblings show the update's states.
+        let update = crate::update::Updater::new(live_run, &mut settings.updates, ov.updated_from.clone(), &data_dir, rt.handle().clone(), shot_tab.as_deref());
+        let restarted = ov.updated_from.is_some();
         NexusApp {
             core,
             settings,
@@ -244,7 +251,8 @@ impl NexusApp {
             alert_history,
             speaker,
             applied_scale: 0.0,
-            settings_dirty: None,
+            // The version that ran last (and a waiting update) is saved soon, so a crash doesn't announce an update twice.
+            settings_dirty: live_run.then(Instant::now),
             explo: pages::exploration::ExplorationUi::new(ov.tab.as_deref(), shot.is_some()),
             exo: pages::exobio::ExobioUi::new(ov.tab.as_deref(), shot.is_some()),
             mining_ui: pages::mining::MiningUi::new(ov.tab.as_deref(), shot.is_some()),
@@ -287,11 +295,12 @@ impl NexusApp {
             // The first frames load fonts and textures: nothing is logged in the first 10 seconds.
             slow_frame_logged: Some(Instant::now()),
             deposits_rev: (String::new(), 0, 0),
-            support: crate::support::at_start(live_run, shot_tab.as_deref()),
+            support: crate::support::at_start(live_run, restarted, shot_tab.as_deref()),
             kit,
             // `--demo` screenshots show the trend line as after ten minutes; a run starts it afresh.
             eddn_trend: if demo { [61.0, 66.0, 63.0, 72.0, 69.0, 70.0, 66.0, 78.0, 74.0, 81.0, 77.0, 84.0].into() } else { VecDeque::new() },
             eddn_sampled: demo.then(Instant::now),
+            update,
         }
     }
 
@@ -482,6 +491,10 @@ impl NexusApp {
         let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)));
         let ui = &mut ui;
         sidebar_app(ui, wide);
+        if wide {
+            // A newer version, under the app's name; a click brings its banner back (update.rs).
+            self.update.sidebar_line(ui, &self.settings.updates, SIDEBAR_NAME_X);
+        }
         // The status first and let go: the core thread locks the model, then the status.
         let (phase_live, last_live) = {
             let status = self.core.status.read();
@@ -724,6 +737,7 @@ impl NexusApp {
 
     fn content(&mut self, ui: &mut Ui) {
         self.notices(ui);
+        self.update.banner(ui, &self.settings.updates);
         if self.page == Page::Kit {
             // Sample data only: the kit needs no commander, nor journals read.
             self.page_header(ui, Page::Kit.label(), page_about(Page::Kit));
@@ -875,6 +889,8 @@ impl NexusApp {
                     overlay_see_through: self.overlay.see_through(),
                     last_screenshot: self.shots.last(),
                     agents: self.mcp.status(),
+                    update: &mut self.update,
+                    live: self.overrides.journal_dir.is_none() && self.shot.is_none(),
                 };
                 pages::settings::show(ui, &mut cx);
                 settings_changed = cx.changed;
@@ -998,6 +1014,8 @@ impl NexusApp {
             overlay_see_through: self.overlay.see_through(),
             last_screenshot: self.shots.last(),
             agents: self.mcp.status(),
+            update: &mut self.update,
+            live: self.overrides.journal_dir.is_none() && self.shot.is_none(),
         };
         // Scrolls: with the settings banner above it, a short window would otherwise cut off the folder's buttons.
         egui::ScrollArea::vertical().id_salt(("page", Page::Settings as u8, settings_page)).auto_shrink([false, false]).show(ui, |ui| {
@@ -1313,6 +1331,9 @@ fn paint_app_tile(p: &egui::Painter, rect: Rect, fade: f32) {
 const SMALL: Role = Role { weight: Weight::Regular, ..role::LABEL };
 
 /// The app at the top of the sidebar: its tile, name and version (the tile alone on the rail).
+/// How far the app's name sits from the sidebar's inner edge: the tile's 8 in, its 32 and 11 more.
+const SIDEBAR_NAME_X: f32 = 8.0 + 32.0 + 11.0;
+
 fn sidebar_app(ui: &mut Ui, wide: bool) {
     const TILE: f32 = 32.0;
     let (row, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 2.0 + TILE + 10.0), Sense::hover());
@@ -1324,7 +1345,7 @@ fn sidebar_app(ui: &mut Ui, wide: bool) {
         let name = p.layout_job(LayoutJob::single_section("Elite Nexus".into(), Role { tracking: -0.01, ..role::PANEL_TITLE }.format()));
         let version = p.layout_job(LayoutJob::single_section(env!("CARGO_PKG_VERSION").into(), SMALL.format()));
         let top = tile.center().y - (name.size().y + version.size().y) / 2.0;
-        let x = tile.right() + 11.0;
+        let x = row.left() + SIDEBAR_NAME_X;
         let below = top + name.size().y;
         p.galley(egui::pos2(x, top), name, pal::TEXT);
         p.galley(egui::pos2(x, below), version, pal::DIM);
@@ -1484,6 +1505,11 @@ impl eframe::App for NexusApp {
             self.nav.planned = Some(route);
         }
         self.watch_game();
+        // While the game runs, a downloaded update waits for Elite Nexus to close (the banner says so).
+        let playing = self.game_process.running() == Some(true);
+        if self.update.tick(ctx, &mut self.settings.updates, playing) {
+            self.settings_dirty = Some(Instant::now());
+        }
         self.auto_copy_next();
         self.remember_deposits();
         self.follow_flight();
@@ -1633,6 +1659,10 @@ impl NexusApp {
         let welcome_ahead = !self.settings.welcomed && self.shot.is_none() && !matches!(self.core.status.read().phase, Phase::Error(_));
         if !welcome_ahead &&self.support.as_mut().is_some_and(|card| card.show(&ctx)) {
             self.support = None;
+        }
+        // "What's new" for an update, when the commander opened it.
+        if self.update.windows(&ctx, &mut self.settings.updates) {
+            self.settings_dirty = Some(Instant::now());
         }
         self.toasts(&ctx);
         // "Copied Orrere" and the like, at the bottom, clear of the alerts at the top right.
