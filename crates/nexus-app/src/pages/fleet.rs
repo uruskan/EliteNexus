@@ -687,6 +687,8 @@ const DATA_INSET: f32 = 12.0;
 const ITEM_W: f32 = 320.0;
 const NEAR_W: f32 = 190.0;
 const PASTE_W: f32 = 760.0;
+/// The paste card keeps to `PASTE_W` only in a page at least this wide: 240 pt or more left beside it reads as meant.
+const PASTE_CAP_FROM: f32 = 1000.0;
 /// A ship to start from, as a pill names it (`widgets::pill`): 13 pt Medium.
 const PILL: Role = Role { weight: Weight::Medium, color: pal::TEXT, ..role::SECONDARY };
 
@@ -957,8 +959,11 @@ fn need_row(ui: &mut Ui, n: &mut Need) {
 /// Where a build comes from, before there's one: pasted, or one of the commander's ships.
 fn paste_card(ui: &mut Ui, gs: &GameState, st: &mut BuyUi) {
     ui.scope(|ui| {
-        // A form reads best about a line's length wide.
-        ui.set_max_width(PASTE_W);
+        // A form reads best about a line's length wide, where that leaves a clear space beside it; in a narrower
+        // window the card takes the whole width rather than stop just short of the cards above it.
+        if ui.available_width() >= PASTE_CAP_FROM {
+            ui.set_max_width(PASTE_W);
+        }
         card(ui, "Build", |ui| paste_box(ui, gs, st));
     });
 }
