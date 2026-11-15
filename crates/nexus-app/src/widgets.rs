@@ -523,6 +523,76 @@ pub fn empty_with(ui: &mut Ui, icon: &str, title: &str, hint: &str, action: Opti
     clicked
 }
 
+/// How a [`banner`] reads: information, a warning, or danger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Info,
+    Warn,
+    Danger,
+}
+
+/// The icon of a [`banner`], in points.
+const BANNER_ICON: f32 = 18.0;
+
+/// A banner, above a page's content or in a card: what happened (`title`, a sentence) and what it means or what to do
+/// (`detail`), in one paragraph, on the tone's tint with its icon, so the colour isn't all that says it: information in
+/// blue, a warning in yellow, danger in red.
+pub fn banner(ui: &mut Ui, tone: Tone, title: &str, detail: &str) {
+    banner_impl(ui, tone, title, detail, None::<fn(&mut Ui)>);
+}
+
+/// [`banner`] with buttons at its right. `actions` adds them right to left, so the first one added is the rightmost
+/// (Close, say).
+pub fn banner_with(ui: &mut Ui, tone: Tone, title: &str, detail: &str, actions: impl FnOnce(&mut Ui)) {
+    banner_impl(ui, tone, title, detail, Some(actions));
+}
+
+fn banner_impl(ui: &mut Ui, tone: Tone, title: &str, detail: &str, actions: Option<impl FnOnce(&mut Ui)>) {
+    use egui_phosphor::regular as icon;
+    let (tint, strength, glyph, ink) = match tone {
+        Tone::Info => (pal::BLUE, 0.13, icon::INFO, pal::BLUE_TEXT),
+        Tone::Warn => (pal::WARN, 0.11, icon::WARNING, pal::WARN),
+        Tone::Danger => (pal::BAD, 0.14, icon::WARNING_CIRCLE, pal::BAD_TEXT),
+    };
+    let line = |r: Role| egui::TextFormat { line_height: Some(r.line), ..r.format() };
+    let mut job = egui::text::LayoutJob::default();
+    job.append(title, 0.0, line(role::BODY.semibold()));
+    if !detail.is_empty() {
+        job.append(" ", 0.0, line(role::BODY));
+        job.append(detail, 0.0, line(role::BODY.with_color(pal::DIM)));
+    }
+    // Beside buttons the text comes down to their middle (a one-line banner reads centred), and the padding is a
+    // little less, as the buttons fill the height.
+    let lift = if actions.is_some() { (CONTROL_H - role::BODY.line) / 2.0 } else { 0.0 };
+    let margin = if actions.is_some() { Margin { left: 16, right: 12, top: 12, bottom: 12 } } else { Margin::symmetric(16, 14) };
+    egui::Frame::new().fill(tint.gamma_multiply(strength)).corner_radius(corner::CALLOUT).inner_margin(margin).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = space::S12;
+            // The icon on the first line's middle.
+            let (r, _) = ui.allocate_exact_size(Vec2::new(BANNER_ICON, lift + role::BODY.line), Sense::hover());
+            ui.painter().text(Pos2::new(r.center().x, r.bottom() - role::BODY.line / 2.0), Align2::CENTER_CENTER, glyph, FontId::proportional(BANNER_ICON), ink);
+            let text = |ui: &mut Ui| {
+                ui.vertical(|ui| {
+                    ui.add_space(lift);
+                    ui.add(egui::Label::new(job).wrap());
+                });
+            };
+            match actions {
+                None => text(ui),
+                Some(add) => {
+                    ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                        ui.spacing_mut().item_spacing.x = space::S8;
+                        add(ui);
+                        ui.add_space(space::S4);
+                        ui.with_layout(Layout::left_to_right(Align::Min), text);
+                    });
+                }
+            }
+        });
+    });
+}
+
 /// A table column heading: 12 pt SemiBold in `DIM`.
 pub fn th(ui: &mut Ui, text: &str) {
     ui.label(TH.text(text));

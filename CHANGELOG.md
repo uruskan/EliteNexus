@@ -14,7 +14,9 @@ release time that section becomes the new version and the release workflow publi
   A page's tabs are words with an orange line under the one you're on (in a narrow window they wrap onto a second
   row instead of running off the edge); in a switch between views, the highlight slides to the one you pick. The
   tables on Market and Fleet › Plan a loadout draw a hairline between rows instead of stripes, under small grey
-  headings, and outline the selected row.
+  headings, and outline the selected row. The notices at the top of the window (a settings file that couldn't be
+  read, an unclean exit, running from the zip, an old cockpit-light dimmer) are yellow banners: what happened and
+  what to do in one paragraph, their buttons at the right.
 - **Monospaced text** (the HUD colour matrix you paste in, a Logbook event's JSON, the likelihoods of a body's
   predicted species on Exploration) is set in Hack, the font that comes with Elite Nexus, on Windows too. It was
   Cascadia Mono or Consolas from Windows, so it looked different there than on Linux and macOS.

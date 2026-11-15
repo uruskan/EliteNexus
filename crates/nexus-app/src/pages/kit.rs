@@ -628,6 +628,14 @@ fn table(ui: &mut Ui) {
 
 fn messages(ui: &mut Ui) {
     heading(ui, "Telling you things", "Say what happened, what it means and what to do; name where data comes from and what it can't show.");
+    widgets::banner(ui, widgets::Tone::Info, "Nothing leaves this PC unless you ask.", "Uploads to EDDN, EDSM and Inara are off until you switch each one on in Accounts & sync, and they only ever send what happens from then on.");
+    ui.add_space(space::S8);
+    widgets::banner_with(ui, widgets::Tone::Warn, "EDDN isn't connected.", "Prices stop updating until it reconnects; what you see is from 18 h ago.", |ui| {
+        widgets::button(ui, "Reconnect");
+    });
+    ui.add_space(space::S8);
+    widgets::banner(ui, widgets::Tone::Danger, "Hull at 18%.", "One more hard landing could destroy the ship; your rebuy is 1.8 M Cr. Repair before you jump.");
+    ui.add_space(space::S16);
     widgets::cards(ui, 2, 420.0, |c| {
         c.add(|ui| {
             widgets::card(ui, "", |ui| {

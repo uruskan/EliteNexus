@@ -1,13 +1,13 @@
 //! Notices above every page: what the commander should know from the start (the settings file, how the last run
 //! ended, running from the zip, an old cockpit-light dimmer), until closed.
 
-use crate::theme::pal;
-use crate::widgets;
-use egui::{RichText, Ui};
-use egui_phosphor::regular as icon;
+use crate::theme::space;
+use crate::widgets::{self, Tone};
+use egui::Ui;
 use std::path::Path;
 
 pub struct Notice {
+    /// A sentence, full stop and all: the banner runs `text` on after it.
     pub title: &'static str,
     pub text: String,
     /// Off while it still applies (settings that aren't being saved).
@@ -22,27 +22,28 @@ pub enum Action {
     CockpitLights,
 }
 
-/// Draws the notices. Returns the action the commander followed, other than opening the data folder (done here);
-/// following a notice closes it.
+/// Draws the notices, each a warning banner with its buttons at the right. Returns the action the commander followed,
+/// other than opening the data folder (done here); following a notice closes it.
 pub fn show(ui: &mut Ui, notices: &mut Vec<Notice>, data_dir: &Path) -> Option<Action> {
     let (mut close, mut followed) = (None, None);
     for (i, n) in notices.iter().enumerate() {
-        widgets::card_tinted(ui, icon::WARNING, n.title, pal::WARN, |ui| {
-            ui.add(egui::Label::new(RichText::new(&n.text).color(pal::TEXT)).wrap());
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
+        if !n.closable && n.action.is_none() {
+            widgets::banner(ui, Tone::Warn, n.title, &n.text);
+        } else {
+            // Right to left: Close at the far right, the way on beside it.
+            widgets::banner_with(ui, Tone::Warn, n.title, &n.text, |ui| {
+                if n.closable && widgets::button(ui, "Close").clicked() {
+                    close = Some(i);
+                }
                 if n.action == Some(Action::DataFolder) && widgets::button(ui, "Open data folder").on_hover_text(data_dir.display().to_string()).clicked() {
                     crate::folders::reveal(data_dir);
                 }
                 if n.action == Some(Action::CockpitLights) && widgets::button(ui, "Open Cockpit lights").clicked() {
                     followed = Some(Action::CockpitLights);
                 }
-                if n.closable && widgets::button(ui, "Close").clicked() {
-                    close = Some(i);
-                }
             });
-        });
-        ui.add_space(12.0);
+        }
+        ui.add_space(space::S12);
     }
     if let Some(i) = close {
         notices.remove(i);
@@ -62,7 +63,7 @@ pub fn old_dimmer_installed() -> bool {
 
 pub fn old_dimmer() -> Notice {
     Notice {
-        title: "Your cockpit-light dimmer can crash the game",
+        title: "Your cockpit-light dimmer can crash the game.",
         text: "It's still the install from Elite Nexus 0.3.0, which runs a pattern on every shader the game loads and crashes it near the newer fleet carriers. Update on the Cockpit lights tab replaces it; Remove takes it out.".into(),
         closable: true,
         action: Some(Action::CockpitLights),
@@ -84,7 +85,7 @@ pub fn last_run(data_dir: &Path) -> Option<Notice> {
     } else {
         "It may have crashed, or it was ended without closing (the computer shut down, or it was force-quit). nexus.log in the data folder shows what it was doing; Elite Nexus sends nothing by itself."
     };
-    Some(Notice { title: "Elite Nexus didn't close normally last time", text: text.into(), closable: true, action: Some(Action::DataFolder) })
+    Some(Notice { title: "Elite Nexus didn't close normally last time.", text: text.into(), closable: true, action: Some(Action::DataFolder) })
 }
 
 /// A normal exit: the next start has nothing to report.
@@ -96,7 +97,7 @@ pub fn clean_exit(data_dir: &Path) {
 pub fn running_from_zip() -> Option<Notice> {
     let exe = std::env::current_exe().ok()?;
     crate::settings::inside_zip(&exe).then(|| Notice {
-        title: "Elite Nexus is running from inside its zip file",
+        title: "Elite Nexus is running from inside its zip file.",
         text: "Windows unpacks it to a temporary folder each time it starts, so your settings and the market database don't last, and a second copy can start alongside this one. Unzip it into a folder of its own (Extract All…) and start it from there.".into(),
         closable: true,
         action: None,

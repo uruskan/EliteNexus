@@ -151,7 +151,7 @@ impl NexusApp {
         let mut notices = Vec::new();
         if let Some(p) = settings_problem {
             // While nothing is saved it stays: changes made then would otherwise be lost without a word.
-            notices.push(crate::notices::Notice { title: "Your settings file couldn't be read as it was", text: p.what, closable: p.can_save, action: Some(crate::notices::Action::DataFolder) });
+            notices.push(crate::notices::Notice { title: "Your settings file couldn't be read as it was.", text: p.what, closable: p.can_save, action: Some(crate::notices::Action::DataFolder) });
         }
         // Test runs (screenshots) leave the marker and the notices of real runs alone.
         if shot.is_none() {

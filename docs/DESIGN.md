@@ -174,7 +174,7 @@ match this document; "new" means it doesn't exist yet.
 | Freshness | new | A dot and "18 h ago": `GOOD` under 1 h, `GRAY` to 12 h, `WARN` older |
 | System name | new (`widgets::system_name`) | Name with a visible copy button; "Copied" toast |
 | Table | `table`, `th_sort` (restyle) | Hairlines instead of stripes; headers 12 pt `DIM` with the sort arrow; numbers right-aligned and tabular; a name over its system in a two-line cell |
-| Banner | new | Info, warning or danger: what happened, what it means, what to do, an optional action |
+| Banner | `banner`, `banner_with` (`Tone`) | Info, warning or danger: what happened, what it means, what to do, in one paragraph; buttons at the right |
 | Toast, tooltip | new, `on_hover_ui` | Short; a tooltip explains a column or a control |
 | Empty state | `empty` (restyle) | Icon in a circle, a title, one line saying how to fill it, an optional action |
 | Loading | new | Keep the last results, dimmed, with a thin progress bar; never blank the page |
