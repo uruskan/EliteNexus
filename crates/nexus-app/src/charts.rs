@@ -720,7 +720,7 @@ pub struct Flow {
 /// "Money out"), in the legend and the tooltips.
 #[allow(dead_code, reason = "the Kit page shows it; Statistics › Activity's Money in and out moves to it with its page (step 4)")]
 pub fn in_out(ui: &mut Ui, id: impl Hash + Debug, names: (&str, &str), rows: &[Flow]) -> Response {
-    legend(ui, &[(0, names.0), (1, names.1)], Mark::Square);
+    legend_of(ui, &[(pal::data::IN, names.0), (pal::data::OUT, names.1)], Mark::Square);
     ui.add_space(8.0);
     let row_h = 32.0;
     let width = ui.available_width().max(160.0);
@@ -746,7 +746,7 @@ pub fn in_out(ui: &mut Ui, id: impl Hash + Debug, names: (&str, &str), rows: &[F
         job.wrap = egui::text::TextWrapping::truncate_at_width(name_w - 10.0);
         let g = p.layout_job(job);
         p.galley(Pos2::new(rect.left(), y - g.size().y / 2.0), g, pal::TEXT);
-        for (amount, words, colour, left) in [(r.outflow, &r.out_text, series_color(1), true), (r.inflow, &r.in_text, series_color(0), false)] {
+        for (amount, words, colour, left) in [(r.outflow, &r.out_text, pal::data::OUT, true), (r.inflow, &r.in_text, pal::data::IN, false)] {
             let l = len(amount);
             if l > 0.0 {
                 let bar = if left { Rect::from_x_y_ranges((mid - l)..=mid, (y - 7.0)..=(y + 7.0)) } else { Rect::from_x_y_ranges(mid..=(mid + l), (y - 7.0)..=(y + 7.0)) };
@@ -766,10 +766,10 @@ pub fn in_out(ui: &mut Ui, id: impl Hash + Debug, names: (&str, &str), rows: &[F
         let r = &rows[i];
         let mut lines: Vec<TipLine> = Vec::new();
         if r.inflow > 0.0 {
-            lines.push((Some(series_color(0)), format!("{} {}", names.0, r.in_text)));
+            lines.push((Some(pal::data::IN), format!("{} {}", names.0, r.in_text)));
         }
         if r.outflow > 0.0 {
-            lines.push((Some(series_color(1)), format!("{} {}", names.1, r.out_text)));
+            lines.push((Some(pal::data::OUT), format!("{} {}", names.1, r.out_text)));
         }
         tooltip(ui, resp.id, Pos2::new(mid, rect.top() + i as f32 * row_h), Place::Above, &r.name, &lines, Mark::Square, true, None);
     }
@@ -922,6 +922,12 @@ fn paint_mark(p: &egui::Painter, at: Pos2, mark: Mark, c: Color32) {
 /// A legend, for a chart of two series or more: each series' mark in its colour (`items`: its colour index and name),
 /// the names `DIM`, in a row that wraps.
 pub fn legend(ui: &mut Ui, items: &[(usize, &str)], mark: Mark) {
+    let items: Vec<(Color32, &str)> = items.iter().map(|(i, name)| (series_color(*i), *name)).collect();
+    legend_of(ui, &items, mark);
+}
+
+/// A [`legend`] of colours from `pal::data` other than the series', such as in and out.
+fn legend_of(ui: &mut Ui, items: &[(Color32, &str)], mark: Mark) {
     let mark_w = if mark == Mark::Line { 14.0 } else { 12.0 };
     ui.scope(|ui| {
         // Rows as tall as the names rather than a control's 28 points, so a legend that wraps stays one block.
@@ -937,7 +943,7 @@ pub fn legend(ui: &mut Ui, items: &[(usize, &str)], mark: Mark) {
                 if !ui.is_rect_visible(r) {
                     continue;
                 }
-                paint_mark(ui.painter(), Pos2::new(r.left(), r.center().y), mark, series_color(*colour));
+                paint_mark(ui.painter(), Pos2::new(r.left(), r.center().y), mark, *colour);
                 ui.painter().galley(Pos2::new(r.left() + mark_w + 7.0, r.center().y - g.size().y / 2.0), g, SMALL.color);
             }
         });
