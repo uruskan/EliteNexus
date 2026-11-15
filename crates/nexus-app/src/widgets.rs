@@ -1488,6 +1488,33 @@ pub fn badge_wrap_height<'a>(ctx: &egui::Context, tags: impl IntoIterator<Item =
     stacked_height(wrap_lines(&widths, width, TAG_GAP).len(), sizes.first().map_or(0.0, |s| s.y), TAG_GAP)
 }
 
+/// [`badge_wrap`] with a tooltip on the badges that have one (an empty tip for none): what a predicted species pays and
+/// how far apart its samples must be, say. Each is a badge's text, its colour and its tip. In a table, size the row with
+/// [`badge_wrap_height`], as for [`badge_wrap`].
+pub fn badge_wrap_tips<'a>(ui: &mut Ui, tags: impl IntoIterator<Item = (&'a str, Color32, &'a str)>) {
+    let tags: Vec<(&str, Color32, &str)> = tags.into_iter().collect();
+    let sizes: Vec<Vec2> = tags.iter().map(|(t, _, _)| badge_size(ui, t)).collect();
+    let widths: Vec<f32> = sizes.iter().map(|s| s.x).collect();
+    let width = ui.available_width();
+    let lines = wrap_lines(&widths, width, TAG_GAP);
+    let height = stacked_height(lines.len(), sizes.first().map_or(0.0, |s| s.y), TAG_GAP);
+    ui.allocate_ui_with_layout(Vec2::new(width, height), Layout::top_down(Align::Min), |ui| {
+        ui.spacing_mut().item_spacing = Vec2::splat(TAG_GAP);
+        ui.spacing_mut().interact_size.y = 0.0;
+        for line in lines {
+            ui.horizontal(|ui| {
+                for i in line {
+                    let (text, color, tip) = tags[i];
+                    let r = badge(ui, text, color);
+                    if !tip.is_empty() {
+                        r.on_hover_text(tip);
+                    }
+                }
+            });
+        }
+    });
+}
+
 /// `lines` lines `height` tall, `gap` apart.
 fn stacked_height(lines: usize, height: f32, gap: f32) -> f32 {
     if lines == 0 { 0.0 } else { lines as f32 * height + (lines - 1) as f32 * gap }
