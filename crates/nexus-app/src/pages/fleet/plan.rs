@@ -2,7 +2,7 @@
 //! shields, armour, power, mass, cost), and where to buy what's new. Builds can be saved, compared and shared.
 //! Figures: `nexus_data::fitting`.
 
-use crate::theme::{corner, display, pal, role, size, space, Role, Weight};
+use crate::theme::{corner, pal, role, space, Role, Weight};
 use crate::widgets::{self, badge, card, card_with, footnote, short_credits, Tone};
 use compare::{Choice, CompareWith, Pick};
 use egui::{Align, Color32, CornerRadius, Label, Layout, Margin, Response, RichText, Sense, Ui, Vec2};
@@ -390,16 +390,14 @@ fn start(ui: &mut Ui, gs: &GameState, st: &mut PlanUi) {
         return;
     }
     if !st.builds.list.is_empty() || st.builds.problem.is_some() || st.builds.notice.is_some() {
-        ui.add_space(widgets::GAP);
+        gap(ui);
         saved_card(ui, gs, st);
         if st.plan.is_some() {
             return;
         }
     }
-    ui.add_space(widgets::GAP);
-    card(ui, "Every hull", |ui| {
-        ui.add(Label::new(RichText::new("Sort them by price, speed, shields, armour, mass or slots; a ship's name starts a plan from it as a shipyard sells it.").color(pal::DIM)).wrap());
-        ui.add_space(6.0);
+    gap(ui);
+    widgets::panel(ui, "Every hull", "Sort them by price, speed, shields, armour, mass or slots; click a ship to start a plan from it as a shipyard sells it.", |_| {}, |ui| {
         if let Some(h) = hulls::table(ui) {
             st.start_stock(h);
         }
@@ -408,14 +406,16 @@ fn start(ui: &mut Ui, gs: &GameState, st: &mut PlanUi) {
 
 /// The saved builds: open, rename or delete each.
 fn saved_card(ui: &mut Ui, gs: &GameState, st: &mut PlanUi) {
-    card(ui, "Your saved builds", |ui| {
+    let count = match st.builds.list.len() {
+        1 => "1 build".to_string(),
+        n => format!("{n} builds"),
+    };
+    widgets::panel(ui, "Your saved builds", &format!("{count}: open one to plan from it, rename it or delete it"), |_| {}, |ui| {
         if let Some(p) = &st.builds.problem {
-            ui.add(Label::new(RichText::new(format!("{} {p}", icon::WARNING_CIRCLE)).color(pal::BAD)).wrap());
-            ui.add_space(4.0);
+            widgets::callout(ui, Tone::Danger, p, "", "");
         }
         if let Some(n) = &st.builds.notice {
-            ui.add(Label::new(RichText::new(format!("{} {n}", icon::INFO)).color(pal::WARN)).wrap());
-            ui.add_space(4.0);
+            widgets::callout(ui, Tone::Warn, n, "", "");
         }
         let (mut open, mut rename, mut delete, mut cancel) = (None, None, None, false);
         let list = &st.builds.list;
@@ -423,16 +423,16 @@ fn saved_card(ui: &mut Ui, gs: &GameState, st: &mut PlanUi) {
         widgets::table(ui, "plan-saved", |t| {
             t.vscroll(false)
                 .column(widgets::flex_column(160.0))
-                .column(egui_extras::Column::initial(150.0).at_least(110.0))
-                .column(egui_extras::Column::initial(110.0).at_least(96.0))
-                .column(egui_extras::Column::exact(180.0).resizable(false))
-                .header(28.0, |mut h| {
+                .column(egui_extras::Column::exact(150.0))
+                .column(egui_extras::Column::exact(110.0))
+                .column(egui_extras::Column::exact(180.0))
+                .header(panels::HEAD_H, |mut h| {
                     for t in ["Build", "Ship", "Saved", ""] {
                         h.col(|ui| widgets::th(ui, t));
                     }
                 })
                 .body(|body| {
-                    body.rows(38.0, list.len(), |mut row| {
+                    body.rows(panels::LINE_ROW_H + space::S8, list.len(), |mut row| {
                         let i = row.index();
                         let Some(b) = list.get(i) else { return };
                         // The name, or while it's renamed the field to type it in: Enter keeps it, Escape doesn't.
@@ -448,7 +448,7 @@ fn saved_card(ui: &mut Ui, gs: &GameState, st: &mut PlanUi) {
                                 }
                             }
                             _ => {
-                                ui.add(Label::new(RichText::new(&b.name).color(pal::TEXT)).truncate());
+                                ui.add(Label::new(NAME.text(&b.name)).truncate());
                             }
                         });
                         row.col(|ui| {
@@ -456,7 +456,7 @@ fn saved_card(ui: &mut Ui, gs: &GameState, st: &mut PlanUi) {
                             ui.add(Label::new(b.hull()).truncate()).on_hover_text(format!("{}{mine}", b.hull()));
                         });
                         row.col(|ui| {
-                            ui.label(RichText::new(nexus_journal::Timestamp(b.saved).to_local_string("%d %b %Y")).color(pal::DIM));
+                            ui.label(role::SECONDARY.tabular().text(nexus_journal::Timestamp(b.saved).to_local_string("%d %b %Y")));
                         });
                         row.col(|ui| {
                             ui.horizontal(|ui| {
@@ -503,7 +503,7 @@ fn saved_card(ui: &mut Ui, gs: &GameState, st: &mut PlanUi) {
             st.renaming = None;
         }
         if let Some(p) = &st.rename_problem {
-            ui.add(Label::new(RichText::new(format!("{} {p}", icon::WARNING_CIRCLE)).color(pal::WARN)).wrap());
+            ui.add(Label::new(role::SECONDARY.with_color(pal::WARN).paragraph(format!("{} {p}", icon::WARNING_CIRCLE))).wrap());
         }
         footnote(ui, "Saved on this computer, in Elite Nexus's data folder (builds.json), with the engineering planned for each.");
         if let Some((i, name)) = rename {
@@ -534,13 +534,12 @@ fn saved_card(ui: &mut Ui, gs: &GameState, st: &mut PlanUi) {
 /// Where to start: a new hull, one of your ships, or a pasted build.
 fn start_card(ui: &mut Ui, gs: &GameState, st: &mut PlanUi) {
     card(ui, "Plan a loadout", |ui| {
-        ui.add(Label::new(RichText::new("Plan a ship's modules and see what they come to as you change them: jump range, speed, shields, armour, power, mass and cost. Then find the stations that sell what you'd buy.").color(pal::DIM)).wrap());
-        ui.add_space(10.0);
-        ui.label(RichText::new("Start from a new hull").font(display(size::CALLOUT)));
-        ui.add_space(4.0);
-        // In a row, so the field's ▾ (the whole list) sits beside it.
-        let done = ui
-            .horizontal(|ui| {
+        ui.add(Label::new(role::BODY.with_color(pal::DIM).paragraph("Plan a ship's modules and see what they come to as you change them: jump range, speed, shields, armour, power, mass and cost. Then find the stations that sell what you'd buy.")).wrap());
+        widgets::block_gap(ui);
+        // Three ways to start, each under its label (docs/DESIGN.md › Fields: the label above, help under it).
+        let done = widgets::labelled(ui, "Start from a new hull", |ui| {
+            // In a row, so the field's ▾ (the whole list) sits beside it.
+            ui.horizontal(|ui| {
                 widgets::combobox(ui, "plan-hull", &mut st.hull_text, "Type a ship: Python, Mandalay, Type-9…", 360.0, |typed| {
                     let k = nexus_data::commodities::name_key(typed);
                     fitting::hulls()
@@ -550,7 +549,8 @@ fn start_card(ui: &mut Ui, gs: &GameState, st: &mut PlanUi) {
                         .collect()
                 })
             })
-            .inner;
+            .inner
+        });
         if let Some(name) = done.picked
             && let Some(h) = fitting::hulls().iter().find(|h| h.name == name)
         {
@@ -560,17 +560,17 @@ fn start_card(ui: &mut Ui, gs: &GameState, st: &mut PlanUi) {
         let mut mine: Vec<&Ship> = gs.fleet.ships.values().filter(|s| s.loadout_json.is_some()).collect();
         mine.sort_by(|a, b| (Some(b.id) == gs.fleet.current_ship_id).cmp(&(Some(a.id) == gs.fleet.current_ship_id)).then(b.total_value().cmp(&a.total_value())));
         if !mine.is_empty() {
-            ui.add_space(12.0);
-            ui.label(RichText::new("Or plan changes to one of your ships").font(display(size::CALLOUT)));
-            ui.add_space(4.0);
+            widgets::block_gap(ui);
             let mut pick = None;
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-                for s in &mine {
-                    if widgets::pill(ui, false, &super::ship_label(s)).clicked() {
-                        pick = Some(*s);
+            widgets::labelled(ui, "Or plan changes to one of your ships", |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::splat(space::S8);
+                    for s in &mine {
+                        if widgets::pill(ui, false, &super::ship_label(s)).clicked() {
+                            pick = Some(*s);
+                        }
                     }
-                }
+                });
             });
             if let Some(s) = pick {
                 st.start_from_ship(s);
@@ -580,20 +580,19 @@ fn start_card(ui: &mut Ui, gs: &GameState, st: &mut PlanUi) {
                 footnote(ui, &format!("{without} more of your ships have no recorded build: the game writes a ship's modules to its journal only while you fly it. Fly one once and it appears here."));
             }
         }
-        ui.add_space(12.0);
-        ui.label(RichText::new("Or paste a build").font(display(size::CALLOUT)));
-        ui.add_space(4.0);
-        let edit = ui.add(egui::TextEdit::multiline(&mut st.paste).hint_text("A SLEF export from EDSY or Coriolis, a link from either that opens a build, or a build copied on the Ships tab").desired_rows(2).desired_width(f32::INFINITY));
-        if edit.changed() && !st.paste.trim().is_empty() {
-            let text = st.paste.clone();
-            if let Err(e) = st.start_pasted(&text) {
-                st.error = Some(e);
+        widgets::block_gap(ui);
+        widgets::labelled(ui, "Or paste a build", |ui| {
+            let edit = ui.add(egui::TextEdit::multiline(&mut st.paste).hint_text("A SLEF export from EDSY or Coriolis, a link from either that opens a build, or a build copied on the Ships tab").desired_rows(2).desired_width(f32::INFINITY));
+            if edit.changed() && !st.paste.trim().is_empty() {
+                let text = st.paste.clone();
+                if let Err(e) = st.start_pasted(&text) {
+                    st.error = Some(e);
+                }
             }
-        }
-        if let Some(e) = &st.error {
-            ui.add_space(4.0);
-            ui.add(Label::new(RichText::new(format!("{} {e}", icon::WARNING_CIRCLE)).color(pal::BAD)).wrap());
-        }
+            if let Some(e) = &st.error {
+                ui.add(Label::new(role::SECONDARY.with_color(pal::BAD_TEXT).paragraph(format!("{} {e}", icon::WARNING_CIRCLE))).wrap());
+            }
+        });
     });
 }
 
