@@ -5,9 +5,9 @@
 //! searchable, with the zeros put away. Every chart fits the period shown, and amounts read as "19.1 B".
 
 use crate::charts;
-use crate::theme::{display, pal, size};
-use crate::widgets::{self, GAP, bar, card_tinted, card_with, cards, footnote, section, short_credits};
-use egui::{Align, Color32, Layout, RichText, Ui};
+use crate::theme::{display, pal, role, size, space};
+use crate::widgets::{self, Figure, GAP, StatTile, bar, card_tinted, cards, footnote, section, short_credits};
+use egui::{Align, Color32, Layout, RichText, Ui, Vec2};
 use egui_phosphor::regular as icon;
 use nexus_data::names::{compact_credits, group_digits};
 use nexus_data::ranks::RankKind;
@@ -15,7 +15,7 @@ use nexus_journal::time::LocalDays;
 use nexus_journal::Timestamp;
 use nexus_model::career::{self, Career, Record, Unit};
 use nexus_model::history::LedgerCategory;
-use nexus_model::period::{Day, Records, Summary, Window};
+use nexus_model::period::{Day, Money, Records, Summary, Window};
 use nexus_model::ships::ShipSummary;
 use nexus_model::GameState;
 use std::sync::Arc;
@@ -212,18 +212,36 @@ fn bars(ui: &mut Ui, items: &[(String, String, i64)], tint: Color32) {
     }
 }
 
-/// "▲ 12% on the 30 days before", or why there's nothing to compare with.
-fn compared(now: f64, before: f64) -> Option<(String, Color32)> {
+/// How a period's figure compares with the `period` before it ("30 days"), for a stat tile: "+16% on the 30 days
+/// before" and whether it went up, "None in the 30 days before" (no direction), or nothing when both are zero.
+fn compared(now: f64, before: f64, period: &str) -> Option<(String, Option<bool>)> {
     if before == 0.0 && now == 0.0 {
         return None;
     }
     if before == 0.0 {
-        return Some((format!("{} none in the period before", icon::TREND_UP), pal::DIM));
+        return Some((format!("None in the {period} before"), None));
     }
     let pct = (now - before) / before.abs() * 100.0;
-    let (glyph, colour) = if pct >= 0.0 { (icon::TREND_UP, pal::GOOD) } else { (icon::TREND_DOWN, pal::BAD) };
-    let pct = if pct.abs() >= 1_000.0 { format!("{:.0}×", now / before) } else { format!("{:.0}%", pct.abs()) };
-    Some((format!("{glyph} {pct} on the period before"), colour))
+    let text = if pct.abs() >= 1_000.0 {
+        format!("{:.0} times the {period} before", now / before)
+    } else {
+        format!("{}{:.0}% on the {period} before", if pct >= 0.0 { "+" } else { "\u{2212}" }, pct.abs())
+    };
+    Some((text, Some(pct >= 0.0)))
+}
+
+/// Space between two blocks of a tab: [`GAP`], whatever the item spacing.
+fn next_block(ui: &mut Ui) {
+    ui.add_space(GAP - ui.spacing().item_spacing.y);
+}
+
+/// An amount with its sign, "+245.4 M Cr" or "−786 k Cr" (a true minus), and "0 Cr" for none.
+fn signed_credits(v: i64) -> String {
+    match v.signum() {
+        1 => format!("+{}", short_credits(v)),
+        -1 => format!("\u{2212}{}", short_credits(-v)),
+        _ => short_credits(0),
+    }
 }
 
 fn plural(n: usize, one: &str, many: &str) -> String {
@@ -569,9 +587,10 @@ fn activity_card(ui: &mut Ui, gs: &GameState, a: &Activity) {
     });
 }
 
-/// The four figures at the top of a tab: four in a row, or two and two when narrow (never three and one).
+/// The four figures at the top of a tab: four in a row when each has the canvas's 220 points, else two and two (never
+/// three and one).
 fn tile_row(ui: &mut Ui, add: impl FnOnce(&mut widgets::Cards)) {
-    let cols = if ui.available_width() >= 4.0 * 190.0 + 3.0 * GAP { 4 } else { 2 };
+    let cols = if ui.available_width() >= 4.0 * 220.0 + 3.0 * GAP { 4 } else { 2 };
     cards(ui, cols, 150.0, add);
 }
 
@@ -673,6 +692,26 @@ struct Period {
     window: Window,
     now: Summary,
     before: Option<Summary>,
+    /// The period's first calendar day (the commander's own, local), and each of its days from then to today, an empty
+    /// one too: the tiles' trends and the chart by day.
+    first: i64,
+    days: Vec<Day>,
+}
+
+impl Period {
+    fn compute(gs: &GameState, window: Window, compare: bool) -> Period {
+        let now = Summary::compute(gs, window);
+        let mut calendar = LocalDays::default();
+        let first = calendar.day(window.start);
+        let last = calendar.day(Timestamp(window.end.0 - 1)).max(first);
+        let days = (first..=last).map(|d| now.days.get(&d).copied().unwrap_or_default()).collect();
+        Period { window, before: compare.then(|| Summary::compute(gs, window.before())), now, first, days }
+    }
+
+    /// A measure of each day, oldest first, for a trend line.
+    fn trend(&self, of: fn(&Day) -> f64) -> Vec<f64> {
+        self.days.iter().map(of).collect()
+    }
 }
 
 /// Why a period holds none of something: the journals don't reach it, or the commander didn't play in it. None when
@@ -700,15 +739,35 @@ fn none_in(gs: &GameState, w: Window, what: &str) -> String {
     }
 }
 
-/// The period picker the Activity and Ships tabs share (remembered between runs): the days picked (0 for all time) and
-/// the stretch of time they cover, up to now.
+/// The period picker the Activity and Ships tabs share (remembered between runs), with the line beside it that says
+/// which days it covers: the days picked (0 for all time) and the stretch of time they cover, up to now.
 fn pick_period(ui: &mut Ui, gs: &GameState, now: Timestamp) -> (u32, Window) {
     let id = range_id();
     let mut days: u32 = ui.data_mut(|d| *d.get_persisted_mut_or(id, 30u32));
-    if widgets::segmented(ui, &mut days, &RANGES) {
-        ui.data_mut(|d| d.insert_persisted(id, days));
-    }
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(space::S16, 10.0);
+        if widgets::segmented(ui, &mut days, &RANGES) {
+            ui.data_mut(|d| d.insert_persisted(id, days));
+        }
+        // Whole, beside the picker or under it.
+        ui.add(egui::Label::new(role::SECONDARY.text(covers(days, range_start(days, now, gs.history.first()), now))).extend());
+    });
     (days, Window { start: range_start(days, now, gs.history.first()), end: Timestamp(now.0 + 1) })
+}
+
+/// "the last 30 days", "all time".
+fn span_words(days: u32) -> String {
+    if days == 0 { "all time".into() } else { format!("the last {days} days") }
+}
+
+/// The line beside the period picker: "Everything below is for the last 30 days: 18 Oct to 16 Nov 2026".
+fn covers(days: u32, start: Timestamp, now: Timestamp) -> String {
+    let span = span_words(days);
+    if start >= now {
+        return format!("Everything below is for {span}.");
+    }
+    let from = if start.to_local_string("%Y") == now.to_local_string("%Y") { start.to_local_string("%-d %b") } else { start.to_local_string("%-d %b %Y") };
+    format!("Everything below is for {span}: {from} to {}", now.to_local_string("%-d %b %Y"))
 }
 
 fn activity_tab(ui: &mut Ui, gs: &GameState) {
@@ -719,70 +778,84 @@ fn activity_tab(ui: &mut Ui, gs: &GameState) {
     let start = window.start;
     // Worked out again every ten seconds at most (journal lines arrive faster than that during a scan), and at once for
     // another period or commander.
-    let p = cached(ui, "period", (&gs.cmdr.fid, &gs.cmdr.name, days, start, now.0 / 10), || {
-        // Compared only with a period the journals cover whole.
-        let before = (days > 0 && first.is_some_and(|f| f <= window.before().start)).then(|| Summary::compute(gs, window.before()));
-        Period { window, now: Summary::compute(gs, window), before }
+    // Compared only with a period the journals cover whole.
+    let compare = days > 0 && first.is_some_and(|f| f <= window.before().start);
+    let p = cached(ui, "period", (&gs.cmdr.fid, &gs.cmdr.name, days, start, now.0 / 10), || Period::compute(gs, window, compare));
+    // Worked out again every ten seconds at most, and at once when the balance moves.
+    let b = cached(ui, "balance", (&gs.cmdr.fid, &gs.cmdr.name, days, start, now.0 / 10, h.credit_samples.len(), gs.cmdr.credits), || {
+        balance(&credit_steps(&h.credit_samples, start.0, now.0, gs.cmdr.credits), start.0, now.0)
     });
     let s = &p.now;
-    let span = if days == 0 { "all time".to_string() } else { format!("the last {days} days") };
-    let coverage = match first {
-        Some(f) => format!("From your journals: Elite Nexus has read them back to {}.", f.to_local_string("%d %b %Y")),
-        None => "From your journals, as Elite Nexus reads them.".into(),
-    };
-    let compare = if p.before.is_some() { " Arrows compare with the period before: as long a stretch of time, just before it." } else { "" };
-    footnote(ui, &format!("{coverage}{compare}"));
-    ui.add_space(6.0);
+    let span = span_words(days);
+    next_block(ui);
 
-    let before = |f: fn(&Summary) -> f64| p.before.as_ref().and_then(|b| compared(f(s), f(b)));
+    let period = format!("{days} days");
+    let before = |f: fn(&Summary) -> f64| p.before.as_ref().and_then(|b| compared(f(s), f(b), &period));
     tile_row(ui, |cs| {
         cs.add(|ui| {
             let earned = s.money.earned();
-            let mut lines = Vec::new();
-            if s.play_secs >= 600 && earned > 0 {
-                lines.push((format!("{} an hour in the game", short_credits((earned as f64 / (s.play_secs as f64 / 3_600.0)) as i64)), pal::DIM));
-            }
-            lines.extend(before(|x| x.money.earned() as f64));
-            if earned == 0 && lines.is_empty() {
-                lines.push(("nothing sold, cashed in or handed in".into(), pal::DIM));
-            }
-            let sign = if earned > 0 { "+" } else { "" };
-            tile(ui, icon::HAND_COINS, "Earned", pal::GOOD, &format!("{sign}{}", short_credits(earned)), if earned >= 0 { pal::GOOD } else { pal::BAD }, &lines);
-        });
-        cs.add(|ui| {
-            let mut lines = Vec::new();
-            if s.sessions > 0 {
-                lines.push((format!("{} over {}", plural(s.sessions, "session", "sessions"), plural(s.days_played, "day", "days")), pal::DIM));
-            }
-            lines.extend(before(|x| x.play_secs as f64));
-            tile(ui, icon::CLOCK, "Time in the game", pal::PURPLE, &career::duration(s.play_secs), pal::TEXT, &lines);
-        });
-        cs.add(|ui| {
-            let mut lines = vec![(format!("{:.0} ly · {} · {} new", s.ly, plural(s.systems, "system", "systems"), group_digits(s.first_visits as i64)), pal::DIM)];
-            lines.extend(before(|x| x.jumps as f64));
-            tile(ui, icon::PATH, "Jumps", pal::CYAN, &group_digits(s.jumps as i64), pal::TEXT, &lines);
-        });
-        cs.add(|ui| {
-            let steps = credit_steps(&h.credit_samples, start.0, now.0, gs.cmdr.credits);
-            let line = match (steps.first(), steps.last()) {
-                (Some(a), Some(b)) => {
-                    let c = b.1 - a.1;
-                    (format!("{}{} in {span}", if c > 0 { "+" } else { "" }, short_credits(c)), if c >= 0 { pal::GOOD } else { pal::BAD })
-                }
-                _ => ("no balance recorded in this period".into(), pal::DIM),
+            let info = if s.play_secs >= 600 && earned > 0 {
+                format!("{} an hour in the game", short_credits((earned as f64 / (s.play_secs as f64 / 3_600.0)) as i64))
+            } else if earned == 0 {
+                "Nothing sold, cashed in or handed in".into()
+            } else {
+                "Sold, cashed in or handed in".into()
             };
-            tile(ui, icon::WALLET, "Balance", pal::GOLD, &short_credits(gs.cmdr.credits), pal::GOLD, &[line]);
+            period_tile(ui, "Earned", &short_credits(earned), before(|x| x.money.earned() as f64), &info, &p.trend(|d| d.earned as f64));
+        });
+        cs.add(|ui| {
+            let info = if s.sessions > 0 { format!("{} over {}", plural(s.sessions, "session", "sessions"), plural(s.days_played, "day", "days")) } else { String::new() };
+            period_tile(ui, "Time in the game", &career::duration(s.play_secs), before(|x| x.play_secs as f64), &info, &p.trend(|d| d.play_secs as f64));
+        });
+        cs.add(|ui| {
+            let info = format!("{} ly · {} · {} new", group_digits(s.ly.round() as i64), plural(s.systems, "system", "systems"), group_digits(s.first_visits as i64));
+            period_tile(ui, "Jumps", &group_digits(s.jumps as i64), before(|x| x.jumps as f64), &info, &p.trend(|d| f64::from(d.jumps)));
+        });
+        cs.add(|ui| {
+            // The change over the period, from the balance it began with to the latest.
+            let change = match (b.line[0].points.first(), b.line[0].points.last()) {
+                (Some(a), Some(z)) if z[1] != a[1] => Some((format!("{} in {span}", signed_credits((z[1] - a[1]).round() as i64)), Some(z[1] > a[1]))),
+                (Some(_), Some(_)) => Some((format!("Unchanged over {span}"), None)),
+                _ => Some(("No balance recorded in this period".to_string(), None)),
+            };
+            period_tile(ui, "Balance", &short_credits(gs.cmdr.credits), change, "", &b.ends);
         });
     });
-    ui.add_space(GAP);
+    next_block(ui);
     cards(ui, 2, 360.0, |cs| {
-        cs.add(|ui| credits_chart(ui, gs, days, start.0, now.0));
-        cs.add(|ui| period_money(ui, gs, &p, &span));
+        cs.add(|ui| balance_panel(ui, &b));
+        cs.add(|ui| money_panel(ui, gs, &p, &span));
     });
-    ui.add_space(GAP);
+    next_block(ui);
     by_day(ui, gs, &p);
     section(ui, "What you did");
     period_activities(ui, gs, &p, &span);
+    let coverage = match first {
+        Some(f) => format!("From your journals: Elite Nexus has read them back to {}.", f.to_local_string("%-d %b %Y")),
+        None => "From your journals, as Elite Nexus reads them.".into(),
+    };
+    let compare = match (days, &p.before) {
+        (0, _) => String::new(),
+        (_, Some(_)) => format!(" The tiles compare with the {days} days just before."),
+        (_, None) => format!(" The tiles have nothing to compare with: your journals don't cover the {days} days before."),
+    };
+    footnote(ui, &format!("{coverage}{compare}"));
+}
+
+/// A tile of the Activity tab: its figure, how it compares with the period before (or a note), a line on what it's made
+/// of, and its trend over the period day by day, at the bottom so the tiles' trends line up.
+fn period_tile(ui: &mut Ui, label: &str, value: &str, compared: Option<(String, Option<bool>)>, info: &str, trend: &[f64]) {
+    let mut tile = StatTile::new(label, value).trend(trend).trend_at_bottom();
+    tile = match &compared {
+        Some((text, Some(up))) => tile.change(text, *up),
+        Some((text, None)) => tile.note(text),
+        None if !info.is_empty() => tile.note(info),
+        None => tile,
+    };
+    if compared.is_some() && !info.is_empty() {
+        tile = tile.detail(info);
+    }
+    tile.show(ui);
 }
 
 /// The balance chart, worked out once a period: its line, the days its crosshair snaps to and its extent.
@@ -798,6 +871,8 @@ struct Balance {
     hi: f64,
     /// The balance the period began with.
     opening: f64,
+    /// The balance at the end of each day, and now for today: the Balance tile's trend (none without a line).
+    ends: Vec<f64>,
 }
 
 /// The balance chart from `start` to `now` (unix seconds), its line `steps` ([`credit_steps`]).
@@ -809,31 +884,30 @@ fn balance(steps: &[(i64, i64)], start: i64, now: i64) -> Balance {
     let (today, end) = (calendar.day(Timestamp(now)), calendar.at(Timestamp(now)));
     let first = steps.first().map_or(today, |&(t, _)| calendar.day(Timestamp(t))).min(today);
     let days: Vec<i64> = (first..=today).collect();
-    let snaps = days.iter().map(|d| if *d == today { end } else { (d + 1) as f64 }).collect();
+    let snaps: Vec<f64> = days.iter().map(|d| if *d == today { end } else { (d + 1) as f64 }).collect();
     let (lo, hi) = points.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p[1]), hi.max(p[1])));
     let opening = points.first().map_or(0.0, |p| p[1]);
+    let ends = if points.len() < 2 { Vec::new() } else { snaps.iter().map(|x| charts::value_at(&points, *x).unwrap_or(opening)).collect() };
     let last = steps.last().map(|s| short_credits(s.1));
-    Balance { line: [charts::Series { name: "Balance".into(), color: 0, points, last }], snaps, days, x: (calendar.at(Timestamp(start)), end), lo, hi, opening }
+    Balance { line: [charts::Series { name: "Balance".into(), color: 0, points, last }], snaps, days, x: (calendar.at(Timestamp(start)), end), lo, hi, opening, ends }
 }
 
-fn credits_chart(ui: &mut Ui, gs: &GameState, days: u32, start: i64, now: i64) {
-    let h = &gs.history;
-    // Worked out again every ten seconds at most, and at once when the balance moves.
-    let b = cached(ui, "balance", (&gs.cmdr.fid, &gs.cmdr.name, days, start, now / 10, h.credit_samples.len(), gs.cmdr.credits), || {
-        balance(&credit_steps(&h.credit_samples, start, now, gs.cmdr.credits), start, now)
-    });
+/// The Balance panel: the balance over the period as a step line, filling its card down to the bottom of the row
+/// beside Money in and out, or as a table of the end of each day.
+fn balance_panel(ui: &mut Ui, b: &Balance) {
     // A log scale shows the hundreds of millions next to the billions; remembered between runs.
     let log_id = egui::Id::new("stats-credits-log");
     // Both the title row (the switches) and the chart read them: Cells let the switches change them first.
     let log = std::cell::Cell::new(ui.data_mut(|d| *d.get_persisted_mut_or(log_id, false)));
     let table = std::cell::Cell::new(false);
-    card_with(
+    widgets::panel(
         ui,
         "Balance",
+        "Your credits over the period, a step at each change",
         |ui| {
             table.set(charts::table_view(ui, "stats-balance"));
             if !table.get() {
-                ui.add_space(8.0);
+                ui.add_space(space::S8);
                 let mut on = log.get();
                 if widgets::toggle(ui, &mut on, "Log scale").on_hover_text("Each step up the axis is ten times more: small and large balances both show").changed() {
                     log.set(on);
@@ -843,9 +917,12 @@ fn credits_chart(ui: &mut Ui, gs: &GameState, days: u32, start: i64, now: i64) {
         },
         |ui| {
             if b.line[0].points.len() < 2 {
-                ui.label(RichText::new("Your journals hold no balance for this period.").color(pal::DIM));
+                ui.add(egui::Label::new(role::SECONDARY.paragraph("Your journals hold no balance for this period.")).wrap());
                 return;
             }
+            // As tall as the canvas draws it, or taller to reach the bottom of the row (a long list of money in and
+            // out beside it); past 520 points a taller line shows no more.
+            let height = widgets::card_fill(ui, 286.0, 0.0, 520.0);
             let at = |i: usize| charts::value_at(&b.line[0].points, b.snaps[i]);
             if table.get() {
                 // Newest first, each day with its change on the day before (the first day's on the balance the period
@@ -858,7 +935,7 @@ fn credits_chart(ui: &mut Ui, gs: &GameState, days: u32, start: i64, now: i64) {
                     let change = before.map_or(String::new(), |p| format!("{}{}", if v > p { "+" } else { "" }, compact_credits((v - p).round() as i64)));
                     vec![LocalDays::label(b.days[i], "%d %b %Y"), group_digits(v.round() as i64), change]
                 };
-                charts::table(ui, "stats-balance", &["Day", "Balance, Cr", "Change, Cr"], n, &row, 240.0);
+                charts::table(ui, "stats-balance", &["Day", "Balance, Cr", "Change, Cr"], n, &row, height);
                 return;
             }
             let label = |i: usize| LocalDays::label(b.days[i], "%d %b");
@@ -868,7 +945,7 @@ fn credits_chart(ui: &mut Ui, gs: &GameState, days: u32, start: i64, now: i64) {
             };
             let money = |v: f64| compact_credits(v.round() as i64);
             let y = credit_axis(b.lo, b.hi, log.get(), &money);
-            charts::line(ui, "stats-balance", &charts::Line { series: &b.line, x: b.x, snaps: &b.snaps, label: &label, tip: &tip, y, height: 240.0, pinned: None });
+            charts::line(ui, "stats-balance", &charts::Line { series: &b.line, x: b.x, snaps: &b.snaps, label: &label, tip: &tip, y, height, pinned: None });
         },
     );
 }
@@ -900,107 +977,187 @@ fn ledger_label(c: LedgerCategory, earned: bool) -> &'static str {
     }
 }
 
-fn period_money(ui: &mut Ui, gs: &GameState, p: &Period, span: &str) {
-    let m = &p.now.money;
-    card_tinted(ui, icon::COINS, "Money in and out", pal::GOLD, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 26.0;
-            widgets::stat(ui, "in", format!("+{}", short_credits(m.income_total())), pal::GOOD);
-            widgets::stat(ui, "out", format!("-{}", short_credits(m.spending_total())), pal::BAD);
-            let net = m.net();
-            widgets::stat(ui, "net", format!("{}{}", if net > 0 { "+" } else { "" }, short_credits(net)), if net >= 0 { pal::GOOD } else { pal::BAD });
-        });
-        ui.add_space(8.0);
-        let parts = |flows: &[nexus_model::period::Flow], earned: bool| -> Vec<Part> { flows.iter().map(|f| Part { label: ledger_label(f.category, earned).into(), amount: f.amount }).collect() };
-        let mut out = parts(&m.spending, false);
-        if m.unsold_cargo > 0 {
-            out.push(Part { label: "Cargo bought, not sold".into(), amount: m.unsold_cargo });
-            out.sort_by_key(|p| std::cmp::Reverse(p.amount));
+/// What a category is called on a row that has money both in and out ("Ships": some sold, some bought).
+fn both_label(c: LedgerCategory) -> &'static str {
+    match c {
+        LedgerCategory::Outfitting => "Modules and gear",
+        LedgerCategory::Ammo => "Limpets and ammunition",
+        LedgerCategory::Materials => "Micro-resources",
+        LedgerCategory::Carrier => "Carriers",
+        c => ledger_label(c, true),
+    }
+}
+
+/// A row of Money in and out: a category (none for cargo bought and not sold) and what came in and went out by it.
+struct MoneyRow {
+    category: Option<LedgerCategory>,
+    inflow: i64,
+    outflow: i64,
+}
+
+impl MoneyRow {
+    /// The row's name: what its one side is called, or the category's own name when it has both.
+    fn name(&self) -> &'static str {
+        match self.category {
+            None => "Cargo bought, not sold",
+            Some(c) if self.inflow > 0 && self.outflow > 0 => both_label(c),
+            Some(c) => ledger_label(c, self.inflow > 0),
         }
-        if m.income.is_empty() && out.is_empty() {
-            ui.label(RichText::new(none_in(gs, p.window, &format!("Nothing earned or spent in {span}."))).color(pal::DIM));
+    }
+
+    /// What its money in and its money out are called in its tooltip.
+    fn sides(&self) -> (String, String) {
+        match self.category {
+            None => (String::new(), self.name().to_string()),
+            Some(c) => (ledger_label(c, true).to_string(), ledger_label(c, false).to_string()),
+        }
+    }
+}
+
+/// Money in and out by category, the largest first (by the larger of its in and out), with the cargo bought and not
+/// sold as a row of its own.
+fn money_rows(m: &Money) -> Vec<MoneyRow> {
+    let mut rows: Vec<MoneyRow> = m.income.iter().map(|f| MoneyRow { category: Some(f.category), inflow: f.amount, outflow: 0 }).collect();
+    for f in &m.spending {
+        match rows.iter_mut().find(|r| r.category == Some(f.category)) {
+            Some(r) => r.outflow += f.amount,
+            None => rows.push(MoneyRow { category: Some(f.category), inflow: 0, outflow: f.amount }),
+        }
+    }
+    if m.unsold_cargo > 0 {
+        rows.push(MoneyRow { category: None, inflow: 0, outflow: m.unsold_cargo });
+    }
+    rows.sort_by_key(|r| std::cmp::Reverse(r.inflow.max(r.outflow)));
+    rows
+}
+
+/// The Money in and out panel: in, out and the net as figures whose keys are the chart's colours, then a row per
+/// category with its money in to the right of a line and its money out to the left, on one scale.
+fn money_panel(ui: &mut Ui, gs: &GameState, p: &Period, span: &str) {
+    let m = &p.now.money;
+    widgets::panel(ui, "Money in and out", "By what earned or cost it", |_| {}, |ui| {
+        let net = m.net();
+        let (income, spent, net_text) = (signed_credits(m.income_total()), signed_credits(-m.spending_total()), signed_credits(net));
+        let net_ink = match net.signum() {
+            1 => pal::GOOD,
+            -1 => pal::BAD_TEXT,
+            _ => pal::TEXT,
+        };
+        widgets::key_figures(ui, &[Figure::new(&income, "In").key(pal::data::IN), Figure::new(&spent, "Out").key(pal::data::OUT), Figure::new(&net_text, "Net").color(net_ink)]);
+        let rows = money_rows(m);
+        ui.add_space(space::S16 - ui.spacing().item_spacing.y);
+        if rows.is_empty() {
+            ui.add(egui::Label::new(role::SECONDARY.paragraph(none_in(gs, p.window, &format!("Nothing earned or spent in {span}.")))).wrap());
         } else {
-            for (title, list, earned) in [("In", parts(&m.income, true), true), ("Out", out, false)] {
-                ui.label(RichText::new(title).font(display(size::FOOTNOTE)).color(pal::DIM));
-                if list.is_empty() {
-                    ui.label(RichText::new(if earned { "Nothing sold, cashed in or handed in." } else { "Nothing spent." }).color(pal::DIM));
-                } else {
-                    breakdown(ui, ("money", earned), &list, 5);
-                }
-                ui.add_space(6.0);
-            }
+            widgets::hairline(ui);
+            ui.add_space(space::S12);
+            // "+135.2 M", "−1,535": under 10,000 whole, with its digits grouped.
+            let amount = |v: i64, sign: &str| match v {
+                ..=0 => String::new(),
+                1..10_000 => format!("{sign}{}", group_digits(v)),
+                _ => format!("{sign}{}", compact_credits(v)),
+            };
+            let flows: Vec<charts::Flow> = rows
+                .iter()
+                .map(|r| charts::Flow { name: r.name().into(), inflow: r.inflow as f64, outflow: r.outflow as f64, in_text: amount(r.inflow, "+"), out_text: amount(r.outflow, "\u{2212}") })
+                .collect();
+            let sides = |i: usize| rows[i].sides();
+            charts::in_out_table(ui, "stats-money", ["Category", "Out", "In"], &flows, &sides, "Money in and out by category");
         }
         if m.moved != 0 {
             let what = if m.moved < 0 { format!("{} moved to your fleet carrier", short_credits(-m.moved)) } else { format!("{} taken from your fleet carrier", short_credits(m.moved)) };
-            ui.add(egui::Label::new(RichText::new(format!("{what} isn't counted: it stays yours.")).size(size::FOOTNOTE).color(pal::DIM)).wrap());
+            ui.add(egui::Label::new(role::SECONDARY.paragraph(format!("{what} isn't counted: it stays yours."))).wrap());
         }
-        footnote(
-            ui,
-            "Trade counts by its profit: what a sale fetched over what the cargo cost. Cargo bought and not sold in the period (delivered to a construction or a mission, lost, or still aboard) counts as spent, at cost. From your journal: a mission a wingmate shared and handed in isn't here (the game writes no journal line for it), but its credits are in your balance.",
-        );
+        widgets::card_bottom(ui, |ui| {
+            footnote(
+                ui,
+                "Trade counts by its profit: what a sale fetched over what the cargo cost. Cargo bought and not sold in the period (delivered to a construction or a mission, lost, or still aboard) counts as spent, at cost. From your journal: a mission a wingmate shared and handed in isn't here (the game writes no journal line for it), but its credits are in your balance.",
+            );
+        });
     });
 }
 
 /// What the chart by day shows.
 const METRICS: [(u8, &str); 4] = [(0, "Jumps"), (1, "Light years"), (2, "Earned"), (3, "Time")];
 
+/// A day's measure on the chart by day: jumps, light years, credits earned or hours in the game.
+fn day_value(d: &Day, metric: u8) -> f64 {
+    match metric {
+        0 => f64::from(d.jumps),
+        1 => d.ly,
+        2 => d.earned as f64,
+        _ => d.play_secs as f64 / 3_600.0,
+    }
+}
+
 fn by_day(ui: &mut Ui, gs: &GameState, p: &Period) {
     let id = egui::Id::new("stats-day-metric");
-    let metric = std::cell::Cell::new(ui.data_mut(|d| *d.get_persisted_mut_or(id, 0u8)));
+    let metric = std::cell::Cell::new(ui.data_mut(|d| *d.get_persisted_mut_or(id, 0u8)).min(3));
     let table = std::cell::Cell::new(false);
-    card_with(
+    let earned = |v: i64| format!("{}{}", if v > 0 { "+" } else { "" }, short_credits(v));
+    // The period's best day by the measure shown, named under the title (the first of equals).
+    let m = metric.get();
+    let best = p.days.iter().enumerate().rev().filter(|(_, d)| day_value(d, m) > 0.0).max_by(|a, b| day_value(a.1, m).total_cmp(&day_value(b.1, m)));
+    let note = match best {
+        Some((i, d)) => {
+            let amount = match m {
+                0 => plural(d.jumps as usize, "jump", "jumps"),
+                1 => format!("{} ly", group_digits(d.ly.round() as i64)),
+                2 => short_credits(d.earned),
+                _ => career::duration(d.play_secs),
+            };
+            format!("Most: {amount} on {}", LocalDays::label(p.first + i as i64, "%-d %b"))
+        }
+        None => "Nothing in this period".into(),
+    };
+    widgets::panel(
         ui,
         "By day",
+        &note,
         |ui| {
             table.set(charts::table_view(ui, "stats-by-day"));
             // The table has every measure.
             if !table.get() {
-                ui.add_space(8.0);
+                ui.add_space(space::S8);
                 ui.scope(|ui| {
                     ui.set_max_width(360.0);
                     let mut m = metric.get();
                     if widgets::segmented(ui, &mut m, &METRICS) {
                         metric.set(m);
                         ui.data_mut(|d| d.insert_persisted(id, m));
+                        // The note above names the best day by this measure from the next frame.
+                        ui.ctx().request_repaint();
                     }
                 });
             }
         },
         |ui| {
             let metric = metric.get();
-            let value = |d: &Day| match metric {
-                0 => f64::from(d.jumps),
-                1 => d.ly,
-                2 => d.earned as f64,
-                _ => d.play_secs as f64 / 3_600.0,
-            };
+            let value = |d: &Day| day_value(d, metric);
             let days_of = &p.now.days;
-            let earned = |v: i64| format!("{}{}", if v > 0 { "+" } else { "" }, short_credits(v));
             if table.get() {
                 // Newest first, the days anything was recorded.
                 let list: Vec<(&i64, &Day)> = days_of.iter().rev().filter(|(_, d)| d.jumps > 0 || d.ly > 0.0 || d.earned != 0 || d.play_secs > 0).collect();
                 if list.is_empty() {
-                    ui.label(RichText::new(none_in(gs, p.window, "Nothing recorded in this period.")).color(pal::DIM));
+                    ui.add(egui::Label::new(role::SECONDARY.paragraph(none_in(gs, p.window, "Nothing recorded in this period."))).wrap());
                     return;
                 }
                 let row = |i: usize| {
                     let (day, d) = list[i];
                     vec![LocalDays::label(*day, "%d %b %Y"), group_digits(i64::from(d.jumps)), format!("{:.0}", d.ly), earned(d.earned), career::duration(d.play_secs)]
                 };
-                charts::table(ui, "stats-by-day", &["Day", "Jumps", "Light years", "Earned", "Time"], list.len(), &row, 200.0);
+                charts::table(ui, "stats-by-day", &["Day", "Jumps", "Light years", "Earned", "Time"], list.len(), &row, 236.0);
                 return;
             }
-            let what = ["No jumps", "No jumps", "Nothing earned", "No time in the game"][usize::from(metric.min(3))];
+            let what = ["No jumps", "No jumps", "Nothing earned", "No time in the game"][usize::from(metric)];
             if !days_of.values().any(|d| value(d) != 0.0) {
-                ui.label(RichText::new(none_in(gs, p.window, &format!("{what} in this period."))).color(pal::DIM));
+                ui.add(egui::Label::new(role::SECONDARY.paragraph(none_in(gs, p.window, &format!("{what} in this period.")))).wrap());
                 return;
             }
             // Days are the commander's calendar days (local time), for the columns, the axis and the tooltip alike: the
             // period's days edge to edge, an empty one too.
-            let mut calendar = LocalDays::default();
-            let first = calendar.day(p.window.start);
-            let last = calendar.day(Timestamp(p.window.end.0 - 1)).max(first);
-            let values: Vec<f64> = (first..=last).map(|day| days_of.get(&day).map_or(0.0, value)).collect();
+            let first = p.first;
+            let values: Vec<f64> = p.days.iter().map(value).collect();
             let label = |i: usize| LocalDays::label(first + i as i64, "%d %b");
             let mark = |i: usize| match metric {
                 0 => group_digits(values[i].round() as i64),
@@ -1032,8 +1189,8 @@ fn by_day(ui: &mut Ui, gs: &GameState, p: &Period) {
                 _ => format!("{}", v.round() as i64),
             };
             let y = charts::Y { log: false, unit: if metric == 3 { 0.1 } else { 1.0 }, reach: None, label: &axis };
-            let name = format!("{} by day", METRICS[usize::from(metric.min(3))].1);
-            charts::columns(ui, "stats-by-day", &charts::Columns { name: &name, values: &values, label: &label, mark: &mark, tip: &tip, y, height: 200.0, color: 0, pinned: None });
+            let name = format!("{} by day", METRICS[usize::from(metric)].1);
+            charts::columns(ui, "stats-by-day", &charts::Columns { name: &name, values: &values, label: &label, mark: &mark, tip: &tip, y, height: 236.0, color: 0, pinned: None });
         },
     );
 }

@@ -772,7 +772,10 @@ fn flow_rows(ui: &mut Ui, id: impl Hash + Debug, rows: &[Flow], look: FlowLook, 
     }
     let mid = sharp(ui, rect.left() + name_w + half, hairline(ui));
     let most = rows.iter().map(|r| r.inflow.max(r.outflow)).fold(0.0, f64::max).max(1e-9);
-    let len = |v: f64| if v > 0.0 { ((v / most) as f32 * half * 0.7).max(2.0) } else { 0.0 };
+    // The longest bar takes 70 % of its side, or less in a narrow card, so the widest figure still fits after it.
+    let widest = rows.iter().flat_map(|r| [&r.in_text, &r.out_text]).filter(|w| !w.is_empty()).map(|w| text(ui, w.clone(), role::AXIS).size().x).fold(0.0, f32::max);
+    let room = (half * 0.7).min(half - 6.0 - widest).max(8.0);
+    let len = |v: f64| if v > 0.0 { ((v / most) as f32 * room).max(2.0) } else { 0.0 };
     let pointer = resp.hover_pos().map(|q| (((q.y - rect.top()) / row_h) as usize).min(rows.len() - 1));
     let sel = selection(ui, &resp, rows.len(), pointer, None);
     let p = ui.painter().with_clip_rect(rect);
@@ -1392,6 +1395,13 @@ pub fn kit(ui: &mut Ui) {
         });
         cs.add(|ui| {
             widgets::panel(ui, "In and out, as a table", "Headed like a table, under figures that carry the colour keys (Statistics › Activity's Money in and out).", |_| {}, |ui| {
+                widgets::key_figures(
+                    ui,
+                    &[widgets::Figure::new("+2.10 B Cr", "In").key(pal::data::IN), widgets::Figure::new("\u{2212}655 M Cr", "Out").key(pal::data::OUT), widgets::Figure::new("+1.45 B Cr", "Net").color(pal::GOOD)],
+                );
+                ui.add_space(16.0 - ui.spacing().item_spacing.y);
+                widgets::hairline(ui);
+                ui.add_space(12.0);
                 let m = |v: f64| if v >= 1000.0 { format!("{:.2} B", v / 1000.0) } else { format!("{v} M") };
                 let rows: Vec<Flow> = [("Trade", 1860.0, 120.0), ("Ships", 0.0, 301.0), ("Exobiology", 241.0, 0.0), ("Outfitting", 0.0, 227.0), ("Repairs", 0.0, 7.0)]
                     .iter()

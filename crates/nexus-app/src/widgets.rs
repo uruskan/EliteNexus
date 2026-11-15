@@ -546,6 +546,10 @@ pub struct StatTile<'a> {
     /// The line under the figure, and whether it's a change for the better (none: a note).
     sub: Option<(&'a str, Option<bool>)>,
     trend: &'a [f64],
+    /// A second line under the first, in `DIM` ([`StatTile::detail`]).
+    detail: Option<&'a str>,
+    /// The trend line at the tile's bottom ([`StatTile::trend_at_bottom`]).
+    trend_at_bottom: bool,
 }
 
 /// A stat tile's figure: `role::PAGE_TITLE` a little tighter, as the canvas sets it.
@@ -556,7 +560,19 @@ const TILE_UNIT: Role = Role { weight: Weight::Medium, color: pal::DIM, ..role::
 impl<'a> StatTile<'a> {
     /// `value` as [`stat`] takes it (`27.63 B Cr`): a unit after the figure is set smaller, in `DIM`.
     pub fn new(label: &'a str, value: &'a str) -> Self {
-        StatTile { label, value, sub: None, trend: &[] }
+        StatTile { label, value, sub: None, trend: &[], detail: None, trend_at_bottom: false }
+    }
+
+    /// A second line in `DIM` under the first, for a tile that has a note as well as its change ("18 sessions over 19
+    /// days" under "+132% on the 30 days before").
+    pub fn detail(self, detail: &'a str) -> Self {
+        StatTile { detail: Some(detail), ..self }
+    }
+
+    /// The trend line at the tile's bottom ([`card_bottom`]), level with the tiles beside it in a row of [`cards`]
+    /// when they have more lines or fewer.
+    pub fn trend_at_bottom(self) -> Self {
+        StatTile { trend_at_bottom: true, ..self }
     }
 
     /// A line under the figure in `DIM`: what it counts, or how it's made up.
@@ -602,16 +618,26 @@ impl<'a> StatTile<'a> {
                 }
                 None => {}
             }
+            if let Some(detail) = self.detail {
+                ui.add(egui::Label::new(role::SECONDARY.paragraph(detail)).wrap());
+            }
             if self.trend.len() >= 2 {
-                ui.add_space(space::S8);
-                let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::hover());
-                let points = trend_points(rect, self.trend);
-                if let Some(last) = points.last().copied() {
-                    let p = ui.painter();
-                    p.add(egui::Shape::line(points, Stroke::new(1.5, pal::GRAY)));
-                    // The latest point on the right edge: an accent dot ringed in the card's colour.
-                    p.circle_filled(last, 6.0, pal::CARD);
-                    p.circle_filled(last, 4.0, pal::ACCENT);
+                let trend = |ui: &mut Ui| {
+                    ui.add_space(space::S8);
+                    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::hover());
+                    let points = trend_points(rect, self.trend);
+                    if let Some(last) = points.last().copied() {
+                        let p = ui.painter();
+                        p.add(egui::Shape::line(points, Stroke::new(1.5, pal::GRAY)));
+                        // The latest point on the right edge: an accent dot ringed in the card's colour.
+                        p.circle_filled(last, 6.0, pal::CARD);
+                        p.circle_filled(last, 4.0, pal::ACCENT);
+                    }
+                };
+                if self.trend_at_bottom {
+                    card_bottom(ui, trend);
+                } else {
+                    trend(ui);
                 }
             }
         });
@@ -2551,6 +2577,22 @@ pub fn card_bottom<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     inner
 }
 
+/// The height for a chart or a list that fills its card down to the bottom of its row of [`cards`]: `base`, its own
+/// height, plus the room the card would otherwise leave empty under it and under the `below` points that follow it, up
+/// to `most` in all. Ask just before drawing it, with the `ui` the card hands its content, as for [`card_bottom`]; the
+/// room it takes is counted the same way, so the row still shrinks when the cards beside it do. Outside a row of
+/// cards, and on a card's first frame, `base`.
+pub fn card_fill(ui: &mut Ui, base: f32, below: f32, most: f32) -> f32 {
+    let key = ui.unique_id().with(CARD_BOTTOM);
+    let Some(bottom) = ui.data(|d| d.get_temp::<CardBottom>(key)).and_then(|b| b.y) else { return base };
+    let extra = (bottom - below - ui.cursor().top() - base).min(most - base);
+    if extra <= 0.0 {
+        return base;
+    }
+    ui.data_mut(|d| d.get_temp_mut_or_default::<CardBottom>(key).pushed += extra);
+    base + extra
+}
+
 /// A card's last line, at its bottom ([`card_bottom`]): `note` in `DIM` at the left (where its figures come from, how
 /// fresh they are) and a [`link`] at the right to where there's more ("Engineering", "Fleet"); either may be empty.
 /// True when the link is clicked.
@@ -2674,11 +2716,19 @@ pub struct Figure<'a> {
     label: &'a str,
     color: Color32,
     tip: &'a str,
+    /// A colour key before the label, in [`key_figures`].
+    key: Option<Color32>,
 }
 
 impl<'a> Figure<'a> {
     pub fn new(value: &'a str, label: &'a str) -> Self {
-        Figure { value, label, color: pal::TEXT, tip: "" }
+        Figure { value, label, color: pal::TEXT, tip: "", key: None }
+    }
+
+    /// A colour key before the label in [`key_figures`]: the figure names a chart's series (In, Out), so the figures
+    /// carry the chart's legend.
+    pub fn key(self, key: Color32) -> Self {
+        Figure { key: Some(key), ..self }
     }
 
     /// When `zero` holds: a zero, or nothing yet, in `DIM`, so the figures that matter stand out (docs/DESIGN.md ›
@@ -2730,6 +2780,58 @@ pub fn figure_row(ui: &mut Ui, figures: &[Figure<'_>]) {
                 let cell = Rect::from_min_size(Pos2::new(row.left() + j as f32 * (width + FIGURE_GAP), row.top()), Vec2::new(width, h));
                 if ui.is_rect_visible(cell) {
                     paint_stat(ui, cell.min, v.clone(), c.clone(), f.color);
+                }
+                if !f.tip.is_empty() {
+                    ui.interact(cell, base.with((r, j)), Sense::hover()).on_hover_text(f.tip);
+                }
+            }
+        }
+    });
+}
+
+/// A [`key_figures`] colour key: an 8-point square, 6 before its label.
+const KEY: f32 = 8.0;
+const KEY_GAP: f32 = 6.0;
+
+/// Figures with their labels over them, as the canvas heads Money in and out: each label 12 pt `DIM` after its colour
+/// key if it has one ([`Figure::key`]), its figure under it as in a [`figure_row`]; equal columns 12 apart, and fewer of
+/// them, on more lines, when the widest doesn't fit.
+pub fn key_figures(ui: &mut Ui, figures: &[Figure<'_>]) {
+    if figures.is_empty() {
+        return;
+    }
+    let avail = ui.available_width();
+    let laid: Vec<_> = figures
+        .iter()
+        .map(|f| {
+            let (v, c) = stat_galleys(ui, f.label, f.value, f.color);
+            let key = if f.key.is_some() { KEY + KEY_GAP } else { 0.0 };
+            let size = Vec2::new(v.size().x.max(key + c.size().x), c.size().y + 2.0 + v.size().y);
+            (v, c, size, f)
+        })
+        .collect();
+    let widths: Vec<f32> = laid.iter().map(|(_, _, s, _)| s.x).collect();
+    let cols = figure_columns(&widths, avail, FIGURE_GAP);
+    let width = (avail - FIGURE_GAP * (cols as f32 - 1.0)) / cols as f32;
+    let base = ui.id().with(("key-figures", ui.next_auto_id()));
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = FIGURE_GAP;
+        for (r, line) in laid.chunks(cols).enumerate() {
+            let h = line.iter().map(|(_, _, s, _)| s.y).fold(0.0, f32::max);
+            let (row, _) = ui.allocate_exact_size(Vec2::new(avail, h), Sense::hover());
+            for (j, (v, c, _, f)) in line.iter().enumerate() {
+                let cell = Rect::from_min_size(Pos2::new(row.left() + j as f32 * (width + FIGURE_GAP), row.top()), Vec2::new(width, h));
+                if ui.is_rect_visible(cell) {
+                    let p = ui.painter();
+                    let label_h = c.size().y;
+                    let mut x = cell.left();
+                    if let Some(key) = f.key {
+                        let square = Rect::from_center_size(Pos2::new(x + KEY / 2.0, cell.top() + label_h / 2.0), Vec2::splat(KEY));
+                        p.rect_filled(square, CornerRadius::same(2), key);
+                        x += KEY + KEY_GAP;
+                    }
+                    p.galley(Pos2::new(x, cell.top()), c.clone(), pal::DIM);
+                    p.galley(Pos2::new(cell.left(), cell.top() + label_h + 2.0), v.clone(), f.color);
                 }
                 if !f.tip.is_empty() {
                     ui.interact(cell, base.with((r, j)), Sense::hover()).on_hover_text(f.tip);
