@@ -4,7 +4,7 @@ use crate::theme::{pal, role, space, Role, Weight};
 use crate::tours::{self, Tour, limits};
 use crate::widgets::{self, Figure, Tone, GAP, Steps, badge, empty, footnote, short_credits, th};
 use egui::{Align, Color32, Layout, RichText, Sense, Ui, Vec2};
-use egui_extras::{Column, TableBuilder};
+use egui_extras::Column;
 use egui_phosphor::regular as icon;
 use nexus_model::exploration::{interesting, Body, BodyKind, DataStatus, FssSignal, Interest, SystemScan};
 use nexus_model::GameState;
@@ -144,7 +144,9 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut ExplorationUi, high_value: i64
         Tab::History => {
             egui::ScrollArea::vertical().id_salt("exploration-history").auto_shrink([false, false]).show(ui, |ui| history(ui, gs, st));
         }
-        Tab::Codex => codex(ui, gs),
+        Tab::Codex => {
+            egui::ScrollArea::vertical().id_salt("exploration-codex-tab").auto_shrink([false, false]).show(ui, |ui| codex(ui, gs, st));
+        }
     }
     follow
 }
@@ -1580,47 +1582,78 @@ fn prediction_row(ui: &mut Ui, p: &nexus_data::bio_predict::Prediction, bonus: b
     });
 }
 
-fn codex(ui: &mut Ui, gs: &GameState) {
+/// The codex entries your journal logged, the latest first: each entry over the system it was logged in (with its copy
+/// button), what kind it is, the region and when; New marks an entry your codex didn't have. A click opens the system on
+/// Current system, with the body the entry was logged on picked.
+fn codex(ui: &mut Ui, gs: &GameState, st: &mut ExplorationUi) {
     let list = &gs.exploration.codex;
     if list.is_empty() {
-        empty(ui, icon::BOOK_BOOKMARK, "No codex entries yet", "Scan anything new and it shows up here.");
+        widgets::card(ui, "", |ui| empty(ui, icon::BOOK_BOOKMARK, "No codex entries yet", "Scan anything new and it shows up here."));
         return;
     }
-    TableBuilder::new(ui)
-        .striped(true)
-        .resizable(false)
-        .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-        .column(Column::initial(124.0))
-        .column(Column::initial(260.0).clip(true))
-        .column(Column::initial(160.0).clip(true))
-        .column(Column::initial(200.0).clip(true))
-        .column(Column::remainder().clip(true))
-        .header(30.0, |mut h| {
-            for t in ["When", "Entry", "Category", "System", "Region"] {
-                h.col(|ui| th(ui, t));
-            }
-        })
-        .body(|body| {
-            body.rows(30.0, list.len(), |mut row| {
-                let c = &list[list.len() - 1 - row.index()];
-                row.col(|ui| {
-                    ui.label(RichText::new(c.ts.to_local_string("%d %b %H:%M")).color(pal::DIM));
+    let what = match list.iter().filter(|c| c.new_entry).count() {
+        0 => "What your codex logged, the latest first.".to_string(),
+        1 => "What your codex logged, the latest first: 1 entry was new to it.".to_string(),
+        n => format!("What your codex logged, the latest first: {} entries were new to it.", group(n)),
+    };
+    widgets::results_line(ui, &what, &count(list.len(), "entry", "entries"));
+    ui.add_space(space::S12);
+    let mut open = None;
+    widgets::panel(ui, "Codex entries", "New marks an entry your codex didn't have yet. Pick one to see where it was logged.", |_| {}, |ui| {
+        widgets::table(ui, "exploration-codex", |t| {
+            t.vscroll(false)
+                .sense(Sense::click())
+                .column(widgets::flex_column(260.0))
+                .column(Column::exact(200.0).clip(true))
+                .column(Column::exact(200.0).clip(true))
+                .column(Column::exact(112.0))
+                .header(HEAD, |mut h| {
+                    h.col(|ui| th(ui, "Entry"));
+                    h.col(|ui| th(ui, "Category"));
+                    h.col(|ui| th(ui, "Region"));
+                    h.col(|ui| widgets::right(ui, |ui| th(ui, "When")));
+                })
+                .body(|body| {
+                    body.rows(NAME_ROW, list.len(), |mut row| {
+                        let c = &list[list.len() - 1 - row.index()];
+                        let mut picked = false;
+                        row.col(|ui| {
+                            let mut cell = widgets::NameCell::new(icon::BOOK_BOOKMARK, &c.name);
+                            if !c.system.is_empty() {
+                                cell = cell.system(&c.system);
+                            }
+                            if c.new_entry {
+                                cell = cell.tag("New", pal::ACCENT);
+                            }
+                            picked = cell.show(ui).clicked();
+                        });
+                        row.col(|ui| {
+                            ui.add(egui::Label::new(role::BODY.text(&c.sub_category)).selectable(false).truncate());
+                        });
+                        row.col(|ui| {
+                            ui.add(egui::Label::new(role::BODY.with_color(pal::DIM).text(&c.region)).selectable(false).truncate());
+                        });
+                        row.col(|ui| num(ui, NUM.with_color(pal::DIM).text(c.ts.to_local_string("%d %b %H:%M"))));
+                        if picked || row.response().clicked() {
+                            open = Some(c);
+                        }
+                    });
                 });
-                row.col(|ui| {
-                    ui.label(RichText::new(&c.name).color(if c.new_entry { pal::PURPLE } else { pal::TEXT }));
-                });
-                row.col(|ui| {
-                    ui.label(&c.sub_category);
-                });
-                row.col(|ui| {
-                    ui.label(&c.system);
-                });
-                row.col(|ui| {
-                    ui.label(RichText::new(&c.region).color(pal::DIM));
-                });
-            });
         });
+    });
+    // A codex entry keeps its system's name, not its address: the scans know both.
+    if let Some(c) = open
+        && let Some(sys) = gs.exploration.systems.values().find(|s| s.name == c.system)
+    {
+        st.system = Some(sys.address);
+        st.selected_body = c.body_id;
+        st.reveal = c.body_id.is_some();
+        st.tab = Tab::Current;
+    }
 }
+
+/// Rows of a table whose name cell is a [`widgets::NameCell`].
+const NAME_ROW: f32 = 58.0;
 
 /// A table's heading row, and its rows: two lines (a name over what it is) at least.
 const HEAD: f32 = 44.0;
