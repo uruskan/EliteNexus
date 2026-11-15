@@ -19,9 +19,8 @@ coffee. Settings › About links GitHub Sponsors too.
 
 The **sidebar** on the left lists every page; on narrow windows it shrinks to icons (hover for names). In a short
 window its rows close up, and the list scrolls only when even that isn't enough. At its foot is your commander: name,
-**In game** or **Offline**,
-and the current system (hover for ship and situation, click for the Dashboard). Your fuel is on the Dashboard's ship
-card.
+**In game** or **Offline**, and the current system (hover for ship and situation, click for the Dashboard). Your fuel
+is on the Dashboard's ship card.
 
 Each page has a large title with a line under it saying where you are or where the page's data comes from, and the
 **toolbar** at the top right shows, left to right: your credits, the live market feed (**EDDN n/min**, messages in
@@ -31,9 +30,10 @@ rejecting, click for details), **Pause uploads / Resume uploads** when you share
 (**Pause EDDN** and so on when you share with only one): it pauses every service you share with, or resumes them all,
 and what happens while they're paused is dropped, not sent later (market prices go to EDDN only when you undock, so
 pausing while docked keeps a market you just found to yourself), and **Live / Offline** (Live = the game is running
-and writing events). In a narrow window the credits shorten and the feed's line goes. The round button next to it
-switches the **overlay** on and off: a small black island at the top of the game's screen (see [Overlay](#overlay)).
-While it's on, the lock beside it locks it (clicks go to the game) or unlocks it to move it.
+and writing events). In a narrow window the credits shorten and the feed's line goes; narrower still, the feed's
+name, the count of queued uploads and what **Pause** is for go too (their tooltips still say). The round button next
+to it switches the **overlay** on and off: a small black island at the top of the game's screen (see
+[Overlay](#overlay)). While it's on, the lock beside it locks it (clicks go to the game) or unlocks it to move it.
 
 A crash leaves no Shutdown in the game's journal, so Elite Nexus also looks for the game's program on this computer
 (Windows and Linux). Once it has seen the game running and the program is gone, the toolbar says Offline, and the
