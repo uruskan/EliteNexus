@@ -222,9 +222,14 @@ order, each step its own change:
    (`pal::data`), spacing (`space`), corners (`corner`) and the type roles (`role`, each a `Role`); Inter with tabular
    figures (`tools/fonts/freeze_tabular.py`); Hack for mono. Nothing uses the new tokens yet, so only monospaced text
    changed, and only on Windows (Linux and macOS had Hack already).
-2. **Components.** Restyle and add the functions above in `widgets.rs`. `card_tinted` alone has 60 callers in 10 page
-   files, so making it neutral changes most cards at once. Add a kit page (`--page Kit` for `tools\dev\shot.ps1`)
-   showing every component and chart, so a change can be checked in one screenshot.
+2. **Components.** Done. `widgets.rs` has the components above, restyled in place (cards, figures, meters, badges,
+   buttons, notes, underline tabs, tables with hairlines) or new (stat tile, freshness, copy buttons, banner, toast,
+   loading, a long list in a card, tags that wrap); `card_tinted` keeps its signature but no longer tints, so most
+   cards changed at once. The kit page (`--page Kit`) shows every one in each of its states. The window's frame in
+   `app.rs` is drawn as above: the sidebar (its rows close up in a short window), a line under every page title, the
+   toolbar capsule with the EDDN trend line, round buttons and the bell's dot. Left for step 4, as each page moves:
+   Bindings' and Combat's warning cards become banners; 14 tables built on `TableBuilder` directly, and the striped
+   `Grid`s, move to `widgets::table`; numbers in table columns go right-aligned through `th`, `right` and `td_num`.
 3. **Charts.** `charts.rs`; move `stats.rs`, `bgs.rs` and `market.rs` off egui_plot's default look.
 4. **Pages,** one area per change, Dashboard, Market, Statistics and Navigation first. The work is a colour audit:
    the page files have 88 uses of `pal::ACCENT`, 130 of `GOOD`, 111 of `BAD`, 80 of `FAINT` (many as text) and 15

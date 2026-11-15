@@ -247,18 +247,6 @@ pub fn split(ui: &mut Ui, left_frac: f32, min_width: f32, left: impl FnOnce(&mut
     ui.advance_cursor_after_rect(Rect::from_min_max(origin, Pos2::new(origin.x + avail, bottom)));
 }
 
-/// Paints a floating "glass" surface: a lifted tint with a soft shadow and a light rim, brighter at
-/// the top edge (sidebar, toolbar capsules, banners).
-pub fn glass(p: &egui::Painter, rect: Rect, radius: u8, fill: Color32) {
-    let r = CornerRadius::same(radius);
-    p.add(Shadow { offset: [0, 8], blur: 28, spread: 0, color: Color32::from_black_alpha(90) }.as_shape(rect, r));
-    p.rect_filled(rect, r, fill);
-    p.rect_stroke(rect, r, Stroke::new(1.0, Color32::from_white_alpha(16)), egui::StrokeKind::Inside);
-    // Specular rim along the top edge.
-    let top = Rect::from_min_max(rect.min, Pos2::new(rect.max.x, rect.min.y + f32::from(radius).max(8.0)));
-    p.with_clip_rect(top).rect_stroke(rect, r, Stroke::new(1.0, Color32::from_white_alpha(22)), egui::StrokeKind::Inside);
-}
-
 // ---------------------------------------------------------------------------------------------
 // Grouped lists (System Settings style): rows in one rounded box, separated by hairlines.
 
@@ -589,8 +577,9 @@ fn unit_format(ctx: &egui::Context, unit: Role, figure: Role) -> egui::TextForma
 }
 
 /// A trend line's points across `rect` through `values`, oldest at the left: the lowest 2 pt over the bottom, the
-/// highest 2 pt under the top; all alike, a flat line along the bottom. None for values that aren't all numbers.
-fn trend_points(rect: Rect, values: &[f64]) -> Vec<Pos2> {
+/// highest 2 pt under the top; all alike, a flat line along the bottom. None for values that aren't all numbers. The
+/// stat tile's trend draws through them, and the toolbar's EDDN rate.
+pub fn trend_points(rect: Rect, values: &[f64]) -> Vec<Pos2> {
     let (lo, hi) = values.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
     if !lo.is_finite() || !hi.is_finite() || values.iter().any(|v| !v.is_finite()) {
         return Vec::new();
@@ -1687,7 +1676,7 @@ pub fn stepper(ui: &mut Ui, value: &mut u32, range: std::ops::RangeInclusive<u32
 }
 
 /// The glass of a control (macOS 26): a light translucent fill, a hairline rim that brightens along
-/// the top edge, and a small contact shadow. [`glass`] is the floating version.
+/// the top edge, and a small contact shadow.
 fn control_glass(p: &egui::Painter, rect: Rect) {
     let r = CornerRadius::same((rect.height() / 2.0).min(255.0) as u8);
     p.add(Shadow { offset: [0, 1], blur: 4, spread: 0, color: Color32::from_black_alpha(70) }.as_shape(rect, r));

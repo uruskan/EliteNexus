@@ -17,18 +17,22 @@ coffee. Settings › About links GitHub Sponsors too.
 
 ## The window
 
-The **sidebar** on the left lists every page; on narrow windows it shrinks to icons (hover for names). At its foot
-is your commander: name, current system and a fuel gauge (hover for ship and situation, click for the Dashboard).
+The **sidebar** on the left lists every page; on narrow windows it shrinks to icons (hover for names), and in a short
+window its rows close up so every page still shows. At its foot is your commander: name, **In game** or **Offline**,
+and the current system (hover for ship and situation, click for the Dashboard). Your fuel is on the Dashboard's ship
+card.
 
-Each page has a large title, and the **toolbar** at the top right shows, left to right: your credits, the live
-market feed (**EDDN n/min**: click it for the market database), uploads sent this session (once you enable a service;
-amber = a service is paused or rejecting, click for details), **Pause uploads / Resume uploads** when you share with
-EDDN, EDSM, Inara or EDAstro (**Pause EDDN** and so on when you share with only one): it pauses every service you
-share with, or resumes them all, and what happens while they're paused is dropped, not sent later (market prices go
-to EDDN only when you undock, so pausing while docked keeps a market you just found to yourself), and
-**Live / Offline** (Live = the game is running and writing events). The round button next to it switches the
-**overlay** on and off: a small black island at the top of the game's screen (see [Overlay](#overlay)). While it's on,
-the lock beside it locks it (clicks go to the game) or unlocks it to move it.
+Each page has a large title with a line under it saying where you are or where the page's data comes from, and the
+**toolbar** at the top right shows, left to right: your credits, the live market feed (**EDDN n/min**, messages in
+the last minute, with a small line showing how that went over the last ten minutes: click it for the market
+database), uploads sent this session (**Sent n**, once you enable a service; an amber dot = a service is paused or
+rejecting, click for details), **Pause uploads / Resume uploads** when you share with EDDN, EDSM, Inara or EDAstro
+(**Pause EDDN** and so on when you share with only one): it pauses every service you share with, or resumes them all,
+and what happens while they're paused is dropped, not sent later (market prices go to EDDN only when you undock, so
+pausing while docked keeps a market you just found to yourself), and **Live / Offline** (Live = the game is running
+and writing events). In a narrow window the credits shorten and the feed's line goes. The round button next to it
+switches the **overlay** on and off: a small black island at the top of the game's screen (see [Overlay](#overlay)).
+While it's on, the lock beside it locks it (clicks go to the game) or unlocks it to move it.
 
 A crash leaves no Shutdown in the game's journal, so Elite Nexus also looks for the game's program on this computer
 (Windows and Linux). Once it has seen the game running and the program is gone, the toolbar says Offline, and the
@@ -42,7 +46,8 @@ program was seen here and has gone), because nothing else tells a crash from a l
 
 Alerts appear as banners at the top right and are spoken if you enable voice. The **bell** at the far right of the
 toolbar keeps every alert since Elite Nexus started, newest first, with its time and what it said, so one you missed
-while its banner was up can still be read; a number on the bell counts those that came in since you last opened it.
+while its banner was up can still be read; an orange dot on the bell means some came in since you last opened it
+(hover the bell for how many).
 While the list is open no banners cover it: new alerts appear at its top. **Clear** empties it. It holds the last 200,
 and only while Elite Nexus runs.
 
