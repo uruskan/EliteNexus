@@ -1648,6 +1648,7 @@ fn codex(ui: &mut Ui, gs: &GameState, st: &mut ExplorationUi) {
     });
     // A codex entry keeps its system's name, not its address: the scans know both.
     if let Some(c) = open
+        && !c.system.is_empty()
         && let Some(sys) = gs.exploration.systems.values().find(|s| s.name == c.system)
     {
         st.system = Some(sys.address);
