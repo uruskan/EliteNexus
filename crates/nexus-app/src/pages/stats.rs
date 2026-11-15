@@ -237,9 +237,11 @@ fn next_block(ui: &mut Ui) {
 
 /// An amount with its sign, "+245.4 M Cr" or "−786 k Cr" (a true minus), and "0 Cr" for none.
 pub(super) fn signed_credits(v: i64) -> String {
+    // Under 10,000 the short form keeps every digit: grouped, they read as an exact amount does ("5,564 Cr").
+    let size = |v: i64| if v < 10_000 { format!("{} Cr", group_digits(v)) } else { short_credits(v) };
     match v.signum() {
-        1 => format!("+{}", short_credits(v)),
-        -1 => format!("\u{2212}{}", short_credits(-v)),
+        1 => format!("+{}", size(v)),
+        -1 => format!("\u{2212}{}", size(v.saturating_neg())),
         _ => short_credits(0),
     }
 }

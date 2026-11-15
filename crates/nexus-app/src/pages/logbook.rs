@@ -745,11 +745,12 @@ fn ledger(ui: &mut Ui, gs: &GameState, st: &mut LogbookUi) {
             _ => spent = spent.saturating_add(e.amount),
         }
     }
+    let side = |v: i64, way: &str| if v == 0 { format!("nothing {way}") } else { format!("{} {way}", signed_credits(v)) };
     let mut what = format!(
-        "Credits in and out as your journals record them, newest first, back to {}. Those listed come to {} in and {} out",
+        "Credits in and out as your journals record them, newest first, back to {}. Those listed come to {} and {}",
         date(first.ts),
-        signed_credits(earned),
-        signed_credits(spent)
+        side(earned, "in"),
+        side(spent, "out")
     );
     if moved > 0 {
         what.push_str(&format!(", besides {} moved between you and your carrier", widgets::short_credits(moved)));
