@@ -2257,7 +2257,7 @@ fn pick_card(ui: &mut Ui, d: &PickDetail, (symbol, name): (&str, &str), origin: 
                         }
                     }
                 },
-                |ui| history_plot(ui, st.market_id, &d.history),
+                |ui| history_plot(ui, st.market_id, &d.history, m.items.iter().find(|r| r.symbol == symbol).map(|r| r.updated_unix)),
             );
         },
     );
@@ -2296,14 +2296,15 @@ fn stood_words(s: Stood, selling: bool, last: i64) -> String {
     }
 }
 
-/// This commodity's recorded prices at one market.
-fn history_plot(ui: &mut Ui, market_id: u64, pts: &[PricePoint]) {
-    use egui_plot::{Line, Plot, PlotPoints};
+/// This commodity's recorded prices at one market, up to its latest report (`latest`, unix seconds), with the
+/// changes in a table. Each price holds until the next point, so the lines step: the history keeps a report just
+/// before each change and one at it, and nothing says when between them the price changed.
+fn history_plot(ui: &mut Ui, market_id: u64, pts: &[PricePoint], latest: Option<i64>) {
+    use crate::charts;
+    use nexus_journal::time::LocalDays;
     use nexus_journal::Timestamp;
-    const DAY: f64 = 86_400.0;
-    let buy: Vec<[f64; 2]> = pts.iter().filter(|p| p.buy > 0).map(|p| [p.ts_unix as f64 / DAY, p.buy as f64]).collect();
-    let sell: Vec<[f64; 2]> = pts.iter().filter(|p| p.sell > 0).map(|p| [p.ts_unix as f64 / DAY, p.sell as f64]).collect();
-    if buy.len() < 2 && sell.len() < 2 {
+    let (buys, sells) = (pts.iter().filter(|p| p.buy > 0).count(), pts.iter().filter(|p| p.sell > 0).count());
+    if buys < 2 && sells < 2 {
         ui.add(
             egui::Label::new(
                 RichText::new("No price changes recorded here yet. History builds up from the live feed and your own visits: each price change is kept for 30 days.")
@@ -2314,28 +2315,62 @@ fn history_plot(ui: &mut Ui, market_id: u64, pts: &[PricePoint]) {
         );
         return;
     }
-    ui.label(RichText::new(format!("Price history · {} changes", pts.len())).size(size::FOOTNOTE).color(pal::DIM));
-    Plot::new(("price-history", market_id))
-        .show_background(false)
-        .show_grid([false, true])
-        .height(110.0)
-        .allow_scroll(false)
-        .allow_drag(false)
-        .allow_zoom(false)
-        .x_axis_formatter(|m, _| Timestamp((m.value * DAY) as i64).to_local_string("%d %b"))
-        .y_axis_formatter(|m, _| nexus_data::names::compact_credits(m.value as i64))
-        .label_formatter(|h| {
-            let (x, y) = crate::widgets::hover_xy(h);
-            Some(format!("{}\n{}", Timestamp((x * DAY) as i64).to_local_string("%d %b %H:%M"), cr(y as i64)))
-        })
-        .show(ui, |p| {
-            if buy.len() >= 2 {
-                p.line(Line::new("Sells for", PlotPoints::from(buy)).color(pal::CYAN).width(2.0));
+    let mut table = false;
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(format!("Price history · {} changes", pts.len())).size(size::FOOTNOTE).color(pal::DIM));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| table = charts::table_view(ui, "market-price-history"));
+    });
+    let price = |v: i64| if v > 0 { cr(v) } else { "none".to_string() };
+    if table {
+        // Newest first.
+        let row = |i: usize| {
+            let p = &pts[pts.len() - 1 - i];
+            vec![Timestamp(p.ts_unix).to_local_string("%d %b %H:%M"), price(p.buy), price(p.sell)]
+        };
+        charts::table(ui, ("market-price-history", market_id), &["Reported", "Sells for", "Buys for"], pts.len(), &row, 150.0);
+        return;
+    }
+    // Along the commander's calendar days: whole numbers are local midnights.
+    let mut calendar = LocalDays::default();
+    let last = latest.unwrap_or_default().max(pts.last().map_or(0, |p| p.ts_unix));
+    let end = calendar.at(Timestamp(last));
+    // A price holds until the next point; a point without one (the market didn't trade it that way) breaks the line.
+    let mut steps = |side: fn(&PricePoint) -> i64| -> Vec<[f64; 2]> {
+        let mut out: Vec<[f64; 2]> = Vec::new();
+        for p in pts {
+            let (x, v) = (calendar.at(Timestamp(p.ts_unix)), side(p));
+            if let Some(held) = out.last().map(|q| q[1]) {
+                out.push([x, held]);
             }
-            if sell.len() >= 2 {
-                p.line(Line::new("Buys for", PlotPoints::from(sell)).color(pal::GOOD).width(2.0));
-            }
-        });
+            out.push([x, if v > 0 { v as f64 } else { f64::NAN }]);
+        }
+        if let Some(held) = out.last().map(|q| q[1]) {
+            out.push([end, held]);
+        }
+        out
+    };
+    let (sold, bought) = (steps(|p| p.buy), steps(|p| p.sell));
+    let ends = |pts: &[[f64; 2]]| pts.iter().rev().find(|q| q[1].is_finite()).map(|q| cr(q[1] as i64));
+    let series = [
+        charts::Series { name: "Sells for".into(), color: 0, last: ends(&sold), points: sold },
+        charts::Series { name: "Buys for".into(), color: 1, last: ends(&bought), points: bought },
+    ];
+    // The crosshair snaps to the end of each day, and to the latest report on its day.
+    let start = calendar.at(Timestamp(pts.first().map_or(last, |p| p.ts_unix)));
+    let (first_day, last_day) = (start.floor() as i64, calendar.day(Timestamp(last)));
+    let days: Vec<i64> = (first_day..=last_day.max(first_day)).collect();
+    let snaps: Vec<f64> = days.iter().map(|d| if *d == last_day { end } else { (d + 1) as f64 }).collect();
+    let label = |i: usize| LocalDays::label(days[i], "%d %b");
+    let tip = |i: usize, v: &[Option<f64>]| {
+        let title = if days[i] == last_day { format!("Latest report, {}", Timestamp(last).to_local_string("%d %b %H:%M")) } else { format!("{}, end of day", LocalDays::label(days[i], "%d %b")) };
+        (title, series.iter().zip(v).map(|(s, v)| v.map_or(String::new(), |v| format!("{} {}", s.name, cr(v as i64)))).collect())
+    };
+    charts::legend(ui, &[(0, "Sells for"), (1, "Buys for")], charts::Mark::Line);
+    ui.add_space(4.0);
+    // Whole credits up the side: a trade turns on a few dozen, which "12 k" on every tick hid.
+    let money = |v: f64| nexus_data::names::group_digits(v.round() as i64);
+    let y = charts::Y { log: false, unit: 1.0, reach: None, label: &money };
+    charts::line(ui, ("market-price-history", market_id), &charts::Line { series: &series, x: (start, end), snaps: &snaps, label: &label, tip: &tip, y, height: 150.0, pinned: None });
 }
 
 /// Abnormal prices: anything a station pays far above the galactic average, or sells far below it,

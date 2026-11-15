@@ -520,56 +520,6 @@ pub fn step_dots(ui: &mut Ui, steps: usize, done: usize, now: Color32) -> Respon
     resp
 }
 
-/// Shares of a whole as one capsule, like the storage bar in Apple's settings: each part in its colour, as wide as its
-/// share (a small share keeps a sliver, so it still shows), with a hairline gap between parts. Returns the bar's
-/// response and the part under the pointer, for its tooltip.
-pub fn share_bar(ui: &mut Ui, parts: &[(f64, Color32)], height: f32) -> (Response, Option<usize>) {
-    let width = ui.available_width().max(40.0);
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
-    let widths = share_widths(parts.iter().map(|(v, _)| *v), width, 2.0, height.min(6.0));
-    let mut hovered = None;
-    if ui.is_rect_visible(rect) {
-        let p = ui.painter();
-        let r = (height / 2.0).min(255.0) as u8;
-        p.rect_filled(rect, CornerRadius::same(r), Color32::from_white_alpha(18));
-        let shown: Vec<usize> = (0..parts.len()).filter(|i| widths[*i] > 0.0).collect();
-        let pointer = resp.hover_pos();
-        let mut x = rect.left();
-        for (n, &i) in shown.iter().enumerate() {
-            let seg = Rect::from_min_size(Pos2::new(x, rect.top()), Vec2::new(widths[i], height));
-            // Only the capsule's two ends are round.
-            let (first, last) = (n == 0, n + 1 == shown.len());
-            let round = CornerRadius { nw: if first { r } else { 0 }, sw: if first { r } else { 0 }, ne: if last { r } else { 0 }, se: if last { r } else { 0 } };
-            p.rect_filled(seg, round, parts[i].1);
-            if pointer.is_some_and(|q| q.x >= seg.left() - 1.0 && q.x <= seg.right() + 1.0) {
-                hovered = Some(i);
-            }
-            x = seg.right() + 2.0;
-        }
-    }
-    (resp, hovered)
-}
-
-/// How wide each part of a [`share_bar`] is: its share of `width` less the gaps between parts, at least `least` for any
-/// part above zero (the room comes off the widest), none for the rest.
-pub fn share_widths(values: impl Iterator<Item = f64>, width: f32, gap: f32, least: f32) -> Vec<f32> {
-    let values: Vec<f64> = values.map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 }).collect();
-    let total: f64 = values.iter().sum();
-    let parts = values.iter().filter(|v| **v > 0.0).count();
-    if total <= 0.0 || parts == 0 {
-        return vec![0.0; values.len()];
-    }
-    let room = (width - gap * (parts - 1) as f32).max(0.0);
-    let mut w: Vec<f32> = values.iter().map(|v| if *v > 0.0 { ((v / total) as f32 * room).max(least) } else { 0.0 }).collect();
-    let over = w.iter().sum::<f32>() - room;
-    if over > 0.0
-        && let Some(widest) = (0..w.len()).max_by(|a, b| w[*a].total_cmp(&w[*b]))
-    {
-        w[widest] = (w[widest] - over).max(least);
-    }
-    w
-}
-
 /// A small tinted pill (status, count, tag). Never wraps: in a wrapping row the whole pill moves to
 /// the next line.
 pub fn badge(ui: &mut Ui, text: &str, color: Color32) -> Response {
@@ -1498,74 +1448,6 @@ pub fn duration(secs: i64) -> String {
     if s >= 3600 { format!("{}h {:02}m", s / 3600, (s % 3600) / 60) } else { format!("{}m {:02}s", s / 60, s % 60) }
 }
 
-/// Plot coordinates under the cursor, whichever hover variant egui_plot reports.
-pub fn hover_xy(h: &egui_plot::HoverPosition<'_>) -> (f64, f64) {
-    match h {
-        egui_plot::HoverPosition::NearDataPoint { position, .. } | egui_plot::HoverPosition::Elsewhere { position } => (position.x, position.y),
-    }
-}
-
-/// A bar chart's label as a tooltip by the pointer, which always fits: egui_plot writes a hovered bar's label above its
-/// corner, where the plot's edge cuts off the tallest bars and the last one. `label` gets the slot under the pointer
-/// (x rounded down: bars sit at slot + 0.5); the chart blanks its own with `element_formatter(Box::new(|_, _| String::new()))`.
-pub fn bar_tooltip<R>(plot: &egui_plot::PlotResponse<R>, label: impl FnOnce(i64) -> Option<String>) {
-    let Some(pos) = plot.response.hover_pos() else { return };
-    let Some(text) = label(plot.transform.value_from_position(pos).x.floor() as i64) else { return };
-    egui::Tooltip::always_open(plot.response.ctx.clone(), plot.response.layer_id, plot.response.id, egui::PopupAnchor::Pointer).gap(12.0).show(|ui| {
-        ui.label(text);
-    });
-}
-
-/// The x axis of a chart per day (days from `nexus_journal::time::LocalDays`, bars at day + 0.5): each day's mark
-/// named by its date. Finer marks stay blank, or a chart of a day or two would write its date on every tenth of a day.
-pub fn day_axis(m: egui_plot::GridMark, _: &std::ops::RangeInclusive<f64>) -> String {
-    if m.step_size < 1.0 { String::new() } else { nexus_journal::time::LocalDays::label(m.value.round() as i64, "%d %b") }
-}
-
-/// The points between two labels up a chart's side, at least: egui_plot fades a label that comes closer and drops it
-/// within 20.
-pub const LABEL_GAP: f64 = 30.0;
-
-/// The value a grid spacer's `base_step_size` spans per point: egui_plot passes the value of `grid_spacing`'s lower
-/// bound, 8 points unless a chart sets its own (none here does).
-pub fn value_per_point(input: &egui_plot::GridInput) -> f64 {
-    input.base_step_size / 8.0
-}
-
-/// Marks up a chart's side (its `y_grid_spacer`) at a round step (see [`round_step`]; `unit` is 1 for counts), the
-/// finest whose labels stand `LABEL_GAP` apart. egui_plot's own marks go by powers of ten only: a chart up to 800
-/// merits had marks every 100, too close together to label, and every 1,000, where only 0 was on it.
-pub fn round_marks(unit: f64) -> impl Fn(egui_plot::GridInput) -> Vec<egui_plot::GridMark> {
-    move |input| marks_every(input.bounds, round_step(value_per_point(&input) * LABEL_GAP, unit))
-}
-
-/// A mark at every multiple of `step` from `lo` to `hi` (none for a step that would make more than a thousand).
-pub fn marks_every((lo, hi): (f64, f64), step: f64) -> Vec<egui_plot::GridMark> {
-    if !(step.is_finite() && step > 0.0 && lo <= hi) || (hi - lo) / step > 1_000.0 {
-        return Vec::new();
-    }
-    ((lo / step).ceil() as i64..=(hi / step).floor() as i64).map(|i| egui_plot::GridMark { value: i as f64 * step, step_size: step }).collect()
-}
-
-/// The smallest of 1, 2, 2.5 and 5 times a power of ten that is at least `least` and a whole number of `unit`s (a power
-/// of ten: what the labels can write). 2.5 times a power of ten is one from 25 units up: 25 or 250 merits, not 2.5.
-pub fn round_step(least: f64, unit: f64) -> f64 {
-    let least = least.max(unit);
-    if !(least.is_finite() && least > 0.0) {
-        return 1.0;
-    }
-    let mut power = 10f64.powf(least.log10().floor());
-    loop {
-        for m in [1.0, 2.0, 2.5, 5.0] {
-            // A hair's leeway: 200 can come out of the logarithm as 199.99…
-            if (m != 2.5 || power >= 10.0 * unit * (1.0 - 1e-9)) && m * power >= least * (1.0 - 1e-9) {
-                return m * power;
-            }
-        }
-        power *= 10.0;
-    }
-}
-
 // ---------------------------------------------------------------------------------------------
 // The overlay's island
 
@@ -1813,33 +1695,9 @@ pub mod island {
     }
 }
 
-/// What a chart `height` points tall gives a grid spacer for `bounds`, as egui_plot works it out.
-#[cfg(test)]
-pub fn grid_input(bounds: (f64, f64), height: f64) -> egui_plot::GridInput {
-    egui_plot::GridInput { bounds, base_step_size: (bounds.1 - bounds.0) / height * 8.0 }
-}
-
-/// The values egui_plot labels among `marks`: those whose step leaves more than 20 points between labels.
-#[cfg(test)]
-pub fn labelled(marks: Vec<egui_plot::GridMark>, input: &egui_plot::GridInput) -> Vec<f64> {
-    marks.into_iter().filter(|m| m.step_size / value_per_point(input) > 20.0).map(|m| m.value).collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn shares_keep_a_sliver_and_fill_the_bar() {
-        // 304 points less the two gaps between the three parts above zero: 300.
-        let w = share_widths([90.0, 9.0, 1.0, 0.0].into_iter(), 304.0, 2.0, 6.0);
-        assert_eq!(w[3], 0.0);
-        assert!((w.iter().sum::<f32>() - 300.0).abs() < 1e-3, "{w:?}");
-        // The 1 % part keeps a sliver; the room comes off the widest.
-        assert!(w[2] >= 6.0 && w[0] > w[1] && w[1] > w[2], "{w:?}");
-        assert!(share_widths([0.0, 0.0].into_iter(), 100.0, 2.0, 6.0).iter().all(|x| *x == 0.0));
-        assert!(share_widths([f64::NAN, 1.0].into_iter(), 100.0, 2.0, 6.0)[1] == 100.0);
-    }
 
     #[test]
     fn a_heading_sorts_reverses_and_lets_go() {
@@ -1933,29 +1791,5 @@ mod tests {
         assert_eq!(TableSort { column: Some(0), descending: false }.order(&rows, cmp), vec![1, 0, 2], "text ignores case");
         assert_eq!(TableSort { column: Some(1), descending: false }.order(&rows, cmp), vec![2, 0, 1], "unknown last");
         assert_eq!(TableSort { column: Some(1), descending: true }.order(&rows, cmp), vec![1, 0, 2]);
-    }
-
-    #[test]
-    fn counts_get_labels_up_the_side() {
-        // A merits chart up to 800 a day, 122 points tall, with the 5 % of room egui_plot adds above and below: its own
-        // marks, every 10, 100 and 1,000, labelled only 0.
-        let input = grid_input((-40.0, 840.0), 122.0);
-        assert_eq!(labelled(egui_plot::log_grid_spacer(10)(grid_input((-40.0, 840.0), 122.0)), &input), [0.0]);
-        assert_eq!(labelled(round_marks(1.0)(grid_input((-40.0, 840.0), 122.0)), &input), [0.0, 250.0, 500.0, 750.0]);
-        // Up to a million a day on charts 100 to 400 points tall: every mark labelled, at least two, at whole numbers.
-        for height in [100.0, 122.0, 182.0, 400.0] {
-            let mut top = 1.0;
-            while top < 1e6 {
-                let bounds = (-0.05 * top, 1.05 * top);
-                let marks = round_marks(1.0)(grid_input(bounds, height));
-                let values = labelled(marks.clone(), &grid_input(bounds, height));
-                assert!(values.len() == marks.len() && values.len() >= 2 && values.iter().all(|v| v.fract() == 0.0), "up to {top} at {height} pt: {values:?}");
-                top = (top * 1.13).ceil();
-            }
-        }
-        // Steps of 1, 2, 2.5 and 5 times a power of ten, whole numbers of the unit: 2.5 only from 25 units up.
-        for (least, unit, step) in [(0.3, 1.0, 1.0), (1.5, 1.0, 2.0), (2.01, 1.0, 5.0), (7.0, 1.0, 10.0), (21.0, 1.0, 25.0), (216.0, 1.0, 250.0), (0.3, 0.1, 0.5), (2.2e5, 1e5, 5e5), (2.2e6, 1e5, 2.5e6)] {
-            assert!((round_step(least, unit) - step).abs() < 1e-9 * step, "{least} in units of {unit}: {}", round_step(least, unit));
-        }
     }
 }

@@ -80,7 +80,6 @@ pub mod pal {
 
     /// Chart colours (docs/DESIGN.md › Data colours), for charts only: a status colour never stands for a series, and
     /// a series colour never stands for a status.
-    #[allow(dead_code, reason = "charts.rs and the Kit page use them")]
     pub mod data {
         use super::{BLUE, CARD_HI, PINK, PURPLE};
         use egui::Color32;
@@ -143,7 +142,6 @@ const TABULAR_MEDIUM: &str = "tabular-medium";
 const TABULAR_SEMIBOLD: &str = "tabular-semibold";
 
 /// The family of a weight, with Inter's tabular figures or its proportional ones.
-#[allow(dead_code, reason = "Role::font uses it, from the UI overhaul's step 2 on")]
 fn family(weight: Weight, tabular: bool) -> FontFamily {
     match (weight, tabular) {
         (Weight::Mono, _) => FontFamily::Monospace,

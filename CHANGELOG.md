@@ -6,6 +6,14 @@ release time that section becomes the new version and the release workflow publi
 ## Unreleased
 
 ### Changed
+- **Charts** (Statistics, BGS & Powerplay, a market's price history, Fleet › Plan a loadout's firepower) are drawn one
+  way: a quiet grid with round amounts up the side, thin lines and narrow columns with rounded tops in one blue (a
+  legend names each colour where there are more), the last point or the best day labelled. Hovering a chart, or
+  Tab and the arrow keys, snaps to a day and lists its figures. Each chart has a **Chart** / **Table** switch
+  (remembered) for its figures as a table: the balance at the end of each day with its change, every day's jumps,
+  light years, credits and time, merits a day, each recorded price change. A market's price history steps from one
+  reported price to the next and runs to the latest report, with whole credits up the side, where "12 k" on every
+  line hid the change; the damage types on the Firepower card keep a colour each.
 - **Monospaced text** (the HUD colour matrix you paste in, a Logbook event's JSON, the likelihoods of a body's
   predicted species on Exploration) is set in Hack, the font that comes with Elite Nexus, on Windows too. It was
   Cascadia Mono or Consolas from Windows, so it looked different there than on Linux and macOS.
