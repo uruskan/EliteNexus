@@ -29,6 +29,23 @@ pub struct LogbookUi {
     pub search: String,
     /// Entry indices matching the full-text search.
     pub search_hits: Slot<Vec<usize>>,
+    /// Opens the newest event once the journals are indexed (a screenshot of its JSON).
+    open_newest: bool,
+}
+
+impl LogbookUi {
+    /// The Logbook on a tab named for a screenshot run: `activity`, `journal` (Every event; `journal-open` with the
+    /// newest event open), `travel`, `docking` or `ledger`. Any other name, or none, opens Activity.
+    pub fn new(tab: Option<&str>) -> LogbookUi {
+        let open = match tab {
+            Some("journal" | "journal-open") => Tab::Journal,
+            Some("travel") => Tab::Jumps,
+            Some("docking") => Tab::Docks,
+            Some("ledger") => Tab::Ledger,
+            _ => Tab::Activity,
+        };
+        LogbookUi { tab: open, open_newest: tab == Some("journal-open"), ..Default::default() }
+    }
 }
 
 pub fn show(ui: &mut Ui, gs: &GameState, st: &mut LogbookUi, index: &Arc<RwLock<JournalIndex>>) {
@@ -115,6 +132,10 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut LogbookUi, index: &Arc<RwLock<
 
 fn journal(ui: &mut Ui, st: &mut LogbookUi, index: &Arc<RwLock<JournalIndex>>) {
     let idx = index.read();
+    if st.open_newest && !idx.is_empty() {
+        st.open_newest = false;
+        st.selected = Some(idx.len() - 1);
+    }
     ui.horizontal(|ui| {
         let current = st.event.map(|id| idx.name(id).to_string()).unwrap_or_else(|| "All events".into());
         egui::ComboBox::from_id_salt("evfilter").width(240.0).selected_text(current).show_ui(ui, |ui| {

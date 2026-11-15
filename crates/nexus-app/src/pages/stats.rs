@@ -31,16 +31,37 @@ fn tab_id() -> egui::Id {
     egui::Id::new("stats-tab")
 }
 
-/// Opens a tab by name (`career`, `activity`, `ships`, `all`), for screenshot runs.
+/// Where the period the Activity and Ships tabs show is remembered (between runs).
+fn range_id() -> egui::Id {
+    egui::Id::new("stats-range")
+}
+
+/// The Activity tab's charts, by the ids their Chart/Table switches are remembered under.
+const ACTIVITY_CHARTS: [&str; 2] = ["stats-balance", "stats-by-day"];
+
+/// Opens a tab by name, for screenshot runs: `career`, `activity`, `ships` or `all`; `activity-7` and `activity-all`
+/// for that period (7 days, all time), `activity-table` with the charts as tables, `ships-all` for all time. A name of
+/// the Activity or Ships tab sets the period and the charts' view too (30 days and charts unless it says otherwise),
+/// so a run doesn't show what the one before it left.
 pub fn open_tab(ctx: &egui::Context, name: Option<&str>) {
-    let tab = match name {
-        Some("career") => CAREER,
-        Some("activity") => ACTIVITY,
-        Some("ships") => SHIPS,
-        Some("all") => ALL,
+    let (tab, period) = match name {
+        Some("career") => (CAREER, None),
+        Some("all") => (ALL, None),
+        Some("activity") => (ACTIVITY, Some((30u32, false))),
+        Some("activity-7") => (ACTIVITY, Some((7, false))),
+        Some("activity-all") => (ACTIVITY, Some((0, false))),
+        Some("activity-table") => (ACTIVITY, Some((30, true))),
+        Some("ships") => (SHIPS, Some((30, false))),
+        Some("ships-all") => (SHIPS, Some((0, false))),
         _ => return,
     };
     ctx.data_mut(|d| d.insert_persisted(tab_id(), tab));
+    if let Some((days, tables)) = period {
+        ctx.data_mut(|d| d.insert_persisted(range_id(), days));
+        for chart in ACTIVITY_CHARTS {
+            charts::set_table_view(ctx, chart, tables);
+        }
+    }
 }
 
 pub fn show(ui: &mut Ui, gs: &GameState) {
@@ -682,7 +703,7 @@ fn none_in(gs: &GameState, w: Window, what: &str) -> String {
 /// The period picker the Activity and Ships tabs share (remembered between runs): the days picked (0 for all time) and
 /// the stretch of time they cover, up to now.
 fn pick_period(ui: &mut Ui, gs: &GameState, now: Timestamp) -> (u32, Window) {
-    let id = egui::Id::new("stats-range");
+    let id = range_id();
     let mut days: u32 = ui.data_mut(|d| *d.get_persisted_mut_or(id, 30u32));
     if widgets::segmented(ui, &mut days, &RANGES) {
         ui.data_mut(|d| d.insert_persisted(id, days));

@@ -1042,6 +1042,12 @@ pub fn table_view(ui: &mut Ui, id: impl Hash + Debug) -> bool {
     table
 }
 
+/// Sets the Chart/Table switch of the chart [`table_view`] remembers under `id` (as `table_view` keys it): a
+/// screenshot run of a table view.
+pub fn set_table_view(ctx: &egui::Context, id: impl Hash + Debug, table: bool) {
+    ctx.data_mut(|d| d.insert_persisted(Id::new(("chart-view", id)), table));
+}
+
 /// A chart's table: its header and `rows` rows (`row(i)`, asked only for the rows in view) in a well as tall as the
 /// chart (so the card keeps its height), scrolling past that. The first column (the day) is left-aligned and dim; the
 /// others hold figures, right-aligned with tabular figures. Columns keep fixed widths.
