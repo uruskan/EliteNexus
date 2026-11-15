@@ -1,10 +1,10 @@
 //! BGS contributions per system/faction and Powerplay merits (OD Elite Tracker style).
 
-use crate::theme::{display, pal};
+use crate::charts;
+use crate::theme::{display, pal, role};
 use crate::widgets::{card, card_with, empty, short_credits};
 use egui::{Color32, Grid, RichText, Ui};
 use egui_phosphor::regular as icon;
-use egui_plot::{Bar, BarChart, Plot};
 use nexus_data::names::group_digits;
 use nexus_journal::time::LocalDays;
 use nexus_journal::Timestamp;
@@ -192,42 +192,49 @@ fn powerplay(ui: &mut Ui, gs: &GameState, since: Timestamp) {
             crate::widgets::stat(ui, "pledged", crate::widgets::duration(pp.time_pledged_secs), pal::DIM);
         });
         if gs.bgs.merits.len() > 1 {
-            // Days are the commander's calendar days (local time), for the bars, the axis and the tooltip alike.
-            let mut calendar = LocalDays::default();
-            let mut per_day: std::collections::BTreeMap<i64, i64> = Default::default();
-            for m in &gs.bgs.merits {
-                *per_day.entry(calendar.day(m.ts)).or_default() += m.gained;
-            }
-            // Whole days, so their dates are on the axis however few there are.
-            let first = per_day.keys().next().copied().unwrap_or_default();
-            let last = per_day.keys().next_back().copied().unwrap_or_default();
-            let bars: Vec<Bar> = per_day.iter().map(|(d, m)| Bar::new(*d as f64 + 0.5, *m as f64).width(0.8).fill(pal::PURPLE)).collect();
-            let plot = Plot::new("merits")
-                .show_background(false)
-                .show_grid([false, true])
-                .height(140.0)
-                .allow_scroll(false)
-                .allow_drag(false)
-                .allow_zoom(false)
-                .include_x(first as f64)
-                .include_x(last as f64 + 1.0)
-                .include_y(0.0)
-                .x_axis_formatter(crate::widgets::day_axis)
-                .y_grid_spacer(crate::widgets::round_marks(1.0))
-                .y_axis_formatter(|m, _| group_digits(m.value.round() as i64))
-                .show(ui, |p| p.bar_chart(BarChart::new("merits", bars).element_formatter(Box::new(|_, _| String::new()))));
-            crate::widgets::bar_tooltip(&plot, |day| {
-                let date = LocalDays::label(day, "%d %b");
-                Some(match per_day.get(&day) {
-                    Some(m) => format!("{date}\n{} merits", group_digits(*m)),
-                    None => format!("{date}\nno merits"),
-                })
-            });
+            merits_by_day(ui, gs);
         }
         if gs.bgs.merits_since(since) != 0 {
             crate::widgets::footnote(ui, "Each system below shows the merits you earned there. The journal doesn't say which system a merit award counts for, so it's placed in the system you were in when the game awarded it.");
         }
     });
+}
+
+/// The merits the game awarded each day, as columns from the first day with any to the last, with its table.
+fn merits_by_day(ui: &mut Ui, gs: &GameState) {
+    // Days are the commander's calendar days (local time), for the columns, the axis and the tooltip alike.
+    let mut calendar = LocalDays::default();
+    let mut per_day: std::collections::BTreeMap<i64, i64> = Default::default();
+    for m in &gs.bgs.merits {
+        *per_day.entry(calendar.day(m.ts)).or_default() += m.gained;
+    }
+    ui.add_space(8.0);
+    let mut table = false;
+    ui.horizontal(|ui| {
+        ui.label(role::LABEL.text("Merits by day"));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| table = charts::table_view(ui, "bgs-merits"));
+    });
+    if table {
+        // Newest first, the days with any.
+        let list: Vec<(&i64, &i64)> = per_day.iter().rev().collect();
+        let row = |i: usize| vec![LocalDays::label(*list[i].0, "%d %b %Y"), group_digits(*list[i].1)];
+        charts::table(ui, "bgs-merits", &["Day", "Merits"], list.len(), &row, 160.0);
+        return;
+    }
+    // Whole days from the first with merits to the last, so a day without any shows as one.
+    let first = per_day.keys().next().copied().unwrap_or_default();
+    let last = per_day.keys().next_back().copied().unwrap_or_default().max(first);
+    let values: Vec<f64> = (first..=last).map(|d| per_day.get(&d).copied().unwrap_or_default() as f64).collect();
+    let label = |i: usize| LocalDays::label(first + i as i64, "%d %b");
+    let mark = |i: usize| group_digits(values[i].round() as i64);
+    let tip = |i: usize| {
+        let day = first + i as i64;
+        let merits = per_day.get(&day).map_or_else(|| "no merits".to_string(), |m| format!("{} merits", group_digits(*m)));
+        (LocalDays::label(day, "%d %b"), vec![merits])
+    };
+    let count = |v: f64| group_digits(v.round() as i64);
+    let y = charts::Y { log: false, unit: 1.0, reach: None, label: &count };
+    charts::columns(ui, "bgs-merits", &charts::Columns { name: "Merits by day", values: &values, label: &label, mark: &mark, tip: &tip, y, height: 160.0, color: 0, pinned: None });
 }
 
 #[cfg(test)]

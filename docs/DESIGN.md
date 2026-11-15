@@ -153,8 +153,8 @@ Inter, bundled, in its static weights. The canvas's 550 is Medium and its 650 is
 
 ## Components
 
-What to use, from `widgets.rs` (and `charts.rs` once it exists). The kit page (`--page Kit`, not in the sidebar) shows
-each one in each of its states with sample data.
+What to use, from `widgets.rs`, and for charts `charts.rs` (see Charts). The kit page (`--page Kit`, not in the
+sidebar) shows each one in each of its states with sample data.
 
 | Component | Function | Rule |
 |---|---|---|
@@ -198,9 +198,11 @@ each one in each of its states with sample data.
   tooltip; keyboard focus shows the same.
 - **Every chart has a table view**, as a Chart/Table switch or a table beside it.
 - **Filters scope charts from above**, all of them at once.
-- Chart code lives in one module (`charts.rs`, to be added) so every chart follows these rules. egui_plot's default
-  look doesn't: grid, lines, bars and tooltips all need the styling above, or a chart of our own drawn with the
-  painter, as the sampling radar already is. A gradient wash is a `Mesh` with per-vertex colours.
+- Chart code lives in one module, `charts.rs`, so every chart follows these rules: `line` (an area for one series),
+  `columns`, `in_out`, `share_bar` and `share_list`, `heat_map`, with `legend`, `table_view` (the Chart/Table switch)
+  and `table`. They are drawn with the painter, as the sampling radar is: egui_plot's look would have needed
+  overriding nearly everywhere (its module comment says how), and the app no longer uses it. A gradient wash is a
+  `Mesh` with per-vertex colours. `charts::kit` shows every form with sample data.
 
 ## A new feature or page: checklist
 
@@ -230,7 +232,10 @@ order, each step its own change:
    toolbar capsule with the EDDN trend line, round buttons and the bell's dot. Left for step 4, as each page moves:
    Bindings' and Combat's warning cards become banners; 14 tables built on `TableBuilder` directly, and the striped
    `Grid`s, move to `widgets::table`; numbers in table columns go right-aligned through `th`, `right` and `td_num`.
-3. **Charts.** `charts.rs`; move `stats.rs`, `bgs.rs` and `market.rs` off egui_plot's default look.
+3. **Charts.** Done. `charts.rs` draws every chart; Statistics, BGS & Powerplay, a market's price history and Fleet's
+   Firepower bar moved to it, each chart with its table, and egui_plot is gone. Left for step 4: Statistics ›
+   Activity's Money in and out is still two parts-of-a-whole lists (`charts::in_out` is ready for it), and the meters
+   (`widgets::bar`) are components, not charts. The kit page's Charts tab shows `charts::kit`.
 4. **Pages,** one area per change, Dashboard, Market, Statistics and Navigation first. The work is a colour audit:
    the page files have 88 uses of `pal::ACCENT`, 130 of `GOOD`, 111 of `BAD`, 80 of `FAINT` (many as text) and 15
    raw `Color32::from_rgb`; each one becomes neutral, a meaning, or an action.

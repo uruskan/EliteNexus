@@ -152,7 +152,9 @@ UI pages ──► background jobs (jobs.rs) ──► galaxy read pool / Spansh
   round values), `settings_bar` (a search's settings in view), `chip_toggle` (a filter chip that switches on and off), `pill`, capsule `button`s, `search_field`, `badge`,
   `autocomplete`/`combobox` (a search field with suggestions; `combobox_grouped` groups them under headings that can't
   be picked), `th` table headings, `table` (an `egui_extras` table with hairlines between rows; its `flex_column`, or two sharing
-  equally, takes the room left). Pages use these instead of raw egui widgets so the look stays uniform
+  equally, takes the room left). `charts.rs` draws every chart with the painter (lines and areas, columns, in and
+  out, parts of a whole, heat maps), each with a table view. Pages use these instead of raw egui widgets so the look
+  stays uniform
   and every layout adapts to the window width (the sidebar becomes an icon rail below 1180 px). Where the look is
   going (colour by meaning, neutral card titles, hairline tables, the chart rules) is `docs/DESIGN.md`; the components
   change to match it step by step.

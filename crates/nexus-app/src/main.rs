@@ -6,6 +6,7 @@ mod ai_tools;
 mod alert_history;
 mod app;
 mod assistant;
+mod charts;
 mod core;
 #[cfg(target_os = "linux")]
 mod desktop_entry;

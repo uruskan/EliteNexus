@@ -4,16 +4,16 @@
 //! the period before. **Ships**: the same period ship by ship. **All statistics**: every figure the game keeps,
 //! searchable, with the zeros put away. Every chart fits the period shown, and amounts read as "19.1 B".
 
+use crate::charts;
 use crate::theme::{display, pal, size};
 use crate::widgets::{self, GAP, bar, card_tinted, card_with, cards, footnote, section, short_credits};
 use egui::{Align, Color32, Layout, RichText, Ui};
 use egui_phosphor::regular as icon;
-use egui_plot::{Bar, BarChart, GridInput, GridMark, Line, Plot, PlotPoints};
-use nexus_data::names::group_digits;
+use nexus_data::names::{compact_credits, group_digits};
 use nexus_data::ranks::RankKind;
 use nexus_journal::time::LocalDays;
 use nexus_journal::Timestamp;
-use nexus_model::career::{self, Career, Earning, Expense, Record, Unit};
+use nexus_model::career::{self, Career, Record, Unit};
 use nexus_model::history::LedgerCategory;
 use nexus_model::period::{Day, Records, Summary, Window};
 use nexus_model::ships::ShipSummary;
@@ -135,11 +135,10 @@ fn rank(ui: &mut Ui, gs: &GameState, kind: RankKind, tint: Color32) {
     ui.add_space(4.0);
 }
 
-/// One part of a whole: its name, amount and colour.
+/// One part of a whole: its name and amount.
 struct Part {
     label: String,
     amount: i64,
-    colour: Color32,
 }
 
 /// "37%", or "<1%" for a sliver.
@@ -148,40 +147,27 @@ fn share(amount: i64, total: i64) -> String {
     if p > 0.0 && p < 1.0 { "<1%".into() } else { format!("{p:.0}%") }
 }
 
-/// Parts of a whole: a bar of their shares (hover a part for its figures), then one line per part, biggest first; past
-/// `rows`, the rest share a line.
-fn breakdown(ui: &mut Ui, parts: &[Part], rows: usize) {
+/// Parts of a whole, biggest first: a bar of their shares (hover a part for its figures), then a line a part with its
+/// colour, amount and share. Past `rows` lines the rest share one ("3 more"), and so do all but five of more than six,
+/// so the bar keeps to the six series colours.
+fn breakdown(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, parts: &[Part], rows: usize) {
     let total: i64 = parts.iter().map(|p| p.amount).sum();
     if total <= 0 {
         return;
     }
-    let shares: Vec<(f64, Color32)> = parts.iter().map(|p| (p.amount as f64, p.colour)).collect();
-    let (resp, hovered) = widgets::share_bar(ui, &shares, 12.0);
-    if let Some(p) = hovered.and_then(|i| parts.get(i)) {
-        resp.on_hover_text(format!("{}: {} ({})", p.label, widgets::credits(p.amount), share(p.amount, total)));
-    }
-    ui.add_space(6.0);
-    let line = |ui: &mut Ui, colour: Color32, label: &str, amount: i64| {
-        ui.horizontal(|ui| {
-            ui.set_min_height(22.0);
-            let (dot, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
-            ui.painter().circle_filled(dot.center(), 4.5, colour);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add_sized([40.0, 18.0], egui::Label::new(RichText::new(share(amount, total)).size(size::FOOTNOTE).color(pal::DIM)));
-                ui.label(RichText::new(short_credits(amount)).font(display(size::CALLOUT)).color(pal::TEXT));
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    ui.add(egui::Label::new(RichText::new(label).color(pal::TEXT)).truncate());
-                });
-            });
-        });
+    let named = if parts.len() <= rows.min(6) { parts.len() } else { rows.min(5) };
+    let row = |name: String, amount: i64| charts::ShareRow {
+        name,
+        value: amount as f64,
+        amount: short_credits(amount),
+        share: share(amount, total),
+        detail: format!("{} ({})", widgets::credits(amount), share(amount, total)),
     };
-    for p in parts.iter().take(rows) {
-        line(ui, p.colour, &p.label, p.amount);
+    let mut list: Vec<charts::ShareRow> = parts[..named].iter().map(|p| row(p.label.clone(), p.amount)).collect();
+    if named < parts.len() {
+        list.push(row(format!("{} more", parts.len() - named), parts[named..].iter().map(|p| p.amount).sum()));
     }
-    if parts.len() > rows {
-        let rest: i64 = parts[rows..].iter().map(|p| p.amount).sum();
-        line(ui, pal::FAINT, &format!("{} more", parts.len() - rows), rest);
-    }
+    charts::share_list(ui, id, &list);
 }
 
 /// A small bar per item against the largest: (label, value shown, amount).
@@ -225,39 +211,6 @@ fn plural(n: usize, one: &str, many: &str) -> String {
 
 // ---------------------------------------------------------------------------------------------
 // Career
-
-/// The colour each earning keeps on the page.
-fn earning_colour(e: Earning) -> Color32 {
-    match e {
-        Earning::Trade => pal::GOLD,
-        Earning::Mining => pal::ACCENT,
-        Earning::Exploration => pal::CYAN,
-        Earning::Exobiology => pal::GOOD,
-        Earning::Bounties => pal::PINK,
-        Earning::CombatBonds => pal::BAD,
-        Earning::Assassinations => pal::PURPLE,
-        Earning::BlackMarkets => pal::GRAY,
-        Earning::SearchAndRescue => pal::MINT,
-        Earning::Multicrew => pal::BLUE,
-        Earning::Cqc => pal::INDIGO,
-    }
-}
-
-fn expense_colour(e: Expense) -> Color32 {
-    match e {
-        Expense::Ships => pal::BLUE,
-        Expense::Outfitting => pal::TEAL,
-        Expense::CrewWages => pal::PURPLE,
-        Expense::Rebuys => pal::BAD,
-        Expense::Repairs => pal::WARN,
-        Expense::Ammo => pal::ACCENT,
-        Expense::Fuel => pal::CYAN,
-        Expense::OnFoot => pal::MINT,
-        Expense::Engineering => pal::INDIGO,
-        Expense::PremiumStock => pal::GOLD,
-        Expense::Shuttles => pal::GRAY,
-    }
-}
 
 /// When the game wrote its statistics, as the page says it.
 fn as_of(gs: &GameState) -> String {
@@ -316,8 +269,8 @@ fn career_tab(ui: &mut Ui, gs: &GameState) {
 }
 
 fn career_money(ui: &mut Ui, c: &Career) {
-    let earned: Vec<Part> = c.earnings().into_iter().map(|(e, v)| Part { label: e.label().into(), amount: v, colour: earning_colour(e) }).collect();
-    let spent: Vec<Part> = c.spending().into_iter().map(|(e, v)| Part { label: e.label().into(), amount: v, colour: expense_colour(e) }).collect();
+    let earned: Vec<Part> = c.earnings().into_iter().map(|(e, v)| Part { label: e.label().into(), amount: v }).collect();
+    let spent: Vec<Part> = c.spending().into_iter().map(|(e, v)| Part { label: e.label().into(), amount: v }).collect();
     cards(ui, 2, 340.0, |cs| {
         cs.add(|ui| {
             card_tinted(ui, icon::HAND_COINS, "Where your credits came from", pal::GOOD, |ui| {
@@ -328,7 +281,7 @@ fn career_money(ui: &mut Ui, c: &Career) {
                 }
                 headline(ui, &short_credits(total), "earned in your career, by the game's totals");
                 ui.add_space(8.0);
-                breakdown(ui, &earned, 6);
+                breakdown(ui, "career-earned", &earned, 6);
                 footnote(ui, "The game doesn't total mission rewards or what ships and modules sold for, so they aren't here.");
             });
         });
@@ -341,7 +294,7 @@ fn career_money(ui: &mut Ui, c: &Career) {
                 }
                 headline(ui, &short_credits(total), "spent in your career, by the game's totals");
                 ui.add_space(8.0);
-                breakdown(ui, &spent, 6);
+                breakdown(ui, "career-spent", &spent, 6);
                 footnote(ui, "Fines aren't here (the game counts them received, not paid), nor your fleet carrier's upkeep.");
             });
         });
@@ -806,90 +759,97 @@ fn activity_tab(ui: &mut Ui, gs: &GameState) {
         cs.add(|ui| period_money(ui, gs, &p, &span));
     });
     ui.add_space(GAP);
-    by_day(ui, gs, &p, days);
+    by_day(ui, gs, &p);
     section(ui, "What you did");
     period_activities(ui, gs, &p, &span);
 }
 
+/// The balance chart, worked out once a period: its line, the days its crosshair snaps to and its extent.
+struct Balance {
+    line: [charts::Series; 1],
+    /// Where the crosshair snaps, on the chart's x (the commander's calendar days: whole numbers are local
+    /// midnights): the end of each day, and today up to now.
+    snaps: Vec<f64>,
+    /// The day of each snap.
+    days: Vec<i64>,
+    x: (f64, f64),
+    lo: f64,
+    hi: f64,
+    /// The balance the period began with.
+    opening: f64,
+}
+
+/// The balance chart from `start` to `now` (unix seconds), its line `steps` ([`credit_steps`]).
+fn balance(steps: &[(i64, i64)], start: i64, now: i64) -> Balance {
+    // Along the commander's calendar days, as the chart by day: each midnight falls under its date. (Unix time over
+    // 86,400 put UTC midnight there, which west of UTC is the evening before that date.)
+    let mut calendar = LocalDays::default();
+    let points: Vec<[f64; 2]> = steps.iter().map(|&(t, v)| [calendar.at(Timestamp(t)), v as f64]).collect();
+    let (today, end) = (calendar.day(Timestamp(now)), calendar.at(Timestamp(now)));
+    let first = steps.first().map_or(today, |&(t, _)| calendar.day(Timestamp(t))).min(today);
+    let days: Vec<i64> = (first..=today).collect();
+    let snaps = days.iter().map(|d| if *d == today { end } else { (d + 1) as f64 }).collect();
+    let (lo, hi) = points.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p[1]), hi.max(p[1])));
+    let opening = points.first().map_or(0.0, |p| p[1]);
+    let last = steps.last().map(|s| short_credits(s.1));
+    Balance { line: [charts::Series { name: "Balance".into(), color: 0, points, last }], snaps, days, x: (calendar.at(Timestamp(start)), end), lo, hi, opening }
+}
+
 fn credits_chart(ui: &mut Ui, gs: &GameState, days: u32, start: i64, now: i64) {
-    let steps = credit_steps(&gs.history.credit_samples, start, now, gs.cmdr.credits);
+    let h = &gs.history;
+    // Worked out again every ten seconds at most, and at once when the balance moves.
+    let b = cached(ui, "balance", (&gs.cmdr.fid, &gs.cmdr.name, days, start, now / 10, h.credit_samples.len(), gs.cmdr.credits), || {
+        balance(&credit_steps(&h.credit_samples, start, now, gs.cmdr.credits), start, now)
+    });
     // A log scale shows the hundreds of millions next to the billions; remembered between runs.
     let log_id = egui::Id::new("stats-credits-log");
-    // Both the title row (the switch) and the chart read it: a Cell lets the switch change it first.
+    // Both the title row (the switches) and the chart read them: Cells let the switches change them first.
     let log = std::cell::Cell::new(ui.data_mut(|d| *d.get_persisted_mut_or(log_id, false)));
+    let table = std::cell::Cell::new(false);
     card_with(
         ui,
         "Balance",
         |ui| {
-            let mut on = log.get();
-            if widgets::toggle(ui, &mut on, "Log scale").on_hover_text("Each step up the axis is ten times more: small and large balances both show").changed() {
-                log.set(on);
-                ui.data_mut(|d| d.insert_persisted(log_id, on));
+            table.set(charts::table_view(ui, "stats-balance"));
+            if !table.get() {
+                ui.add_space(8.0);
+                let mut on = log.get();
+                if widgets::toggle(ui, &mut on, "Log scale").on_hover_text("Each step up the axis is ten times more: small and large balances both show").changed() {
+                    log.set(on);
+                    ui.data_mut(|d| d.insert_persisted(log_id, on));
+                }
             }
         },
         |ui| {
-            if steps.len() < 2 {
+            if b.line[0].points.len() < 2 {
                 ui.label(RichText::new("Your journals hold no balance for this period.").color(pal::DIM));
                 return;
             }
-            let log = log.get();
-            // On the log scale the line holds log10 of the balance (below 1 Cr counts as 1 Cr).
-            let y = |v: i64| if log { (v.max(1) as f64).log10() } else { v as f64 };
-            // Along the commander's calendar days, as the chart by day: each midnight falls under its date. (Unix time over
-            // 86,400 put UTC midnight there, which west of UTC is the evening before that date.)
-            let mut calendar = LocalDays::default();
-            let shown: Vec<[f64; 2]> = steps.iter().map(|&(t, v)| [calendar.at(Timestamp(t)), y(v)]).collect();
-            let (lo, hi) = shown.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| (lo.min(p[1]), hi.max(p[1])));
-            let (bottom, top) = credit_y_range(lo, hi, log);
-            let credits = move |v: f64| if log { 10f64.powf(v) } else { v };
-            Plot::new(("credits", days, log))
-                .show_background(false)
-                .show_grid([false, true])
-                .height(240.0)
-                .allow_scroll(false)
-                .allow_drag(false)
-                .allow_zoom(false)
-                .include_x(calendar.at(Timestamp(start)))
-                .include_x(calendar.at(Timestamp(now)))
-                .include_y(bottom)
-                .include_y(top)
-                .x_axis_formatter(widgets::day_axis)
-                .y_grid_spacer(credit_marks((bottom, top), log))
-                .y_axis_formatter(move |m, _| nexus_data::names::compact_credits(credits(m.value).round() as i64))
-                .label_formatter(move |h| {
-                    let (x, v) = widgets::hover_xy(h);
-                    Some(format!("{}\n{} Cr", LocalDays::instant(x).to_local_string("%d %b %H:%M"), group_digits(credits(v).round() as i64)))
-                })
-                .show(ui, |p| {
-                    p.line(Line::new("Credits", PlotPoints::from(shown)).color(pal::GOLD).width(2.0));
-                });
+            let at = |i: usize| charts::value_at(&b.line[0].points, b.snaps[i]);
+            if table.get() {
+                // Newest first, each day with its change on the day before (the first day's on the balance the period
+                // began with).
+                let n = b.days.len();
+                let row = |r: usize| {
+                    let i = n - 1 - r;
+                    let v = at(i).unwrap_or_default();
+                    let before = if i == 0 { Some(b.opening) } else { at(i - 1) };
+                    let change = before.map_or(String::new(), |p| format!("{}{}", if v > p { "+" } else { "" }, compact_credits((v - p).round() as i64)));
+                    vec![LocalDays::label(b.days[i], "%d %b %Y"), group_digits(v.round() as i64), change]
+                };
+                charts::table(ui, "stats-balance", &["Day", "Balance, Cr", "Change, Cr"], n, &row, 240.0);
+                return;
+            }
+            let label = |i: usize| LocalDays::label(b.days[i], "%d %b");
+            let tip = |i: usize, v: &[Option<f64>]| {
+                let when = if i + 1 == b.days.len() { "now" } else { "end of day" };
+                (format!("{}, {when}", LocalDays::label(b.days[i], "%d %b %Y")), v.iter().map(|v| v.map_or(String::new(), |v| format!("{} Cr", group_digits(v.round() as i64)))).collect())
+            };
+            let money = |v: f64| compact_credits(v.round() as i64);
+            let y = credit_axis(b.lo, b.hi, log.get(), &money);
+            charts::line(ui, "stats-balance", &charts::Line { series: &b.line, x: b.x, snaps: &b.snaps, label: &label, tip: &tip, y, height: 240.0, pinned: None });
         },
     );
-}
-
-/// The colour each ledger category keeps on the page.
-fn ledger_colour(c: LedgerCategory) -> Color32 {
-    match c {
-        LedgerCategory::Trade => pal::GOLD,
-        LedgerCategory::Mining => pal::ACCENT,
-        LedgerCategory::Exploration => pal::CYAN,
-        LedgerCategory::Exobiology => pal::GOOD,
-        LedgerCategory::Bounties => pal::PINK,
-        LedgerCategory::CombatBonds => pal::BAD,
-        LedgerCategory::Missions => pal::PURPLE,
-        LedgerCategory::Ships => pal::BLUE,
-        LedgerCategory::Outfitting => pal::TEAL,
-        LedgerCategory::Repairs => pal::WARN,
-        LedgerCategory::Fuel => pal::MINT,
-        LedgerCategory::Ammo => pal::ACCENT_SOFT,
-        LedgerCategory::Fines => pal::BAD,
-        LedgerCategory::Rebuy => pal::PINK,
-        LedgerCategory::Carrier => pal::INDIGO,
-        LedgerCategory::Colonisation => pal::MINT,
-        LedgerCategory::Materials => pal::GRAY,
-        LedgerCategory::Taxi => pal::GRAY,
-        LedgerCategory::Transfer | LedgerCategory::Other => pal::FAINT,
-    }
 }
 
 /// What a category is called on the money-in side and on the money-out side.
@@ -930,12 +890,10 @@ fn period_money(ui: &mut Ui, gs: &GameState, p: &Period, span: &str) {
             widgets::stat(ui, "net", format!("{}{}", if net > 0 { "+" } else { "" }, short_credits(net)), if net >= 0 { pal::GOOD } else { pal::BAD });
         });
         ui.add_space(8.0);
-        let parts = |flows: &[nexus_model::period::Flow], earned: bool| -> Vec<Part> {
-            flows.iter().map(|f| Part { label: ledger_label(f.category, earned).into(), amount: f.amount, colour: ledger_colour(f.category) }).collect()
-        };
+        let parts = |flows: &[nexus_model::period::Flow], earned: bool| -> Vec<Part> { flows.iter().map(|f| Part { label: ledger_label(f.category, earned).into(), amount: f.amount }).collect() };
         let mut out = parts(&m.spending, false);
         if m.unsold_cargo > 0 {
-            out.push(Part { label: "Cargo bought, not sold".into(), amount: m.unsold_cargo, colour: pal::GOLD });
+            out.push(Part { label: "Cargo bought, not sold".into(), amount: m.unsold_cargo });
             out.sort_by_key(|p| std::cmp::Reverse(p.amount));
         }
         if m.income.is_empty() && out.is_empty() {
@@ -946,7 +904,7 @@ fn period_money(ui: &mut Ui, gs: &GameState, p: &Period, span: &str) {
                 if list.is_empty() {
                     ui.label(RichText::new(if earned { "Nothing sold, cashed in or handed in." } else { "Nothing spent." }).color(pal::DIM));
                 } else {
-                    breakdown(ui, &list, 5);
+                    breakdown(ui, ("money", earned), &list, 5);
                 }
                 ui.add_space(6.0);
             }
@@ -965,21 +923,27 @@ fn period_money(ui: &mut Ui, gs: &GameState, p: &Period, span: &str) {
 /// What the chart by day shows.
 const METRICS: [(u8, &str); 4] = [(0, "Jumps"), (1, "Light years"), (2, "Earned"), (3, "Time")];
 
-fn by_day(ui: &mut Ui, gs: &GameState, p: &Period, days: u32) {
+fn by_day(ui: &mut Ui, gs: &GameState, p: &Period) {
     let id = egui::Id::new("stats-day-metric");
     let metric = std::cell::Cell::new(ui.data_mut(|d| *d.get_persisted_mut_or(id, 0u8)));
+    let table = std::cell::Cell::new(false);
     card_with(
         ui,
         "By day",
         |ui| {
-            ui.scope(|ui| {
-                ui.set_max_width(360.0);
-                let mut m = metric.get();
-                if widgets::segmented(ui, &mut m, &METRICS) {
-                    metric.set(m);
-                    ui.data_mut(|d| d.insert_persisted(id, m));
-                }
-            });
+            table.set(charts::table_view(ui, "stats-by-day"));
+            // The table has every measure.
+            if !table.get() {
+                ui.add_space(8.0);
+                ui.scope(|ui| {
+                    ui.set_max_width(360.0);
+                    let mut m = metric.get();
+                    if widgets::segmented(ui, &mut m, &METRICS) {
+                        metric.set(m);
+                        ui.data_mut(|d| d.insert_persisted(id, m));
+                    }
+                });
+            }
         },
         |ui| {
             let metric = metric.get();
@@ -989,68 +953,66 @@ fn by_day(ui: &mut Ui, gs: &GameState, p: &Period, days: u32) {
                 2 => d.earned as f64,
                 _ => d.play_secs as f64 / 3_600.0,
             };
-            let what = ["No jumps", "No jumps", "Nothing earned", "No time in the game"][usize::from(metric.min(3))];
             let days_of = &p.now.days;
+            let earned = |v: i64| format!("{}{}", if v > 0 { "+" } else { "" }, short_credits(v));
+            if table.get() {
+                // Newest first, the days anything was recorded.
+                let list: Vec<(&i64, &Day)> = days_of.iter().rev().filter(|(_, d)| d.jumps > 0 || d.ly > 0.0 || d.earned != 0 || d.play_secs > 0).collect();
+                if list.is_empty() {
+                    ui.label(RichText::new(none_in(gs, p.window, "Nothing recorded in this period.")).color(pal::DIM));
+                    return;
+                }
+                let row = |i: usize| {
+                    let (day, d) = list[i];
+                    vec![LocalDays::label(*day, "%d %b %Y"), group_digits(i64::from(d.jumps)), format!("{:.0}", d.ly), earned(d.earned), career::duration(d.play_secs)]
+                };
+                charts::table(ui, "stats-by-day", &["Day", "Jumps", "Light years", "Earned", "Time"], list.len(), &row, 200.0);
+                return;
+            }
+            let what = ["No jumps", "No jumps", "Nothing earned", "No time in the game"][usize::from(metric.min(3))];
             if !days_of.values().any(|d| value(d) != 0.0) {
                 ui.label(RichText::new(none_in(gs, p.window, &format!("{what} in this period."))).color(pal::DIM));
                 return;
             }
-            // Days are the commander's calendar days (local time), for the bars, the axis and the tooltip alike.
+            // Days are the commander's calendar days (local time), for the columns, the axis and the tooltip alike: the
+            // period's days edge to edge, an empty one too.
             let mut calendar = LocalDays::default();
-            let colour = [pal::CYAN, pal::TEAL, pal::GOOD, pal::PURPLE][usize::from(metric.min(3))];
-            let bars: Vec<Bar> = days_of
-                .iter()
-                .filter(|(_, d)| value(d) != 0.0)
-                .map(|(day, d)| {
-                    let v = value(d);
-                    Bar::new(*day as f64 + 0.5, v).width(0.8).fill(if v < 0.0 { pal::BAD } else { colour })
-                })
-                .collect();
-            let unit = match metric {
-                2 => 1.0,
-                3 => 0.1,
-                _ => 1.0,
+            let first = calendar.day(p.window.start);
+            let last = calendar.day(Timestamp(p.window.end.0 - 1)).max(first);
+            let values: Vec<f64> = (first..=last).map(|day| days_of.get(&day).map_or(0.0, value)).collect();
+            let label = |i: usize| LocalDays::label(first + i as i64, "%d %b");
+            let mark = |i: usize| match metric {
+                0 => group_digits(values[i].round() as i64),
+                1 => format!("{:.0} ly", values[i]),
+                2 => short_credits(values[i].round() as i64),
+                _ => format!("{:.1} h", values[i]),
             };
-            let plot = Plot::new(("byday", days, metric))
-                .show_background(false)
-                // The period's days edge to edge, without a day before or after.
-                .set_margin_fraction(egui::vec2(0.0, 0.05))
-                .show_grid([false, true])
-                .height(200.0)
-                .allow_scroll(false)
-                .allow_drag(false)
-                .allow_zoom(false)
-                .include_x(calendar.day(p.window.start) as f64)
-                .include_x(calendar.day(Timestamp(p.window.end.0 - 1)) as f64 + 1.0)
-                .include_y(0.0)
-                .x_axis_formatter(widgets::day_axis)
-                .y_grid_spacer(widgets::round_marks(unit))
-                .y_axis_formatter(move |m, _| match metric {
-                    2 => nexus_data::names::compact_credits(m.value.round() as i64),
-                    3 => format!("{} h", (m.value * 10.0).round() / 10.0),
-                    _ if m.value.fract() == 0.0 => format!("{}", m.value as i64),
-                    _ => String::new(),
-                })
-                .show(ui, |pl| pl.bar_chart(BarChart::new("By day", bars).element_formatter(Box::new(|_, _| String::new()))));
-            widgets::bar_tooltip(&plot, |day| {
-                let date = LocalDays::label(day, "%d %b");
-                Some(match days_of.get(&day) {
+            // What the day did, the measure shown first.
+            let tip = |i: usize| {
+                let day = first + i as i64;
+                let facts = match days_of.get(&day) {
                     Some(d) => {
-                        let mut parts = vec![plural(d.jumps as usize, "jump", "jumps")];
-                        if d.ly > 0.0 {
-                            parts.push(format!("{:.0} ly", d.ly));
-                        }
-                        if d.earned != 0 {
-                            parts.push(format!("{}{} earned", if d.earned > 0 { "+" } else { "" }, short_credits(d.earned)));
-                        }
-                        if d.play_secs > 0 {
-                            parts.push(format!("{} in the game", career::duration(d.play_secs)));
-                        }
-                        format!("{date}\n{}", parts.join("\n"))
+                        let all = [
+                            Some(plural(d.jumps as usize, "jump", "jumps")),
+                            (d.ly > 0.0).then(|| format!("{:.0} ly", d.ly)),
+                            (d.earned != 0).then(|| format!("{} earned", earned(d.earned))),
+                            (d.play_secs > 0).then(|| format!("{} in the game", career::duration(d.play_secs))),
+                        ];
+                        let shown = usize::from(metric.min(3));
+                        all[shown].iter().chain(all.iter().enumerate().filter(|(k, _)| *k != shown).filter_map(|(_, f)| f.as_ref())).cloned().collect()
                     }
-                    None => format!("{date}\nnothing recorded"),
-                })
-            });
+                    None => vec!["nothing recorded".to_string()],
+                };
+                (LocalDays::label(day, "%d %b"), facts)
+            };
+            let axis = |v: f64| match metric {
+                2 => compact_credits(v.round() as i64),
+                3 => format!("{} h", (v * 10.0).round() / 10.0),
+                _ => format!("{}", v.round() as i64),
+            };
+            let y = charts::Y { log: false, unit: if metric == 3 { 0.1 } else { 1.0 }, reach: None, label: &axis };
+            let name = format!("{} by day", METRICS[usize::from(metric.min(3))].1);
+            charts::columns(ui, "stats-by-day", &charts::Columns { name: &name, values: &values, label: &label, mark: &mark, tip: &tip, y, height: 200.0, color: 0, pinned: None });
         },
     );
 }
@@ -1424,20 +1386,20 @@ fn ship_detail(ui: &mut Ui, gs: &GameState, r: &ShipRow) {
         });
         ui.add_space(10.0);
         // The parts above zero, biggest first.
-        let parts = |list: &[(&str, i64, Color32)]| -> Vec<Part> {
-            let mut v: Vec<Part> = list.iter().filter(|(_, a, _)| *a > 0).map(|(l, a, c)| Part { label: (*l).into(), amount: *a, colour: *c }).collect();
+        let parts = |list: &[(&str, i64)]| -> Vec<Part> {
+            let mut v: Vec<Part> = list.iter().filter(|(_, a)| *a > 0).map(|(l, a)| Part { label: (*l).into(), amount: *a }).collect();
             v.sort_by_key(|p| std::cmp::Reverse(p.amount));
             v
         };
         let earned = parts(&[
-            ("Trade profit", s.trade, pal::GOLD),
-            ("Bounties and bonds, at the kill", s.combat, pal::PINK),
-            ("Exploration data", s.exploration, pal::CYAN),
-            ("Exobiology data", s.exobiology, pal::GOOD),
-            ("Mined and found cargo", s.mining, pal::ACCENT),
-            ("Mission rewards", s.missions, pal::PURPLE),
+            ("Trade profit", s.trade),
+            ("Bounties and bonds, at the kill", s.combat),
+            ("Exploration data", s.exploration),
+            ("Exobiology data", s.exobiology),
+            ("Mined and found cargo", s.mining),
+            ("Mission rewards", s.missions),
         ]);
-        let costs = parts(&[("Rebuys", s.rebuys, pal::BAD), ("Repairs", s.repairs, pal::WARN), ("Fuel", s.fuel, pal::MINT), ("Ammunition, limpets and restocking", s.ammo, pal::ACCENT_SOFT), ("Trade at a loss", -s.trade, pal::GOLD)]);
+        let costs = parts(&[("Rebuys", s.rebuys), ("Repairs", s.repairs), ("Fuel", s.fuel), ("Ammunition, limpets and restocking", s.ammo), ("Trade at a loss", -s.trade)]);
         let mut did: Vec<(String, String)> = Vec::new();
         let count = |n: usize| group_digits(n as i64);
         if s.kills > 0 {
@@ -1467,7 +1429,7 @@ fn ship_detail(ui: &mut Ui, gs: &GameState, r: &ShipRow) {
                 if earned.is_empty() {
                     ui.label(RichText::new("Nothing earned in it in this period.").color(pal::DIM));
                 } else {
-                    breakdown(ui, &earned, 6);
+                    breakdown(ui, ("ship-earned", s.ship), &earned, 6);
                 }
             },
             |ui| {
@@ -1475,7 +1437,7 @@ fn ship_detail(ui: &mut Ui, gs: &GameState, r: &ShipRow) {
                 if costs.is_empty() {
                     ui.label(RichText::new("Nothing paid for it in this period.").color(pal::DIM));
                 } else {
-                    breakdown(ui, &costs, 4);
+                    breakdown(ui, ("ship-costs", s.ship), &costs, 4);
                 }
                 if !did.is_empty() {
                     ui.add_space(8.0);
@@ -1592,74 +1554,21 @@ pub(crate) fn credit_steps(samples: &[(Timestamp, i64)], start: i64, now: i64, c
     pts
 }
 
-/// The y range the balance chart shows: its line with a little room above and below, so it isn't drawn on the edge.
-/// The labels keep three figures ("1.23 B"): a balance that didn't move spanned a tenth of a credit, and every label
-/// read "1.23 B". So a flat or nearly flat line gets a band of a tenth of its value above and below it, which labels of
-/// two figures ("1.2 M", "12 k", the coarsest they get) still tell apart. On the log scale the line holds powers of
-/// ten, and a tenth of one is room enough.
-fn credit_y_range(lo: f64, hi: f64, log: bool) -> (f64, f64) {
-    if log {
-        return (lo - 0.1, hi + 0.1);
-    }
-    let span = ((hi - lo) * 1.1).max(lo.abs().max(hi.abs()) * 0.2).max(20.0);
+/// What the balance chart's axis reaches besides its line. Its labels keep three figures ("1.23 B"), so a line that
+/// moves by less than a fifth of its value sits in the middle of a band that tall (20 Cr at least): a flat balance
+/// draws flat, where an axis fitted to its line stretched a few credits over the chart.
+fn credit_reach(lo: f64, hi: f64) -> Option<(f64, f64)> {
+    let band = (lo.abs().max(hi.abs()) * 0.2).max(20.0);
     let mid = (lo + hi) / 2.0;
-    (mid - span / 2.0, mid + span / 2.0)
+    (hi - lo < band).then(|| (mid - band / 2.0, mid + band / 2.0))
 }
 
-/// The finest step the balance chart's labels (`compact_credits`) tell apart up to `v`: 0.01 B among billions, 0.1 M
-/// among millions, 1 k from 10 k, single credits below that.
-fn credit_resolution(v: f64) -> f64 {
-    match v.abs() {
-        a if a >= 1e9 => 1e7,
-        a if a >= 1e6 => 1e5,
-        a if a >= 1e4 => 1e3,
-        _ => 1.0,
-    }
-}
-
-/// The marks up the balance chart's side, only within `band` (its y range: a label in the room egui_plot adds around
-/// it sits on the chart's edge and runs into the dates), at steps its labels tell apart.
-fn credit_marks(band: (f64, f64), log: bool) -> impl Fn(GridInput) -> Vec<GridMark> {
-    move |mut input| {
-        input.bounds = (input.bounds.0.max(band.0), input.bounds.1.min(band.1));
-        if log { log_credit_marks(&input) } else { widgets::round_marks(credit_resolution(band.0.abs().max(band.1.abs())))(input) }
-    }
-}
-
-/// Marks on the log scale, where the chart holds log10 of the balance (labelling whole powers of ten only left a
-/// balance between 2 and 5 billion with no label at all): powers of ten, then 2 and 5 times one, then 3, 4, 6, 7, 8
-/// and 9 times one, each where it keeps its gap from those already there. Within less than a power of ten, a round
-/// step in credits takes over where it gives as many: the finest whose top two marks, the closest on this scale, keep
-/// the gap.
-fn log_credit_marks(input: &GridInput) -> Vec<GridMark> {
-    use crate::widgets::{marks_every, round_step, value_per_point, LABEL_GAP};
-    let gap = value_per_point(input) * LABEL_GAP;
-    let (lo, hi) = input.bounds;
-    if !(gap > 0.0 && lo <= hi && hi - lo < 1_000.0) {
-        return Vec::new();
-    }
-    let mut values: Vec<f64> = Vec::new();
-    for tier in [&[1.0][..], &[2.0, 5.0], &[3.0, 4.0, 6.0, 7.0, 8.0, 9.0]] {
-        // From 1 Cr up: the line holds nothing below.
-        for power in (lo.floor() as i64).max(0)..=hi.ceil() as i64 {
-            for m in tier {
-                let v = power as f64 + f64::log10(*m);
-                if (lo..=hi).contains(&v) && values.iter().all(|c| (c - v).abs() >= gap) {
-                    values.push(v);
-                }
-            }
-        }
-    }
-    if hi - lo < 1.0 {
-        let top = 10f64.powf(hi);
-        let step = round_step(top * (1.0 - 10f64.powf(-gap)), credit_resolution(top));
-        let even: Vec<f64> = marks_every((10f64.powf(lo), top), step).into_iter().filter(|m| m.value >= 1.0).map(|m| m.value.log10()).collect();
-        if even.len() >= values.len() {
-            values = even;
-        }
-    }
-    values.sort_by(f64::total_cmp);
-    values.into_iter().map(|value| GridMark { value, step_size: gap }).collect()
+/// The balance chart's y axis for a line from `lo` to `hi`: ticks at steps its labels (`compact_credits`) tell apart,
+/// around the line or the band a nearly flat one sits in ([`credit_reach`]).
+fn credit_axis<'a>(lo: f64, hi: f64, log: bool, label: &'a dyn Fn(f64) -> String) -> charts::Y<'a> {
+    let reach = credit_reach(lo, hi);
+    let (a, b) = reach.map_or((lo, hi), |(a, b)| (lo.min(a), hi.max(b)));
+    charts::Y { log, unit: charts::compact_unit(a.abs().max(b.abs())), reach, label }
 }
 
 #[cfg(test)]
@@ -1695,59 +1604,48 @@ mod tests {
         assert_eq!(range_start(0, now, None), now);
     }
 
-    /// The labels up the Credits chart, `height` points tall, for a line from `lo` to `hi` (log10 of the balance on the
-    /// log scale): egui_plot adds 5 % of room above and below the chart's range, and labels the marks it's given. The
-    /// chart is 240 points tall with its dates, about 223 without.
-    fn labels((lo, hi): (f64, f64), log: bool, height: f64) -> Vec<String> {
-        let band = credit_y_range(lo, hi, log);
-        let room = (band.1 - band.0) * 0.05;
-        let input = || crate::widgets::grid_input((band.0 - room, band.1 + room), height);
-        let credits = |v: f64| if log { 10f64.powf(v) } else { v };
-        crate::widgets::labelled(credit_marks(band, log)(input()), &input()).into_iter().map(|v| nexus_data::names::compact_credits(credits(v).round() as i64)).collect()
+    /// The labels up the Balance chart for a line from `lo` to `hi`, as it draws them.
+    fn labels((lo, hi): (f64, f64), log: bool) -> Vec<String> {
+        let money = |v: f64| compact_credits(v.round() as i64);
+        credit_axis(lo, hi, log, &money).ticks(lo, hi).into_iter().map(money).collect()
     }
 
     #[test]
     fn a_flat_balance_gets_labels_that_differ() {
-        // What a flat balance used to get: a tenth of a credit, where egui_plot's own marks wrote "1.23 B" on every line.
-        let input = || crate::widgets::grid_input((1_234_567_889.945, 1_234_567_890.055), 223.0);
-        let old: Vec<String> =
-            crate::widgets::labelled(egui_plot::log_grid_spacer(10)(input()), &input()).into_iter().filter(|v| (1_234_567_889.95..=1_234_567_890.05).contains(v)).map(|v| nexus_data::names::compact_credits(v.round() as i64)).collect();
-        assert!(old.len() > 2 && old.iter().all(|l| l == "1.23 B"), "{old:?}");
-        // Balances from nothing to a trillion, flat and moving by less than the labels show: two labels at least, all
-        // different.
+        // A flat line sits in the middle of a band a fifth of its value tall (egui_plot's own marks once wrote "1.23 B"
+        // on every line of one); a line that moves more has the axis to itself.
+        assert_eq!(credit_reach(2e9, 2e9), Some((1.8e9, 2.2e9)));
+        assert_eq!(credit_reach(100e6, 300e6), None);
+        assert_eq!(labels((2e9, 2e9), false), ["1.80 B", "1.90 B", "2.00 B", "2.10 B", "2.20 B"]);
+        assert_eq!(labels((0.0, 0.0), false), ["-10", "-5", "0", "5", "10"]);
+        // Balances from nothing to a trillion, flat and moving by less than the labels show, on either scale: three to
+        // five labels, all different.
         let mut v = 0.0;
         while v < 1e12 {
             for (lo, hi) in [(v, v), (v, v * 1.001 + 1.0)] {
-                for height in [200.0, 223.0, 300.0] {
-                    let l = labels((lo, hi), false, height);
-                    assert!(l.len() >= 2 && l.windows(2).all(|w| w[0] != w[1]), "{lo}..{hi} at {height} pt: {l:?}");
+                for log in [false, true] {
+                    let l = labels((lo, hi), log);
+                    assert!((2..=5).contains(&l.len()) && l.windows(2).all(|w| w[0] != w[1]), "{lo}..{hi}, log {log}: {l:?}");
                 }
             }
             v = (v * 1.07 + 1.0).round();
         }
-        // A flat line sits in the middle of a band a fifth of its value tall, one that moves keeps 5 % of its move
-        // above and below, and on the log scale a tenth of a power of ten.
-        let near = |(a, b): (f64, f64), (c, d): (f64, f64)| (a - c).abs() < 1e-3 && (b - d).abs() < 1e-3;
-        assert!(near(credit_y_range(2e9, 2e9, false), (1.8e9, 2.2e9)));
-        assert!(near(credit_y_range(100e6, 300e6, false), (90e6, 310e6)));
-        assert!(near(credit_y_range(8.0, 9.0, true), (7.9, 9.1)));
     }
 
     #[test]
     fn the_log_scale_always_has_labels() {
         // A balance between 2.1 and 4.6 billion reaches no power of ten: labelled at whole powers only, it had none.
-        assert_eq!(labels((2.1e9f64.log10(), 4.6e9f64.log10()), true, 223.0), ["2.00 B", "3.00 B", "4.00 B", "5.00 B"]);
-        // A climb over powers of ten is labelled at each one, or at 1, 2 and 5 times one where there's room.
-        assert_eq!(labels((3.0, 9.0), true, 223.0), ["1000", "10 k", "100 k", "1.0 M", "10.0 M", "100.0 M", "1.00 B"]);
-        assert_eq!(labels((6.0, 3e7f64.log10()), true, 223.0), ["1.0 M", "2.0 M", "5.0 M", "10.0 M", "20.0 M"]);
+        assert_eq!(labels((2.1e9, 4.6e9), true), ["2.00 B", "3.00 B", "4.00 B", "5.00 B"]);
+        // A climb over powers of ten is labelled at 1, 2 and 5 times one, else at powers of ten.
+        assert_eq!(labels((1.5e6, 9e6), true), ["1.0 M", "2.0 M", "5.0 M", "10.0 M"]);
+        assert_eq!(labels((1e6, 3e7), true), ["1.0 M", "10.0 M", "100.0 M"]);
+        assert_eq!(labels((1e3, 1e9), true), ["1000", "100 k", "10.0 M", "1.00 B"]);
         // From 100 Cr to a trillion, flat or climbing up to ten thousandfold: two labels at least, all different.
         let mut v = 100.0;
         while v < 1e12 {
             for k in [1.0, 1.001, 2.5, 30.0, 1e4] {
-                for height in [200.0, 223.0, 300.0] {
-                    let l = labels((f64::log10(v), f64::log10(v * k)), true, height);
-                    assert!(l.len() >= 2 && l.windows(2).all(|w| w[0] != w[1]), "{v} x{k} at {height} pt: {l:?}");
-                }
+                let l = labels((v, v * k), true);
+                assert!(l.len() >= 2 && l.windows(2).all(|w| w[0] != w[1]), "{v} x{k}: {l:?}");
             }
             v = (v * 1.07).round();
         }

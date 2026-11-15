@@ -4,6 +4,7 @@
 //! another build). The pips, what's carried and a discount sit above the panels they change.
 
 use super::compare::{Choice, Pick};
+use crate::charts;
 use crate::theme::{display, pal, size};
 use crate::widgets::{self, card, card_tinted, footnote, short_credits};
 use egui::{Color32, CornerRadius, Label, Rect, RichText, Sense, Ui, Vec2};
@@ -402,12 +403,13 @@ pub fn weapons(ui: &mut Ui, f: &Figures, target: &mut String, chosen: Option<(&s
     let sdps: f64 = f.weapons.iter().map(|w| w.sustained_dps).sum();
     let dps: f64 = f.weapons.iter().map(|w| w.dps).sum();
     let share = |pick: fn(&fitting::DamageDist) -> f64| f.weapons.iter().map(|w| w.sustained_dps * pick(&w.dist)).sum::<f64>();
+    // Each damage type keeps the series colour of its place here, whichever of them the weapons deal.
     let parts = [
-        (share(|d| d.kinetic), pal::BLUE, "kinetic"),
-        (share(|d| d.thermal), pal::WARN, "thermal"),
-        (share(|d| d.explosive), pal::BAD, "explosive"),
-        (share(|d| d.absolute), pal::PURPLE, "absolute"),
-        (share(|d| d.caustic), pal::MINT, "caustic"),
+        (share(|d| d.kinetic), "Kinetic"),
+        (share(|d| d.thermal), "Thermal"),
+        (share(|d| d.explosive), "Explosive"),
+        (share(|d| d.absolute), "Absolute"),
+        (share(|d| d.caustic), "Caustic"),
     ];
     widgets::cards(ui, 2, 220.0, |c| {
         c.add(|ui| {
@@ -415,10 +417,12 @@ pub fn weapons(ui: &mut Ui, f: &Figures, target: &mut String, chosen: Option<(&s
                 ui.label(RichText::new(format!("{sdps:.1} DPS")).font(display(24.0)));
                 ui.add(Label::new(RichText::new(format!("Over time, reloads included; {dps:.1} DPS while the clips last")).size(size::FOOTNOTE).color(pal::DIM)).wrap());
                 ui.add_space(4.0);
-                let bars: Vec<(f64, Color32)> = parts.iter().filter(|p| p.0 > 0.0).map(|p| (p.0, p.1)).collect();
-                widgets::share_bar(ui, &bars, 8.0);
-                let text: Vec<String> = parts.iter().filter(|p| p.0 > 0.0).map(|p| format!("{} {:.0} %", p.2, p.0 / sdps.max(1e-9) * 100.0)).collect();
-                ui.add(Label::new(RichText::new(capitalise(&text.join(" · "))).size(size::FOOTNOTE).color(pal::DIM)).wrap());
+                let pct = |v: f64| format!("{:.0} %", v / sdps.max(1e-9) * 100.0);
+                let bars: Vec<charts::Share> = parts.iter().map(|(v, name)| charts::Share { name: (*name).into(), value: *v, detail: format!("{v:.1} DPS · {}", pct(*v)) }).collect();
+                charts::share_bar(ui, "plan-firepower", &bars, false);
+                ui.add_space(6.0);
+                let names: Vec<(usize, String)> = parts.iter().enumerate().filter(|(_, p)| p.0 > 0.0).map(|(i, (v, name))| (i, format!("{name} {}", pct(*v)))).collect();
+                charts::legend(ui, &names.iter().map(|(i, n)| (*i, n.as_str())).collect::<Vec<_>>(), charts::Mark::Square);
             });
         });
         c.add(|ui| {
