@@ -1398,7 +1398,12 @@ fn body_detail(ui: &mut Ui, sys: &SystemScan, b: &Body, st: &mut ExplorationUi) 
         "Body",
         |ui| close = widgets::icon_button(ui, icon::X, "Close").clicked(),
         |ui| {
-            ui.add(egui::Label::new(role::HEADING.text(b.short_name(&sys.name))).truncate());
+            // The name as the system map shows it; its copy button copies the whole name, with the system's.
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = space::S4;
+                ui.label(role::HEADING.text(b.short_name(&sys.name)));
+                widgets::copy_button(ui, &b.name).on_hover_text(format!("Copy {}", b.name));
+            });
             ui.label(role::SECONDARY.text(type_label(b)));
             let tags = body_tags(b, sys);
             if !tags.is_empty() {
