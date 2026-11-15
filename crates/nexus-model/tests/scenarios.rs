@@ -22,6 +22,37 @@ const LOGIN: &[&str] = &[
     r#"{ "timestamp":"2026-10-01T10:00:03Z", "event":"Location", "Docked":false, "StarSystem":"Alpha", "SystemAddress":100, "StarPos":[0.0,0.0,0.0], "Population":0, "Body":"Alpha", "BodyID":0, "BodyType":"Star" }"#,
 ];
 
+/// A travel line in the activity feed says which system it's about, so a page can set the name apart with a copy
+/// button; the whole line stays as the logbook shows and searches it.
+#[test]
+fn feed_lines_name_their_system() {
+    let mut m = Model::default();
+    feed(&mut m, LOGIN);
+    feed(
+        &mut m,
+        &[
+            r#"{ "timestamp":"2026-10-01T10:50:00Z", "event":"FSDJump", "StarSystem":"Beta", "SystemAddress":200, "StarPos":[10.0,0.0,0.0], "Population":5000, "JumpDist":5.0, "FuelUsed":1.0, "FuelLevel":62.0 }"#,
+            r#"{ "timestamp":"2026-10-01T11:00:00Z", "event":"Docked", "StationName":"Beta Hub", "StationType":"Coriolis", "StarSystem":"Beta", "SystemAddress":200, "MarketID":128000001, "StationServices":[ "dock", "commodities" ], "DistFromStarLS":300.0 }"#,
+            r#"{ "timestamp":"2026-10-01T11:10:00Z", "event":"Undocked", "StationName":"Beta Hub", "StationType":"Coriolis", "MarketID":128000001, "Taxi":false, "Multicrew":false }"#,
+        ],
+    );
+    let gs = m.active().unwrap();
+    let by = |event: &str| gs.feed.iter().rev().find(|f| f.event == event).unwrap_or_else(|| panic!("no {event} line"));
+
+    let arrived = by("Location");
+    assert_eq!(arrived.around_system(), Some(("In", "Alpha", "Near Alpha")), "{}", arrived.text);
+    let jump = by("FSDJump");
+    let (before, system, after) = jump.around_system().expect("names Beta");
+    assert_eq!((before, system), ("Jumped 5.00 ly to", "Beta"));
+    assert!(after.starts_with("pop "), "{}", jump.text);
+    let docked = by("Docked");
+    assert_eq!(docked.text, "Docked at Beta Hub in Beta");
+    assert_eq!(docked.around_system(), Some(("Docked at Beta Hub in", "Beta", "")));
+    assert_eq!(by("Undocked").around_system(), Some(("Undocked from Beta Hub in", "Beta", "")));
+    let login = by("LoadGame");
+    assert_eq!((login.system.as_deref(), login.around_system()), (None, None), "a line about no system names none");
+}
+
 #[test]
 fn login_sets_commander_and_location() {
     let mut m = Model::default();
@@ -1054,7 +1085,7 @@ fn someone_elses_colonisation_ship_is_not_yours() {
     assert_eq!(here.name, "Hind's Pride");
     assert!(here.is_colonisation_ship());
     assert_eq!(here.journal_name, "$EXT_PANEL_ColonisationShip; Hind's Pride", "uploads keep the journal's own name");
-    assert!(gs.feed.iter().any(|f| f.text == "Docked at Hind's Pride (Hind)"));
+    assert!(gs.feed.iter().any(|f| f.text == "Docked at Hind's Pride in Hind"));
     assert_eq!(gs.history.docks.last().map(|d| d.station.as_str()), Some("Hind's Pride"));
 
     let col = &gs.colonisation;
@@ -1082,7 +1113,7 @@ fn someone_elses_colonisation_ship_is_not_yours() {
         ],
     );
     let gs = m.active().unwrap();
-    assert!(gs.feed.iter().any(|f| f.text == "Undocked from Hind's Pride"));
+    assert!(gs.feed.iter().any(|f| f.text == "Undocked from Hind's Pride in Hind"));
     let col = &gs.colonisation;
     assert_eq!(col.depots.len(), 1, "an unplaced snapshot isn't pinned on the station you're docked at");
     let d = &col.depots[&HINDS_PRIDE];

@@ -798,9 +798,11 @@ impl NexusApp {
         let mut market_goto = None;
         // The Fleet carrier page asks Navigation for a route to the carrier, or its planner.
         let mut carrier_action = None;
+        // A link on the Dashboard opens the page it names.
+        let mut dashboard_goto = None;
         let route = if page == Page::GalaxyMap { pages::navigation::active_route(gs, self.nav.planned.as_ref()) } else { Vec::new() };
         let mut body = |ui: &mut Ui| match page {
-            Page::Dashboard => pages::dashboard::show(ui, gs, &self.settings.colonisation.hidden),
+            Page::Dashboard => dashboard_goto = pages::dashboard::show(ui, gs, &self.settings.colonisation.hidden),
             Page::Exploration => follow = pages::exploration::show(ui, gs, &mut self.explo, high_value, &self.spansh, self.rt.handle()),
             Page::Exobiology => match pages::exobio::show(ui, gs, &mut self.exo, &self.spansh, self.rt.handle(), self.market.db.as_ref()) {
                 Some(pages::exobio::ExoAction::PlotTo(s)) => map_action = Some(pages::galaxy_map::MapAction::PlotTo(s)),
@@ -977,6 +979,25 @@ impl NexusApp {
             self.nav.planned = Some(route);
             self.nav.pick(pages::navigation::Planner::InGame);
             self.page = Page::Navigation;
+        }
+        match dashboard_goto {
+            Some(pages::dashboard::Goto::Engineers) => {
+                self.eng.tab = pages::engineering::Tab::Engineers;
+                self.page = Page::Engineering;
+            }
+            Some(pages::dashboard::Goto::Fleet) => {
+                self.fleet.tab = pages::fleet::Tab::Ships;
+                self.page = Page::Fleet;
+            }
+            Some(pages::dashboard::Goto::FindBodies) => {
+                self.explo.tab = pages::exploration::Tab::Find;
+                self.page = Page::Exploration;
+            }
+            Some(pages::dashboard::Goto::Logbook) => {
+                self.log.tab = pages::logbook::Tab::Activity;
+                self.page = Page::Logbook;
+            }
+            None => {}
         }
         match self.nav.goto.take() {
             Some(pages::navigation::Goto::Exploration) => {
@@ -1452,7 +1473,7 @@ fn nav_item(ui: &mut Ui, page: Page, selected: bool, wide: bool, height: f32) ->
 /// A page's title and the line under it: where you are, or where its data comes from.
 fn page_heading(page: Page, gs: &nexus_model::GameState) -> (String, String) {
     let sub = match page {
-        Page::Dashboard => gs.location.situation(),
+        Page::Dashboard => pages::dashboard::header_line(gs),
         Page::Exploration => format!("{} systems explored", gs.exploration.systems.len()),
         Page::Exobiology => format!("Exobiologist: {}", gs.cmdr.rank_name(nexus_data::ranks::RankKind::Exobiologist)),
         Page::Engineering => format!("{} engineers unlocked", gs.cmdr.unlocked_engineers().count()),

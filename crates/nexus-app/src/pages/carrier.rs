@@ -14,7 +14,7 @@ const TIMING_SOURCES: &str = "The departure time comes from the game's journal (
 const SQUADRON_JUMPS: &str = "The journal records only the jumps you schedule, not other squadron members': the carrier's place updates when the game next reports it (CarrierLocation), or when you're aboard as it jumps.";
 
 /// A personal carrier holds up to 1,000 t of tritium in its tank.
-const PERSONAL_TANK_T: f32 = 1000.0;
+pub const PERSONAL_TANK_T: f32 = 1000.0;
 
 /// The carrier to show, of those the commander has now: the one picked, else the first.
 pub fn pick(gs: &GameState, choice: CarrierKind, now: Timestamp) -> Option<CarrierKind> {
