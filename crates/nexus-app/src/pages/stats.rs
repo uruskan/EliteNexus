@@ -5,15 +5,16 @@
 //! searchable, with the zeros put away. Every chart fits the period shown, and amounts read as "19.1 B".
 
 use crate::charts;
-use crate::theme::{display, pal, role, size, space};
-use crate::widgets::{self, Figure, GAP, StatTile, bar, card_tinted, cards, footnote, section, short_credits};
-use egui::{Align, Color32, Layout, RichText, Ui, Vec2};
+use crate::theme::{display, pal, role, size, space, Role, Weight};
+use crate::widgets::{self, Figure, GAP, StatTile, card_tinted, cards, footnote, section, short_credits};
+use egui::text::{LayoutJob, TextWrapping};
+use egui::{Align, Color32, Layout, Pos2, RichText, Sense, Ui, Vec2};
 use egui_phosphor::regular as icon;
 use nexus_data::names::{compact_credits, group_digits};
 use nexus_data::ranks::RankKind;
 use nexus_journal::time::LocalDays;
 use nexus_journal::Timestamp;
-use nexus_model::career::{self, Career, Record, Unit};
+use nexus_model::career::{self, Career, Unit};
 use nexus_model::history::LedgerCategory;
 use nexus_model::period::{Day, Money, Records, Summary, Window};
 use nexus_model::ships::ShipSummary;
@@ -126,34 +127,70 @@ fn fact(ui: &mut Ui, label: &str, value: &str) {
     });
 }
 
-/// A headline figure and what it is.
-fn headline(ui: &mut Ui, value: &str, caption: &str) {
-    ui.add(egui::Label::new(RichText::new(value).font(display(size::TITLE)).color(pal::TEXT)).truncate());
-    if !caption.is_empty() {
-        ui.add(egui::Label::new(RichText::new(caption).size(size::FOOTNOTE).color(pal::DIM)).wrap());
+/// A row's value: 13 pt Medium with tabular figures.
+const VALUE: Role = Role { weight: Weight::Medium, color: pal::TEXT, ..role::SECONDARY }.tabular();
+
+/// Figures one a row with a hairline between them: what each is at the left in `DIM`, wrapping when it must, and its
+/// value whole at the right (under it when the row is too narrow for both).
+fn facts(ui: &mut Ui, rows: &[(String, String)]) {
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for (i, (label, value)) in rows.iter().enumerate() {
+            if i > 0 {
+                widgets::hairline(ui);
+            }
+            ui.add_space(7.0);
+            fact_row(ui, label, value);
+            ui.add_space(7.0);
+        }
+    });
+}
+
+/// One row of [`facts`].
+fn fact_row(ui: &mut Ui, label: &str, value: &str) {
+    let width = ui.available_width();
+    let p = ui.painter().clone();
+    let v = p.layout_job(LayoutJob::single_section(value.to_owned(), VALUE.format()));
+    let room = width - v.size().x - space::S12;
+    let natural = p.layout_job(LayoutJob::single_section(label.to_owned(), role::SECONDARY.format())).size().x;
+    // Side by side while the label keeps 40 % of the row or its whole width; else the value goes under it.
+    let beside = room >= natural || room >= width * 0.4;
+    let mut job = LayoutJob::single_section(label.to_owned(), role::SECONDARY.format());
+    job.wrap.max_width = if beside { room } else { width };
+    let k = p.layout_job(job);
+    let h = if beside { k.size().y.max(v.size().y) } else { k.size().y + 2.0 + v.size().y };
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, h), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let value_at = if beside { Pos2::new(rect.right() - v.size().x, rect.top()) } else { Pos2::new(rect.right() - v.size().x, rect.top() + k.size().y + 2.0) };
+        p.galley(rect.left_top(), k, pal::DIM);
+        p.galley(value_at, v, pal::TEXT);
     }
 }
 
-/// A rank and the way to the next one.
-fn rank(ui: &mut Ui, gs: &GameState, kind: RankKind, tint: Color32) {
+/// A rank as a meter: the rank's name and how far it is to the next at the right, a 6-pt bar under them in `ACCENT`
+/// (your own progress), and what that means on hover.
+fn rank_meter(ui: &mut Ui, gs: &GameState, kind: RankKind) {
     let r = gs.cmdr.ranks.get(kind);
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(format!("{} rank", kind.label())).size(size::FOOTNOTE).color(pal::DIM));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(RichText::new(kind.name_of(r)).font(display(size::FOOTNOTE)).color(tint));
-        });
-    });
-    ui.add_space(-4.0);
-    if r >= kind.max() {
-        bar(ui, 1.0, tint, 5.0, None).on_hover_text("The highest rank there is");
+    let (frac, how, tip) = if r >= kind.max() {
+        (1.0, "top".to_string(), "The highest rank there is".to_string())
     } else {
         let next = kind.name_of(r + 1);
         match gs.cmdr.rank_progress(kind) {
-            Some(p) => bar(ui, p as f32 / 100.0, tint, 5.0, None).on_hover_text(format!("{p}% of the way to {next}")),
-            None => bar(ui, 0.0, pal::FAINT, 5.0, None).on_hover_text("Promoted since the game last reported your progress: it does again when you next log in."),
-        };
-    }
-    ui.add_space(4.0);
+            Some(p) => (p as f32 / 100.0, format!("{p}%"), format!("{p}% of the way to {next}")),
+            None => (0.0, "—".to_string(), "Promoted since the game last reported your progress: it does again when you next log in.".to_string()),
+        }
+    };
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 7.0;
+        widgets::kv_line(ui, &format!("{} rank", kind.label()), VALUE.text(format!("{} · {how}", kind.name_of(r))));
+        widgets::bar(ui, frac, pal::ACCENT, 6.0, None).on_hover_text(tip);
+    });
+}
+
+/// The first letter of `s` as a capital, for a caption under a figure.
+fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
 }
 
 /// One part of a whole: its name and amount.
@@ -170,13 +207,16 @@ fn share(amount: i64, total: i64) -> String {
 
 /// Parts of a whole, biggest first: a bar of their shares (hover a part for its figures), then a line a part with its
 /// colour, amount and share. Past `rows` lines the rest share one ("3 more"), and so do all but five of more than six,
-/// so the bar keeps to the six series colours.
+/// so the bar keeps to the six series colours; a single part left over is named instead of "1 more".
 fn breakdown(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, parts: &[Part], rows: usize) {
     let total: i64 = parts.iter().map(|p| p.amount).sum();
     if total <= 0 {
         return;
     }
-    let named = if parts.len() <= rows.min(6) { parts.len() } else { rows.min(5) };
+    let mut named = if parts.len() <= rows.min(6) { parts.len() } else { rows.min(5) };
+    if parts.len() == named + 1 && parts.len() <= 6 {
+        named = parts.len();
+    }
     let row = |name: String, amount: i64| charts::ShareRow {
         name,
         value: amount as f64,
@@ -189,27 +229,6 @@ fn breakdown(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, parts: &[P
         list.push(row(format!("{} more", parts.len() - named), parts[named..].iter().map(|p| p.amount).sum()));
     }
     charts::share_list(ui, id, &list);
-}
-
-/// A small bar per item against the largest: (label, value shown, amount).
-fn bars(ui: &mut Ui, items: &[(String, String, i64)], tint: Color32) {
-    let max = items.iter().map(|(_, _, v)| *v).max().unwrap_or(1).max(1);
-    for (label, value, amount) in items {
-        ui.horizontal(|ui| {
-            ui.set_min_height(20.0);
-            ui.allocate_ui_with_layout(egui::vec2(118.0, 18.0), Layout::left_to_right(Align::Center), |ui| {
-                ui.set_min_width(118.0);
-                ui.add(egui::Label::new(RichText::new(label).size(size::FOOTNOTE).color(pal::DIM)).truncate());
-            });
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add_sized([52.0, 18.0], egui::Label::new(RichText::new(value).size(size::FOOTNOTE).color(pal::TEXT)));
-                ui.add_space(4.0);
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    bar(ui, *amount as f32 / max as f32, tint, 6.0, None);
-                });
-            });
-        });
-    }
 }
 
 /// How a period's figure compares with the `period` before it ("30 days"), for a stat tile: "+16% on the 30 days
@@ -273,38 +292,43 @@ fn career_tab(ui: &mut Ui, gs: &GameState) {
     let earned: i64 = c.earnings().iter().map(|(_, v)| v).sum();
     let jumps = get("Exploration", "Total_Hyperspace_Jumps");
     let ly = get("Exploration", "Total_Hyperspace_Distance");
+    let when = as_of(gs);
+    let source = if when.is_empty() {
+        "Your whole career, as the game counts it in its own statistics".to_string()
+    } else {
+        format!("Your whole career, as the game counts it: from its own statistics, written when you last logged in ({when})")
+    };
+    ui.add(egui::Label::new(role::SECONDARY.paragraph(source)).wrap());
+    next_block(ui);
+    // A tile with a line under its figure when there's one to say.
+    let tile = |ui: &mut Ui, label: &str, value: &str, note: &str| {
+        let t = StatTile::new(label, value);
+        if note.is_empty() { t.show(ui) } else { t.note(note).show(ui) }
+    };
     tile_row(ui, |cs| {
         cs.add(|ui| {
-            let mut lines = Vec::new();
-            if hours >= 1.0 && earned > 0 {
-                lines.push((format!("about {} an hour, by the game's totals", short_credits((earned as f64 / hours) as i64)), pal::DIM));
-            }
-            tile(ui, icon::CLOCK, "Time in the game", pal::PURPLE, &career::duration(get("Exploration", "Time_Played") as i64), pal::TEXT, &lines);
+            let note = if hours >= 1.0 && earned > 0 { format!("About {} an hour, by the game's totals", short_credits((earned as f64 / hours) as i64)) } else { String::new() };
+            tile(ui, "Time in the game", &career::duration(get("Exploration", "Time_Played") as i64), &note);
         });
-        cs.add(|ui| {
-            let wealth = c.int("Bank_Account", "Current_Wealth");
-            tile(ui, icon::VAULT, "Wealth", pal::GOLD, &short_credits(wealth), pal::GOLD, &[("your credits and what you own, as the game counts it".into(), pal::DIM)]);
-        });
+        cs.add(|ui| tile(ui, "Wealth", &short_credits(c.int("Bank_Account", "Current_Wealth")), "Your credits and what you own, as the game counts it"));
         cs.add(|ui| {
             let per = if jumps > 0.0 { format!("{} jumps · {:.1} ly a jump", group_digits(jumps as i64), ly / jumps) } else { String::new() };
-            tile(ui, icon::PATH, "Distance jumped", pal::CYAN, &career::show(ly, Unit::Ly), pal::TEXT, &[(per, pal::DIM)]);
+            tile(ui, "Distance jumped", &career::show(ly, Unit::Ly), &per);
         });
         cs.add(|ui| {
             let far = get("Exploration", "Greatest_Distance_From_Start");
-            let line = if far > 0.0 { format!("farthest {} from where you started", career::show(far, Unit::Ly)) } else { String::new() };
-            tile(ui, icon::GLOBE_HEMISPHERE_WEST, "Systems visited", pal::TEAL, &group_digits(get("Exploration", "Systems_Visited") as i64), pal::TEXT, &[(line, pal::DIM)]);
+            let note = if far > 0.0 { format!("Farthest {} from where you started", career::show(far, Unit::Ly)) } else { String::new() };
+            tile(ui, "Systems visited", &group_digits(get("Exploration", "Systems_Visited") as i64), &note);
         });
     });
-    let when = as_of(gs);
-    footnote(ui, &format!("From the game's own statistics{}: your whole career, as the game counts it.", if when.is_empty() { String::new() } else { format!(", written when you last logged in ({when})") }));
-    ui.add_space(GAP);
+    next_block(ui);
     career_money(ui, &c);
     section(ui, "Activities");
     career_activities(ui, gs, &c);
     section(ui, "Records and milestones");
     // Worked out again once a minute at most: the records walk every body scanned.
     let records = cached(ui, "records", (&gs.cmdr.fid, &gs.cmdr.name, Timestamp::now().0 / 60), || Records::compute(gs, Timestamp::now()));
-    widgets::split(ui, 0.62, 340.0, |ui| records_grid(ui, &c, &records, gs.history.first()), |ui| milestones(ui, &c));
+    records_and_milestones(ui, &c, &records, gs.history.first());
 }
 
 fn career_money(ui: &mut Ui, c: &Career) {
@@ -312,39 +336,39 @@ fn career_money(ui: &mut Ui, c: &Career) {
     let spent: Vec<Part> = c.spending().into_iter().map(|(e, v)| Part { label: e.label().into(), amount: v }).collect();
     cards(ui, 2, 340.0, |cs| {
         cs.add(|ui| {
-            card_tinted(ui, icon::HAND_COINS, "Where your credits came from", pal::GOOD, |ui| {
-                let total: i64 = earned.iter().map(|p| p.amount).sum();
-                if total <= 0 {
-                    ui.label(RichText::new("The game hasn't counted any earnings yet.").color(pal::DIM));
-                    return;
-                }
-                headline(ui, &short_credits(total), "earned in your career, by the game's totals");
-                ui.add_space(8.0);
-                breakdown(ui, "career-earned", &earned, 6);
-                footnote(ui, "The game doesn't total mission rewards or what ships and modules sold for, so they aren't here.");
-            });
+            let none = "The game hasn't counted any earnings yet.";
+            let foot = "The game doesn't total mission rewards or what ships and modules sold for, so they aren't here.";
+            money_side(ui, "Where your credits came from", "What your career earned, biggest first", "Earned in all", &earned, "career-earned", none, foot);
         });
         cs.add(|ui| {
-            card_tinted(ui, icon::RECEIPT, "Where they went", pal::ACCENT, |ui| {
-                let total: i64 = spent.iter().map(|p| p.amount).sum();
-                if total <= 0 {
-                    ui.label(RichText::new("The game hasn't counted any spending yet.").color(pal::DIM));
-                    return;
-                }
-                headline(ui, &short_credits(total), "spent in your career, by the game's totals");
-                ui.add_space(8.0);
-                breakdown(ui, "career-spent", &spent, 6);
-                footnote(ui, "Fines aren't here (the game counts them received, not paid), nor your fleet carrier's upkeep.");
-            });
+            let none = "The game hasn't counted any spending yet.";
+            let foot = "Fines aren't here (the game counts them received, not paid), nor your fleet carrier's upkeep.";
+            money_side(ui, "Where they went", "What your career spent, biggest first", "Spent in all", &spent, "career-spent", none, foot);
         });
     });
 }
 
-/// An activity's card on the Career tab.
+/// One side of a career's money: the total as a figure, its parts as a bar of their shares with a line each, and what
+/// the game's totals leave out at the card's bottom.
+#[allow(clippy::too_many_arguments)]
+fn money_side(ui: &mut Ui, title: &str, note: &str, label: &str, parts: &[Part], id: &str, none: &str, foot: &str) {
+    widgets::panel(ui, title, note, |_| {}, |ui| {
+        let total: i64 = parts.iter().map(|p| p.amount).sum();
+        if total <= 0 {
+            ui.add(egui::Label::new(role::SECONDARY.paragraph(none)).wrap());
+            return;
+        }
+        let (value, exact) = (short_credits(total), widgets::credits(total));
+        widgets::figure_row(ui, &[Figure::new(&value, label).tip(&exact)]);
+        widgets::block_gap(ui);
+        breakdown(ui, id, parts, 6);
+        widgets::card_bottom(ui, |ui| footnote(ui, foot));
+    });
+}
+
+/// An activity's card on the Career tab, and in Activity's What you did.
 struct Activity<'a> {
-    glyph: &'static str,
     title: &'static str,
-    tint: Color32,
     rank: Option<RankKind>,
     headline: Option<(String, String)>,
     facts: Vec<(String, String)>,
@@ -355,8 +379,8 @@ struct Activity<'a> {
 type Extra<'a> = Box<dyn Fn(&mut Ui) + 'a>;
 
 impl Activity<'_> {
-    fn new(glyph: &'static str, title: &'static str, tint: Color32) -> Self {
-        Activity { glyph, title, tint, rank: None, headline: None, facts: Vec::new(), extra: None }
+    fn new(title: &'static str) -> Self {
+        Activity { title, rank: None, headline: None, facts: Vec::new(), extra: None }
     }
 
     /// Anything to show beyond the rank.
@@ -390,7 +414,7 @@ fn career_activities(ui: &mut Ui, gs: &GameState, c: &Career) {
     };
     let mut list: Vec<Activity> = Vec::new();
 
-    let mut a = Activity::new(icon::SCALES, "Trade", pal::GOLD);
+    let mut a = Activity::new("Trade");
     a.rank = Some(RankKind::Trade);
     head(&mut a, get("Trading", "Market_Profits"), Unit::Credits, "profit from trade");
     fig(&mut a, "Trading", "Resources_Traded");
@@ -400,10 +424,10 @@ fn career_activities(ui: &mut Ui, gs: &GameState, c: &Career) {
     fig(&mut a, "Smuggling", "Resources_Smuggled");
     list.push(a);
 
-    let mut a = Activity::new(icon::CROSSHAIR, "Combat", pal::PINK);
+    let mut a = Activity::new("Combat");
     a.rank = Some(RankKind::Combat);
     let combat = get("Combat", "Bounty_Hunting_Profit") + get("Combat", "Combat_Bond_Profits") + get("Combat", "Assassination_Profits");
-    head(&mut a, combat, Unit::Credits, "earned from bounties, combat bonds and assassinations");
+    head(&mut a, combat, Unit::Credits, "from bounties, combat bonds and assassinations");
     pair(&mut a, "Bounties claimed", get("Combat", "Bounties_Claimed"), get("Combat", "Bounty_Hunting_Profit"));
     pair(&mut a, "Combat bonds", get("Combat", "Combat_Bonds"), get("Combat", "Combat_Bond_Profits"));
     pair(&mut a, "Assassinations", get("Combat", "Assassinations"), get("Combat", "Assassination_Profits"));
@@ -419,7 +443,7 @@ fn career_activities(ui: &mut Ui, gs: &GameState, c: &Career) {
     fig(&mut a, "Combat", "Settlement_Conquered");
     list.push(a);
 
-    let mut a = Activity::new(icon::COMPASS, "Exploration", pal::CYAN);
+    let mut a = Activity::new("Exploration");
     a.rank = Some(RankKind::Explore);
     head(&mut a, get("Exploration", "Exploration_Profits"), Unit::Credits, "earned from exploration data");
     fig(&mut a, "Exploration", "Planets_Scanned_To_Level_3");
@@ -428,7 +452,7 @@ fn career_activities(ui: &mut Ui, gs: &GameState, c: &Career) {
     fig(&mut a, "Exploration", "Fuel_Scooped");
     list.push(a);
 
-    let mut a = Activity::new(icon::PLANT, "Exobiology", pal::GOOD);
+    let mut a = Activity::new("Exobiology");
     a.rank = Some(RankKind::Exobiologist);
     head(&mut a, get("Exobiology", "Organic_Data_Profits"), Unit::Credits, "earned from organic data");
     pair(&mut a, "Species logged first", get("Exobiology", "First_Logged"), get("Exobiology", "First_Logged_Profits"));
@@ -441,29 +465,35 @@ fn career_activities(ui: &mut Ui, gs: &GameState, c: &Career) {
     fig(&mut a, "Exobiology", "Organic_Planets");
     list.push(a);
 
-    let mut a = Activity::new(icon::DIAMONDS_FOUR, "Mining", pal::ACCENT);
+    let mut a = Activity::new("Mining");
     head(&mut a, get("Mining", "Mining_Profits"), Unit::Credits, "profit from mining");
     fig(&mut a, "Mining", "Quantity_Mined");
     list.push(a);
 
-    let mut a = Activity::new(icon::USERS_THREE, "Passengers", pal::PURPLE);
+    let mut a = Activity::new("Passengers");
     head(&mut a, get("Passengers", "Passengers_Missions_Delivered"), Unit::Count, "passengers delivered");
     fig(&mut a, "Passengers", "Passengers_Missions_Accepted");
     fig(&mut a, "Passengers", "Passengers_Missions_Ejected");
     fig(&mut a, "Passengers", "Passengers_Missions_Disgruntled");
     pair(&mut a, "Search and rescue hand-ins", get("Search_And_Rescue", "SearchRescue_Count"), get("Search_And_Rescue", "SearchRescue_Profit"));
     let kinds = c.passengers();
-    if kinds.iter().any(|(_, d, _)| *d > 0) {
-        let items: Vec<(String, String, i64)> = kinds.iter().filter(|(_, d, _)| *d > 0).take(4).map(|(k, d, _)| (k.to_string(), group_digits(*d), *d)).collect();
-        a.extra = Some(Box::new(move |ui: &mut Ui| {
-            ui.add_space(6.0);
-            ui.label(RichText::new("Who you carried most").size(size::FOOTNOTE).color(pal::DIM));
-            bars(ui, &items, pal::PURPLE);
-        }));
+    let delivered: i64 = kinds.iter().map(|(_, d, _)| d).sum();
+    if delivered > 0 {
+        // Most delivered first, as the game's figures come.
+        let rows: Vec<charts::Bar> = kinds
+            .iter()
+            .filter(|(_, d, _)| *d > 0)
+            .take(5)
+            .map(|(k, d, e)| {
+                let ejected = if *e > 0 { format!(" · {} ejected", group_digits(*e)) } else { String::new() };
+                charts::Bar { name: k.to_string(), value: *d as f64, text: group_digits(*d), detail: format!("{} delivered · {} of them{ejected}", group_digits(*d), share(*d, delivered)) }
+            })
+            .collect();
+        a.extra = Some(Box::new(move |ui: &mut Ui| ranked(ui, "Who you carried most", "career-passengers", &rows)));
     }
     list.push(a);
 
-    let mut a = Activity::new(icon::PERSON_SIMPLE_WALK, "On foot", pal::MINT);
+    let mut a = Activity::new("On foot");
     a.rank = Some(RankKind::Soldier);
     head(&mut a, get("Exploration", "OnFoot_Distance_Travelled"), Unit::Metres, "walked");
     fig(&mut a, "Exploration", "Planet_Footfalls");
@@ -480,7 +510,7 @@ fn career_activities(ui: &mut Ui, gs: &GameState, c: &Career) {
     fig(&mut a, "Exploration", "Shuttle_Journeys");
     list.push(a);
 
-    let mut a = Activity::new(icon::WRENCH, "Engineering", pal::BLUE);
+    let mut a = Activity::new("Engineering");
     head(&mut a, get("Crafting", "Recipes_Generated"), Unit::Count, "engineering rolls");
     fig(&mut a, "Crafting", "Count_Of_Used_Engineers");
     let (trades, traded) = (get("Material_Trader_Stats", "Trades_Completed"), get("Material_Trader_Stats", "Materials_Traded"));
@@ -494,17 +524,19 @@ fn career_activities(ui: &mut Ui, gs: &GameState, c: &Career) {
     fig(&mut a, "Crafting", "Weapon_Mods_Applied");
     fig(&mut a, "Bank_Account", "MercCoins_Total_Earned");
     let grades = c.rolls_by_grade();
-    if grades.iter().any(|g| *g > 0) {
-        let items: Vec<(String, String, i64)> = grades.iter().enumerate().map(|(i, g)| (format!("Grade {}", i + 1), group_digits(*g), *g)).collect();
-        a.extra = Some(Box::new(move |ui: &mut Ui| {
-            ui.add_space(6.0);
-            ui.label(RichText::new("Rolls by grade").size(size::FOOTNOTE).color(pal::DIM));
-            bars(ui, &items, pal::BLUE);
-        }));
+    let rolls: i64 = grades.iter().sum();
+    if rolls > 0 {
+        // In the grades' own order.
+        let rows: Vec<charts::Bar> = grades
+            .iter()
+            .enumerate()
+            .map(|(i, g)| charts::Bar { name: format!("Grade {}", i + 1), value: *g as f64, text: group_digits(*g), detail: format!("{} · {} of them", plural(*g as usize, "roll", "rolls"), share(*g, rolls)) })
+            .collect();
+        a.extra = Some(Box::new(move |ui: &mut Ui| ranked(ui, "Rolls by grade", "career-rolls", &rows)));
     }
     list.push(a);
 
-    let mut a = Activity::new(icon::ROCKET_LAUNCH, "Fleet and crew", pal::INDIGO);
+    let mut a = Activity::new("Fleet and crew");
     head(&mut a, get("Bank_Account", "Owned_Ship_Count"), Unit::Count, "ships owned");
     pair(&mut a, "Ships lost and bought back", get("Bank_Account", "Insurance_Claims"), get("Bank_Account", "Spent_On_Insurance"));
     fig(&mut a, "Crew", "NpcCrew_TotalWages");
@@ -514,7 +546,7 @@ fn career_activities(ui: &mut Ui, gs: &GameState, c: &Career) {
     fig(&mut a, "Multicrew", "Multicrew_Credits_Total");
     list.push(a);
 
-    let mut a = Activity::new(icon::ANCHOR, "Fleet carrier", pal::TEAL);
+    let mut a = Activity::new("Fleet carrier");
     head(&mut a, get("FLEETCARRIER", "FLEETCARRIER_DISTANCE_TRAVELLED"), Unit::Ly, "the carrier jumped");
     fig(&mut a, "FLEETCARRIER", "FLEETCARRIER_TOTAL_JUMPS");
     fig(&mut a, "FLEETCARRIER", "FLEETCARRIER_TRADEPROFIT_TOTAL");
@@ -526,7 +558,7 @@ fn career_activities(ui: &mut Ui, gs: &GameState, c: &Career) {
     fig(&mut a, "FLEETCARRIER", "FLEETCARRIER_SHIPYARD_PROFIT");
     list.push(a);
 
-    let mut a = Activity::new(icon::ALIEN, "Thargoids", pal::MINT);
+    let mut a = Activity::new("Thargoids");
     head(&mut a, get("TG_ENCOUNTERS", "TG_ENCOUNTER_TOTAL"), Unit::Count, "encounters");
     fig(&mut a, "TG_ENCOUNTERS", "TG_ENCOUNTER_WAKES");
     let last = [c.text("TG_ENCOUNTERS", "TG_ENCOUNTER_TOTAL_LAST_SYSTEM"), c.text("TG_ENCOUNTERS", "TG_ENCOUNTER_TOTAL_LAST_SHIP")];
@@ -536,7 +568,7 @@ fn career_activities(ui: &mut Ui, gs: &GameState, c: &Career) {
     }
     list.push(a);
 
-    let mut a = Activity::new(icon::SIREN, "Crime", pal::BAD);
+    let mut a = Activity::new("Crime");
     head(&mut a, get("Crime", "Total_Fines"), Unit::Credits, "in fines");
     fig(&mut a, "Crime", "Fines");
     pair(&mut a, "Bounties put on you", get("Crime", "Bounties_Received"), get("Crime", "Total_Bounties"));
@@ -546,7 +578,7 @@ fn career_activities(ui: &mut Ui, gs: &GameState, c: &Career) {
     fig(&mut a, "Crime", "Total_Stolen");
     list.push(a);
 
-    let mut a = Activity::new(icon::GAME_CONTROLLER, "CQC", pal::INDIGO);
+    let mut a = Activity::new("CQC");
     a.rank = (gs.cmdr.ranks.get(RankKind::Cqc) > 0).then_some(RankKind::Cqc);
     head(&mut a, get("CQC", "CQC_Credits_Earned"), Unit::Credits, "earned in CQC");
     fig(&mut a, "CQC", "CQC_Time_Played");
@@ -554,7 +586,7 @@ fn career_activities(ui: &mut Ui, gs: &GameState, c: &Career) {
     fig(&mut a, "CQC", "CQC_KD");
     list.push(a);
 
-    let mut a = Activity::new(icon::FLAG_BANNER, "Squadron", pal::BLUE);
+    let mut a = Activity::new("Squadron");
     for f in c.figures("Squadron").into_iter().filter(|f| !f.is_zero()) {
         a.facts.push((f.label.clone(), f.shown()));
     }
@@ -568,23 +600,41 @@ fn career_activities(ui: &mut Ui, gs: &GameState, c: &Career) {
     }
 }
 
-/// An activity's card: its headline figure, the rank that goes with it, its figures, and anything more it draws.
+/// An activity's card: its headline figure with what it is under it, the rank that goes with it as a meter, its figures
+/// one a row, and anything more it draws (ranked bars), a block apart.
 fn activity_card(ui: &mut Ui, gs: &GameState, a: &Activity) {
-    card_tinted(ui, a.glyph, a.title, a.tint, |ui| {
+    widgets::card(ui, a.title, |ui| {
+        let mut first = true;
+        let mut block = |ui: &mut Ui| {
+            if !std::mem::take(&mut first) {
+                widgets::block_gap(ui);
+            }
+        };
         if let Some((value, caption)) = &a.headline {
-            headline(ui, value, caption);
-            ui.add_space(6.0);
+            block(ui);
+            widgets::figure_row(ui, &[Figure::new(value, &capital(caption))]);
         }
         if let Some(k) = a.rank {
-            rank(ui, gs, k, a.tint);
+            block(ui);
+            rank_meter(ui, gs, k);
         }
-        for (label, value) in &a.facts {
-            fact(ui, label, value);
+        if !a.facts.is_empty() {
+            // The rows' own padding stands in for part of the gap.
+            block(ui);
+            ui.add_space(-7.0);
+            facts(ui, &a.facts);
         }
         if let Some(extra) = &a.extra {
+            block(ui);
             extra(ui);
         }
     });
+}
+
+/// Ranked bars under a small heading, in an activity's card.
+fn ranked(ui: &mut Ui, heading: &str, id: &str, rows: &[charts::Bar]) {
+    ui.label(role::LABEL.text(heading));
+    charts::bars(ui, id, rows);
 }
 
 /// The four figures at the top of a tab: four in a row when each has the canvas's 220 points, else two and two (never
@@ -594,80 +644,112 @@ fn tile_row(ui: &mut Ui, add: impl FnOnce(&mut widgets::Cards)) {
     cards(ui, cols, 150.0, add);
 }
 
-/// The records: the game's own (career bests) and those your journals hold (with their dates).
-fn records_grid(ui: &mut Ui, c: &Career, r: &Records, since: Option<Timestamp>) {
-    struct Tile {
-        glyph: &'static str,
-        label: &'static str,
-        tint: Color32,
-        value: String,
-        detail: String,
-    }
-    let mut tiles: Vec<Tile> = Vec::new();
-    for (rec, v) in c.records() {
-        let (glyph, tint) = match rec {
-            Record::BestTrade => (icon::SCALES, pal::GOLD),
-            Record::BestExplorationPayout => (icon::COMPASS, pal::CYAN),
-            Record::BestCombatReward => (icon::CROSSHAIR, pal::PINK),
-            Record::FarthestFromStart => (icon::GLOBE_HEMISPHERE_WEST, pal::TEAL),
-            Record::BestBlackMarketSale => (icon::SCALES, pal::GRAY),
-            Record::HighestBounty => (icon::SIREN, pal::BAD),
-        };
-        tiles.push(Tile { glyph, label: rec.label(), tint, value: career::show(v, rec.unit()), detail: "career best".into() });
-    }
-    let date = |ts: Timestamp| ts.to_local_string("%d %b %Y");
-    let mut feat = |f: &Option<nexus_model::period::Feat>, glyph, label, tint, value: &dyn Fn(f64) -> String| {
+/// A record from the journals: its icon, what it is, when and where, and the figure.
+struct MyRecord {
+    glyph: &'static str,
+    label: &'static str,
+    value: String,
+    detail: String,
+}
+
+/// The records and the milestones: the game's own career bests, the records your journals hold (with their dates) and
+/// the round numbers coming up, as cards that go under the shortest column.
+fn records_and_milestones(ui: &mut Ui, c: &Career, r: &Records, since: Option<Timestamp>) {
+    let bests: Vec<(String, String)> = c.records().into_iter().map(|(rec, v)| (rec.label().to_string(), career::show(v, rec.unit()))).collect();
+    let date = |ts: Timestamp| ts.to_local_string("%-d %b %Y");
+    let mut mine: Vec<MyRecord> = Vec::new();
+    let mut feat = |f: &Option<nexus_model::period::Feat>, glyph, label, value: &dyn Fn(f64) -> String| {
         if let Some(f) = f {
             let detail = if f.what.is_empty() { date(f.ts) } else { format!("{} · {}", f.what, date(f.ts)) };
-            tiles.push(Tile { glyph, label, tint, value: value(f.value), detail });
+            mine.push(MyRecord { glyph, label, value: value(f.value), detail });
         }
     };
     let money = |v: f64| short_credits(v.round() as i64);
-    feat(&r.best_day, icon::CALENDAR_CHECK, "Best day", pal::GOOD, &money);
-    feat(&r.biggest_payment, icon::HAND_COINS, "Biggest single payment", pal::GOLD, &money);
-    feat(&r.best_mission, icon::TARGET, "Best mission reward", pal::PURPLE, &money);
-    feat(&r.best_find, icon::PLANET, "Most valuable body scanned", pal::CYAN, &money);
-    feat(&r.longest_jump, icon::LIGHTNING, "Longest jump", pal::CYAN, &|v| format!("{v:.2} ly"));
-    feat(&r.farthest_from_sol, icon::MAP_PIN, "Farthest from Sol", pal::TEAL, &|v| career::show(v, Unit::Ly));
-    feat(&r.busiest_day, icon::PATH, "Most jumps in a day", pal::CYAN, &|v| format!("{v:.0}"));
-    feat(&r.longest_session, icon::CLOCK, "Longest session", pal::PURPLE, &|v| career::duration(v as i64));
-    if tiles.is_empty() {
-        return;
-    }
-    cards(ui, 3, 200.0, |cs| {
-        for t in &tiles {
-            cs.add(|ui| {
-                card_tinted(ui, t.glyph, t.label, t.tint, |ui| {
-                    ui.add(egui::Label::new(RichText::new(&t.value).font(display(size::TITLE3)).color(pal::TEXT)).truncate());
-                    ui.add(egui::Label::new(RichText::new(&t.detail).size(size::FOOTNOTE).color(pal::DIM)).truncate());
+    feat(&r.best_day, icon::CALENDAR_CHECK, "Best day", &money);
+    feat(&r.biggest_payment, icon::HAND_COINS, "Biggest single payment", &money);
+    feat(&r.best_mission, icon::TARGET, "Best mission reward", &money);
+    feat(&r.best_find, icon::PLANET, "Most valuable body scanned", &money);
+    feat(&r.longest_jump, icon::LIGHTNING, "Longest jump", &|v| format!("{v:.2} ly"));
+    feat(&r.farthest_from_sol, icon::MAP_PIN, "Farthest from Sol", &|v| career::show(v, Unit::Ly));
+    feat(&r.busiest_day, icon::PATH, "Most jumps in a day", &|v| format!("{v:.0}"));
+    feat(&r.longest_session, icon::CLOCK, "Longest session", &|v| career::duration(v as i64));
+    let milestones = c.milestones();
+    let blocks: Vec<u8> = [(!bests.is_empty()).then_some(0), (!mine.is_empty()).then_some(1), Some(2)].into_iter().flatten().collect();
+    widgets::masonry(ui, 3, 300.0, &blocks, |ui, b| match b {
+        0 => {
+            widgets::panel(ui, "Career bests", "The game's own records", |_| {}, |ui| facts(ui, &bests));
+        }
+        1 => {
+            let note = match since {
+                Some(t) => format!("From your journals, so only since {}", date(t)),
+                None => "From your journals".to_string(),
+            };
+            widgets::panel(ui, "Your records", &note, |_| {}, |ui| {
+                ui.scope(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    for (i, m) in mine.iter().enumerate() {
+                        if i > 0 {
+                            widgets::hairline(ui);
+                        }
+                        ui.add_space(space::S8);
+                        record_row(ui, m);
+                        ui.add_space(space::S8);
+                    }
                 });
             });
         }
+        _ => milestones_card(ui, &milestones),
     });
-    let since = since.map(|t| format!(" ({})", t.to_local_string("%d %b %Y"))).unwrap_or_default();
-    footnote(ui, &format!("Career bests are the game's own. The others come from your journals, so they count only what you did since the oldest one Elite Nexus has read{since}."));
 }
 
-fn milestones(ui: &mut Ui, c: &Career) {
-    card_tinted(ui, icon::FLAG_CHECKERED, "Milestones within reach", pal::ACCENT, |ui| {
-        let list = c.milestones();
+/// A record's row: its icon on a tile, what it is over when and where, and the figure at the right.
+fn record_row(ui: &mut Ui, m: &MyRecord) {
+    const TILE: f32 = 30.0;
+    let width = ui.available_width();
+    let p = ui.painter().clone();
+    let v = p.layout_job(LayoutJob::single_section(m.value.clone(), VALUE.format()));
+    let room = (width - TILE - space::S12 - space::S12 - v.size().x).max(40.0);
+    let line = |s: &str, r: Role| {
+        let mut job = LayoutJob::single_section(s.to_owned(), r.format());
+        job.wrap = TextWrapping::truncate_at_width(room);
+        p.layout_job(job)
+    };
+    let (label, detail) = (line(m.label, role::BODY), line(&m.detail, role::SECONDARY));
+    let h = (label.size().y + 2.0 + detail.size().y).max(TILE);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = space::S12;
+        widgets::icon_tile(ui, m.glyph, TILE, pal::TEXT);
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
+        if ui.is_rect_visible(rect) {
+            let top = rect.center().y - (label.size().y + 2.0 + detail.size().y) / 2.0;
+            let under = top + label.size().y + 2.0;
+            p.galley(Pos2::new(rect.left(), top), label, pal::TEXT);
+            p.galley(Pos2::new(rect.left(), under), detail, pal::DIM);
+            p.galley(Pos2::new(rect.right() - v.size().x, rect.center().y - v.size().y / 2.0), v, pal::TEXT);
+        }
+        resp.on_hover_text(format!("{}: {} ({})", m.label, m.value, m.detail));
+    });
+}
+
+/// The next round numbers on the career's main counters, nearest first, each a meter with how far along it is.
+fn milestones_card(ui: &mut Ui, list: &[career::Milestone]) {
+    widgets::panel(ui, "Milestones within reach", "The next round number on your main counters, nearest first", |_| {}, |ui| {
         if list.is_empty() {
-            ui.label(RichText::new("Your career counters are all at zero so far.").color(pal::DIM));
+            ui.add(egui::Label::new(role::SECONDARY.paragraph("Your career counters are all at zero so far.")).wrap());
             return;
         }
-        for m in list.iter().take(5) {
-            // Time counts in hours here: "326 h of 500 h".
-            let show = |v: f64| if m.unit == Unit::Seconds { format!("{} h", group_digits((v / 3_600.0).round() as i64)) } else { career::show(v, m.unit) };
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(m.label).color(pal::TEXT));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(RichText::new(format!("{} to go", show(m.target - m.value))).size(size::FOOTNOTE).color(pal::DIM));
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 14.0;
+            for m in list.iter().take(5) {
+                // Time counts in hours here: "326 h of 500 h".
+                let show = |v: f64| if m.unit == Unit::Seconds { format!("{} h", group_digits((v / 3_600.0).round() as i64)) } else { career::show(v, m.unit) };
+                ui.scope(|ui| {
+                    ui.spacing_mut().item_spacing.y = 7.0;
+                    widgets::kv_line(ui, m.label, VALUE.text(format!("{} of {}", show(m.value), show(m.target))));
+                    widgets::bar(ui, m.progress() as f32, pal::ACCENT, 6.0, None).on_hover_text(format!("{} to go", show(m.target - m.value)));
                 });
-            });
-            bar(ui, m.progress() as f32, pal::ACCENT, 6.0, None);
-            ui.label(RichText::new(format!("{} of {}", show(m.value), show(m.target))).size(size::FOOTNOTE).color(pal::DIM));
-        }
+            }
+        });
     });
 }
 
@@ -1200,9 +1282,9 @@ fn period_activities(ui: &mut Ui, gs: &GameState, p: &Period, span: &str) {
     let n = |v: usize| group_digits(v as i64);
     let mut list: Vec<Activity> = Vec::new();
 
-    let mut a = Activity::new(icon::PATH, "Travel", pal::CYAN);
+    let mut a = Activity::new("Travel");
     if s.jumps > 0 || s.carrier_jumps > 0 || s.docks > 0 {
-        a.headline = Some((format!("{:.0} ly", s.ly), plural(s.jumps, "jump in your own ships", "jumps in your own ships")));
+        a.headline = Some((format!("{} ly", group_digits(s.ly.round() as i64)), plural(s.jumps, "jump in your own ships", "jumps in your own ships")));
         if s.systems > 0 {
             a.facts.push(("Systems jumped to".into(), format!("{} · {} new", n(s.systems), n(s.first_visits))));
         }
@@ -1215,7 +1297,7 @@ fn period_activities(ui: &mut Ui, gs: &GameState, p: &Period, span: &str) {
     }
     list.push(a);
 
-    let mut a = Activity::new(icon::SCALES, "Trade", pal::GOLD);
+    let mut a = Activity::new("Trade");
     if s.sales > 0 {
         a.headline = Some((format!("{}{}", if s.trade_profit > 0 { "+" } else { "" }, short_credits(s.trade_profit)), "profit on cargo sold".into()));
         a.facts.push(("Sales".into(), format!("{} · {} t", n(s.sales), group_digits(s.tonnes_sold))));
@@ -1233,7 +1315,7 @@ fn period_activities(ui: &mut Ui, gs: &GameState, p: &Period, span: &str) {
     }
     list.push(a);
 
-    let mut a = Activity::new(icon::CROSSHAIR, "Combat", pal::PINK);
+    let mut a = Activity::new("Combat");
     if s.kills > 0 || s.deaths > 0 {
         a.headline = Some((n(s.kills), if s.kills == 1 { "kill for a bounty or a combat bond" } else { "kills for bounties and combat bonds" }.into()));
         if s.kill_rewards > 0 {
@@ -1250,7 +1332,7 @@ fn period_activities(ui: &mut Ui, gs: &GameState, p: &Period, span: &str) {
     }
     list.push(a);
 
-    let mut a = Activity::new(icon::COMPASS, "Exploration", pal::CYAN);
+    let mut a = Activity::new("Exploration");
     if s.scanned > 0 || s.mapped > 0 || s.data_sold > 0 {
         a.headline = Some((n(s.scanned), "stars and planets scanned".into()));
         if s.first_discoveries > 0 {
@@ -1271,7 +1353,7 @@ fn period_activities(ui: &mut Ui, gs: &GameState, p: &Period, span: &str) {
     }
     list.push(a);
 
-    let mut a = Activity::new(icon::PLANT, "Exobiology", pal::GOOD);
+    let mut a = Activity::new("Exobiology");
     if s.organics > 0 || s.organic_sold > 0 {
         a.headline = Some((n(s.organics), "species analysed".into()));
         if s.organic_value > 0 {
@@ -1286,7 +1368,7 @@ fn period_activities(ui: &mut Ui, gs: &GameState, p: &Period, span: &str) {
     }
     list.push(a);
 
-    let mut a = Activity::new(icon::DIAMONDS_FOUR, "Mining", pal::ACCENT);
+    let mut a = Activity::new("Mining");
     if s.refined > 0 || s.prospected > 0 || s.mined_sold > 0 {
         a.headline = Some((format!("{} t", group_digits(s.refined)), "refined".into()));
         if s.mining_sessions > 0 {
@@ -1304,7 +1386,7 @@ fn period_activities(ui: &mut Ui, gs: &GameState, p: &Period, span: &str) {
     }
     list.push(a);
 
-    let mut a = Activity::new(icon::TARGET, "Missions", pal::PURPLE);
+    let mut a = Activity::new("Missions");
     if s.missions_completed + s.missions_failed + s.missions_abandoned > 0 {
         a.headline = Some((n(s.missions_completed), "completed".into()));
         if s.mission_rewards > 0 {
