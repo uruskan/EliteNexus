@@ -487,19 +487,23 @@ fn field(ui: &mut Ui, caption: &str, text: &mut String, help: &str, error: Optio
 // ---------------------------------------------------------------------------------------------
 // Showing data: figures, meters, badges, rows, tables.
 
+/// Sample trends for the stat tiles, a month of days, oldest first.
+const EARNED: [f64; 14] = [40.0, 55.0, 38.0, 70.0, 64.0, 90.0, 52.0, 48.0, 110.0, 95.0, 120.0, 88.0, 140.0, 128.0];
+const PLAYED: [f64; 14] = [2.0, 3.5, 0.0, 1.0, 4.0, 2.5, 3.0, 0.5, 5.0, 2.0, 1.5, 3.0, 4.5, 2.0];
+const SPENT: [f64; 14] = [10.0, 12.0, 9.0, 30.0, 14.0, 12.0, 40.0, 18.0, 20.0, 22.0, 48.0, 30.0, 35.0, 52.0];
+const BALANCE: [f64; 14] = [25.5, 25.6, 25.6, 25.9, 26.0, 26.1, 26.1, 26.4, 26.6, 26.9, 27.0, 27.2, 27.4, 27.63];
+
 fn data(ui: &mut Ui) {
     heading(ui, "Showing data", "Meters stay neutral until they need you. Names you might paste into the game carry a visible copy button.");
-    widgets::cards(ui, 2, 420.0, |c| {
-        c.add(|ui| {
-            widgets::card(ui, "Figures", |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing.x = space::S24;
-                    widgets::stat(ui, "Max jump", "19.6 ly", pal::TEXT);
-                    widgets::stat(ui, "Value", "35.5 M Cr", pal::TEXT);
-                    widgets::stat(ui, "Rebuy", "1.8 M Cr", pal::TEXT);
-                });
-            });
-        });
+    // Four across, or two and two: never three and one left over.
+    widgets::cards(ui, 4, 300.0, |c| {
+        c.add(|ui| widgets::StatTile::new("Earned", "1.24 B Cr").note("Sold, cashed in or handed in").trend(&EARNED).show(ui));
+        c.add(|ui| widgets::StatTile::new("Time in the game", "38h 20m").note("21 sessions over 26 days").trend(&PLAYED).show(ui));
+        c.add(|ui| widgets::StatTile::new("Spent", "386 M Cr").change("+18% on the 30 days before", false).trend(&SPENT).show(ui));
+        c.add(|ui| widgets::StatTile::new("Balance", "27.63 B Cr").change("+2.1 B Cr in the last 30 days", true).trend(&BALANCE).show(ui));
+    });
+    ui.add_space(widgets::GAP);
+    widgets::cards(ui, 3, 340.0, |c| {
         c.add(|ui| {
             widgets::card(ui, "Meters", |ui| {
                 for (name, value, frac, color, note) in [
@@ -527,7 +531,15 @@ fn data(ui: &mut Ui) {
             });
         });
         c.add(|ui| {
-            widgets::card(ui, "Badges", |ui| {
+            widgets::card(ui, "Figures and badges", |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = space::S24;
+                    widgets::stat(ui, "Max jump", "19.6 ly", pal::TEXT);
+                    widgets::stat(ui, "Value", "35.5 M Cr", pal::TEXT);
+                    widgets::stat(ui, "Rebuy", "1.8 M Cr", pal::TEXT);
+                });
+                ui.add_space(space::S16);
+                label(ui, "Badges");
                 ui.horizontal_wrapped(|ui| {
                     widgets::badge(ui, "Open", pal::GOOD);
                     widgets::badge(ui, "Squadron", pal::GOLD);
@@ -541,7 +553,29 @@ fn data(ui: &mut Ui) {
             });
         });
         c.add(|ui| {
-            widgets::card(ui, "Key and value rows", |ui| {
+            widgets::card(ui, "Names, freshness, rows", |ui| {
+                widgets::system_name(ui, "Col 285 Sector KS-T d3-41", role::PANEL_TITLE);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = space::S4;
+                    ui.label(role::BODY.text("Orrere"));
+                    widgets::copy_icon(ui, "Orrere");
+                    ui.label(role::LABEL.text("on a board of names"));
+                });
+                ui.horizontal(|ui| {
+                    widgets::copy_still(ui, "Orrere", false, false);
+                    widgets::copy_still(ui, "Orrere", false, true);
+                    widgets::copy_still(ui, "Orrere", true, false);
+                    widgets::copy_still(ui, "Orrere", true, true);
+                    ui.label(role::LABEL.text("at rest and copied"));
+                });
+                ui.add_space(space::S8);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = space::S16;
+                    widgets::freshness(ui, 41 * 60);
+                    widgets::freshness(ui, 3 * 3600);
+                    widgets::freshness(ui, 18 * 3600);
+                });
+                ui.add_space(space::S8);
                 widgets::kv_list(
                     ui,
                     [
@@ -567,6 +601,99 @@ fn data(ui: &mut Ui) {
 fn tables(ui: &mut Ui) {
     heading(ui, "Tables and lists", "Hairlines between rows instead of stripes; headings 12 pt DIM with the sort arrow; numbers right-aligned with tabular figures; a name over its system in a two-line cell.");
     widgets::panel(ui, "Table", "Rows at rest, hovered and selected; the amount sorted, biggest first", |_| {}, table);
+    ui.add_space(widgets::GAP);
+    widgets::cards(ui, 3, 340.0, |c| {
+        c.add(|ui| {
+            widgets::card(ui, "A long list in a card", |ui| {
+                label(ui, "24 systems: 200 pt at most, it scrolls inside");
+                widgets::capped_list(ui, "kit-long", 200.0, |ui| list_rows(ui, &SYSTEMS));
+            });
+        });
+        c.add(|ui| {
+            widgets::card(ui, "A short one", |ui| {
+                label(ui, "3 systems: only the room it needs");
+                widgets::capped_list(ui, "kit-short", 200.0, |ui| list_rows(ui, &SYSTEMS[..3]));
+            });
+        });
+        c.add(|ui| widgets::panel(ui, "Tags that wrap", "Each row as tall as its badges need", |_| {}, tags));
+    });
+}
+
+/// Sample systems with their distance, for the lists.
+const SYSTEMS: [(&str, &str); 24] = [
+    ("Col 359 Sector AO-N c22-5", "212 ly"),
+    ("Col 359 Sector LJ-H b26-0", "218 ly"),
+    ("Synuefe XR-H d11-102", "226 ly"),
+    ("HIP 21991", "231 ly"),
+    ("Pleiades Sector HR-W d1-79", "236 ly"),
+    ("Col 285 Sector KS-T d3-41", "240 ly"),
+    ("Synuefe EN-H d11-96", "244 ly"),
+    ("HIP 17044", "251 ly"),
+    ("Mel 22 Sector BV-Y c13", "257 ly"),
+    ("Col 359 Sector FY-P c21-12", "263 ly"),
+    ("Hyades Sector AQ-Y d81", "268 ly"),
+    ("Synuefe JA-J d10-54", "272 ly"),
+    ("HIP 22350", "279 ly"),
+    ("Pleiades Sector OD-S b4-0", "284 ly"),
+    ("Col 285 Sector ZE-Q c5-17", "290 ly"),
+    ("Synuefe CE-R c21-6", "297 ly"),
+    ("HIP 23759", "301 ly"),
+    ("Mel 22 Sector ON-T c3-7", "308 ly"),
+    ("Col 359 Sector QX-B d14-23", "312 ly"),
+    ("Hyades Sector FB-N b7-5", "319 ly"),
+    ("Synuefe AL-N b48-1", "325 ly"),
+    ("HIP 24812", "330 ly"),
+    ("Pleiades Sector JM-W d1-57", "338 ly"),
+    ("Col 285 Sector BQ-L c8-4", "344 ly"),
+];
+
+/// A list of names with a figure at the right, a hairline between rows, as the canvas draws one.
+fn list_rows(ui: &mut Ui, rows: &[(&str, &str)]) {
+    ui.spacing_mut().item_spacing.y = 0.0;
+    ui.spacing_mut().interact_size.y = 0.0;
+    for (i, (name, figure)) in rows.iter().enumerate() {
+        if i > 0 {
+            let r = ui.available_rect_before_wrap();
+            ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, pal::CARD_HI));
+        }
+        ui.add_space(space::S8);
+        ui.horizontal(|ui| {
+            ui.label(role::SECONDARY.with_color(pal::TEXT).text(*name));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(role::SECONDARY.tabular().text(*figure)));
+        });
+        ui.add_space(space::S8);
+    }
+}
+
+/// Bodies and their tags, as Exobiology's table has them: the rows take their height from the badges, which wrap in
+/// whatever width the column gets.
+fn tags(ui: &mut Ui) {
+    let bodies: [(&str, &[(&str, Color32)]); 3] = [
+        ("A 2", &[("Stratum Tectonicas? 19 M", pal::CYAN), ("Bacterium · 500 m", pal::CYAN)]),
+        ("A 4", &[("Tussock Ventralis 2/3", pal::WARN), ("Fungoida Setisis", pal::GOOD), ("Concha? 2.4 M", pal::CYAN), ("Osseus · 800 m", pal::CYAN), ("Frutexa? 1.6 M", pal::CYAN)]),
+        ("B 1", &[("Map with the DSS to reveal the genera", pal::GRAY)]),
+    ];
+    let ctx = ui.ctx().clone();
+    widgets::table(ui, "kit-tags", |t| {
+        t.column(egui_extras::Column::exact(44.0))
+            .column(widgets::flex_column(160.0))
+            .header(40.0, |mut h| {
+                h.col(|ui| widgets::th(ui, "Body"));
+                h.col(|ui| widgets::th(ui, "Genera and species"));
+            })
+            .body(|body| {
+                let width = body.widths().get(1).copied().unwrap_or(160.0);
+                // 8 pt above and below the badges; one line keeps the table's usual row.
+                let heights: Vec<f32> = bodies.iter().map(|(_, tags)| (widgets::badge_wrap_height(&ctx, tags.iter().map(|(t, _)| *t), width) + space::S16).max(40.0)).collect();
+                body.heterogeneous_rows(heights.into_iter(), |mut row| {
+                    let (name, tags) = bodies[row.index()];
+                    row.col(|ui| {
+                        ui.label(role::BODY.text(name));
+                    });
+                    row.col(|ui| widgets::badge_wrap(ui, tags.iter().copied()));
+                });
+            });
+    });
 }
 
 /// The table anatomy: a state, a name, a name over its system, a factor and a sorted amount; rows at rest, hovered
@@ -636,14 +763,31 @@ fn messages(ui: &mut Ui) {
     ui.add_space(space::S8);
     widgets::banner(ui, widgets::Tone::Danger, "Hull at 18%.", "One more hard landing could destroy the ship; your rebuy is 1.8 M Cr. Repair before you jump.");
     ui.add_space(space::S16);
-    widgets::cards(ui, 2, 420.0, |c| {
+    widgets::cards(ui, 3, 340.0, |c| {
         c.add(|ui| {
             widgets::card(ui, "", |ui| {
                 widgets::empty_with(ui, icon::NAVIGATION_ARROW, "No route plotted", "Plot one above, or in the game's galaxy map: either shows here.", Some("Plot a route"));
             });
         });
         c.add(|ui| {
-            widgets::card(ui, "Source note", |ui| {
+            widgets::card(ui, "Loading", |ui| {
+                // Held still a third of the way, so screenshots compare; `loading` slides it.
+                widgets::loading_at(ui, 0.35, "Asking Spansh for planets…", "Results so far stay put", |ui| list_rows(ui, &SYSTEMS[..4]));
+                ui.add_space(space::S16);
+                label(ui, "Done: the results as they are");
+                widgets::loading(ui, false, "Asking Spansh for planets…", "", |ui| list_rows(ui, &SYSTEMS[..2]));
+            });
+        });
+        c.add(|ui| {
+            widgets::card(ui, "Toast, tooltip, source note", |ui| {
+                widgets::toast_pill(ui, "Copied Orrere");
+                ui.add_space(space::S16);
+                label(ui, "A tooltip as egui draws one today: the canvas's is 12 pt on CARD_HI, 240 wide");
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_max_width(ui.spacing().tooltip_width.min(ui.available_width()));
+                    ui.label("Bars use a log scale: 10× is halfway, 100× is full.");
+                });
+                ui.add_space(space::S16);
                 widgets::footnote(ui, "Checked on Spansh against everything commanders have shared. No record isn't proof: someone who doesn't share data may have been there first.");
             });
         });

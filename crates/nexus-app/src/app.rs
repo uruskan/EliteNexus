@@ -1454,6 +1454,8 @@ impl NexusApp {
             self.support = None;
         }
         self.toasts(&ctx);
+        // "Copied Orrere" and the like, at the bottom, clear of the alerts at the top right.
+        widgets::show_toast(&ctx);
     }
 }
 

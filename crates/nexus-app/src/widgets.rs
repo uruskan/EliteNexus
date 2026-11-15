@@ -74,9 +74,13 @@ pub fn panel<R>(ui: &mut Ui, title: &str, note: &str, right: impl FnOnce(&mut Ui
 }
 
 fn card_impl<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    // Inside a `card_row`, the first card of each column stretches to the row's tallest card.
+    framed(ui, card_frame(), add)
+}
+
+/// A card in `frame`: inside [`cards`], the first card of each column stretches to the row's tallest card.
+fn framed<R>(ui: &mut Ui, frame: Frame, add: impl FnOnce(&mut Ui) -> R) -> R {
     let fill = ui.ctx().data_mut(|d| d.remove_temp::<f32>(ui.id().with(ROW_FILL)));
-    let (inner, natural) = card_frame()
+    let (inner, natural) = frame
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             // Left-aligned and never justified (columns justify by default, which spreads words apart).
@@ -116,6 +120,21 @@ pub fn cards(ui: &mut Ui, max_cols: usize, min_width: f32, add: impl FnOnce(&mut
     let mut c = Cards { ui, cols, width, origin, key, targets, naturals: Vec::new(), index: 0, y: origin.y, row_h: 0.0, row_natural: 0.0, avail };
     add(&mut c);
     c.finish();
+}
+
+/// A long list inside a card: at most `max_height` tall, scrolling inside it with its scroll bar showing, so the cards
+/// beside it keep their height (in [`cards`] a row is as tall as its tallest card). A short list takes only the room it
+/// needs. `id` keeps its scroll position apart from other lists'.
+pub fn capped_list<R>(ui: &mut Ui, id: impl egui::AsIdSalt, max_height: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.scope(|ui| {
+        // The theme's floating bars hide until hovered; this one shows that there's more, beside the rows rather than
+        // over their right edge (no room is taken while all of it fits).
+        let scroll = &mut ui.spacing_mut().scroll;
+        scroll.dormant_handle_opacity = 0.5;
+        scroll.floating_allocated_width = scroll.bar_width + space::S4;
+        egui::ScrollArea::vertical().id_salt(id).max_height(max_height).auto_shrink([false, true]).show(ui, add).inner
+    })
+    .inner
 }
 
 /// Builder for [`cards`].
@@ -382,7 +401,7 @@ pub fn stat(ui: &mut Ui, caption: &str, value: impl Into<String>, color: Color32
     let mut job = egui::text::LayoutJob::default();
     job.append(number, 0.0, STAT_VALUE.with_color(color).format());
     if !unit.is_empty() {
-        job.append(unit, 5.0, UNIT.format());
+        job.append(unit, 5.0, unit_format(ui.ctx(), UNIT, STAT_VALUE));
     }
     let v = ui.painter().layout_job(job);
     let c = ui.painter().layout_no_wrap(caption.to_owned(), CAPTION.font(), pal::DIM);
@@ -426,15 +445,33 @@ pub fn split_unit(value: &str) -> (&str, &str) {
 
 #[cfg(test)]
 mod component_tests {
-    use super::{split_unit, tab_lines};
+    use super::{age_text, split_unit, stacked_height, wrap_lines};
 
     #[test]
-    fn tabs_wrap_onto_rows_that_fit() {
-        assert_eq!(tab_lines(&[100.0, 100.0, 100.0], 400.0, 2.0), vec![vec![0, 1, 2]]);
-        assert_eq!(tab_lines(&[100.0, 100.0, 100.0], 250.0, 2.0), vec![vec![0, 1], vec![2]]);
-        // One wider than the room still gets a row of its own.
-        assert_eq!(tab_lines(&[300.0, 50.0], 200.0, 2.0), vec![vec![0], vec![1]]);
-        assert!(tab_lines(&[], 200.0, 2.0).is_empty());
+    fn tabs_and_badges_wrap_onto_lines_that_fit() {
+        assert_eq!(wrap_lines(&[100.0, 100.0, 100.0], 400.0, 2.0), vec![vec![0, 1, 2]]);
+        assert_eq!(wrap_lines(&[100.0, 100.0, 100.0], 250.0, 2.0), vec![vec![0, 1], vec![2]]);
+        // One wider than the room still gets a line of its own.
+        assert_eq!(wrap_lines(&[300.0, 50.0], 200.0, 2.0), vec![vec![0], vec![1]]);
+        assert!(wrap_lines(&[], 200.0, 2.0).is_empty());
+        // Exactly full: the gap counts between items, not after the last.
+        assert_eq!(wrap_lines(&[97.0, 97.0], 200.0, 6.0), vec![vec![0, 1]]);
+        assert_eq!(wrap_lines(&[97.0, 98.0], 200.0, 6.0), vec![vec![0], vec![1]]);
+    }
+
+    /// A table row sized for wrapped badges is as tall as the lines they take, with the gap between lines only.
+    #[test]
+    fn wrapped_badges_take_the_height_of_their_lines() {
+        assert_eq!(stacked_height(0, 24.0, 6.0), 0.0);
+        assert_eq!(stacked_height(1, 24.0, 6.0), 24.0);
+        assert_eq!(stacked_height(3, 24.0, 6.0), 84.0);
+    }
+
+    #[test]
+    fn ages_read_in_the_largest_whole_unit() {
+        for (secs, text) in [(-5, "just now"), (0, "just now"), (59, "just now"), (60, "1 min ago"), (2460, "41 min ago"), (3599, "59 min ago"), (3600, "1 h ago"), (64_800, "18 h ago"), (172_799, "47 h ago"), (172_800, "2 d ago"), (900_000, "10 d ago")] {
+            assert_eq!(age_text(secs), text, "{secs}");
+        }
     }
 
     /// Values as the pages pass them to `stat`: compact credits, light years, tonnes, durations, ranks and powers.
@@ -460,6 +497,111 @@ mod component_tests {
             assert_eq!(split_unit(value), (value, ""), "{value}");
         }
     }
+}
+
+/// A stat tile (docs/DESIGN.md): what it counts, the figure and its unit, one line under it (a note, or the change over
+/// a named period) and a trend line in `GRAY` whose latest point is in `ACCENT`. Build it, then [`StatTile::show`].
+pub struct StatTile<'a> {
+    label: &'a str,
+    value: &'a str,
+    /// The line under the figure, and whether it's a change for the better (none: a note).
+    sub: Option<(&'a str, Option<bool>)>,
+    trend: &'a [f64],
+}
+
+/// A stat tile's figure: `role::PAGE_TITLE` a little tighter, as the canvas sets it.
+const TILE_VALUE: Role = Role { tracking: -0.025, ..role::PAGE_TITLE };
+/// A stat tile's unit: 14 pt Medium in `DIM`.
+const TILE_UNIT: Role = Role { weight: Weight::Medium, color: pal::DIM, ..role::BODY };
+
+impl<'a> StatTile<'a> {
+    /// `value` as [`stat`] takes it (`27.63 B Cr`): a unit after the figure is set smaller, in `DIM`.
+    pub fn new(label: &'a str, value: &'a str) -> Self {
+        StatTile { label, value, sub: None, trend: &[] }
+    }
+
+    /// A line under the figure in `DIM`: what it counts, or how it's made up.
+    pub fn note(self, note: &'a str) -> Self {
+        StatTile { sub: Some((note, None)), ..self }
+    }
+
+    /// The change over a named period, with its sign (`+2.1 B Cr in the last 30 days`): SemiBold in `GOOD` when
+    /// `good`, else `BAD_TEXT`, after an arrow the way the sign points.
+    pub fn change(self, change: &'a str, good: bool) -> Self {
+        StatTile { sub: Some((change, Some(good))), ..self }
+    }
+
+    /// The values the trend line runs through, oldest first (two at least, or there's no line).
+    pub fn trend(self, values: &'a [f64]) -> Self {
+        StatTile { trend: values, ..self }
+    }
+
+    pub fn show(self, ui: &mut Ui) {
+        let frame = card_frame().inner_margin(Margin { left: 20, right: 20, top: 18, bottom: 16 });
+        framed(ui, frame, |ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            ui.label(role::CARD_TITLE.text(self.label));
+            let (number, unit) = split_unit(self.value);
+            let mut job = egui::text::LayoutJob::default();
+            job.append(number, 0.0, TILE_VALUE.format());
+            if !unit.is_empty() {
+                job.append(unit, 6.0, unit_format(ui.ctx(), TILE_UNIT, TILE_VALUE));
+            }
+            ui.add(egui::Label::new(job).extend());
+            match self.sub {
+                Some((note, None)) => {
+                    ui.add(egui::Label::new(role::SECONDARY.paragraph(note)).wrap());
+                }
+                Some((change, Some(good))) => {
+                    let arrow = match change.chars().next() {
+                        Some('+') => format!("{} ", egui_phosphor::regular::ARROW_UP),
+                        Some('-' | '\u{2212}') => format!("{} ", egui_phosphor::regular::ARROW_DOWN),
+                        _ => String::new(),
+                    };
+                    let ink = if good { pal::GOOD } else { pal::BAD_TEXT };
+                    ui.add(egui::Label::new(role::SECONDARY.semibold().with_color(ink).paragraph(format!("{arrow}{change}"))).wrap());
+                }
+                None => {}
+            }
+            if self.trend.len() >= 2 {
+                ui.add_space(space::S8);
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::hover());
+                let points = trend_points(rect, self.trend);
+                if let Some(last) = points.last().copied() {
+                    let p = ui.painter();
+                    p.add(egui::Shape::line(points, Stroke::new(1.5, pal::GRAY)));
+                    // The latest point on the right edge: an accent dot ringed in the card's colour.
+                    p.circle_filled(last, 6.0, pal::CARD);
+                    p.circle_filled(last, 4.0, pal::ACCENT);
+                }
+            }
+        });
+    }
+}
+
+/// A unit's section after a figure in `figure`, on the figure's baseline. egui lines up the bottoms of the fonts' boxes,
+/// and the bigger font reaches further below its baseline, so the unit would sit low; a line height taller by the
+/// difference in descent (Inter's is 494 of 2,048 units) lifts it by as much.
+fn unit_format(ctx: &egui::Context, unit: Role, figure: Role) -> egui::TextFormat {
+    const DESCENT: f32 = 494.0 / 2048.0;
+    let own = ctx.fonts_mut(|f| f.row_height(&unit.font()));
+    egui::TextFormat { line_height: Some(own + (figure.size - unit.size) * DESCENT), ..unit.format() }
+}
+
+/// A trend line's points across `rect` through `values`, oldest at the left: the lowest 2 pt over the bottom, the
+/// highest 2 pt under the top; all alike, a flat line along the bottom. None for values that aren't all numbers.
+fn trend_points(rect: Rect, values: &[f64]) -> Vec<Pos2> {
+    let (lo, hi) = values.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+    if !lo.is_finite() || !hi.is_finite() || values.iter().any(|v| !v.is_finite()) {
+        return Vec::new();
+    }
+    let span = if hi > lo { hi - lo } else { 1.0 };
+    let steps = values.len().saturating_sub(1).max(1) as f32;
+    values
+        .iter()
+        .enumerate()
+        .map(|(i, v)| Pos2::new(rect.left() + rect.width() * i as f32 / steps, rect.bottom() - 2.0 - ((v - lo) / span) as f32 * (rect.height() - 4.0)))
+        .collect()
 }
 
 /// Key/value line for inside a `Grid`: the key in `DIM`, the value as given (`TEXT` unless it says otherwise).
@@ -491,6 +633,35 @@ pub fn kv_list<'a>(ui: &mut Ui, rows: impl IntoIterator<Item = (&'a str, RichTex
             ui.add_space(9.0);
         }
     });
+}
+
+/// How fresh something is (a price, a scan): a dot and its age, "41 min ago", in `DIM`. The dot is `GOOD` under an hour
+/// old, `GRAY` up to 12 hours, `WARN` when older. `age_secs` is its age in seconds.
+pub fn freshness(ui: &mut Ui, age_secs: i64) -> Response {
+    let dot = if age_secs < 3600 {
+        pal::GOOD
+    } else if age_secs <= 43_200 {
+        pal::GRAY
+    } else {
+        pal::WARN
+    };
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 7.0;
+        let (r, _) = ui.allocate_exact_size(Vec2::new(7.0, role::SECONDARY.line), Sense::hover());
+        ui.painter().circle_filled(r.center(), 3.5, dot);
+        ui.label(role::SECONDARY.text(age_text(age_secs)))
+    })
+    .inner
+}
+
+/// "just now", "41 min ago", "18 h ago", "3 d ago": an age in its largest whole unit, hours up to two days.
+fn age_text(secs: i64) -> String {
+    match secs.max(0) {
+        0..60 => "just now".into(),
+        s @ 60..3600 => format!("{} min ago", s / 60),
+        s @ 3600..172_800 => format!("{} h ago", s / 3600),
+        s => format!("{} d ago", s / 86_400),
+    }
 }
 
 /// The empty state: an icon in a circle, what's missing, and one line saying how to fill it.
@@ -591,6 +762,187 @@ fn banner_impl(ui: &mut Ui, tone: Tone, title: &str, detail: &str, actions: Opti
             }
         });
     });
+}
+
+/// The toast on screen: what it says and when it was raised (`InputState::time`).
+#[derive(Clone)]
+struct Toast {
+    text: String,
+    at: f64,
+}
+
+/// How long a toast stays, and how long of that it takes to fade, in seconds.
+const TOAST_FOR: f64 = 2.5;
+const TOAST_FADE: f64 = 0.3;
+
+fn toast_id() -> egui::Id {
+    egui::Id::new("nexus-toast")
+}
+
+/// Says briefly that something happened ("Copied Orrere"), at the bottom of the window, where it covers neither the
+/// toolbar nor the alerts at the top right. A newer toast replaces the one showing. [`show_toast`] draws it.
+pub fn toast(ctx: &egui::Context, text: impl Into<String>) {
+    let at = ctx.input(|i| i.time);
+    ctx.data_mut(|d| d.insert_temp(toast_id(), Toast { text: text.into(), at }));
+    ctx.request_repaint();
+}
+
+/// Draws the toast [`toast`] raised, for 2.5 seconds, fading at the end. Call it once a frame, from the main window
+/// only.
+pub fn show_toast(ctx: &egui::Context) {
+    let Some(t) = ctx.data(|d| d.get_temp::<Toast>(toast_id())) else { return };
+    let age = ctx.input(|i| i.time) - t.at;
+    if age >= TOAST_FOR {
+        ctx.data_mut(|d| d.remove::<Toast>(toast_id()));
+        return;
+    }
+    let left = TOAST_FOR - age;
+    egui::Area::new(toast_id()).order(egui::Order::Foreground).anchor(Align2::CENTER_BOTTOM, Vec2::new(0.0, -space::S32)).interactable(false).show(ctx, |ui| {
+        ui.multiply_opacity((left / TOAST_FADE).clamp(0.0, 1.0) as f32);
+        toast_pill(ui, &t.text);
+    });
+    // Repaint only for the fade and the end: nothing moves before then.
+    if left > TOAST_FADE {
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(left - TOAST_FADE));
+    } else {
+        ctx.request_repaint();
+    }
+}
+
+/// A toast as [`show_toast`] draws it, where it's put: a pill with a check in a green circle. The kit shows one.
+pub fn toast_pill(ui: &mut Ui, text: &str) -> Response {
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), BUTTON_LABEL.font(), Color32::PLACEHOLDER);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(12.0 + 22.0 + 10.0 + galley.size().x + 16.0, 40.0), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        p.add(Shadow { offset: [0, 12], blur: 32, spread: 0, color: Color32::from_black_alpha(128) }.as_shape(rect, corner::ROUND));
+        p.rect_filled(rect, corner::ROUND, pal::CARD_HI);
+        let check = Pos2::new(rect.left() + 12.0 + 11.0, rect.center().y);
+        p.circle_filled(check, 11.0, pal::GOOD);
+        p.text(check, Align2::CENTER_CENTER, egui_phosphor::regular::CHECK, FontId::proportional(14.0), pal::WINDOW);
+        p.galley(Pos2::new(rect.left() + 44.0, rect.center().y - galley.size().y / 2.0), galley, pal::TEXT);
+    }
+    resp
+}
+
+/// How long a [`loading`] bar takes to slide across, in seconds.
+const LOAD_PERIOD: f64 = 1.5;
+
+/// Work under way over results that stay put (docs/DESIGN.md: never blank the page): `title` with `note` at its right
+/// ("Results so far stay put"; empty for none), a thin bar sliding across, and `add`'s content dimmed under it. When
+/// not `busy`, only the content, as it is.
+pub fn loading<R>(ui: &mut Ui, busy: bool, title: &str, note: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    if !busy {
+        return add(ui);
+    }
+    ui.ctx().request_repaint();
+    let phase = (ui.input(|i| i.time) / LOAD_PERIOD).fract() as f32;
+    loading_at(ui, phase, title, note, add)
+}
+
+/// [`loading`], busy, with its bar held at `phase` (0 to 1) of its slide: the kit shows it so, still.
+pub fn loading_at<R>(ui: &mut Ui, phase: f32, title: &str, note: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.horizontal(|ui| {
+        ui.label(role::BODY.semibold().text(title));
+        if !note.is_empty() {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(role::LABEL.with_color(pal::DIM).text(note)));
+        }
+    });
+    ui.add_space(space::S4);
+    let (track, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 4.0), Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(track, corner::ROUND, pal::CARD_HI);
+    // A bar 38 % as wide, from just off the left to just off the right.
+    let w = track.width() * 0.38;
+    let left = track.left() - w + phase.clamp(0.0, 1.0) * (track.width() + w);
+    let bar = Rect::from_x_y_ranges(left..=left + w, track.y_range()).intersect(track);
+    if bar.width() > 0.0 {
+        p.rect_filled(bar, corner::ROUND, pal::ACCENT);
+    }
+    ui.add_space(space::S4);
+    ui.scope(|ui| {
+        ui.multiply_opacity(0.45);
+        add(ui)
+    })
+    .inner
+}
+
+/// How long a copy button says "Copied", in seconds.
+const COPIED_FOR: f64 = 1.5;
+
+/// A name you might paste into the game (a system, a station, a carrier's ID) in `look` (`role::PANEL_TITLE` up to
+/// `role::HEADING`), with a visible [`copy_button`] beside it. Returns the button's response.
+pub fn system_name(ui: &mut Ui, name: &str, look: Role) -> Response {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = space::S4;
+        ui.label(look.text(name));
+        copy_button(ui, name)
+    })
+    .inner
+}
+
+/// "Copy" with its icon: copies `text`, says "Copied" with a check for a moment and raises a toast.
+pub fn copy_button(ui: &mut Ui, text: &str) -> Response {
+    copy_impl(ui, text, false, None)
+}
+
+/// [`copy_button`] as an icon alone, for a board of names where words would crowd.
+pub fn copy_icon(ui: &mut Ui, text: &str) -> Response {
+    copy_impl(ui, text, true, None)
+}
+
+/// [`copy_button`] (or [`copy_icon`], `icon_only`) held at rest or copied: the kit shows both, still.
+pub fn copy_still(ui: &mut Ui, text: &str, icon_only: bool, copied: bool) -> Response {
+    copy_impl(ui, text, icon_only, Some(copied))
+}
+
+fn copy_impl(ui: &mut Ui, text: &str, icon_only: bool, still: Option<bool>) -> Response {
+    use egui_phosphor::regular as icon;
+    // Under the id the button is about to get: when it was clicked.
+    let id = ui.next_auto_id().with("copied");
+    let now = ui.input(|i| i.time);
+    let copied = still.unwrap_or_else(|| ui.data(|d| d.get_temp::<f64>(id)).is_some_and(|at| now - at < COPIED_FOR));
+    let galley = (!icon_only).then(|| ui.painter().layout_no_wrap(if copied { "Copied" } else { "Copy" }.into(), role::LABEL.semibold().font(), Color32::PLACEHOLDER));
+    let size = galley.as_ref().map_or(Vec2::splat(26.0), |g| Vec2::new(7.0 + 14.0 + 5.0 + g.size().x + 7.0, 26.0));
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let hovered = resp.hovered() && still.is_none();
+    let (fill, ink) = match (copied, icon_only) {
+        (true, _) => (pal::GOOD.gamma_multiply(0.16), pal::GOOD),
+        (false, false) if hovered => (ui.visuals().widgets.hovered.weak_bg_fill, pal::TEXT),
+        (false, false) => (pal::CARD_HI, pal::TEXT),
+        (false, true) if hovered => (pal::CARD_HI, pal::TEXT),
+        (false, true) => (Color32::TRANSPARENT, pal::DIM),
+    };
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        p.rect_filled(rect, corner::CHIP, fill);
+        let glyph = if copied { icon::CHECK } else { icon::COPY };
+        match galley {
+            Some(g) => {
+                p.text(Pos2::new(rect.left() + 14.0, rect.center().y), Align2::CENTER_CENTER, glyph, FontId::proportional(14.0), ink);
+                p.galley(Pos2::new(rect.left() + 26.0, rect.center().y - g.size().y / 2.0), g, ink);
+            }
+            None => {
+                p.text(rect.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(14.0), ink);
+            }
+        }
+        if resp.has_focus() {
+            p.rect_stroke(rect.expand(2.0), corner::CHIP, Stroke::new(2.0, pal::ACCENT), egui::StrokeKind::Outside);
+        }
+    }
+    if still.is_none() {
+        if resp.clicked() {
+            ui.ctx().copy_text(text.to_owned());
+            ui.data_mut(|d| d.insert_temp(id, now));
+            toast(ui.ctx(), format!("Copied {text}"));
+        } else if copied {
+            // Back to "Copy" when the moment is over, without waiting for the pointer to move.
+            let at = ui.data(|d| d.get_temp::<f64>(id)).unwrap_or(now);
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64((COPIED_FOR - (now - at)).max(0.0)));
+        }
+    }
+    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, format!("Copy {text}")));
+    if icon_only { resp.on_hover_text(format!("Copy {text}")) } else { resp }
 }
 
 /// A table column heading: 12 pt SemiBold in `DIM`.
@@ -743,6 +1095,16 @@ impl<'a> Body<'a> {
     pub fn rows(self, height: f32, total: usize, mut add: impl FnMut(Row<'_, '_>)) {
         let line = self.line;
         self.inner.rows(height, total, |r| add(Row::new(r, line.clone())));
+    }
+    /// Rows of their own heights, one per row in order (rows of wrapped badges: [`badge_wrap_height`]); only those in
+    /// view are drawn.
+    pub fn heterogeneous_rows(self, heights: impl Iterator<Item = f32>, mut add: impl FnMut(Row<'_, '_>)) {
+        let line = self.line;
+        self.inner.heterogeneous_rows(heights, |r| add(Row::new(r, line.clone())));
+    }
+    /// The columns' widths as laid out this frame, for sizing rows before they're drawn.
+    pub fn widths(&self) -> &[f32] {
+        self.inner.widths()
     }
 }
 
@@ -1048,7 +1410,52 @@ fn badge_impl(ui: &mut Ui, text: &str, font: FontId, fill: Color32, ink: Color32
 
 /// The size [`badge`] takes for `text`, for sizing a table column before its rows are drawn.
 pub fn badge_size(ui: &Ui, text: &str) -> Vec2 {
-    ui.painter().layout_no_wrap(text.to_owned(), BADGE_FONT.font(), pal::TEXT).size() + BADGE_PAD * 2.0
+    badge_text_size(ui.ctx(), text)
+}
+
+fn badge_text_size(ctx: &egui::Context, text: &str) -> Vec2 {
+    ctx.fonts_mut(|f| f.layout(text.to_owned(), BADGE_FONT.font(), pal::TEXT, f32::INFINITY)).size() + BADGE_PAD * 2.0
+}
+
+/// Space between the badges of a [`badge_wrap`], across and down.
+const TAG_GAP: f32 = 6.0;
+
+/// Badges that wrap onto more lines when the width runs out, the row growing with them instead of cutting them off
+/// (docs/DESIGN.md: tags on a body, say). Each is a badge's text and colour, as [`badge`] takes them. In a table, size
+/// the row with [`badge_wrap_height`].
+pub fn badge_wrap<'a>(ui: &mut Ui, tags: impl IntoIterator<Item = (&'a str, Color32)>) {
+    let tags: Vec<(&str, Color32)> = tags.into_iter().collect();
+    let sizes: Vec<Vec2> = tags.iter().map(|(t, _)| badge_size(ui, t)).collect();
+    let widths: Vec<f32> = sizes.iter().map(|s| s.x).collect();
+    let width = ui.available_width();
+    let lines = wrap_lines(&widths, width, TAG_GAP);
+    // As tall as `badge_wrap_height` says, so a table cell centres the block like any other content.
+    let height = stacked_height(lines.len(), sizes.first().map_or(0.0, |s| s.y), TAG_GAP);
+    ui.allocate_ui_with_layout(Vec2::new(width, height), Layout::top_down(Align::Min), |ui| {
+        ui.spacing_mut().item_spacing = Vec2::splat(TAG_GAP);
+        // Lines as tall as the badges, not a control's height.
+        ui.spacing_mut().interact_size.y = 0.0;
+        for line in lines {
+            ui.horizontal(|ui| {
+                for i in line {
+                    badge(ui, tags[i].0, tags[i].1);
+                }
+            });
+        }
+    });
+}
+
+/// The height [`badge_wrap`] takes for these badges' texts in `width`: a table row's height, worked out before the row
+/// is drawn (`Body::widths` has the column's width; pass the row's least height on top with `max`).
+pub fn badge_wrap_height<'a>(ctx: &egui::Context, tags: impl IntoIterator<Item = &'a str>, width: f32) -> f32 {
+    let sizes: Vec<Vec2> = tags.into_iter().map(|t| badge_text_size(ctx, t)).collect();
+    let widths: Vec<f32> = sizes.iter().map(|s| s.x).collect();
+    stacked_height(wrap_lines(&widths, width, TAG_GAP).len(), sizes.first().map_or(0.0, |s| s.y), TAG_GAP)
+}
+
+/// `lines` lines `height` tall, `gap` apart.
+fn stacked_height(lines: usize, height: f32, gap: f32) -> f32 {
+    if lines == 0 { 0.0 } else { lines as f32 * height + (lines - 1) as f32 * gap }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1140,7 +1547,7 @@ pub fn tabs<T: PartialEq + Copy>(ui: &mut Ui, value: T, options: &[(T, &str)]) -
     // Widths from the semibold face, so tabs don't shift as the selection moves.
     let widths: Vec<f32> = options.iter().map(|(_, l)| ui.painter().layout_no_wrap((*l).to_owned(), sel_font.clone(), pal::TEXT).size().x + 2.0 * PAD).collect();
     let avail = ui.available_width();
-    let lines = tab_lines(&widths, avail, GAP);
+    let lines = wrap_lines(&widths, avail, GAP);
     let alone = !ui.layout().is_horizontal();
     let id = ui.id().with(("tabs", ui.next_auto_id()));
     let mut clicked = None;
@@ -1183,8 +1590,9 @@ pub fn tabs<T: PartialEq + Copy>(ui: &mut Ui, value: T, options: &[(T, &str)]) -
     clicked
 }
 
-/// Which tabs go on each row: as many as fit `width`, in order (one at least, however wide).
-fn tab_lines(widths: &[f32], width: f32, gap: f32) -> Vec<Vec<usize>> {
+/// Which items go on each line (tabs, badges): as many as fit `width` with `gap` between them, in order (one at least,
+/// however wide).
+fn wrap_lines(widths: &[f32], width: f32, gap: f32) -> Vec<Vec<usize>> {
     let mut lines: Vec<Vec<usize>> = Vec::new();
     let mut x = 0.0;
     for (i, w) in widths.iter().enumerate() {

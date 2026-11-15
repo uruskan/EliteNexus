@@ -135,10 +135,10 @@ Inter, bundled, in its static weights. The canvas's 550 is Medium and its 650 is
 ## Space and shape
 
 - Spacing on a 4-pt base: 4, 8, 12, 16, 20, 24, 32, 48 (`theme::space`, `S4` to `S48`, each named for its value).
-- Cards pad 20 and sit 16 apart (`space::CARD_PAD`, `CARD_GAP`; today `card_frame` pads 18 and `widgets::GAP` is 14).
-  Rows inside a card are 9 to 12 apart with a hairline between them.
-- Corners (`theme::corner`): chips 6, controls 8, callouts 10, cards 14, sidebar 16, pills and toolbar buttons fully
-  round (`corner::ROUND`; today cards are 16).
+- Cards pad 20 and sit 16 apart (`space::CARD_PAD`, `CARD_GAP`). Rows inside a card are 9 to 12 apart with a hairline
+  between them.
+- Corners (`theme::corner`): chips 6, controls 8, callouts and banners 10, cards 14, sidebar 16, pills and toolbar
+  buttons fully round (`corner::ROUND`).
 
 ## Page anatomy
 
@@ -153,31 +153,33 @@ Inter, bundled, in its static weights. The canvas's 550 is Medium and its 650 is
 
 ## Components
 
-What to use, from `widgets.rs` (and `charts.rs` once it exists). "Restyle" means the function exists and changes to
-match this document; "new" means it doesn't exist yet.
+What to use, from `widgets.rs` (and `charts.rs` once it exists). The kit page (`--page Kit`, not in the sidebar) shows
+each one in each of its states with sample data.
 
 | Component | Function | Rule |
 |---|---|---|
-| Card | `card`, `card_with`, `card_tinted` (restyle) | Title in `DIM`, no tint: the tint argument goes away |
-| Figure | `stat` (restyle) | Value in `TEXT`, unit smaller in `DIM`; colour only on a change, with a sign and an arrow |
-| Stat tile | new | Label, value, comparison with a named period, trend line in `GRAY` with the latest point in `ACCENT` |
-| Key and value rows | `kv` (restyle) | Label `DIM` left, value `TEXT` right, hairline between rows |
-| Meter | `bar` (restyle) | 4 to 6 pt; neutral (`TEXT` at 82%) until a threshold, then `WARN` or `BAD` with a word |
+| Card | `card`, `card_with`, `panel` | Title in `DIM`, no tint (`card_tinted` ignores its icon and tint until the pages stop passing them); a `panel` holds a chart or a table: a 15-pt title and a line saying what it shows |
+| Figure | `stat` | Value in `TEXT`, unit smaller in `DIM`; colour only on a change, with a sign and an arrow |
+| Stat tile | `StatTile` | Label, value, comparison with a named period, trend line in `GRAY` with the latest point in `ACCENT` |
+| Key and value rows | `kv_list` (`kv` in a `Grid`) | Label `DIM` left, value `TEXT` right, hairline between rows |
+| Meter | `bar`, `neutral` | 4 to 6 pt; neutral (`TEXT` at 82%) until a threshold, then `WARN` or `BAD` with a word |
 | Segmented control | `segmented` | A few exclusive options; `FIELD` track, `CONTROL` for the selected segment |
-| Section tabs | `tabs` (restyle) | Underline style; `segmented` keeps the pill |
+| Section tabs | `tabs` | Underline style, wrapping onto a second row when they don't fit; `segmented` keeps the pill |
 | Switch | `switch`, `toggle` | Settings that act at once; `GOOD` when on |
 | Checkbox, chip toggle | `chip_toggle` | Options inside a form; accent when on |
 | Stepper | `stepper` | Fixed steps; never a slider that rescales the page while it's dragged |
 | Fields and search | `search_field`, `combobox_grouped` | Label above, help or error below; a search is one box with its results grouped under it |
-| Buttons | `primary_button`, `button`, `icon_button` | One primary per view; destructive is red text with a red hairline; icon buttons have a tooltip |
-| Badge | `badge` | A state or a tag: tinted only when the colour means something |
-| Freshness | new | A dot and "18 h ago": `GOOD` under 1 h, `GRAY` to 12 h, `WARN` older |
-| System name | new (`widgets::system_name`) | Name with a visible copy button; "Copied" toast |
-| Table | `table`, `th_sort` (restyle) | Hairlines instead of stripes; headers 12 pt `DIM` with the sort arrow; numbers right-aligned and tabular; a name over its system in a two-line cell |
+| Buttons | `primary_button`, `button`, `ghost_button`, `destructive_button`, `busy_button`, `icon_button` | One primary per view; destructive is red text with a red hairline; icon buttons have a tooltip |
+| Badge | `badge`, `badge_dot`, `badge_mono` | A state or a tag: tinted only when the colour means something |
+| Tags that wrap | `badge_wrap`, `badge_wrap_height` | Badges wrap onto more lines and the row grows with them, never cut off; a table row takes its height from `badge_wrap_height` (`Body::heterogeneous_rows`) |
+| Freshness | `freshness` | A dot and "18 h ago": `GOOD` under 1 h, `GRAY` to 12 h, `WARN` older |
+| System name | `system_name`, `copy_button`, `copy_icon` | Name with a visible copy button; "Copied" toast |
+| Table | `table`, `th`, `th_sort`, `td_num` | Hairlines instead of stripes; headers 12 pt `DIM` with the sort arrow; numbers right-aligned and tabular; a name over its system in a two-line cell |
+| Long list in a card | `capped_list` | Capped in height, scrolling inside with its scroll bar showing, so the cards beside it keep their height; a short list takes only the room it needs |
 | Banner | `banner`, `banner_with` (`Tone`) | Info, warning or danger: what happened, what it means, what to do, in one paragraph; buttons at the right |
-| Toast, tooltip | new, `on_hover_ui` | Short; a tooltip explains a column or a control |
-| Empty state | `empty` (restyle) | Icon in a circle, a title, one line saying how to fill it, an optional action |
-| Loading | new | Keep the last results, dimmed, with a thin progress bar; never blank the page |
+| Toast, tooltip | `toast`, `on_hover_ui` | Short; a toast says something happened (at the bottom, clear of the alerts); a tooltip explains a column or a control |
+| Empty state | `empty`, `empty_with` | Icon in a circle, a title, one line saying how to fill it, an optional action |
+| Loading | `loading` | Keep the last results, dimmed, with a thin progress bar; never blank the page |
 | Source note | `footnote` | Info icon, where the data comes from and what it can't show |
 
 ## Charts
