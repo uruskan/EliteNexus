@@ -59,14 +59,19 @@ pub fn card_tinted<R>(ui: &mut Ui, _icon: &str, title: &str, _tint: Color32, add
 pub fn panel<R>(ui: &mut Ui, title: &str, note: &str, right: impl FnOnce(&mut Ui), add: impl FnOnce(&mut Ui) -> R) -> R {
     card_impl(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                ui.label(role::PANEL_TITLE.text(title));
-                if !note.is_empty() {
-                    ui.add(egui::Label::new(role::SECONDARY.text(note)).wrap());
-                }
+            // The control first, from the right, so a long note wraps beside it instead of running under it.
+            ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                right(ui);
+                ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.label(role::PANEL_TITLE.text(title));
+                        if !note.is_empty() {
+                            ui.add(egui::Label::new(role::SECONDARY.text(note)).wrap());
+                        }
+                    });
+                });
             });
-            ui.with_layout(Layout::right_to_left(Align::Min), right);
         });
         ui.add_space(space::S8);
         add(ui)
@@ -85,14 +90,20 @@ fn framed<R>(ui: &mut Ui, frame: Frame, add: impl FnOnce(&mut Ui) -> R) -> R {
             ui.set_width(ui.available_width());
             // Left-aligned and never justified (columns justify by default, which spreads words apart).
             ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                // Where a block at the card's bottom ([`card_bottom`]) aims for, and the space it adds to get there.
+                let key = ui.unique_id().with(CARD_BOTTOM);
+                let top = ui.max_rect().top();
+                ui.data_mut(|d| d.insert_temp(key, CardBottom { y: fill.map(|h| top + h), pushed: 0.0 }));
                 let inner = add(ui);
-                let natural = ui.min_rect().height();
-                if let Some(h) = fill.filter(|h| *h > natural) {
+                let pushed = ui.data_mut(|d| d.remove_temp::<CardBottom>(key)).map_or(0.0, |b| b.pushed);
+                let height = ui.min_rect().height();
+                if let Some(h) = fill.filter(|h| *h > height) {
                     // (`set_min_height` would add the height below the content instead.)
                     let top = ui.min_rect().min;
                     ui.expand_to_include_rect(Rect::from_min_size(top, Vec2::new(0.0, h)));
                 }
-                (inner, natural)
+                // The space that put a block at the bottom isn't the card's own: counted, the row could never shrink.
+                (inner, height - pushed)
             })
             .inner
         })
@@ -105,6 +116,15 @@ fn framed<R>(ui: &mut Ui, frame: Frame, add: impl FnOnce(&mut Ui) -> R) -> R {
 
 const ROW_FILL: &str = "card-row-fill";
 const ROW_NATURAL: &str = "card-row-natural";
+const CARD_BOTTOM: &str = "card-bottom";
+
+/// What [`card_bottom`] needs from the card it's in: where the card's content ends when the card is as tall as its row
+/// (none outside a row of [`cards`], or before the row is measured), and the space it added to get there.
+#[derive(Clone, Copy, Debug, Default)]
+struct CardBottom {
+    y: Option<f32>,
+    pushed: f32,
+}
 /// Space between cards.
 pub const GAP: f32 = space::CARD_GAP;
 
@@ -384,23 +404,34 @@ pub fn footnote(ui: &mut Ui, text: &str) {
 /// caption in `DIM`. A colour should mean something (a gain, a loss); otherwise pass `pal::TEXT`. Never breaks inside:
 /// measured first, so in a wrapping row the whole figure moves to the next line.
 pub fn stat(ui: &mut Ui, caption: &str, value: impl Into<String>, color: Color32) -> Response {
-    let value = value.into();
-    let (number, unit) = split_unit(&value);
+    let (v, c) = stat_galleys(ui, caption, &value.into(), color);
+    let (rect, resp) = ui.allocate_exact_size(stat_size(&v, &c), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        paint_stat(ui, rect.min, v, c, color);
+    }
+    resp
+}
+
+/// A [`stat`]'s figure (its number in `color`, its unit smaller and `DIM`) and its caption, laid out.
+fn stat_galleys(ui: &Ui, caption: &str, value: &str, color: Color32) -> (std::sync::Arc<egui::Galley>, std::sync::Arc<egui::Galley>) {
+    let (number, unit) = split_unit(value);
     let mut job = egui::text::LayoutJob::default();
     job.append(number, 0.0, STAT_VALUE.with_color(color).format());
     if !unit.is_empty() {
         job.append(unit, 5.0, unit_format(ui.ctx(), UNIT, STAT_VALUE));
     }
-    let v = ui.painter().layout_job(job);
-    let c = ui.painter().layout_no_wrap(caption.to_owned(), CAPTION.font(), pal::DIM);
-    let size = Vec2::new(v.size().x.max(c.size().x), v.size().y + 2.0 + c.size().y);
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
-    if ui.is_rect_visible(rect) {
-        let vh = v.size().y;
-        ui.painter().galley(rect.min, v, color);
-        ui.painter().galley(rect.min + Vec2::new(0.0, vh + 2.0), c, pal::DIM);
-    }
-    resp
+    (ui.painter().layout_job(job), ui.painter().layout_no_wrap(caption.to_owned(), CAPTION.font(), pal::DIM))
+}
+
+/// The room a [`stat`] takes: its figure over its caption, 2 apart.
+fn stat_size(v: &egui::Galley, c: &egui::Galley) -> Vec2 {
+    Vec2::new(v.size().x.max(c.size().x), v.size().y + 2.0 + c.size().y)
+}
+
+fn paint_stat(ui: &Ui, at: Pos2, v: std::sync::Arc<egui::Galley>, c: std::sync::Arc<egui::Galley>, color: Color32) {
+    let vh = v.size().y;
+    ui.painter().galley(at, v, color);
+    ui.painter().galley(at + Vec2::new(0.0, vh + 2.0), c, pal::DIM);
 }
 
 /// A figure's number and its unit ("19.6 ly": "19.6" and "ly"), for setting the unit smaller: the words after the last
@@ -433,7 +464,27 @@ pub fn split_unit(value: &str) -> (&str, &str) {
 
 #[cfg(test)]
 mod component_tests {
-    use super::{age_text, split_unit, stacked_height, wrap_lines};
+    use super::{age_text, figure_columns, results_count, split_unit, stacked_height, wrap_lines};
+
+    /// A figure row keeps every figure on one line while each fits its share, and takes fewer columns when one doesn't.
+    #[test]
+    fn figure_rows_take_fewer_columns_when_a_figure_does_not_fit() {
+        // 300 wide, gap 12: three columns of 92, two of 144, one of 300.
+        assert_eq!(figure_columns(&[80.0, 90.0, 60.0], 300.0, 12.0), 3);
+        assert_eq!(figure_columns(&[80.0, 120.0, 60.0], 300.0, 12.0), 2);
+        assert_eq!(figure_columns(&[80.0, 200.0, 60.0], 300.0, 12.0), 1);
+        // Too wide for any column still gets one.
+        assert_eq!(figure_columns(&[400.0], 300.0, 12.0), 1);
+        assert_eq!(figure_columns(&[50.0, 50.0, 50.0, 50.0], 300.0, 12.0), 4);
+    }
+
+    #[test]
+    fn results_count_says_how_many_and_how_fast() {
+        assert_eq!(results_count(0, None), "0 results");
+        assert_eq!(results_count(1, None), "1 result");
+        assert_eq!(results_count(1204, None), "1,204 results");
+        assert_eq!(results_count(12, Some(std::time::Duration::from_micros(160_300))), "12 results in 160.3 ms");
+    }
 
     #[test]
     fn tabs_and_badges_wrap_onto_lines_that_fit() {
@@ -886,13 +937,19 @@ pub fn copy_still(ui: &mut Ui, text: &str, icon_only: bool, copied: bool) -> Res
 }
 
 fn copy_impl(ui: &mut Ui, text: &str, icon_only: bool, still: Option<bool>) -> Response {
+    copy_sized(ui, text, icon_only, still, 26.0, 14.0)
+}
+
+/// [`copy_impl`] with an icon-only button `side` points square and its glyph `glyph_size` points: smaller in a feed
+/// (24) and under a name in a table (20).
+fn copy_sized(ui: &mut Ui, text: &str, icon_only: bool, still: Option<bool>, side: f32, glyph_size: f32) -> Response {
     use egui_phosphor::regular as icon;
     // Under the id the button is about to get: when it was clicked.
     let id = ui.next_auto_id().with("copied");
     let now = ui.input(|i| i.time);
     let copied = still.unwrap_or_else(|| ui.data(|d| d.get_temp::<f64>(id)).is_some_and(|at| now - at < COPIED_FOR));
     let galley = (!icon_only).then(|| ui.painter().layout_no_wrap(if copied { "Copied" } else { "Copy" }.into(), role::LABEL.semibold().font(), Color32::PLACEHOLDER));
-    let size = galley.as_ref().map_or(Vec2::splat(26.0), |g| Vec2::new(7.0 + 14.0 + 5.0 + g.size().x + 7.0, 26.0));
+    let size = galley.as_ref().map_or(Vec2::splat(side), |g| Vec2::new(7.0 + 14.0 + 5.0 + g.size().x + 7.0, 26.0));
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let hovered = resp.hovered() && still.is_none();
     let (fill, ink) = match (copied, icon_only) {
@@ -912,7 +969,7 @@ fn copy_impl(ui: &mut Ui, text: &str, icon_only: bool, still: Option<bool>) -> R
                 p.galley(Pos2::new(rect.left() + 26.0, rect.center().y - g.size().y / 2.0), g, ink);
             }
             None => {
-                p.text(rect.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(14.0), ink);
+                p.text(rect.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(glyph_size), ink);
             }
         }
         if resp.has_focus() {
@@ -2456,6 +2513,645 @@ fn suggestion_row(ui: &mut Ui, it: &Suggestion, selected: bool) -> Response {
         p.galley(Pos2::new(rect.right() - 8.0 - detail.size().x, rect.center().y - detail.size().y / 2.0), detail, pal::DIM);
     }
     resp
+}
+
+// ---------------------------------------------------------------------------------------------
+// Patterns: the redesign canvas's blocks that pages are built from (docs/DESIGN.md › Components; the Kit's Patterns
+// tab shows each).
+
+/// Puts what `add` draws at the bottom of its card, level with the bottoms of the cards beside it: in a row of
+/// [`cards`] a card is as tall as the row's tallest, and its footer ([`card_footer`]), the chips or the totals that
+/// close it sit at its bottom, as the canvas's cards end (`margin-top: auto`). Elsewhere, and on a card's first frame,
+/// it simply comes next. Call it once per card, last, with the `ui` the card hands its content (not one nested inside
+/// it): whatever closes the card goes in that one call.
+pub fn card_bottom<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let key = ui.unique_id().with(CARD_BOTTOM);
+    let height_key = key.with("height");
+    let target = ui.data(|d| d.get_temp::<CardBottom>(key)).and_then(|b| b.y);
+    // The block's height from the frame before: it must be known before the block is drawn.
+    let last: Option<f32> = ui.data(|d| d.get_temp(height_key));
+    if let (Some(bottom), Some(h)) = (target, last) {
+        let space = bottom - h - ui.cursor().top();
+        if space > 0.0 {
+            let before = ui.cursor().top();
+            ui.add_space(space);
+            let added = ui.cursor().top() - before;
+            ui.data_mut(|d| d.get_temp_mut_or_default::<CardBottom>(key).pushed += added);
+        }
+    }
+    let start = ui.cursor().top();
+    let inner = add(ui);
+    let height = ui.min_rect().bottom() - start;
+    if last.is_none_or(|l| (l - height).abs() > 0.5) {
+        ui.data_mut(|d| d.insert_temp(height_key, height));
+        if target.is_some() {
+            ui.ctx().request_repaint();
+        }
+    }
+    inner
+}
+
+/// A card's last line, at its bottom ([`card_bottom`]): `note` in `DIM` at the left (where its figures come from, how
+/// fresh they are) and a [`link`] at the right to where there's more ("Engineering", "Fleet"); either may be empty.
+/// True when the link is clicked.
+pub fn card_footer(ui: &mut Ui, note: &str, link_text: &str) -> bool {
+    card_bottom(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = space::S12;
+                let clicked = !link_text.is_empty() && link(ui, link_text).clicked();
+                if !note.is_empty() {
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.add(egui::Label::new(role::SECONDARY.text(note)).truncate());
+                    });
+                }
+                clicked
+            })
+            .inner
+        })
+        .inner
+    })
+}
+
+/// A link to another page or tab ("Open the logbook", "Find valuable bodies"): SemiBold accent text, underlined while
+/// hovered, with a pointing hand. An action that changes something is a button, not a link.
+pub fn link(ui: &mut Ui, text: &str) -> Response {
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), role::SECONDARY.semibold().font(), Color32::PLACEHOLDER);
+    let (rect, resp) = ui.allocate_exact_size(galley.size(), Sense::click());
+    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Link, ui.is_enabled(), text));
+    if ui.is_rect_visible(rect) {
+        let ink = if resp.hovered() { pal::ACCENT_SOFT } else { pal::ACCENT };
+        let p = ui.painter();
+        p.galley(rect.min, galley, ink);
+        if resp.hovered() || resp.has_focus() {
+            p.hline(rect.x_range(), rect.bottom() - 1.5, Stroke::new(1.0, ink));
+        }
+        if resp.has_focus() {
+            p.rect_stroke(rect.expand(3.0), corner::CHIP, Stroke::new(2.0, pal::ACCENT), egui::StrokeKind::Outside);
+        }
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// An icon on a rounded `CARD_HI` tile, leading a row: 28 points in a table's name cell ([`NameCell`]), 30 in a feed
+/// ([`FeedRow`]), 36 beside two lines (the carrier in the Dashboard's Holdings). `ink` is `TEXT`, `ACCENT` for
+/// something of yours, or a colour that means something.
+pub fn icon_tile(ui: &mut Ui, icon: &str, side: f32, ink: Color32) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(side), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        paint_tile(ui.painter(), rect, icon, ink);
+    }
+    resp
+}
+
+/// An [`icon_tile`] in `rect`: corners of 8 up to 30 points, 10 above; the icon about half the tile.
+fn paint_tile(p: &egui::Painter, rect: Rect, icon: &str, ink: Color32) {
+    let large = rect.width() >= 34.0;
+    p.rect_filled(rect, if large { corner::CALLOUT } else { corner::CONTROL }, pal::CARD_HI);
+    let glyph = if large { 18.0 } else { rect.width() / 2.0 + 1.0 };
+    p.text(rect.center(), Align2::CENTER_CENTER, icon, FontId::proportional(glyph), ink);
+}
+
+/// What a figure did over a named period, for the line under a [`hero`]: `amount` with its sign ("−115 Cr", "+64.3 M
+/// Cr"), whether that's good for you, which sets its colour (`GOOD` or `BAD_TEXT`), and the period ("this session").
+/// The sign is drawn as an arrow pointing the way it went.
+#[derive(Clone, Copy, Debug)]
+pub struct Change<'a> {
+    pub amount: &'a str,
+    pub good: bool,
+    pub period: &'a str,
+}
+
+/// A [`hero`]'s unit: 18 pt Medium `DIM`.
+const HERO_UNIT: Role = Role { size: 18.0, line: 24.0, weight: Weight::Medium, tracking: 0.0, color: pal::DIM, tabular_figures: false };
+
+/// The one big figure of a view (docs/DESIGN.md: a hero figure, at most one per view): `value` as [`stat`] takes it
+/// ("27.63 B Cr"), 40 pt SemiBold with its unit 18 pt `DIM`, and a line under it in `role::SECONDARY`: `note` (the exact
+/// value, "27,625,680,057 Cr"), then the `change` if there is one. The response is the figure's, for a tooltip.
+pub fn hero(ui: &mut Ui, value: &str, note: &str, change: Option<Change<'_>>) -> Response {
+    let (number, unit) = split_unit(value);
+    let mut job = egui::text::LayoutJob::default();
+    job.append(number, 0.0, role::FIGURE.format());
+    if !unit.is_empty() {
+        job.append(unit, space::S8, unit_format(ui.ctx(), HERO_UNIT, role::FIGURE));
+    }
+    let line = |r: Role| egui::TextFormat { line_height: Some(r.line), ..r.format() };
+    let mut under = egui::text::LayoutJob::default();
+    under.append(note, 0.0, line(role::SECONDARY));
+    if let Some(c) = change {
+        let gap = if note.is_empty() { 0.0 } else { space::S8 };
+        if !note.is_empty() {
+            // A separator dot, which docs/DESIGN.md lets be FAINT.
+            under.append("·", gap, line(role::SECONDARY.with_color(pal::FAINT)));
+        }
+        // The arrow takes the sign's place.
+        let shown = match c.amount.chars().next() {
+            Some('+') => format!("{} {}", egui_phosphor::regular::ARROW_UP_RIGHT, &c.amount[1..]),
+            Some(s @ ('-' | '\u{2212}')) => format!("{} {}", egui_phosphor::regular::ARROW_DOWN_RIGHT, &c.amount[s.len_utf8()..]),
+            _ => c.amount.to_owned(),
+        };
+        let ink = if c.good { pal::GOOD } else { pal::BAD_TEXT };
+        under.append(&shown, gap, line(role::SECONDARY.semibold().with_color(ink)));
+        if !c.period.is_empty() {
+            under.append(c.period, space::S4 + 2.0, line(role::SECONDARY));
+        }
+    }
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = space::S4;
+        let figure = ui.add(egui::Label::new(job).selectable(false).sense(Sense::hover()));
+        if !under.text.is_empty() {
+            ui.add(egui::Label::new(under).wrap());
+        }
+        figure
+    })
+    .inner
+}
+
+/// One figure of a [`figure_row`]: its value as [`stat`] takes it ("19.6 ly", "35.5 M Cr") and what it is ("Max jump").
+#[derive(Clone, Copy, Debug)]
+pub struct Figure<'a> {
+    value: &'a str,
+    label: &'a str,
+    color: Color32,
+    tip: &'a str,
+}
+
+impl<'a> Figure<'a> {
+    pub fn new(value: &'a str, label: &'a str) -> Self {
+        Figure { value, label, color: pal::TEXT, tip: "" }
+    }
+
+    /// When `zero` holds: a zero, or nothing yet, in `DIM`, so the figures that matter stand out (docs/DESIGN.md ›
+    /// Principles 4). The page says when, since only it knows: "0 / 0" is a zero, "0 / 12" isn't.
+    pub fn zero(self, zero: bool) -> Self {
+        if zero { Figure { color: pal::DIM, ..self } } else { self }
+    }
+
+    /// A change, in the colour that says which way it went (`pal::GOOD`, `pal::BAD_TEXT`), its sign in the value.
+    pub fn color(self, color: Color32) -> Self {
+        Figure { color, ..self }
+    }
+
+    /// What a hover over the figure says: its exact value, or how it's counted.
+    pub fn tip(self, tip: &'a str) -> Self {
+        Figure { tip, ..self }
+    }
+}
+
+/// Space between the figures of a [`figure_row`], across and down.
+const FIGURE_GAP: f32 = space::S12;
+
+/// Two to four figures side by side (docs/DESIGN.md: a figure row; the canvas's Ship and This session cards): each 22 pt
+/// SemiBold with its unit 13 pt `DIM` and its label 12 pt `DIM` under it, in equal columns 12 apart. When the widest
+/// doesn't fit its column they take fewer columns, on more lines, so a figure is never cut short or run into the next.
+pub fn figure_row(ui: &mut Ui, figures: &[Figure<'_>]) {
+    if figures.is_empty() {
+        return;
+    }
+    let avail = ui.available_width();
+    let laid: Vec<_> = figures
+        .iter()
+        .map(|f| {
+            let (v, c) = stat_galleys(ui, f.label, f.value, f.color);
+            let size = stat_size(&v, &c);
+            (v, c, size, f)
+        })
+        .collect();
+    let widths: Vec<f32> = laid.iter().map(|(_, _, s, _)| s.x).collect();
+    let cols = figure_columns(&widths, avail, FIGURE_GAP);
+    let width = (avail - FIGURE_GAP * (cols as f32 - 1.0)) / cols as f32;
+    let base = ui.id().with(("figures", ui.next_auto_id()));
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = FIGURE_GAP;
+        for (r, line) in laid.chunks(cols).enumerate() {
+            let h = line.iter().map(|(_, _, s, _)| s.y).fold(0.0, f32::max);
+            let (row, _) = ui.allocate_exact_size(Vec2::new(avail, h), Sense::hover());
+            for (j, (v, c, _, f)) in line.iter().enumerate() {
+                let cell = Rect::from_min_size(Pos2::new(row.left() + j as f32 * (width + FIGURE_GAP), row.top()), Vec2::new(width, h));
+                if ui.is_rect_visible(cell) {
+                    paint_stat(ui, cell.min, v.clone(), c.clone(), f.color);
+                }
+                if !f.tip.is_empty() {
+                    ui.interact(cell, base.with((r, j)), Sense::hover()).on_hover_text(f.tip);
+                }
+            }
+        }
+    });
+}
+
+/// How many equal columns, `gap` apart in `width`, hold figures this wide: all of them on one line when they fit,
+/// else fewer (one at least).
+fn figure_columns(widths: &[f32], width: f32, gap: f32) -> usize {
+    (1..=widths.len()).rev().find(|&k| widths.iter().all(|w| *w <= (width - gap * (k as f32 - 1.0)) / k as f32)).unwrap_or(1)
+}
+
+/// A [`facts`] grid's value: 13 pt Medium.
+const FACT_VALUE: Role = Role { weight: Weight::Medium, color: pal::TEXT, ..role::SECONDARY };
+
+/// Facts in two columns (docs/DESIGN.md: a facts grid; the canvas's Location card): each label (12 pt `DIM`) over its
+/// value (13 pt Medium, `TEXT` unless the value is given a colour that means something), 14 apart down and 16 across. A
+/// long value wraps in its column, and the fact beside it keeps its place.
+pub fn facts<'a>(ui: &mut Ui, items: impl IntoIterator<Item = (&'a str, RichText)>) {
+    let items: Vec<(&str, RichText)> = items.into_iter().collect();
+    let avail = ui.available_width();
+    let width = ((avail - space::S16) / 2.0).max(0.0);
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 14.0;
+        for pair in items.chunks(2) {
+            let top = ui.cursor().min;
+            let mut bottom = top.y;
+            for (j, (label, value)) in pair.iter().enumerate() {
+                let rect = Rect::from_min_size(Pos2::new(top.x + j as f32 * (width + space::S16), top.y), Vec2::new(width, f32::INFINITY));
+                let mut cell = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(Layout::top_down(Align::Min)));
+                cell.spacing_mut().item_spacing.y = 2.0;
+                cell.add(egui::Label::new(CAPTION.text(*label)).truncate());
+                cell.add(egui::Label::new(value.clone().font(FACT_VALUE.font())).wrap());
+                bottom = bottom.max(cell.min_rect().bottom());
+            }
+            ui.advance_cursor_after_rect(Rect::from_min_max(top, Pos2::new(top.x + avail, bottom)));
+        }
+    });
+}
+
+/// A note inside a card on a `FIELD` well (docs/DESIGN.md: a callout; the canvas's Current system): `tone`'s icon in its
+/// colour, `lead` in `TEXT` SemiBold and `detail` in `DIM` as one paragraph, and a [`link`] under it when `link_text`
+/// isn't empty. True when the link is clicked. For what a card's figures mean here; news about the whole page is a
+/// [`banner`].
+pub fn callout(ui: &mut Ui, tone: Tone, lead: &str, detail: &str, link_text: &str) -> bool {
+    use egui_phosphor::regular as icon;
+    let (glyph, ink) = match tone {
+        Tone::Info => (icon::INFO, pal::BLUE),
+        Tone::Warn => (icon::WARNING, pal::WARN),
+        Tone::Danger => (icon::WARNING_CIRCLE, pal::BAD),
+    };
+    // 13 pt, a line of 19.
+    let para = |r: Role| egui::TextFormat { line_height: Some(r.line + 1.0), ..r.format() };
+    let mut job = egui::text::LayoutJob::default();
+    job.append(lead, 0.0, para(role::SECONDARY.semibold().with_color(pal::TEXT)));
+    if !detail.is_empty() {
+        job.append(" ", 0.0, para(role::SECONDARY));
+        job.append(detail, 0.0, para(role::SECONDARY));
+    }
+    let mut clicked = false;
+    Frame::new().fill(pal::FIELD).corner_radius(corner::CALLOUT).inner_margin(Margin::same(14)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = space::S12;
+            let (r, _) = ui.allocate_exact_size(Vec2::new(18.0, role::SECONDARY.line + 1.0), Sense::hover());
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(18.0), ink);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 10.0;
+                ui.add(egui::Label::new(job).wrap());
+                if !link_text.is_empty() {
+                    clicked = link(ui, link_text).clicked();
+                }
+            });
+        });
+    });
+    clicked
+}
+
+/// A row of an activity feed (docs/DESIGN.md: feed rows; the Dashboard's Activity): the time in mono `DIM`, the event's
+/// icon on a 30-pt [`icon_tile`], what happened with the system it names after it in SemiBold with its copy button, and
+/// a detail at the right in `DIM`. At least 52 pt high with a hairline on top, one step lighter while hovered; the text
+/// wraps and the row grows with it. Build it, then [`FeedRow::show`].
+pub struct FeedRow<'a> {
+    time: &'a str,
+    time_tip: &'a str,
+    icon: &'a str,
+    ink: Color32,
+    text: &'a str,
+    system: Option<&'a str>,
+    meta: &'a str,
+}
+
+impl<'a> FeedRow<'a> {
+    /// `time` as the feed writes it ("14:33"), the event's `icon`, and what happened.
+    pub fn new(time: &'a str, icon: &'a str, text: &'a str) -> Self {
+        FeedRow { time, time_tip: "", icon, ink: pal::TEXT, text, system: None, meta: "" }
+    }
+
+    /// What a hover over the time says: the whole date and time.
+    pub fn time_tip(self, tip: &'a str) -> Self {
+        FeedRow { time_tip: tip, ..self }
+    }
+
+    /// The icon in a colour that means something (`pal::BAD_TEXT` for a ship lost); `TEXT` otherwise.
+    pub fn ink(self, ink: Color32) -> Self {
+        FeedRow { ink, ..self }
+    }
+
+    /// The system the event names, after the text in SemiBold with its copy button.
+    pub fn system(self, system: &'a str) -> Self {
+        FeedRow { system: Some(system), ..self }
+    }
+
+    /// A detail at the right in `DIM` (a distance, an amount, a callsign); cut short past a third of the row.
+    pub fn meta(self, meta: &'a str) -> Self {
+        FeedRow { meta, ..self }
+    }
+
+    pub fn show(self, ui: &mut Ui) -> Response {
+        const ROW: f32 = 52.0;
+        const TIME_W: f32 = 44.0;
+        const TILE: f32 = 30.0;
+        const GAP: f32 = 14.0;
+        const COPY: f32 = 24.0;
+        // The hover fill and the hairline reach this far past the row, into the card's padding.
+        const BLEED: f32 = 10.0;
+        let avail = ui.available_width();
+        let p = ui.painter().clone();
+        let time = p.layout_no_wrap(self.time.to_owned(), role::MONO.font(), pal::DIM);
+        let meta = (!self.meta.is_empty()).then(|| truncated(&p, self.meta, role::SECONDARY.tabular().font(), pal::DIM, avail * 0.35));
+        let lead = TIME_W + GAP + TILE + GAP;
+        let middle = (avail - lead - meta.as_ref().map_or(0.0, |m| m.size().x + GAP)).max(80.0);
+        let text = p.layout(self.text.to_owned(), role::BODY.font(), pal::TEXT, middle);
+        let name = self.system.map(|s| p.layout_no_wrap(s.to_owned(), role::BODY.semibold().font(), pal::TEXT));
+        // Where the system's name goes: after the text's last line when it fits there, else on a line of its own.
+        let (name_at, block_h) = match &name {
+            None => (Vec2::ZERO, text.size().y),
+            Some(n) => {
+                let need = n.size().x + 2.0 + COPY;
+                match text.rows.last().map(|r| r.rect()).filter(|_| !self.text.is_empty()) {
+                    Some(last) if last.right() + space::S8 + need <= middle => (Vec2::new(last.right() + space::S8, last.top()), text.size().y.max(last.top() + n.size().y)),
+                    Some(_) => (Vec2::new(0.0, text.size().y + 2.0), text.size().y + 2.0 + n.size().y),
+                    None => (Vec2::ZERO, n.size().y),
+                }
+            }
+        };
+        let height = ROW.max(block_h + 2.0 * space::S12);
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(avail, height), Sense::hover());
+        let fill = rect.expand2(Vec2::new(BLEED, 0.0));
+        let mid = rect.center().y;
+        if ui.is_rect_visible(fill) {
+            if ui.rect_contains_pointer(fill) {
+                p.rect_filled(fill, corner::CONTROL, lerp_color(pal::CARD, pal::CARD_HI, 0.5));
+            }
+            p.hline(fill.x_range(), rect.top() + 0.5, Stroke::new(1.0, pal::CARD_HI));
+            p.galley(Pos2::new(rect.left(), mid - time.size().y / 2.0), time, pal::DIM);
+            paint_tile(&p, Rect::from_min_size(Pos2::new(rect.left() + TIME_W + GAP, mid - TILE / 2.0), Vec2::splat(TILE)), self.icon, self.ink);
+            if let Some(m) = meta {
+                p.galley(Pos2::new(rect.right() - m.size().x, mid - m.size().y / 2.0), m, pal::DIM);
+            }
+        }
+        let origin = Pos2::new(rect.left() + lead, mid - block_h / 2.0);
+        p.galley(origin, text, pal::TEXT);
+        if let (Some(n), Some(system)) = (name, self.system) {
+            let at = origin + name_at;
+            let button = Rect::from_center_size(Pos2::new(at.x + n.size().x + 2.0 + COPY / 2.0, at.y + n.size().y / 2.0), Vec2::splat(COPY));
+            p.galley(at, n, pal::TEXT);
+            // Always added, seen or not, so the widgets after it keep their ids as the feed scrolls.
+            copy_at(ui, button, system, 14.0);
+        }
+        if !self.time_tip.is_empty() {
+            let at = Rect::from_min_size(Pos2::new(rect.left(), rect.top()), Vec2::new(TIME_W, height));
+            ui.interact(at, resp.id.with("time"), Sense::hover()).on_hover_text(self.time_tip);
+        }
+        resp
+    }
+}
+
+/// An icon-only copy button filling `rect`, inside a row already laid out: unlike a scope, it leaves the cursor where it
+/// is (a scope would move it back up to the button).
+fn copy_at(ui: &mut Ui, rect: Rect, text: &str, glyph_size: f32) -> Response {
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(Layout::left_to_right(Align::Center)));
+    copy_sized(&mut child, text, true, None, rect.width(), glyph_size)
+}
+
+/// `text` on one line, cut short with "…" past `width`.
+fn truncated(p: &egui::Painter, text: &str, font: FontId, color: Color32, width: f32) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+    p.layout_job(job)
+}
+
+/// The filters of a view, in one card above everything they scope (docs/DESIGN.md › Page anatomy 3; `Market.dc.html`):
+/// each control under its label, in one row that wraps, 28 apart across and 16 down. Add them through the [`Filters`];
+/// under the card, say what the view shows with [`results_line`].
+pub fn filter_card<R>(ui: &mut Ui, add: impl FnOnce(&mut Filters) -> R) -> R {
+    let id = ui.id().with(("filters", ui.next_auto_id()));
+    card_frame()
+        .inner_margin(Margin::symmetric(space::S20 as i8, space::S16 as i8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let width = ui.available_width();
+            // Rows start one control high and grow to their tallest field, as in `settings_bar`.
+            let first_row = Vec2::new(width, ui.spacing().interact_size.y);
+            ui.allocate_ui_with_layout(first_row, Layout::left_to_right(Align::Min).with_main_wrap(true), |ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(28.0, space::S16);
+                let mut filters = Filters { ui, id, width, any: false };
+                add(&mut filters)
+            })
+            .inner
+        })
+        .inner
+}
+
+/// Builder for [`filter_card`].
+pub struct Filters<'a> {
+    pub ui: &'a mut Ui,
+    id: egui::Id,
+    /// The card's inner width: what a control may take.
+    width: f32,
+    /// A control is on the row already.
+    any: bool,
+}
+
+impl Filters<'_> {
+    /// One control under its label (`role::LABEL`); `tip`, over the label, says what it does and its limits (empty for
+    /// none). A control that won't fit on the row moves to the next one whole.
+    pub fn field<R>(&mut self, label: &str, tip: &str, control: impl FnOnce(&mut Ui) -> R) -> R {
+        self.place(label, |ui| {
+            let r = ui.add(egui::Label::new(role::LABEL.text(label)).selectable(false));
+            if !tip.is_empty() {
+                r.on_hover_text(tip);
+            }
+        }, control)
+    }
+
+    /// The view's action at the end of the row ("Search", "Search again"): no label, level with the controls.
+    pub fn action<R>(&mut self, control: impl FnOnce(&mut Ui) -> R) -> R {
+        self.place("\u{1}action", |ui| {
+            let label = ui.ctx().fonts_mut(|f| f.row_height(&role::LABEL.font()));
+            ui.add_space(label + ui.spacing().item_spacing.y);
+        }, control)
+    }
+
+    fn place<R>(&mut self, key: &str, head: impl FnOnce(&mut Ui), control: impl FnOnce(&mut Ui) -> R) -> R {
+        let key = self.id.with(key);
+        let ui = &mut *self.ui;
+        // The control's width from the frame before: a wrapping row places a child where the last one ended.
+        let width: Option<f32> = ui.data(|d| d.get_temp(key));
+        if self.any && width.is_some_and(|w| w > ui.available_size_before_wrap().x) {
+            ui.end_row();
+        }
+        // Laid out with the card's whole width, so a control takes its own size, not what's left of the row.
+        let room = Rect::from_min_size(ui.cursor().min, Vec2::new(self.width, f32::INFINITY));
+        let r = ui.scope_builder(egui::UiBuilder::new().max_rect(room).layout(Layout::top_down(Align::Min)), |ui| {
+            ui.spacing_mut().item_spacing.y = space::S8;
+            head(ui);
+            control(ui)
+        });
+        let w = r.response.rect.width();
+        if width.is_none_or(|old| (old - w).abs() > 0.5) {
+            ui.data_mut(|d| d.insert_temp(key, w));
+            ui.ctx().request_repaint();
+        }
+        self.any = true;
+        r.inner
+    }
+}
+
+/// A control under its label (`role::LABEL`, 8 above it), for a form outside a [`filter_card`] (which lines its
+/// controls up this way itself, and wraps them).
+pub fn labelled<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = space::S8;
+        ui.add(egui::Label::new(role::LABEL.text(label)).selectable(false));
+        add(ui)
+    })
+    .inner
+}
+
+/// Under a [`filter_card`]: what the view shows, in a `DIM` sentence at the left (wrapping, 820 wide at most), and how
+/// many results it found and how fast at the right ([`results_count`]: "12 results in 160.3 ms"; empty for none).
+pub fn results_line(ui: &mut Ui, what: &str, count: &str) {
+    ui.horizontal_top(|ui| {
+        ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+            ui.spacing_mut().item_spacing.x = space::S24;
+            if !count.is_empty() {
+                ui.label(role::SECONDARY.tabular().text(count));
+            }
+            ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
+                ui.vertical(|ui| {
+                    ui.set_max_width(ui.available_width().min(820.0));
+                    ui.add(egui::Label::new(role::BODY.with_color(pal::DIM).paragraph(what)).wrap());
+                });
+            });
+        });
+    });
+}
+
+/// "1 result", "12 results", "1,204 results", with the time it took when there's one: "12 results in 160.3 ms".
+pub fn results_count(n: usize, took: Option<std::time::Duration>) -> String {
+    let count = if n == 1 { "1 result".to_string() } else { format!("{} results", nexus_data::names::group_digits(n as i64)) };
+    match took {
+        Some(t) => format!("{count} in {:.1} ms", t.as_secs_f64() * 1000.0),
+        None => count,
+    }
+}
+
+/// A table's name in Medium (`Market.dc.html`'s station names are weight 550, Medium).
+const NAME_TEXT: Role = Role { weight: Weight::Medium, ..role::BODY };
+/// A carrier's callsign as a table's name: 13 pt mono.
+const NAME_MONO: Role = Role { size: 13.0, line: 18.0, ..role::MONO };
+
+/// A table's name cell on two lines (docs/DESIGN.md › Table; `Market.dc.html`'s Station): a 28-pt [`icon_tile`], the
+/// name in Medium with a tag chip after it if there's one, and its system under it in 12 pt `DIM` with a small copy
+/// button. Give its row at least 58 pt. Build it, then [`NameCell::show`].
+pub struct NameCell<'a> {
+    icon: &'a str,
+    name: &'a str,
+    mono: bool,
+    tag: Option<(&'a str, Color32)>,
+    system: Option<&'a str>,
+}
+
+impl<'a> NameCell<'a> {
+    pub fn new(icon: &'a str, name: &'a str) -> Self {
+        NameCell { icon, name, mono: false, tag: None, system: None }
+    }
+
+    /// The name is an identifier (a carrier's callsign): 13 pt mono.
+    pub fn mono(self) -> Self {
+        NameCell { mono: true, ..self }
+    }
+
+    /// A tag after the name, tinted as [`badge`] tints ("Open" in `GOOD`, "Docking unknown" in `TEXT`).
+    pub fn tag(self, text: &'a str, color: Color32) -> Self {
+        NameCell { tag: Some((text, color)), ..self }
+    }
+
+    /// The system the name is in, under it, with a copy button.
+    pub fn system(self, system: &'a str) -> Self {
+        NameCell { system: Some(system), ..self }
+    }
+
+    /// Draws it. The response is the name's: it takes a click (open the station, say), underlined while hovered, and
+    /// says the whole name when it's cut short.
+    pub fn show(self, ui: &mut Ui) -> Response {
+        const TILE: f32 = 28.0;
+        const COPY: f32 = 20.0;
+        const TAG_PAD: Vec2 = Vec2::new(7.0, 2.0);
+        let avail = ui.available_width();
+        let left = TILE + 10.0;
+        let p = ui.painter().clone();
+        let tag = self.tag.map(|(t, c)| {
+            let (fill, ink) = badge_colours(c);
+            (p.layout_no_wrap(t.to_owned(), BADGE_FONT.font(), ink), fill, ink)
+        });
+        let tag_w = tag.as_ref().map_or(0.0, |(g, ..)| g.size().x + 2.0 * TAG_PAD.x + space::S8);
+        let font = if self.mono { NAME_MONO } else { NAME_TEXT }.font();
+        let name = truncated(&p, self.name, font, pal::TEXT, (avail - left - tag_w).max(24.0));
+        let system = self.system.map(|s| truncated(&p, s, CAPTION.font(), pal::DIM, (avail - left - 2.0 - COPY).max(24.0)));
+        let line2 = system.as_ref().map_or(0.0, |g| g.size().y);
+        let block = name.size().y + line2;
+        let id = ui.next_auto_id().with("name");
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(avail, TILE.max(block)), Sense::hover());
+        let top = rect.center().y - block / 2.0;
+        let name_rect = Rect::from_min_size(Pos2::new(rect.left() + left, top), name.size());
+        let resp = ui.interact(name_rect, id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        if ui.is_rect_visible(rect) {
+            paint_tile(&p, Rect::from_center_size(Pos2::new(rect.left() + TILE / 2.0, rect.center().y), Vec2::splat(TILE)), self.icon, pal::TEXT);
+            if resp.hovered() {
+                p.hline(name_rect.x_range(), name_rect.bottom() - 1.5, Stroke::new(1.0, pal::TEXT));
+            }
+            if let Some((g, fill, ink)) = tag {
+                let chip = Rect::from_min_size(Pos2::new(name_rect.right() + space::S8, name_rect.center().y - g.size().y / 2.0 - TAG_PAD.y), g.size() + 2.0 * TAG_PAD);
+                p.rect_filled(chip, CornerRadius::same(5), fill);
+                p.galley(chip.min + TAG_PAD, g, ink);
+            }
+        }
+        let elided = name.elided;
+        p.galley(name_rect.min, name, pal::TEXT);
+        if let (Some(g), Some(s)) = (system, self.system) {
+            let at = Pos2::new(rect.left() + left, name_rect.bottom());
+            let button = Rect::from_center_size(Pos2::new(at.x + g.size().x + 2.0 + COPY / 2.0, at.y + g.size().y / 2.0), Vec2::splat(COPY));
+            p.galley(at, g, pal::DIM);
+            copy_at(ui, button, s, 12.0);
+        }
+        if elided { resp.on_hover_text(self.name) } else { resp }
+    }
+}
+
+/// A small bar beside a ratio in a table cell (`38.5×`; docs/DESIGN.md › Table): 48 by 4 on a `CARD_HI` track, filled
+/// to `frac` (0 to 1) in `color`, a data colour or [`neutral`]. The figure goes before it, and the cell is right-aligned
+/// so the bars line up: `right(ui, |ui| { ratio_bar(ui, ..); ui.label(figure) })`. The bar only helps compare.
+pub fn ratio_bar(ui: &mut Ui, frac: f32, color: Color32) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(48.0, 4.0), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        p.rect_filled(rect, corner::ROUND, pal::CARD_HI);
+        let f = frac.clamp(0.0, 1.0);
+        if f > 0.0 {
+            let mut fill = rect;
+            fill.set_width((rect.width() * f).max(4.0));
+            p.rect_filled(fill, corner::ROUND, color);
+        }
+    }
+    resp
+}
+
+/// A state in a table cell or a row: a 7-pt dot in the state's colour and the word that says it, 13 pt `DIM` ("Open",
+/// "Next"). The word carries the meaning, the dot helps the eye; [`freshness`] is this for an age.
+pub fn status_dot(ui: &mut Ui, dot: Color32, word: &str) -> Response {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = space::S8;
+        let (r, _) = ui.allocate_exact_size(Vec2::new(7.0, role::SECONDARY.line), Sense::hover());
+        ui.painter().circle_filled(r.center(), 3.5, dot);
+        ui.label(role::SECONDARY.text(word))
+    })
+    .inner
 }
 
 // ---------------------------------------------------------------------------------------------

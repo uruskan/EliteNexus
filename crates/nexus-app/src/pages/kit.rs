@@ -20,10 +20,12 @@ pub enum Tab {
     Tables,
     Messages,
     Charts,
+    Patterns,
+    Filters,
 }
 
 impl Tab {
-    const ALL: [(Tab, &'static str); 9] = [
+    const ALL: [(Tab, &'static str); 11] = [
         (Tab::Colour, "Colour"),
         (Tab::Type, "Type"),
         (Tab::Space, "Space and shape"),
@@ -33,10 +35,12 @@ impl Tab {
         (Tab::Tables, "Tables and lists"),
         (Tab::Messages, "Telling you things"),
         (Tab::Charts, "Charts"),
+        (Tab::Patterns, "Patterns"),
+        (Tab::Filters, "Filters and results"),
     ];
 
     /// `--tab` names: `colour` (or `foundations`, its name before it was split), `type`, `space`, `components`,
-    /// `choosing`, `data`, `tables`, `messages`, `charts`.
+    /// `choosing`, `data`, `tables`, `messages`, `charts`, `patterns`, `filters`.
     fn from_name(name: &str) -> Option<Tab> {
         Some(match name.to_ascii_lowercase().as_str() {
             "colour" | "foundations" => Tab::Colour,
@@ -48,6 +52,8 @@ impl Tab {
             "tables" => Tab::Tables,
             "messages" => Tab::Messages,
             "charts" => Tab::Charts,
+            "patterns" => Tab::Patterns,
+            "filters" => Tab::Filters,
             _ => return None,
         })
     }
@@ -67,6 +73,11 @@ pub struct KitUi {
     to: String,
     typo: String,
     search: String,
+    commodity: String,
+    pad: u8,
+    age: u8,
+    radius: u32,
+    jump: u32,
 }
 
 impl KitUi {
@@ -84,6 +95,11 @@ impl KitUi {
             to: "Witch Head Sector GW-W c1-4".into(),
             typo: "Witch Head Sectr".into(),
             search: "plat".into(),
+            commodity: "Gold".into(),
+            pad: 2,
+            age: 0,
+            radius: 100,
+            jump: 42,
         }
     }
 }
@@ -103,6 +119,8 @@ pub fn show(ui: &mut Ui, st: &mut KitUi) {
         Tab::Tables => tables(ui),
         Tab::Messages => messages(ui),
         Tab::Charts => charts(ui),
+        Tab::Patterns => patterns(ui),
+        Tab::Filters => filters(ui, st),
     }
     ui.add_space(space::S32);
 }
@@ -828,4 +846,198 @@ fn messages(ui: &mut Ui) {
 fn charts(ui: &mut Ui) {
     heading(ui, "Charts", "Every chart form in charts.rs with sample data: hover one, or Tab to it and use the arrow keys.");
     crate::charts::kit(ui);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Patterns: the redesign canvas's blocks, as the Dashboard uses them.
+
+/// What a sample link says when it's clicked: in the app it opens a page.
+fn clicked(ui: &Ui, what: &str) {
+    widgets::toast(ui.ctx(), format!("Would open {what}"));
+}
+
+fn patterns(ui: &mut Ui) {
+    heading(ui, "Patterns", "The blocks pages are built from: a hero figure, figure rows and facts; what closes a card sits at its bottom, level with the cards beside it; a callout explains, a link goes somewhere; the feed says what happened.");
+    widgets::cards(ui, 3, 320.0, |c| {
+        c.add(|ui| {
+            widgets::card(ui, "Hero figure and footer", |ui| {
+                ui.label(role::HEADING.text("CMDR Jameson"));
+                ui.add_space(space::S8);
+                widgets::hero(ui, "27.63 B Cr", "27,625,680,057 Cr", Some(widgets::Change { amount: "\u{2212}115 Cr", good: false, period: "this session" }));
+                ui.add_space(space::S12);
+                widgets::hero(ui, "4.80 B Cr", "", Some(widgets::Change { amount: "+64.3 M Cr", good: true, period: "in 30 days" }));
+                ui.add_space(space::S8);
+                label(ui, "One hero figure a view at most; the change says over when");
+                if widgets::card_footer(ui, "5 engineers unlocked", "Engineering") {
+                    clicked(ui, "Engineering");
+                }
+            });
+        });
+        c.add(|ui| {
+            widgets::card(ui, "Figure rows", |ui| {
+                widgets::figure_row(
+                    ui,
+                    &[
+                        widgets::Figure::new("19.6 ly", "Max jump").tip("Laden, with the fuel you carry"),
+                        widgets::Figure::new("35.5 M Cr", "Value"),
+                        widgets::Figure::new("0 Cr", "Rebuy").zero(true),
+                    ],
+                );
+                ui.add_space(space::S16);
+                label(ui, "A change in the colour that says which way it went");
+                ui.add_space(space::S4);
+                widgets::figure_row(ui, &[widgets::Figure::new("+64.3 M Cr", "Income").color(pal::GOOD), widgets::Figure::new("\u{2212}1.2 M Cr", "Spent").color(pal::BAD_TEXT), widgets::Figure::new("0", "Missions").zero(true)]);
+                if widgets::card_footer(ui, "Loadout seen 4 Nov 2026", "Fleet") {
+                    clicked(ui, "Fleet");
+                }
+            });
+        });
+        c.add(|ui| {
+            widgets::card(ui, "Facts, chips at the bottom", |ui| {
+                widgets::facts(
+                    ui,
+                    [
+                        ("Population", egui::RichText::new("17,120")),
+                        ("Allegiance", egui::RichText::new("Independent")),
+                        ("Government", egui::RichText::new("Democracy")),
+                        ("Security", egui::RichText::new("Low")),
+                        ("Economy", egui::RichText::new("Agriculture, Colony")),
+                        ("From Sol", egui::RichText::new("156.4 ly")),
+                    ],
+                );
+                widgets::card_bottom(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        widgets::badge(ui, "Fleet carrier", pal::TEXT);
+                        widgets::badge(ui, "Market", pal::TEXT);
+                        widgets::badge(ui, "Pads L8 · M4 · S4", pal::TEXT);
+                    });
+                });
+            });
+        });
+    });
+    ui.add_space(widgets::GAP);
+    widgets::cards(ui, 2, 460.0, |c| {
+        c.add(|ui| {
+            widgets::card(ui, "Callouts, links, icon tiles", |ui| {
+                let detail = "Every body here was discovered long ago, so scanning pays very little. Explorers earn in unpopulated space.";
+                if widgets::callout(ui, widgets::Tone::Info, "Orrere is populated.", detail, "Find valuable bodies") {
+                    clicked(ui, "Find valuable bodies");
+                }
+                ui.add_space(space::S12);
+                widgets::callout(ui, widgets::Tone::Warn, "Prices are 18 h old.", "EDDN isn't connected; they update when it reconnects.", "");
+                ui.add_space(space::S16);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = space::S12;
+                    widgets::icon_tile(ui, icon::STOREFRONT, 28.0, pal::TEXT);
+                    widgets::icon_tile(ui, icon::PATH, 30.0, pal::TEXT);
+                    widgets::icon_tile(ui, icon::ANCHOR, 36.0, pal::ACCENT);
+                    label(ui, "Icon tiles: 28 in a table, 30 in a feed, 36 beside two lines");
+                });
+                ui.add_space(space::S12);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = space::S12;
+                    if widgets::link(ui, "Open the logbook").clicked() {
+                        clicked(ui, "the logbook");
+                    }
+                    label(ui, "A link goes to another page or tab; an action is a button");
+                });
+            });
+        });
+        c.add(|ui| {
+            widgets::card_with(
+                ui,
+                "Activity",
+                |ui| {
+                    if widgets::link(ui, "Open the logbook").clicked() {
+                        clicked(ui, "the logbook");
+                    }
+                },
+                |ui| {
+                    widgets::FeedRow::new("14:33", icon::COINS, "Sold 412 t of Gold").meta("+21.6 M Cr").show(ui);
+                    widgets::FeedRow::new("14:20", icon::PATH, "Jumped 18.42 ly to").system("Col 285 Sector KS-T d3-41").meta("Pop 0").time_tip("Sunday 15 November 2026, 14:20").show(ui);
+                    widgets::FeedRow::new("14:02", icon::ANCHOR, "Docked at TCG BARBAROS in").system("Orrere").show(ui);
+                    widgets::FeedRow::new("13:51", icon::SKULL, "Ship destroyed").ink(pal::BAD_TEXT).meta("Rebuy 1.8 M Cr").show(ui);
+                },
+            );
+        });
+    });
+}
+
+fn filters(ui: &mut Ui, st: &mut KitUi) {
+    heading(ui, "Filters and results", "A view's filters in one card above what they scope, each under its label; a line saying what the view shows; names over their systems.");
+    widgets::filter_card(ui, |f| {
+        f.field("Commodity", "", |ui| widgets::search_field(ui, &mut st.commodity, "Find a commodity", 220.0));
+        f.field("Landing pad", "The smallest pad your ship fits", |ui| widgets::segmented(ui, &mut st.pad, &[(0, "Small"), (1, "Medium"), (2, "Large")]));
+        f.field("Prices no older than", "", |ui| widgets::segmented(ui, &mut st.age, &[(0, "1 day"), (1, "1 week"), (2, "Any age")]));
+        f.field("Within", "Searches the local database: the whole galaxy if you like", |ui| widgets::whole(ui, &mut st.radius, 10..=1000, widgets::Steps::By(10.0), " ly"));
+        f.action(|ui| {
+            if widgets::primary_button(ui, "Search").clicked() {
+                widgets::toast(ui.ctx(), "Would search");
+            }
+        });
+    });
+    ui.add_space(space::S12);
+    let count = widgets::results_count(12, Some(std::time::Duration::from_micros(160_300)));
+    widgets::results_line(ui, "Stations that buy Gold within 100 ly of Orrere, with prices seen in the last day. Carriers last: their markets change without notice.", &count);
+    ui.add_space(space::S12);
+    widgets::panel(ui, "Name cells, ratio bars, states", "Each name over its system with a copy button; a factor with a bar to compare; a state as a dot and a word", |_| {}, name_table);
+    ui.add_space(space::S16);
+    label(ui, "A control under its label, outside a filter card");
+    ui.add_space(space::S4);
+    widgets::labelled(ui, "Jump range", |ui| widgets::whole(ui, &mut st.jump, 10..=100, widgets::Steps::By(1.0), " ly"));
+}
+
+/// Stations as Market's tables show them.
+fn name_table(ui: &mut Ui) {
+    // Icon, name, a callsign?, tag, system, factor, state, price.
+    let rows = [
+        (icon::STOREFRONT, "Lazutkin Settlement", false, Some(("Open", pal::GOOD)), "Eme", 38.5_f32, "38.5×", (pal::GOOD, "Fresh"), "64,219"),
+        (icon::PLANET, "Herzfeld Landing", false, Some(("Squadron", pal::GOLD)), "Col 285 Sector KS-T d3-41", 14.0, "14.0×", (pal::GOOD, "Fresh"), "63,950"),
+        (icon::ANCHOR, "KFK-L3V", true, Some(("Docking unknown", pal::TEXT)), "Orrere", 6.2, "6.2×", (pal::WARN, "Stale"), "63,100"),
+        (icon::STOREFRONT, "Gagarin Gateway with a name long enough to be cut short", false, None, "Tionisla", 1.1, "1.1×", (pal::GRAY, "Unknown"), "61,402"),
+    ];
+    widgets::table(ui, "kit-names", |t| {
+        t.column(widgets::flex_column(260.0))
+            .column(egui_extras::Column::exact(150.0))
+            .column(egui_extras::Column::exact(130.0))
+            .column(egui_extras::Column::exact(130.0))
+            .header(44.0, |mut h| {
+                h.col(|ui| widgets::th(ui, "Station"));
+                h.col(|ui| widgets::right(ui, |ui| widgets::th(ui, "× average")));
+                h.col(|ui| widgets::th(ui, "Price"));
+                h.col(|ui| widgets::right(ui, |ui| widgets::th(ui, "They pay, Cr")));
+            })
+            .body(|mut body| {
+                for (glyph, name, mono, tag, system, factor, factor_text, (dot, word), pay) in rows {
+                    body.row(58.0, |mut row| {
+                        row.col(|ui| {
+                            let mut cell = widgets::NameCell::new(glyph, name).system(system);
+                            if mono {
+                                cell = cell.mono();
+                            }
+                            if let Some((t, c)) = tag {
+                                cell = cell.tag(t, c);
+                            }
+                            if cell.show(ui).clicked() {
+                                clicked(ui, name);
+                            }
+                        });
+                        row.col(|ui| {
+                            widgets::right(ui, |ui| {
+                                ui.spacing_mut().item_spacing.x = 10.0;
+                                // A log scale: 100× fills it.
+                                widgets::ratio_bar(ui, factor.log10() / 2.0, pal::BLUE);
+                                ui.label(role::BODY.semibold().tabular().text(factor_text));
+                            });
+                        });
+                        row.col(|ui| {
+                            widgets::status_dot(ui, dot, word);
+                        });
+                        row.col(|ui| {
+                            widgets::td_num(ui, role::BODY.semibold().text(pay));
+                        });
+                    });
+                }
+            });
+    });
 }

@@ -1110,9 +1110,8 @@ pub fn kit(ui: &mut Ui) {
     let date = |d: i64| LocalDays::label(d, "%d %b");
     let long = |d: i64| LocalDays::label(d, "%d %b %Y");
 
-    widgets::card(ui, "Data colours", |ui| {
-        ui.label(role::SECONDARY.text("Series take these in order; status colours never stand in for a series. Amounts on a heat map go from grey for none to the brightest blue; in and out are two hues either side of a grey line."));
-        ui.add_space(8.0);
+    let colours_note = "Series take these in order; status colours never stand in for a series. Amounts on a heat map go from grey for none to the brightest blue; in and out are two hues either side of a grey line.";
+    widgets::panel(ui, "Data colours", colours_note, |_| {}, |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
             for (i, name) in ["Blue", "Orange", "Teal", "Pink", "Purple", "Gold"].iter().enumerate() {
@@ -1178,9 +1177,8 @@ pub fn kit(ui: &mut Ui) {
     widgets::cards(ui, 2, 420.0, |cs| {
         cs.add(|ui| {
             let show_table = std::cell::Cell::new(false);
-            widgets::card_with(ui, "Line, one series", |ui| show_table.set(table_view(ui, "kit-line")), |ui| {
-                ui.label(role::SECONDARY.text("Balance at the end of each day for 30 days. The crosshair snaps to the day; the last point carries its value."));
-                ui.add_space(8.0);
+            let note = "Balance at the end of each day for 30 days. The crosshair snaps to the day; the last point carries its value.";
+            widgets::panel(ui, "Line, one series", note, |ui| show_table.set(table_view(ui, "kit-line")), |ui| {
                 if show_table.get() {
                     // Newest first.
                     let row = |r: usize| {
@@ -1198,9 +1196,7 @@ pub fn kit(ui: &mut Ui) {
             });
         });
         cs.add(|ui| {
-            widgets::card(ui, "Lines, several series", |ui| {
-                ui.label(role::SECONDARY.text("Earned a week, M Cr. The legend says which is which; the ends carry their values."));
-                ui.add_space(8.0);
+            widgets::panel(ui, "Lines, several series", "Earned a week, M Cr. The legend says which is which; the ends carry their values.", |_| {}, |ui| {
                 legend(ui, &lines3.iter().enumerate().map(|(k, (n, _))| (k, *n)).collect::<Vec<_>>(), Mark::Line);
                 ui.add_space(6.0);
                 let label = |i: usize| date(week(i));
@@ -1210,9 +1206,7 @@ pub fn kit(ui: &mut Ui) {
             });
         });
         cs.add(|ui| {
-            widgets::card(ui, "Columns", |ui| {
-                ui.label(role::SECONDARY.text("Jumps a day. The highest column is labelled; each has its own tooltip."));
-                ui.add_space(8.0);
+            widgets::panel(ui, "Columns", "Jumps a day. The highest column is labelled; each has its own tooltip.", |_| {}, |ui| {
                 let label = |i: usize| date(jump_day(i));
                 let mark = |i: usize| count(jumps[i]);
                 let tip = |i: usize| (long(jump_day(i)), vec![if jumps[i] == 1.0 { "1 jump".to_string() } else { format!("{} jumps", jumps[i]) }]);
@@ -1221,9 +1215,7 @@ pub fn kit(ui: &mut Ui) {
             });
         });
         cs.add(|ui| {
-            widgets::card(ui, "In and out", |ui| {
-                ui.label(role::SECONDARY.text("Money by category on one scale, so a big trade run and a small repair bill compare honestly."));
-                ui.add_space(8.0);
+            widgets::panel(ui, "In and out", "Money by category on one scale, so a big trade run and a small repair bill compare honestly.", |_| {}, |ui| {
                 let m = |v: f64| if v >= 1000.0 { format!("{:.2} B", v / 1000.0) } else { format!("{v} M") };
                 let rows: Vec<Flow> = [("Trade", 1860.0, 120.0), ("Ships", 0.0, 301.0), ("Exobiology", 241.0, 0.0), ("Outfitting", 0.0, 227.0), ("Fleet carrier", 0.0, 172.0), ("Repairs", 0.0, 7.0)]
                     .iter()
@@ -1233,9 +1225,7 @@ pub fn kit(ui: &mut Ui) {
             });
         });
         cs.add(|ui| {
-            widgets::card(ui, "Parts of a whole", |ui| {
-                ui.label(role::SECONDARY.text("A bar, not a doughnut: tall when it stands alone, thin beside a list that gives the figures."));
-                ui.add_space(8.0);
+            widgets::panel(ui, "Parts of a whole", "A bar, not a doughnut: tall when it stands alone, thin beside a list that gives the figures.", |_| {}, |ui| {
                 let tall = [("Raw", 739.0), ("Manufactured", 879.0), ("Encoded", 221.0)];
                 let total: f64 = tall.iter().map(|t| t.1).sum();
                 let parts: Vec<Share> = tall.iter().map(|(n, v)| Share { name: (*n).into(), value: *v, detail: format!("{} · {}", count(*v), share_text(*v, total)) }).collect();
@@ -1254,9 +1244,7 @@ pub fn kit(ui: &mut Ui) {
             });
         });
         cs.add(|ui| {
-            widgets::card(ui, "Heat map", |ui| {
-                ui.label(role::SECONDARY.text("Jumps a day over 26 weeks: grey for none, brighter blue for more."));
-                ui.add_space(8.0);
+            widgets::panel(ui, "Heat map", "Jumps a day over 26 weeks: grey for none, brighter blue for more.", |_| {}, |ui| {
                 // Whole weeks from a Monday, the last one up to `end`.
                 let monday = end - (end + 3).rem_euclid(7);
                 let start = monday - 25 * 7;
