@@ -5,8 +5,8 @@
 //! searchable, with the zeros put away. Every chart fits the period shown, and amounts read as "19.1 B".
 
 use crate::charts;
-use crate::theme::{display, pal, role, size, space, Role, Weight};
-use crate::widgets::{self, Figure, GAP, StatTile, card_tinted, cards, footnote, section, short_credits};
+use crate::theme::{pal, role, size, space, Role, Weight};
+use crate::widgets::{self, Figure, GAP, StatTile, cards, footnote, section, short_credits};
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{Align, Color32, Layout, Pos2, RichText, Sense, Ui, Vec2};
 use egui_phosphor::regular as icon;
@@ -99,15 +99,14 @@ fn cached<T: Send + Sync + 'static>(ui: &Ui, slot: &str, key: impl std::hash::Ha
     v
 }
 
-/// A figure at the top of a tab: a tinted caption, the figure, and lines under it.
-fn tile(ui: &mut Ui, glyph: &str, caption: &str, tint: Color32, value: &str, value_colour: Color32, lines: &[(String, Color32)]) {
-    card_tinted(ui, glyph, caption, tint, |ui| {
-        ui.add(egui::Label::new(RichText::new(value).font(display(size::TITLE)).color(value_colour)).truncate());
-        for (text, colour) in lines {
-            ui.add(egui::Label::new(RichText::new(text).size(size::FOOTNOTE).color(*colour)).wrap());
-        }
-    });
+/// A stat tile with no trend, and a line under its figure when there's one to say.
+fn plain_tile(ui: &mut Ui, label: &str, value: &str, note: &str) {
+    let tile = StatTile::new(label, value);
+    if note.is_empty() { tile.show(ui) } else { tile.note(note).show(ui) }
 }
+
+/// A name in a table: 14 pt Medium.
+const NAME: Role = Role { weight: Weight::Medium, ..role::BODY };
 
 /// A label on the left and its value on the right, on one line. The value keeps up to two thirds of the row and the
 /// label the rest; past that, either ends in "…" and shows whole on hover.
@@ -300,11 +299,7 @@ fn career_tab(ui: &mut Ui, gs: &GameState) {
     };
     ui.add(egui::Label::new(role::SECONDARY.paragraph(source)).wrap());
     next_block(ui);
-    // A tile with a line under its figure when there's one to say.
-    let tile = |ui: &mut Ui, label: &str, value: &str, note: &str| {
-        let t = StatTile::new(label, value);
-        if note.is_empty() { t.show(ui) } else { t.note(note).show(ui) }
-    };
+    let tile = plain_tile;
     tile_row(ui, |cs| {
         cs.add(|ui| {
             let note = if hours >= 1.0 && earned > 0 { format!("About {} an hour, by the game's totals", short_credits((earned as f64 / hours) as i64)) } else { String::new() };
@@ -1451,13 +1446,7 @@ fn ship_row(gs: &GameState, s: ShipSummary) -> ShipRow {
 fn ships_tab(ui: &mut Ui, gs: &GameState) {
     let now = Timestamp::now();
     let (days, window) = pick_period(ui, gs, now);
-    let span = if days == 0 { "all time".to_string() } else { format!("the last {days} days") };
-    let coverage = match gs.history.first() {
-        Some(f) => format!("From your journals, back to {}.", f.to_local_string("%d %b %Y")),
-        None => "From your journals, as Elite Nexus reads them.".into(),
-    };
-    footnote(ui, &format!("{coverage} Time counts for the ship you were in, and what you did on foot beside it (sampling on its planet, selling where it's docked) counts for it too. Taxis, dropships, crewing for others, kills on foot and walks elsewhere have a row of their own."));
-    ui.add_space(6.0);
+    let span = span_words(days);
     let summaries = cached(ui, "ships", (&gs.cmdr.fid, &gs.cmdr.name, days, window.start, now.0 / 10), || nexus_model::ships::per_ship(gs, window));
     let rows: Vec<ShipRow> = summaries.iter().cloned().map(|s| ship_row(gs, s)).collect();
     if rows.iter().all(|r| r.s.ship.is_none()) {
@@ -1465,46 +1454,72 @@ fn ships_tab(ui: &mut Ui, gs: &GameState) {
         widgets::empty(ui, icon::ROCKET_LAUNCH, &format!("No ship flown in {span}"), &why);
         return;
     }
+    next_block(ui);
     let ships: Vec<&ShipRow> = rows.iter().filter(|r| r.s.ship.is_some()).collect();
     // The ship that did most by a measure, and how much.
     let top = |f: &dyn Fn(&ShipSummary) -> f64| ships.iter().copied().filter(|r| f(&r.s) > 0.0).max_by(|a, b| f(&a.s).total_cmp(&f(&b.s)));
     tile_row(ui, |cs| {
         cs.add(|ui| match top(&|s| s.play_secs as f64) {
-            Some(r) => tile(ui, icon::CLOCK, "Most time in", pal::PURPLE, &r.title, pal::TEXT, &[(career::duration(r.s.play_secs), pal::DIM)]),
-            None => tile(ui, icon::CLOCK, "Most time in", pal::PURPLE, "—", pal::DIM, &[]),
+            Some(r) => plain_tile(ui, "Most time in", &career::duration(r.s.play_secs), &r.title),
+            None => plain_tile(ui, "Most time in", "—", "No time in a ship"),
         });
         cs.add(|ui| match top(&|s| s.earned() as f64) {
-            Some(r) => tile(ui, icon::HAND_COINS, "Earned most", pal::GOOD, &r.title, pal::TEXT, &[(format!("+{}", short_credits(r.s.earned())), pal::GOOD)]),
-            None => tile(ui, icon::HAND_COINS, "Earned most", pal::GOOD, "—", pal::DIM, &[("nothing earned in a ship".into(), pal::DIM)]),
+            Some(r) => plain_tile(ui, "Earned most", &short_credits(r.s.earned()), &r.title),
+            None => plain_tile(ui, "Earned most", "—", "Nothing earned in a ship"),
         });
         cs.add(|ui| match top(&|s| s.ly) {
-            Some(r) => tile(ui, icon::PATH, "Jumped farthest", pal::CYAN, &r.title, pal::TEXT, &[(format!("{:.0} ly in {}", r.s.ly, plural(r.s.jumps, "jump", "jumps")), pal::DIM)]),
-            None => tile(ui, icon::PATH, "Jumped farthest", pal::CYAN, "—", pal::DIM, &[("no jumps in your ships".into(), pal::DIM)]),
+            Some(r) => plain_tile(ui, "Jumped farthest", &format!("{} ly", group_digits(r.s.ly.round() as i64)), &format!("{} · {}", r.title, plural(r.s.jumps, "jump", "jumps"))),
+            None => plain_tile(ui, "Jumped farthest", "—", "No jumps in your ships"),
         });
         cs.add(|ui| {
             let gone = ships.iter().filter(|r| !r.owned).count();
-            let line = if gone > 0 { format!("{} no longer in your fleet", group_digits(gone as i64)) } else { format!("of the {} in your fleet", group_digits(gs.fleet.ships.len() as i64)) };
-            tile(ui, icon::ROCKET_LAUNCH, "Ships flown", pal::INDIGO, &group_digits(ships.len() as i64), pal::TEXT, &[(line, pal::DIM)]);
+            let note = if gone > 0 { format!("{} no longer in your fleet", group_digits(gone as i64)) } else { format!("Of the {} in your fleet", group_digits(gs.fleet.ships.len() as i64)) };
+            plain_tile(ui, "Ships flown", &group_digits(ships.len() as i64), &note);
         });
     });
-    ui.add_space(GAP);
+    next_block(ui);
     // The ship picked in the table, or the one with the most time.
     let sel_id = egui::Id::new("stats-ship");
     let picked: Option<Option<u64>> = ui.data(|d| d.get_temp::<Option<u64>>(sel_id));
     let selected = picked.filter(|p| rows.iter().any(|r| r.s.ship == *p)).unwrap_or(rows[0].s.ship);
     let mut clicked = None;
-    widgets::card(ui, "Ship by ship", |ui| clicked = ships_table(ui, &rows, selected));
+    widgets::panel(ui, "Ship by ship", "Click a heading to sort, a row for the ship in full", |_| {}, |ui| clicked = ships_table(ui, &rows, selected));
     if let Some(c) = clicked {
         ui.data_mut(|d| d.insert_temp(sel_id, c));
     }
-    ui.add_space(GAP);
+    next_block(ui);
     if let Some(r) = rows.iter().find(|r| r.s.ship == clicked.unwrap_or(selected)) {
         ship_detail(ui, gs, r);
     }
+    let coverage = match gs.history.first() {
+        Some(f) => format!("From your journals, back to {}.", f.to_local_string("%-d %b %Y")),
+        None => "From your journals, as Elite Nexus reads them.".into(),
+    };
+    footnote(ui, &format!("{coverage} Time counts for the ship you were in, and what you did on foot beside it (sampling on its planet, selling where it's docked) counts for it too. Taxis, dropships, crewing for others, kills on foot and walks elsewhere have a row of their own."));
     footnote(
         ui,
         "A sale's profit counts for the ship that sold the cargo, and a bounty or a combat bond for the ship that made the kill, when it was made (a voucher can still be lost before it's handed in). Data, mission rewards and the rest count for the ship you were paid with, wherever the work was done. Time counts while it was the ship you were in, docked or flying.",
     );
+}
+
+/// A ship's name over its type and ident in a table's first cell, with a tag when it's gone from the fleet.
+fn ship_cell(ui: &mut Ui, r: &ShipRow) {
+    let out = r.s.ship.is_none();
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().interact_size.y = 0.0;
+            ui.add(egui::Label::new(NAME.with_color(if out { pal::DIM } else { pal::TEXT }).text(&r.title)).truncate());
+            if r.sold.is_some() {
+                widgets::badge(ui, "sold", pal::GRAY);
+            } else if !r.owned {
+                widgets::badge(ui, "gone", pal::GRAY).on_hover_text("No longer in your fleet, and your journals don't show it sold");
+            }
+        });
+        if !r.detail.is_empty() {
+            ui.add(egui::Label::new(role::SECONDARY.text(&r.detail)).truncate());
+        }
+    });
 }
 
 /// The table of ships; returns the row clicked.
@@ -1515,136 +1530,121 @@ fn ships_table(ui: &mut Ui, rows: &[ShipRow], selected: Option<u64>) -> Option<O
     let wide = ui.available_width() >= 980.0;
     let mut sort = widgets::TableSort::load(ui, TABLE);
     let mut clicked = None;
-    {
+    // Sortable columns: 0 ship, 1 time, 2 jumps, 3 distance, 4 earned, 5 kills, 6 deaths, 7 costs, 8 bought, 9 sold.
+    let mut heads: Vec<(&str, u8, bool, f32)> =
+        vec![("Time", 1, true, 84.0), ("Jumps", 2, true, 60.0), ("Distance", 3, true, 84.0), ("Earned", 4, true, 92.0), ("Kills", 5, true, 52.0), ("Deaths", 6, true, 60.0), ("Costs", 7, true, 84.0)];
+    if wide {
+        heads.extend([("Bought", 8, true, 104.0), ("Sold", 9, true, 104.0)]);
+    }
+    widgets::table(ui, if wide { "stats-ships/wide" } else { "stats-ships/narrow" }, |t| {
         // Columns of fixed widths, the ship's taking the rest; the page scrolls, so the table doesn't scroll inside it.
-        let mut table = egui_extras::TableBuilder::new(ui)
-            .id_salt(if wide { "stats-ships/wide" } else { "stats-ships/narrow" })
-            .striped(true)
-            .resizable(false)
-            .vscroll(false)
-            .sense(egui::Sense::click())
-            .cell_layout(Layout::left_to_right(Align::Center))
-            .column(Column::remainder().at_least(170.0).clip(true))
-            .column(Column::exact(84.0).clip(true))
-            .column(Column::exact(60.0).clip(true))
-            .column(Column::exact(80.0).clip(true))
-            .column(Column::exact(92.0).clip(true))
-            .column(Column::exact(56.0).clip(true))
-            .column(Column::exact(62.0).clip(true))
-            .column(Column::exact(84.0).clip(true));
-        if wide {
-            table = table.column(Column::exact(100.0).clip(true)).column(Column::exact(100.0).clip(true));
+        let mut t = t.vscroll(false).sense(Sense::click()).column(widgets::flex_column(170.0));
+        for (.., w) in &heads {
+            t = t.column(Column::exact(*w).clip(true));
         }
-        // Sortable columns: 0 ship, 1 time, 2 jumps, 3 distance, 4 earned, 5 kills, 6 deaths, 7 costs, 8 bought, 9 sold.
-        let mut heads: Vec<(&str, u8, bool)> =
-            vec![("Ship", 0, false), ("Time", 1, true), ("Jumps", 2, true), ("Distance", 3, true), ("Earned", 4, true), ("Kills", 5, true), ("Deaths", 6, true), ("Costs", 7, true)];
-        if wide {
-            heads.extend([("Bought", 8, true), ("Sold", 9, true)]);
-        }
-        let table = table.header(28.0, |mut h| {
-            for (text, col, desc) in &heads {
-                h.col(|ui| widgets::th_sort(ui, text, *col, &mut sort, TABLE, *desc));
+        t.header(36.0, |mut h| {
+            h.col(|ui| widgets::th_sort(ui, "Ship", 0, &mut sort, TABLE, false));
+            for (text, col, desc, _) in &heads {
+                h.col(|ui| widgets::right(ui, |ui| widgets::th_sort(ui, text, *col, &mut sort, TABLE, *desc)));
             }
-        });
-        let order = sort.order(rows, |a, b, c| match c {
-            0 => widgets::cmp_text(&a.title, &b.title),
-            1 => a.s.play_secs.cmp(&b.s.play_secs),
-            2 => a.s.jumps.cmp(&b.s.jumps),
-            3 => a.s.ly.total_cmp(&b.s.ly),
-            4 => a.s.earned().cmp(&b.s.earned()),
-            5 => a.s.kills.cmp(&b.s.kills),
-            6 => a.s.deaths.cmp(&b.s.deaths),
-            7 => a.s.costs().cmp(&b.s.costs()),
-            8 => a.bought.cmp(&b.bought),
-            _ => a.sold.cmp(&b.sold),
-        });
-        table.body(|body| {
-            body.rows(44.0, rows.len(), |mut row| {
+        })
+        .body(|body| {
+            // In the order a heading clicked this frame asks for.
+            let order = sort.order(rows, |a, b, c| match c {
+                0 => widgets::cmp_text(&a.title, &b.title),
+                1 => a.s.play_secs.cmp(&b.s.play_secs),
+                2 => a.s.jumps.cmp(&b.s.jumps),
+                3 => a.s.ly.total_cmp(&b.s.ly),
+                4 => a.s.earned().cmp(&b.s.earned()),
+                5 => a.s.kills.cmp(&b.s.kills),
+                6 => a.s.deaths.cmp(&b.s.deaths),
+                7 => a.s.costs().cmp(&b.s.costs()),
+                8 => a.bought.cmp(&b.bought),
+                _ => a.sold.cmp(&b.sold),
+            });
+            body.rows(54.0, rows.len(), |mut row| {
                 let r = &rows[order[row.index()]];
                 row.set_selected(r.s.ship == selected);
                 let out = r.s.ship.is_none();
-                row.col(|ui| {
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 1.0;
-                        ui.horizontal(|ui| {
-                            ui.add(egui::Label::new(RichText::new(&r.title).color(if out { pal::DIM } else { pal::TEXT })).truncate());
-                            if r.sold.is_some() {
-                                widgets::badge(ui, "sold", pal::GRAY);
-                            } else if !r.owned {
-                                widgets::badge(ui, "gone", pal::GRAY).on_hover_text("No longer in your fleet, and your journals don't show it sold");
-                            }
-                        });
-                        if !r.detail.is_empty() {
-                            ui.add(egui::Label::new(RichText::new(&r.detail).size(size::FOOTNOTE).color(pal::DIM)).truncate());
-                        }
-                    });
-                });
-                // A dash, in grey, for nothing.
-                let num = |ui: &mut Ui, text: String, colour: Color32| {
-                    let colour = if text == "—" { pal::FAINT } else { colour };
-                    ui.label(RichText::new(text).color(colour));
+                row.col(|ui| ship_cell(ui, r));
+                // A dash in `DIM` for nothing.
+                let num = |ui: &mut Ui, some: bool, text: String, ink: Color32| {
+                    if some {
+                        widgets::td_num(ui, role::BODY.with_color(ink).text(text));
+                    } else {
+                        widgets::td_num(ui, role::BODY.with_color(pal::DIM).text("—"));
+                    }
                 };
-                let blank_or = |v: bool, text: String| if v { text } else { "—".into() };
-                row.col(|ui| num(ui, blank_or(r.s.play_secs > 0, career::duration(r.s.play_secs)), pal::TEXT));
-                row.col(|ui| num(ui, blank_or(r.s.jumps > 0, group_digits(r.s.jumps as i64)), pal::TEXT));
-                row.col(|ui| num(ui, blank_or(r.s.ly > 0.0, format!("{:.0} ly", r.s.ly)), pal::TEXT));
-                row.col(|ui| num(ui, blank_or(r.s.earned() != 0, short_credits(r.s.earned())), if r.s.earned() >= 0 { pal::GOOD } else { pal::BAD }));
-                row.col(|ui| num(ui, blank_or(r.s.kills > 0, group_digits(r.s.kills as i64)), pal::TEXT));
-                row.col(|ui| num(ui, blank_or(r.s.deaths > 0, group_digits(r.s.deaths as i64)), if r.s.deaths > 0 { pal::BAD } else { pal::TEXT }));
-                row.col(|ui| num(ui, blank_or(r.s.costs() > 0, short_credits(r.s.costs())), pal::DIM));
+                let earned = r.s.earned();
+                row.col(|ui| num(ui, r.s.play_secs > 0, career::duration(r.s.play_secs), pal::TEXT));
+                row.col(|ui| num(ui, r.s.jumps > 0, group_digits(r.s.jumps as i64), pal::TEXT));
+                row.col(|ui| num(ui, r.s.ly > 0.0, format!("{} ly", group_digits(r.s.ly.round() as i64)), pal::TEXT));
+                row.col(|ui| num(ui, earned != 0, if earned < 0 { format!("\u{2212}{}", short_credits(-earned)) } else { short_credits(earned) }, if earned < 0 { pal::BAD_TEXT } else { pal::TEXT }));
+                row.col(|ui| num(ui, r.s.kills > 0, group_digits(r.s.kills as i64), pal::TEXT));
+                row.col(|ui| num(ui, r.s.deaths > 0, group_digits(r.s.deaths as i64), pal::BAD_TEXT));
+                row.col(|ui| num(ui, r.s.costs() > 0, short_credits(r.s.costs()), pal::TEXT));
                 if wide {
                     // Dates the journals hold; a ship bought before them says so on hover.
-                    let date = |t: Option<Timestamp>| t.map(|t| t.to_local_string("%d %b %Y"));
+                    let date = |t: Option<Timestamp>| t.map(|t| t.to_local_string("%-d %b %Y"));
                     row.col(|ui| match (date(r.bought), out) {
-                        (Some(d), _) => num(ui, d, pal::DIM),
-                        (None, true) => num(ui, String::new(), pal::DIM),
+                        (Some(d), _) => num(ui, true, d, pal::TEXT),
+                        (None, true) => {}
                         (None, false) => {
-                            ui.label(RichText::new("—").color(pal::FAINT))
+                            widgets::td_num(ui, role::BODY.with_color(pal::DIM).text("—"))
                                 .on_hover_text("No purchase in your journals: bought before them, or a ship you didn't buy (the one you started with, a free one after a rebuy you couldn't pay)");
                         }
                     });
-                    row.col(|ui| num(ui, date(r.sold).unwrap_or_default(), pal::DIM));
+                    row.col(|ui| {
+                        if let Some(d) = date(r.sold) {
+                            num(ui, true, d, pal::TEXT);
+                        }
+                    });
                 }
                 if row.response().clicked() {
                     clicked = Some(r.s.ship);
                 }
             });
         });
-    }
+    });
     clicked
 }
 
-/// One ship in full: what it did, where its credits came from, what it cost, and when it joined and left the fleet.
+/// One ship in full: when it joined and left the fleet, what it did as figures, where its credits came from, what it
+/// cost and what else it did.
 fn ship_detail(ui: &mut Ui, gs: &GameState, r: &ShipRow) {
     let s = &r.s;
-    let title = if r.detail.is_empty() { r.title.clone() } else { format!("{} · {}", r.title, r.detail) };
-    card_tinted(ui, if s.ship.is_some() { icon::ROCKET_LAUNCH } else { icon::PERSON_SIMPLE_WALK }, &title, pal::INDIGO, |ui| {
+    widgets::panel(ui, &r.title, &capital(&r.detail), |_| {}, |ui| {
         if let Some(id) = s.ship {
             let rec = gs.history.ships.get(&id);
             let mut life = Vec::new();
             match rec.and_then(|x| x.bought) {
-                Some((t, price)) => life.push(format!("Bought on {} for {}", t.to_local_string("%d %b %Y"), short_credits(price))),
+                Some((t, price)) => life.push(format!("Bought on {} for {}", t.to_local_string("%-d %b %Y"), short_credits(price))),
                 None => life.push("No purchase in your journals (bought before them, or not bought at all)".into()),
             }
             match rec.and_then(|x| x.sold) {
-                Some((t, Some(price))) => life.push(format!("sold on {} for {}", t.to_local_string("%d %b %Y"), short_credits(price))),
-                Some((t, None)) => life.push(format!("sold on {} (the journal gives no price)", t.to_local_string("%d %b %Y"))),
+                Some((t, Some(price))) => life.push(format!("sold on {} for {}", t.to_local_string("%-d %b %Y"), short_credits(price))),
+                Some((t, None)) => life.push(format!("sold on {} (the journal gives no price)", t.to_local_string("%-d %b %Y"))),
                 None if r.owned => life.push("in your fleet now".into()),
                 None => life.push("no longer in your fleet".into()),
             }
-            ui.label(RichText::new(life.join(", ")).color(pal::DIM));
-            ui.add_space(6.0);
+            ui.add(egui::Label::new(role::SECONDARY.paragraph(life.join(", "))).wrap());
+            widgets::block_gap(ui);
         }
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 26.0;
-            widgets::stat(ui, "in the game", career::duration(s.play_secs), pal::TEXT);
-            widgets::stat(ui, "jumps", group_digits(s.jumps as i64), pal::TEXT);
-            widgets::stat(ui, "light years", format!("{:.0}", s.ly), pal::CYAN);
-            let (earned, costs) = (s.earned(), s.costs());
-            widgets::stat(ui, "earned", if earned > 0 { format!("+{}", short_credits(earned)) } else { short_credits(earned) }, if earned >= 0 { pal::GOOD } else { pal::BAD });
-            widgets::stat(ui, "costs", if costs > 0 { format!("-{}", short_credits(costs)) } else { short_credits(0) }, if costs > 0 { pal::BAD } else { pal::DIM });
-        });
-        ui.add_space(10.0);
+        let (earned, costs) = (s.earned(), s.costs());
+        let (time, jumps, ly) = (career::duration(s.play_secs), group_digits(s.jumps as i64), format!("{} ly", group_digits(s.ly.round() as i64)));
+        let (earned_text, costs_text) = (signed_credits(earned), signed_credits(-costs));
+        let earned_ink = if earned < 0 { pal::BAD_TEXT } else { pal::GOOD };
+        widgets::figure_row(
+            ui,
+            &[
+                Figure::new(&time, "In the game").zero(s.play_secs == 0),
+                Figure::new(&jumps, "Jumps").zero(s.jumps == 0),
+                Figure::new(&ly, "Distance").zero(s.ly <= 0.0),
+                Figure::new(&earned_text, "Earned").color(earned_ink).zero(earned == 0),
+                Figure::new(&costs_text, "Costs").color(pal::BAD_TEXT).zero(costs == 0),
+            ],
+        );
+        widgets::divider(ui);
         // The parts above zero, biggest first.
         let parts = |list: &[(&str, i64)]| -> Vec<Part> {
             let mut v: Vec<Part> = list.iter().filter(|(_, a)| *a > 0).map(|(l, a)| Part { label: (*l).into(), amount: *a }).collect();
@@ -1662,49 +1662,40 @@ fn ship_detail(ui: &mut Ui, gs: &GameState, r: &ShipRow) {
         let costs = parts(&[("Rebuys", s.rebuys), ("Repairs", s.repairs), ("Fuel", s.fuel), ("Ammunition, limpets and restocking", s.ammo), ("Trade at a loss", -s.trade)]);
         let mut did: Vec<(String, String)> = Vec::new();
         let count = |n: usize| group_digits(n as i64);
-        if s.kills > 0 {
-            did.push(("Kills for bounties and combat bonds".into(), count(s.kills)));
-        }
-        if s.deaths > 0 {
-            did.push(("Deaths".into(), count(s.deaths)));
-        }
-        if s.scanned > 0 {
-            did.push(("Stars and planets scanned".into(), count(s.scanned)));
-        }
-        if s.mapped > 0 {
-            did.push(("Planets mapped".into(), count(s.mapped)));
-        }
-        if s.organics > 0 {
-            did.push(("Species analysed".into(), count(s.organics)));
+        for (label, n) in [("Kills for bounties and combat bonds", s.kills), ("Deaths", s.deaths), ("Stars and planets scanned", s.scanned), ("Planets mapped", s.mapped), ("Species analysed", s.organics)] {
+            if n > 0 {
+                did.push((label.into(), count(n)));
+            }
         }
         if s.refined > 0 {
             did.push(("Tonnes refined".into(), group_digits(s.refined)));
         }
+        let heading = |ui: &mut Ui, text: &str| {
+            ui.label(role::LABEL.text(text));
+        };
         widgets::split(
             ui,
             0.5,
             300.0,
             |ui| {
-                ui.label(RichText::new("Where its credits came from").font(display(size::FOOTNOTE)).color(pal::DIM));
+                heading(ui, "Where its credits came from");
                 if earned.is_empty() {
-                    ui.label(RichText::new("Nothing earned in it in this period.").color(pal::DIM));
+                    ui.add(egui::Label::new(role::SECONDARY.paragraph("Nothing earned in it in this period.")).wrap());
                 } else {
                     breakdown(ui, ("ship-earned", s.ship), &earned, 6);
                 }
             },
             |ui| {
-                ui.label(RichText::new("What it cost").font(display(size::FOOTNOTE)).color(pal::DIM));
+                heading(ui, "What it cost");
                 if costs.is_empty() {
-                    ui.label(RichText::new("Nothing paid for it in this period.").color(pal::DIM));
+                    ui.add(egui::Label::new(role::SECONDARY.paragraph("Nothing paid for it in this period.")).wrap());
                 } else {
                     breakdown(ui, ("ship-costs", s.ship), &costs, 4);
                 }
                 if !did.is_empty() {
-                    ui.add_space(8.0);
-                    ui.label(RichText::new("What it did").font(display(size::FOOTNOTE)).color(pal::DIM));
-                    for (label, value) in &did {
-                        fact(ui, label, value);
-                    }
+                    widgets::block_gap(ui);
+                    heading(ui, "What it did");
+                    facts(ui, &did);
                 }
             },
         );
