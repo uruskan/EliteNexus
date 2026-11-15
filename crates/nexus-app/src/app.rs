@@ -1576,6 +1576,17 @@ impl eframe::App for NexusApp {
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         self.draw(ui);
+        // What this frame put on the clipboard, from any page: the route's Next says "copied" only while it's that.
+        let copied = ui.ctx().output(|o| {
+            o.commands.iter().rev().find_map(|c| match c {
+                egui::OutputCommand::CopyText(t) => Some(Some(t.clone())),
+                egui::OutputCommand::CopyImage(_) => Some(None),
+                _ => None,
+            })
+        });
+        if let Some(copied) = copied {
+            self.nav.copied = copied;
+        }
         // A frame that took long goes to nexus.log with its page, so a report of the window freezing can be traced.
         if let Some(took) = self.frame_started.take().map(|t| t.elapsed())
             && took > Duration::from_millis(250)

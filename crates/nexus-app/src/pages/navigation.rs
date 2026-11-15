@@ -199,8 +199,8 @@ pub struct NavUi {
     /// A route asked for with one click ("Route my ship here"), for this planner: plotted as soon as no other plot
     /// runs, and dropped if another planner is picked first.
     pub autoplot: Option<Planner>,
-    /// The next system Elite Nexus last put on the clipboard (a click on the route's Next, or after a jump with the
-    /// switch on): Next says "copied" while that system is still next.
+    /// What Elite Nexus last put on the clipboard: any copy on any page (app.rs reads each frame's copies), or the next
+    /// system after a jump with the switch on. Next says "copied" while it's that system; `None` after an image.
     pub copied: Option<String>,
     /// The waypoints already flown are listed in full, not folded away.
     show_flown: bool,
@@ -1532,7 +1532,7 @@ fn next_chip(ui: &mut Ui, st: &mut NavUi, next: &str, room: f32, auto_copy: bool
     }
     let after = if auto_copy { " With the switch on, the next system is copied as you arrive in each one." } else { "" };
     if copied {
-        resp.on_hover_text(format!("Elite Nexus put {next} on your clipboard: paste it into the galaxy map. Click to copy it again.{after}"));
+        resp.on_hover_text(format!("{next} is the last thing Elite Nexus copied: paste it into the galaxy map. Something copied in another program since doesn't show here. Click to copy it again.{after}"));
     } else {
         resp.on_hover_text(format!("Click to copy {next}, to paste into the galaxy map.{after}"));
     }
