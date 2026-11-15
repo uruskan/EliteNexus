@@ -690,11 +690,16 @@ impl<'a, 'b> Row<'a, 'b> {
     fn new(inner: egui_extras::TableRow<'a, 'b>, line: Hairline) -> Self {
         Row { inner, line, cell: None, selected: false }
     }
-    /// The next cell.
+    /// The next cell. Its widgets get the app's own selection and hover look back: the table's are only for the row
+    /// fills, which egui_extras paints before the cell exists.
     pub fn col(&mut self, add: impl FnOnce(&mut Ui)) -> (Rect, Response) {
         let mut cell = None;
         let out = self.inner.col(|ui| {
             cell = Some(ui.max_rect());
+            let app = ui.ctx().global_style();
+            let v = ui.visuals_mut();
+            v.selection = app.visuals.selection;
+            v.widgets.hovered.bg_fill = app.visuals.widgets.hovered.bg_fill;
             add(ui)
         });
         self.cell = self.cell.or(cell);
