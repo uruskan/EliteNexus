@@ -43,6 +43,14 @@ release time that section becomes the new version and the release workflow publi
   light years, credits and time, merits a day, each recorded price change. A market's price history steps from one
   reported price to the next and runs to the latest report, with whole credits up the side, where "12 k" on every
   line hid the change; the damage types on the Firepower card keep a colour each.
+- **The Dashboard is redesigned.** Your balance is the one big figure, with its change this session under it; ranks
+  (with how far you are to the next one), your ship's figures and its fuel, hull and cargo, the system's facts and the
+  station's services are laid out in clear blocks, and each card ends with a link to where there's more
+  (Engineering, Fleet, Find valuable bodies, Open the logbook). The line under the title says where you are, your
+  carrier by its name. Activity shows the last 12 events with an icon each and a copy button beside every system
+  name; Logbook › Activity still has them all. Fuel and hull turn red and say **Low** under a quarter. The Commander
+  card no longer runs under the Ship card in windows about 1,300 px wide. Activity lines for docking and undocking now
+  say the system.
 - **Monospaced text** (the HUD colour matrix you paste in, a Logbook event's JSON, the likelihoods of a body's
   predicted species on Exploration) is set in Hack, the font that comes with Elite Nexus, on Windows too. It was
   Cascadia Mono or Consolas from Windows, so it looked different there than on Linux and macOS.

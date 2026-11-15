@@ -181,6 +181,17 @@ sidebar) shows each one in each of its states with sample data.
 | Empty state | `empty`, `empty_with` | Icon in a circle, a title, one line saying how to fill it, an optional action |
 | Loading | `loading` | Keep the last results, dimmed, with a thin progress bar; never blank the page |
 | Source note | `footnote` | Info icon, where the data comes from and what it can't show |
+| Hero figure | `hero`, `Change` | The view's one big figure (40 pt, unit 18 `DIM`), the exact value and the change under it |
+| Figure row | `figure_row`, `Figure` | Two to four figures, 22 pt with the unit 13 `DIM` and the label under; a zero in `DIM` |
+| Facts | `facts` | Label over value in two columns |
+| Meter (card) | `meter`, `kv_line` | Label and amount over a 6-pt bar; neutral until a threshold, then red or yellow with the word ("Low · 3.1 / 16 t") |
+| Card rhythm | `BLOCK`, `block_gap`, `divider`, `hairline`, `card_bottom`, `card_footer` | 18 between blocks; what closes a card sits at its bottom, level with the cards beside it; a footer is a `DIM` note and a link |
+| Link | `link` | Going to another page or tab: SemiBold accent, underlined on hover; an action is a button |
+| Callout | `callout` | A note inside a card about what its figures mean here, on `FIELD` with the tone's icon; news about the whole page is a banner |
+| Icon tile | `icon_tile` | An icon on `CARD_HI` leading a row: 28 in a table, 30 in a feed, 36 beside two lines |
+| Feed row | `FeedRow` | Time in mono, an icon tile, the text with the system and its copy button, the meta at the right |
+| Filters and results | `filter_card`, `Filters`, `labelled`, `results_line`, `results_count` | Each control under its label in one wrapping card above what it scopes; under it, what the view shows and "N results in X ms" |
+| Name cell | `NameCell`, `ratio_bar`, `status_dot` | A table's two-line name cell (tile, name, tag, system with copy); a 48 × 4 bar beside a ratio; a state as a dot and a word |
 
 ## Charts
 
@@ -236,7 +247,11 @@ order, each step its own change:
    Firepower bar moved to it, each chart with its table, and egui_plot is gone. Left for step 4: Statistics ›
    Activity's Money in and out is still two parts-of-a-whole lists (`charts::in_out` is ready for it), and the meters
    (`widgets::bar`) are components, not charts. The kit page's Charts tab shows `charts::kit`.
-4. **Pages,** one area per change, Dashboard, Market, Statistics and Navigation first. The work is a colour audit:
-   the page files have 88 uses of `pal::ACCENT`, 130 of `GOOD`, 111 of `BAD`, 80 of `FAINT` (many as text) and 15
-   raw `Color32::from_rgb`; each one becomes neutral, a meaning, or an action.
+4. **Pages,** one area per change: each page rebuilt to the canvas's anatomy and patterns, not only recoloured (the
+   page files had 88 uses of `pal::ACCENT`, 130 of `GOOD`, 111 of `BAD`, 80 of `FAINT`, many as text, and 15 raw
+   `Color32::from_rgb`; each one becomes neutral, a meaning, or an action). In progress:
+   * **Dashboard**: done, rebuilt to the canvas (`Main.dc.html`) from the shared patterns in `widgets.rs` › Patterns
+     (`card_bottom`, `card_footer`, `link`, `icon_tile`, `hero`, `figure_row`, `facts`, `kv_line`, `meter`,
+     `divider`, `callout`, `FeedRow`, `filter_card`, `results_line`, `NameCell`, `ratio_bar`, `status_dot`), each on
+     the Kit's Patterns and Filters and results tabs.
 5. **Screenshots.** Retake those in the README, on the site and in the user guide.
