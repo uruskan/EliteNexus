@@ -1,12 +1,12 @@
 use crate::jobs::Slot;
 use crate::shopping::{self, Build, Need, Offer, Outcome, Search};
-use crate::theme::{corner, display, pal, role, space, Role, Weight};
-use crate::widgets::{self, badge, badge_size, card, empty, footnote, short_credits, Tone};
-use egui::{Align, Grid, Label, Layout, Response, RichText, Sense, TextEdit, Ui, Vec2};
-use egui_extras::{Column, TableBuilder};
+use crate::theme::{corner, pal, role, space, Role, Weight};
+use crate::widgets::{self, badge, card, empty, footnote, short_credits, Figure, Tone};
+use egui::{Align, Label, Layout, Response, RichText, Sense, TextEdit, Ui, Vec2};
+use egui_extras::Column;
 use egui_phosphor::regular as icon;
 use nexus_journal::Timestamp;
-use nexus_model::fleet::{Ship, ShipModule, ShipPlace};
+use nexus_model::fleet::{Ship, ShipLocation, ShipModule, ShipPlace};
 use nexus_model::GameState;
 use nexus_spansh::{Coords, Reference, Spansh};
 
@@ -279,110 +279,173 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut FleetUi, spansh: &Spansh, rt: 
     }
 }
 
+/// Below this width the ship list goes above the selected ship instead of beside it, which then keeps about 560 pt.
+const SHIPS_SIDE_BY_SIDE: f32 = 1020.0;
+/// The ship list beside the selected ship (a name, its ident and Active side by side), and how tall it may be above it
+/// in a narrow window (about four ships).
+const SHIP_LIST_W: f32 = 440.0;
+const SHIP_LIST_H: f32 = 330.0;
+/// A ship's row in the list (three lines beside its tile), and its tile.
+const SHIP_ROW_H: f32 = 80.0;
+const SHIP_TILE: f32 = 36.0;
+/// The figures at the right of a ship's row.
+const SHIP_FIGURES_W: f32 = 88.0;
+/// A module's row: its name over its slot.
+const MODULE_ROW_H: f32 = 58.0;
+/// A name in a list or a table: 14 pt Medium, as `widgets::NameCell` has it.
+const NAME: Role = Role { weight: Weight::Medium, ..role::BODY };
+
 /// The ships and the selected one's loadout. Returns a ship whose "Plan changes" was clicked.
 fn ships_tab(ui: &mut Ui, gs: &GameState, st: &mut FleetUi) -> Option<u64> {
     if gs.fleet.ships.is_empty() {
-        empty(ui, icon::ROCKET, "No ships yet", "Your ships appear once the game records them: the one you fly when you start the game, the others when you open a shipyard.");
+        card(ui, "", |ui| empty(ui, icon::ROCKET, "No ships yet", "Your ships appear once the game records them: the one you fly when you start the game, the others when you open a shipyard."));
         return None;
     }
     let selected = st.selected.or(gs.fleet.current_ship_id);
     let mut ships: Vec<&Ship> = gs.fleet.ships.values().collect();
     ships.sort_by(|a, b| (Some(b.id) == gs.fleet.current_ship_id).cmp(&(Some(a.id) == gs.fleet.current_ship_id)).then(b.total_value().cmp(&a.total_value())));
     let mut plan = None;
-    // The ship list goes beside the loadout only where that leaves the loadout about 700 pt, which its module table
-    // needs for long module names and engineering badges; in a narrower window the ships are pills above it.
-    if ui.available_width() < 1050.0 {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-            for s in &ships {
-                let name = if s.name.trim().is_empty() { s.type_name.clone() } else { s.name.clone() };
-                if crate::widgets::pill(ui, selected == Some(s.id), &name).clicked() {
-                    st.selected = Some(s.id);
-                }
-            }
-        });
-        ui.add_space(crate::widgets::GAP);
+    let detail = |ui: &mut Ui, plan: &mut Option<u64>| {
         if let Some(s) = selected.and_then(|id| gs.fleet.ships.get(&id))
             && ship_detail(ui, gs, s)
         {
-            plan = Some(s.id);
+            *plan = Some(s.id);
         }
+    };
+    if ui.available_width() < SHIPS_SIDE_BY_SIDE {
+        // The list, a few ships high, above the selected one; the tab scrolls as a whole.
+        egui::ScrollArea::vertical().id_salt("ships").auto_shrink([false, false]).show(ui, |ui| {
+            ship_list(ui, gs, &ships, selected, &mut st.selected, SHIP_LIST_H);
+            ui.add_space(widgets::GAP - ui.spacing().item_spacing.y);
+            detail(ui, &mut plan);
+        });
         return plan;
     }
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
-            ui.set_width(330.0);
-            ui.label(RichText::new(format!("{} ships · {}", ships.len(), short_credits(gs.fleet.total_value()))).font(display(16.0)).color(pal::GOLD));
-            egui::ScrollArea::vertical().id_salt("shiplist").show(ui, |ui| {
-                for s in &ships {
-                    ship_tile(ui, gs, s, selected == Some(s.id), st);
-                    ui.add_space(4.0);
-                }
-            });
+            ui.set_width(SHIP_LIST_W);
+            let height = ui.available_height();
+            ship_list(ui, gs, &ships, selected, &mut st.selected, height);
         });
-        ui.add_space(crate::widgets::GAP - ui.spacing().item_spacing.x);
+        ui.add_space(widgets::GAP - ui.spacing().item_spacing.x);
         ui.vertical(|ui| {
-            if let Some(s) = selected.and_then(|id| gs.fleet.ships.get(&id))
-                && ship_detail(ui, gs, s)
-            {
-                plan = Some(s.id);
-            }
+            egui::ScrollArea::vertical().id_salt("ship-detail").auto_shrink([false, false]).show(ui, |ui| detail(ui, &mut plan));
         });
     });
     plan
 }
 
-fn ship_tile(ui: &mut Ui, gs: &GameState, s: &Ship, selected: bool, st: &mut FleetUi) {
+/// Every ship, the one you fly first, as rows to pick from (docs/DESIGN.md › Table): its tile (the accent's for the one
+/// you fly), its name with its ident and state, what it is and where, and its value over its jump range. The card is
+/// at most `height` tall, its rows scrolling inside it.
+fn ship_list(ui: &mut Ui, gs: &GameState, ships: &[&Ship], selected: Option<u64>, pick: &mut Option<u64>, height: f32) {
+    let count = if ships.len() == 1 { "1 ship".to_string() } else { format!("{} ships", ships.len()) };
+    let note = format!("{count} · {} with their modules", short_credits(gs.fleet.total_value()));
+    let top = ui.cursor().top();
+    widgets::panel(ui, "Your ships", &note, |_| {}, |ui| {
+        // What's left of `height` under the title, less the card's padding under the rows.
+        let rows = (height - (ui.cursor().top() - top) - space::CARD_PAD).max(SHIP_ROW_H);
+        widgets::table(ui, "fleet-ships", |t| {
+            t.sense(Sense::click())
+                .vscroll(true)
+                .max_scroll_height(rows)
+                .column(widgets::flex_column(160.0))
+                .column(Column::exact(SHIP_FIGURES_W))
+                .body(|mut body| {
+                    for s in ships {
+                        body.row(SHIP_ROW_H, |mut row| {
+                            row.set_selected(selected == Some(s.id));
+                            row.col(|ui| ship_cell(ui, gs, s));
+                            row.col(|ui| ship_figures(ui, s));
+                            if row.response().on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                *pick = Some(s.id);
+                            }
+                        });
+                    }
+                });
+        });
+    });
+}
+
+/// A ship's cell in the list: its tile, then its name with its ident and state chips, what it is, and where it is.
+/// Its labels take no clicks, so a click anywhere on the row picks the ship.
+fn ship_cell(ui: &mut Ui, gs: &GameState, s: &Ship) {
     let current = Some(s.id) == gs.fleet.current_ship_id;
-    let fill = if selected { pal::CARD_HI } else { pal::CARD };
-    let stroke = if selected { egui::Stroke::new(1.5, pal::ACCENT) } else { egui::Stroke::NONE };
-    let resp = egui::Frame::new()
-        .fill(fill)
-        .stroke(stroke)
-        .corner_radius(14)
-        .inner_margin(14)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(if s.name.trim().is_empty() { &s.type_name } else { &s.name }).font(display(16.0)).color(pal::TEXT));
-                if current {
-                    badge(ui, "Active", pal::GOOD);
-                }
-                if s.hot {
-                    badge(ui, "Hot", pal::BAD);
-                }
+    widgets::icon_tile(ui, icon::ROCKET, SHIP_TILE, if current { pal::ACCENT } else { pal::TEXT });
+    ui.add_space(space::S12 - ui.spacing().item_spacing.x);
+    let named = !s.name.trim().is_empty();
+    let ident = s.ident.trim();
+    let chip = widgets::badge_size(ui, "A").y;
+    let block = chip + line_h(ui, role::SECONDARY) * 2.0 + 2.0 * 2.0;
+    ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), block), Layout::top_down(Align::Min), |ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = space::S8;
+            ui.spacing_mut().interact_size.y = 0.0;
+            // The chips keep their room; a long name ends in "…" (hover it for the whole name).
+            let chips: f32 = [(!ident.is_empty()).then_some(ident), current.then_some("Active"), s.hot.then_some("Hot")].into_iter().flatten().map(|t| widgets::badge_size(ui, t).x + space::S8).sum();
+            ui.scope(|ui| {
+                ui.set_max_width((ui.available_width() - chips).max(40.0));
+                ui.add(Label::new(NAME.text(if named { s.name.trim() } else { &s.type_name })).selectable(false).truncate());
             });
-            // A hull newer than this build's ship list has no pad to show, rather than a wrong one.
-            let kind = match nexus_data::ships::known_pad_size(&s.ship_type) {
-                Some(pad) => format!("{} · {pad} pad", s.type_name),
-                None => s.type_name.clone(),
-            };
-            ui.label(RichText::new(kind).color(pal::DIM));
-            ui.horizontal(|ui| {
-                if s.max_jump_range > 0.0 {
-                    ui.label(RichText::new(format!("{} {:.1} ly", icon::ARROW_FAT_RIGHT, s.max_jump_range)).color(pal::ACCENT_SOFT));
-                }
-                ui.label(RichText::new(short_credits(s.total_value())).color(pal::GOLD));
-                if s.engineered_modules() > 0 {
-                    ui.label(RichText::new(format!("{} {}", icon::WRENCH, s.engineered_modules())).color(pal::PURPLE));
-                }
-            });
-            let loc = match gs.ship_place(s) {
-                ShipPlace::WithYou => gs.location.situation(),
-                ShipPlace::Left(l) => format!("{} Left at {}", icon::MAP_PIN, l.text().unwrap_or_else(|| "a place your journal doesn't name".into())),
-                ShipPlace::Away => format!("{} Not with you: your journal doesn't say where you left it", icon::MAP_PIN),
-                ShipPlace::Stored(l) if l.in_transit_at(Timestamp::now()) => format!("{} In transit → {}", icon::TRUCK, l.text().unwrap_or_default()),
-                ShipPlace::Stored(l) => format!("{} {}", icon::MAP_PIN, l.text().unwrap_or_default()),
-                ShipPlace::Unknown => "Location unknown".into(),
-            };
-            ui.add(Label::new(RichText::new(loc).small().color(pal::DIM)).wrap());
-        })
-        .response
-        .interact(Sense::click());
-    if resp.clicked() {
-        st.selected = Some(s.id);
+            if !ident.is_empty() {
+                widgets::badge_mono(ui, ident);
+            }
+            if current {
+                badge(ui, "Active", pal::ACCENT);
+            }
+            if s.hot {
+                badge(ui, "Hot", pal::BAD);
+            }
+        });
+        ui.add(Label::new(role::SECONDARY.text(kind_line(s, false))).selectable(false).truncate());
+        ui.add(Label::new(role::SECONDARY.text(ship_where(gs, s).0)).selectable(false).truncate());
+    });
+}
+
+/// A ship's value over its jump range, at the right of its row.
+fn ship_figures(ui: &mut Ui, s: &Ship) {
+    let value = s.total_value();
+    let price = if value > 0 { short_credits(value) } else { "—".into() };
+    let jump = format!("{:.1} ly", s.max_jump_range);
+    let mut lines = vec![(if value > 0 { role::BODY.semibold().tabular() } else { role::BODY.with_color(pal::DIM) }, price.as_str())];
+    if s.max_jump_range > 0.0 {
+        lines.push((role::SECONDARY.tabular(), jump.as_str()));
     }
-    ui.add_space(4.0);
+    right_lines(ui, &lines);
+}
+
+/// What a ship is: its type when it has a name of its own, the pad it needs and its engineering ("Python · Medium pad ·
+/// 3 engineered modules"; `long`: "modules" said).
+fn kind_line(s: &Ship, long: bool) -> String {
+    let mut parts = Vec::new();
+    if !s.name.trim().is_empty() {
+        parts.push(s.type_name.clone());
+    }
+    // A hull newer than this build's ship list has no pad to show, rather than a wrong one.
+    if let Some(pad) = nexus_data::ships::known_pad_size(&s.ship_type) {
+        parts.push(format!("{} pad", pad_name(pad)));
+    }
+    let modules = if long { " modules" } else { "" };
+    match s.engineered_modules() {
+        0 => {}
+        1 => parts.push(format!("1 engineered{}", if long { " module" } else { "" })),
+        n => parts.push(format!("{n} engineered{modules}")),
+    }
+    parts.join(" · ")
+}
+
+/// Where a ship is, as a line after its icon, and its system to copy when there's one.
+fn ship_where(gs: &GameState, s: &Ship) -> (String, Option<String>) {
+    let system = |l: &ShipLocation| l.system.clone().filter(|s| !s.trim().is_empty());
+    match gs.ship_place(s) {
+        ShipPlace::WithYou => (format!("{} {}", icon::MAP_PIN, gs.location.situation()), Some(gs.location.system.clone()).filter(|s| !s.trim().is_empty())),
+        ShipPlace::Left(l) => (format!("{} Left at {}", icon::MAP_PIN, l.text().unwrap_or_else(|| "a place your journal doesn't name".into())), system(&l)),
+        ShipPlace::Away => (format!("{} Not with you: your journal doesn't say where you left it", icon::MAP_PIN), None),
+        ShipPlace::Stored(l) if l.in_transit_at(Timestamp::now()) => (format!("{} In transit → {}", icon::TRUCK, l.text().unwrap_or_default()), system(&l)),
+        ShipPlace::Stored(l) => (format!("{} {}", icon::MAP_PIN, l.text().unwrap_or_else(|| "Location unknown".into())), system(&l)),
+        ShipPlace::Unknown => (format!("{} Location unknown", icon::MAP_PIN), None),
+    }
 }
 
 fn slot_group(slot: &str) -> (u8, &'static str) {
@@ -401,234 +464,197 @@ fn slot_group(slot: &str) -> (u8, &'static str) {
     }
 }
 
-/// The Loadout card's buttons for the ship's build, as they read from left to right.
-#[derive(Clone, Copy)]
-enum BuildButton {
-    PlanChanges,
-    CopyBuild,
-    Edsy,
-    Coriolis,
+/// A credit figure for a fact, or a `DIM` dash when there's none (a ship whose loadout the game never wrote).
+fn credits_fact(v: i64) -> RichText {
+    if v > 0 { RichText::new(short_credits(v)) } else { RichText::new("—").color(pal::DIM) }
 }
 
-impl BuildButton {
-    const ALL: [BuildButton; 4] = [BuildButton::PlanChanges, BuildButton::CopyBuild, BuildButton::Edsy, BuildButton::Coriolis];
-
-    fn label(self) -> String {
-        match self {
-            BuildButton::PlanChanges => format!("{} Plan changes", icon::WRENCH),
-            BuildButton::CopyBuild => format!("{} Copy build", icon::COPY),
-            BuildButton::Edsy => format!("{} EDSY", icon::ARROW_SQUARE_OUT),
-            BuildButton::Coriolis => format!("{} Coriolis", icon::ARROW_SQUARE_OUT),
-        }
-    }
-
-    fn tip(self) -> Option<&'static str> {
-        match self {
-            BuildButton::PlanChanges => Some("Plan changes to this ship's modules and see what they come to (jump range, speed, shields, armour, power, cost), then find where to buy what's new"),
-            BuildButton::CopyBuild => Some("Copy the build as the game records it, to paste into EDSY, Coriolis or Where to buy"),
-            BuildButton::Edsy => Some("Open this exact build in edsy.org"),
-            BuildButton::Coriolis => Some("Open this exact build in coriolis.io"),
-        }
-    }
-}
-
-/// The build's buttons in a row; `right_to_left` adds them from the right edge, so they still read in the same
-/// order. Returns the one clicked.
-fn build_buttons(ui: &mut Ui, right_to_left: bool) -> Option<BuildButton> {
-    let mut clicked = None;
-    let mut add = |ui: &mut Ui, b: BuildButton| {
-        let r = ui.button(b.label());
-        let r = match b.tip() {
-            Some(tip) => r.on_hover_text(tip),
-            None => r,
-        };
-        if r.clicked() {
-            clicked = Some(b);
-        }
-    };
-    if right_to_left {
-        BuildButton::ALL.into_iter().rev().for_each(|b| add(ui, b));
-    } else {
-        BuildButton::ALL.into_iter().for_each(|b| add(ui, b));
-    }
-    clicked
-}
-
-/// The selected ship's loadout. Returns true when "Plan changes" was clicked.
-fn ship_detail(ui: &mut Ui, _gs: &GameState, s: &Ship) -> bool {
+/// The selected ship as the Dashboard's Ship card has it (Main.dc.html): its name, what it is and where (with its system
+/// to copy), its figures and facts, and what to do with its build; then its modules. Returns true when "Plan changes"
+/// was clicked.
+fn ship_detail(ui: &mut Ui, gs: &GameState, s: &Ship) -> bool {
     let mut plan = false;
-    card(ui, "Loadout", |ui| {
-        let name = RichText::new(s.display_name()).font(display(22.0));
-        match &s.loadout_json {
-            None => {
-                ui.add(Label::new(name).wrap());
+    let current = Some(s.id) == gs.fleet.current_ship_id;
+    let named = !s.name.trim().is_empty();
+    widgets::card_with(
+        ui,
+        "Ship",
+        // Right to left: the first is the rightmost.
+        |ui| {
+            if s.hot {
+                badge(ui, "Hot", pal::BAD);
             }
-            Some(json) => {
-                // The name and the buttons share a row while both fit whole; in a narrower card the buttons go under
-                // the name (and wrap if they must) instead of running over it.
-                let gap = ui.spacing().item_spacing.x;
-                let font = egui::TextStyle::Button.resolve(ui.style());
-                let pad = 2.0 * ui.spacing().button_padding.x;
-                let buttons_w: f32 = BuildButton::ALL.iter().map(|b| ui.painter().layout_no_wrap(b.label(), font.clone(), pal::TEXT).size().x + pad + gap).sum();
-                let name_w = ui.painter().layout_no_wrap(s.display_name(), display(22.0), pal::TEXT).size().x;
-                let clicked = if name_w + gap + buttons_w <= ui.available_width() {
-                    ui.horizontal(|ui| {
-                        ui.label(name);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| build_buttons(ui, true)).inner
-                    })
-                    .inner
-                } else {
-                    ui.add(Label::new(name).wrap());
-                    ui.horizontal_wrapped(|ui| build_buttons(ui, false)).inner
-                };
-                match clicked {
-                    Some(BuildButton::PlanChanges) => plan = true,
-                    Some(BuildButton::CopyBuild) => ui.ctx().copy_text(json.clone()),
-                    Some(BuildButton::Edsy) => {
-                        if let Some(url) = crate::export::edsy_url(json) {
-                            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
-                        }
-                    }
-                    Some(BuildButton::Coriolis) => {
-                        if let Some(url) = crate::export::coriolis_url(json) {
-                            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
-                        }
-                    }
-                    None => {}
+            if current {
+                badge(ui, "Active", pal::ACCENT).on_hover_text("The ship you fly");
+            }
+            if !s.ident.trim().is_empty() {
+                widgets::badge_mono(ui, s.ident.trim());
+            }
+        },
+        |ui| {
+            ui.scope(|ui| {
+                ui.spacing_mut().item_spacing.y = space::S4;
+                ui.add(Label::new(role::HEADING.text(if named { s.name.trim() } else { &s.type_name })).wrap());
+                let kind = kind_line(s, true);
+                if !kind.is_empty() {
+                    ui.add(Label::new(role::SECONDARY.paragraph(kind)).wrap());
                 }
+                let (place, system) = ship_where(gs, s);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = space::S4;
+                    ui.spacing_mut().interact_size.y = 0.0;
+                    ui.add(Label::new(role::SECONDARY.text(place)).truncate());
+                    if let Some(system) = &system {
+                        widgets::copy_icon(ui, system);
+                    }
+                });
+            });
+            widgets::block_gap(ui);
+            let jump = format!("{:.2} ly", s.max_jump_range);
+            let value = short_credits(s.total_value());
+            let rebuy = short_credits(s.rebuy);
+            let cargo = format!("{} t", s.cargo_capacity);
+            widgets::figure_row(
+                ui,
+                &[
+                    Figure::new(&jump, "Max jump").zero(s.max_jump_range <= 0.0).tip("With no cargo and the fuel for one jump, as the game gave it at the last loadout"),
+                    Figure::new(&value, "Value").zero(s.total_value() == 0).tip("The hull and its modules"),
+                    Figure::new(&rebuy, "Rebuy").zero(s.rebuy == 0),
+                    Figure::new(&cargo, "Cargo").zero(s.cargo_capacity == 0).tip("What its cargo racks hold"),
+                ],
+            );
+            widgets::divider(ui);
+            let seen = if s.loadout_ts.is_zero() { RichText::new("never").color(pal::DIM) } else { RichText::new(s.loadout_ts.to_local_string("%d %b %Y")) };
+            widgets::facts(
+                ui,
+                [
+                    ("Hull value", credits_fact(s.hull_value)),
+                    ("Modules", credits_fact(s.modules_value)),
+                    ("Unladen mass", RichText::new(format!("{:.1} t", s.unladen_mass))),
+                    ("Fuel tank", RichText::new(format!("{:.0} t", s.fuel_main_capacity))),
+                    ("Hull", RichText::new(format!("{:.0}%", s.hull_health * 100.0))),
+                    ("Loadout seen", seen),
+                ],
+            );
+            if let Some(json) = &s.loadout_json {
+                widgets::block_gap(ui);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::splat(space::S8);
+                    if widgets::primary_button(ui, "Plan changes")
+                        .on_hover_text("Plan changes to this ship's modules and see what they come to (jump range, speed, shields, armour, power, cost), then find where to buy what's new")
+                        .clicked()
+                    {
+                        plan = true;
+                    }
+                    if widgets::button(ui, &format!("{} Copy build", icon::COPY)).on_hover_text("Copy the build as the game records it, to paste into EDSY, Coriolis or Where to buy").clicked() {
+                        ui.ctx().copy_text(json.clone());
+                        widgets::toast(ui.ctx(), "Copied the build");
+                    }
+                    if widgets::button(ui, &format!("{} EDSY", icon::ARROW_SQUARE_OUT)).on_hover_text("Open this exact build in edsy.org").clicked()
+                        && let Some(url) = crate::export::edsy_url(json)
+                    {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                    }
+                    if widgets::button(ui, &format!("{} Coriolis", icon::ARROW_SQUARE_OUT)).on_hover_text("Open this exact build in coriolis.io").clicked()
+                        && let Some(url) = crate::export::coriolis_url(json)
+                    {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                    }
+                });
             }
-        }
-        Grid::new("shipstats").num_columns(6).spacing([14.0, 3.0]).show(ui, |ui| {
-            kv_inline(ui, "Jump range", format!("{:.2} ly", s.max_jump_range));
-            kv_inline(ui, "Cargo", format!("{} t", s.cargo_capacity));
-            kv_inline(ui, "Fuel", format!("{:.0} t", s.fuel_main_capacity));
-            ui.end_row();
-            kv_inline(ui, "Hull value", short_credits(s.hull_value));
-            kv_inline(ui, "Modules", short_credits(s.modules_value));
-            kv_inline(ui, "Rebuy", short_credits(s.rebuy));
-            ui.end_row();
-            kv_inline(ui, "Unladen mass", format!("{:.1} t", s.unladen_mass));
-            kv_inline(ui, "Hull", format!("{:.0}%", s.hull_health * 100.0));
-            kv_inline(ui, "Loadout seen", if s.loadout_ts.is_zero() { "never".into() } else { s.loadout_ts.to_local_string("%d %b %Y") });
-            ui.end_row();
-            if let Some(pad) = nexus_data::ships::known_pad_size(&s.ship_type) {
-                kv_inline(ui, "Landing pad", match pad {
-                    'L' => "Large",
-                    'M' => "Medium",
-                    _ => "Small",
-                }.into());
-                ui.end_row();
-            }
-        });
-    });
-    ui.add_space(8.0);
+        },
+    );
+    ui.add_space(widgets::GAP - ui.spacing().item_spacing.y);
     if s.modules.is_empty() {
         card(ui, "Modules", |ui| {
-            ui.label(RichText::new("No loadout recorded for this ship yet — fly it once and Elite Nexus captures the full build.").color(pal::DIM));
+            ui.add(Label::new(role::SECONDARY.paragraph("No loadout recorded for this ship yet — fly it once and Elite Nexus captures the full build.")).wrap());
         });
         return plan;
     }
     let mut modules: Vec<&ShipModule> = s.modules.iter().filter(|m| !m.item.contains("_cockpit") && !m.slot.eq_ignore_ascii_case("VesselVoice") && !m.slot.contains("Paint") && !m.slot.contains("Decal") && !m.slot.contains("Name") && !m.slot.contains("Bobble") && !m.slot.contains("Livery")).collect();
     modules.sort_by(|a, b| slot_group(&a.slot).0.cmp(&slot_group(&b.slot).0).then(a.slot.cmp(&b.slot)));
-    // Slot and Module are as wide as their longest text, Module only as far as the engineering badges leave room, and
-    // together at least the 370 they always had while the window allows. A name that still doesn't fit ends in "…" and
-    // shows whole on hover ("8A Mk II Supercharge Optimised Frame Shift Drive (SCO)"). Where a blueprint's badge and
-    // its experimental effect's side by side would squeeze Module below that, the effect goes under the blueprint in a
-    // taller row, so the badges always stay inside the table; Module then stops at those 370 and leaves the badges the
-    // rest, so few rows need the second line.
-    let slots: Vec<String> = modules.iter().map(|m| nexus_data::outfitting::slot_display(&m.slot)).collect();
+    let engineered = modules.iter().filter(|m| m.engineering.is_some()).count();
+    let note = match engineered {
+        0 => format!("{} modules, none engineered", modules.len()),
+        n => format!("{} modules, {n} engineered: point at a blueprint for what it changes", modules.len()),
+    };
+    widgets::panel(ui, "Modules", &note, |_| {}, |ui| module_table(ui, &modules));
+    plan
+}
+
+/// The ship's modules (docs/DESIGN.md › Table): each name over its slot, its engineering as chips that wrap (the
+/// blueprint by the game's name with its grade, then the experimental effect), and its value.
+fn module_table(ui: &mut Ui, modules: &[&ShipModule]) {
     let names: Vec<String> = modules.iter().map(|m| nexus_data::outfitting::display_name(&m.item)).collect();
-    let values: Vec<String> = modules.iter().map(|m| m.value.map(short_credits).unwrap_or_default()).collect();
+    let slots: Vec<String> = modules.iter().map(|m| nexus_data::outfitting::slot_display(&m.slot)).collect();
     // The game's names for blueprints ("G5 Increased FSD Range", not `FSD_LongRange`), as the Engineering page has them.
-    let blueprints: Vec<Option<String>> = modules.iter().map(|m| m.engineering.as_ref().map(|e| format!("G{} {}", e.level, nexus_data::engineering::blueprint_name(&m.item, &e.blueprint)))).collect();
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    let widest = |texts: &[String]| texts.iter().map(|t| ui.painter().layout_no_wrap(t.clone(), font.clone(), pal::TEXT).size().x + 8.0).fold(0.0, f32::max);
-    let gap = ui.spacing().item_spacing.x;
-    // Each row's blueprint and experimental badge widths (0: none), and the column they need side by side or stacked.
-    let badge_w: Vec<[f32; 2]> = modules
+    let tags: Vec<Vec<(String, egui::Color32)>> = modules
         .iter()
-        .zip(&blueprints)
-        .map(|(m, bp)| [bp.as_deref(), m.engineering.as_ref().and_then(|e| e.experimental.as_deref())].map(|t| t.map_or(0.0, |t| badge_size(ui, t).x)))
-        .collect();
-    let pair = |[b, x]: [f32; 2]| if x > 0.0 { b + gap + x } else { b };
-    let side_by_side = badge_w.iter().map(|w| pair(*w)).fold(120.0, f32::max);
-    let stacked = badge_w.iter().map(|[b, x]| b.max(*x)).fold(120.0, f32::max);
-    let slot_w = widest(&slots).clamp(130.0, 180.0);
-    let value_w = widest(&values).max(80.0);
-    let room = ui.available_width() - slot_w - value_w - 3.0 * gap;
-    let (module_want, floor) = (widest(&names), 370.0 - slot_w);
-    let stack = room - side_by_side < module_want.min(floor);
-    let (eng_w, module_max) = if stack { (stacked, module_want.min(floor)) } else { (side_by_side, module_want.max(floor)) };
-    let module_w = (room - eng_w).min(module_max).max(100.0);
-    // A row whose badges are stacked is one badge, and the 4 pt between them, taller.
-    let badge_h = badge_size(ui, "G5").y;
-    let heights: Vec<f32> = badge_w.iter().map(|w| if w[1] > 0.0 && pair(*w) > room - module_w { 36.0 + badge_h } else { 32.0 }).collect();
-    TableBuilder::new(ui)
-        .striped(true)
-        .resizable(false)
-        .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-        .column(Column::exact(slot_w).clip(true))
-        .column(Column::exact(module_w).clip(true))
-        .column(Column::exact(value_w))
-        .column(Column::remainder().clip(true))
-        .header(30.0, |mut h| {
-            for t in ["Slot", "Module", "Value", "Engineering"] {
-                h.col(|ui| {
-                    crate::widgets::th(ui, t);
-                });
+        .map(|m| match &m.engineering {
+            Some(e) => {
+                let mut t = vec![(format!("G{} {}", e.level, nexus_data::engineering::blueprint_name(&m.item, &e.blueprint)), pal::TEXT)];
+                t.extend(e.experimental.clone().map(|x| (x, pal::DIM)));
+                t
             }
+            None => Vec::new(),
         })
-        .body(|body| {
-            body.heterogeneous_rows(heights.iter().copied(), |mut row| {
-                let i = row.index();
-                let m = modules[i];
-                row.col(|ui| {
-                    ui.add(egui::Label::new(RichText::new(&slots[i]).color(pal::DIM)).truncate());
-                });
-                row.col(|ui| {
-                    let t = RichText::new(&names[i]);
-                    ui.add(egui::Label::new(if m.on { t } else { t.color(pal::FAINT) }).truncate());
-                });
-                row.col(|ui| {
-                    if m.value.is_some() {
-                        ui.label(RichText::new(&values[i]).color(pal::DIM));
-                    }
-                });
-                row.col(|ui| {
-                    if let (Some(e), Some(bp)) = (&m.engineering, &blueprints[i]) {
-                        let badges = |ui: &mut Ui| {
-                            badge(ui, bp, pal::PURPLE);
-                            if let Some(x) = &e.experimental {
-                                badge(ui, x, pal::ACCENT);
-                            }
-                        };
-                        let shown = if heights[i] > 32.0 {
-                            ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = 4.0;
-                                ui.add_space((ui.available_height() - 2.0 * badge_h - 4.0) / 2.0);
-                                badges(ui);
-                            })
-                        } else {
-                            ui.horizontal(badges)
-                        };
-                        shown.response.on_hover_ui(|ui| {
+        .collect();
+    let ctx = ui.ctx().clone();
+    widgets::table(ui, "fleet-modules", |t| {
+        t.vscroll(false)
+            .column(widgets::flex_column(180.0))
+            .column(widgets::flex_column(180.0))
+            .column(Column::exact(96.0))
+            .header(44.0, |mut h| {
+                h.col(|ui| widgets::th(ui, "Module"));
+                h.col(|ui| widgets::th(ui, "Engineering"));
+                h.col(|ui| widgets::right(ui, |ui| widgets::th(ui, "Value")));
+            })
+            .body(|body| {
+                // A row grows with its chips when they wrap onto a second line.
+                let width = body.widths().get(1).copied().unwrap_or(180.0);
+                let heights: Vec<f32> = tags.iter().map(|t| (widgets::badge_wrap_height(&ctx, t.iter().map(|(s, _)| s.as_str()), width) + 2.0 * space::S12).max(MODULE_ROW_H)).collect();
+                body.heterogeneous_rows(heights.into_iter(), |mut row| {
+                    let i = row.index();
+                    let m = modules[i];
+                    row.col(|ui| module_cell(ui, &names[i], &slots[i], m.on));
+                    let (_, cell) = row.col(|ui| {
+                        if !tags[i].is_empty() {
+                            widgets::badge_wrap(ui, tags[i].iter().map(|(t, c)| (t.as_str(), *c)));
+                        }
+                    });
+                    if let Some(e) = &m.engineering {
+                        cell.on_hover_ui(|ui| {
                             for md in &e.modifiers {
                                 if let Some(p) = md.improvement_pct() {
-                                    let col = if p >= 0.0 { pal::GOOD } else { pal::BAD };
-                                    ui.label(RichText::new(format!("{}: {:+.1}%", md.label, p)).color(col));
+                                    let ink = if p >= 0.0 { pal::GOOD } else { pal::BAD_TEXT };
+                                    ui.label(role::BODY.with_color(ink).text(format!("{}: {:+.1}%", md.label, p)));
                                 }
                             }
                         });
                     }
+                    row.col(|ui| {
+                        match m.value {
+                            Some(v) => widgets::td_num(ui, short_credits(v)),
+                            None => widgets::right(ui, |ui| ui.label(role::BODY.with_color(pal::DIM).text("—"))),
+                        };
+                    });
                 });
             });
-        });
-    plan
+    });
 }
 
-fn kv_inline(ui: &mut Ui, k: &str, v: String) {
-    ui.label(RichText::new(k).color(pal::DIM));
-    ui.label(RichText::new(v).color(pal::TEXT));
+/// A module's name over its slot, the block centred in its row; a module switched off says so, its name `DIM`. A name
+/// that doesn't fit ends in "…": hover it for the whole name.
+fn module_cell(ui: &mut Ui, name: &str, slot: &str, on: bool) {
+    let height = line_h(ui, role::BODY) + 2.0 + line_h(ui, role::SECONDARY);
+    ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), height), Layout::top_down(Align::Min), |ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        let look = if on { NAME } else { NAME.with_color(pal::DIM) };
+        ui.add(Label::new(look.text(name)).truncate());
+        let slot = if on { slot.to_string() } else { format!("{slot} · switched off") };
+        ui.add(Label::new(role::SECONDARY.text(slot)).truncate());
+    });
 }
 
 // ---------------------------------------------------------------------------------------------
