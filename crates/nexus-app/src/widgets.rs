@@ -2516,6 +2516,250 @@ fn suggestion_row(ui: &mut Ui, it: &Suggestion, selected: bool) -> Response {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Form fields: the canvas's fields (Components.dc.html › Fields; Navigation.dc.html's planner form), 36 high, each
+// under its label (`labelled`).
+
+/// How tall a form's fields are: text fields, steppers, selects, and the button at the end of the row.
+pub const FIELD_H: f32 = 36.0;
+
+/// The box of a form field: `FIELD` with a hairline (`CARD_HI`; `CONTROL` while hovered, the accent while in use).
+fn field_box(rect: Rect, hovered: bool, active: bool) -> Vec<egui::Shape> {
+    let rim = if active {
+        pal::ACCENT
+    } else if hovered {
+        pal::CONTROL
+    } else {
+        pal::CARD_HI
+    };
+    vec![
+        egui::Shape::rect_filled(rect, corner::CONTROL, pal::FIELD),
+        egui::epaint::RectShape::stroke(rect, corner::CONTROL, Stroke::new(1.0, rim), egui::StrokeKind::Inside).into(),
+    ]
+}
+
+/// A text field as the canvas draws one: a `FIELD` box with a hairline, corners of 8, [`FIELD_H`] high, the text 14 pt
+/// with 12 inside each end and `hint` in `DIM` while it's empty; the hairline turns to the accent while typing. `width`
+/// is the whole box's. Put its label over it with [`labelled`]. The response is the text's (`changed`, `lost_focus`).
+pub fn text_field(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> Response {
+    let (rect, back) = ui.allocate_exact_size(Vec2::new(width, FIELD_H), Sense::click());
+    let under = ui.painter().add(egui::Shape::Noop);
+    let inner = rect.shrink2(Vec2::new(space::S12, 0.0));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(Layout::left_to_right(Align::Center)));
+    let resp = child.add(
+        egui::TextEdit::singleline(text)
+            .frame(Frame::NONE)
+            .font(role::BODY.font())
+            .text_color(pal::TEXT)
+            .hint_text(role::BODY.with_color(pal::DIM).text(hint))
+            .desired_width(inner.width())
+            .vertical_align(Align::Center),
+    );
+    // A click on the box's padding types too.
+    if back.clicked() {
+        resp.request_focus();
+    }
+    let hovered = back.hovered() || resp.hovered();
+    ui.painter().set(under, egui::Shape::Vec(field_box(rect, hovered, resp.has_focus())));
+    resp
+}
+
+/// A number in a field, as the canvas's planner form and its Components › Fields have it: − and + at the ends of a
+/// [`text_field`]'s box, the value between them in 14 pt SemiBold with tabular figures. As with [`number`], − and + move
+/// it by `steps`, a click on the value types a new one (read by [`parse_typed`]: "50k" is 50,000), a drag across it
+/// slides it; it's kept within `range`, written with `decimals` places, its thousands grouped, and `suffix` after it
+/// (" ly"). The response is the value's and reports `changed()` whichever way it changed.
+pub fn number_field(ui: &mut Ui, value: &mut f64, range: std::ops::RangeInclusive<f64>, steps: Steps, decimals: usize, suffix: &str) -> Response {
+    const PAD: f32 = NUMBER_FIELD_PAD;
+    const BUTTON: f32 = NUMBER_FIELD_BUTTON;
+    let (lo, hi) = (*range.start(), *range.end());
+    let before = *value;
+    let font = role::BODY.semibold().tabular().font();
+    let width = number_field_width(ui, &range, decimals, suffix);
+    let mid = width - 2.0 * (PAD + BUTTON + 2.0);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, FIELD_H), Sense::hover());
+    let under = ui.painter().add(egui::Shape::Noop);
+    let minus_rect = Rect::from_min_size(Pos2::new(rect.left() + PAD, rect.center().y - BUTTON / 2.0), Vec2::splat(BUTTON));
+    let plus_rect = Rect::from_min_size(Pos2::new(rect.right() - PAD - BUTTON, rect.center().y - BUTTON / 2.0), Vec2::splat(BUTTON));
+    let mid_rect = Rect::from_center_size(rect.center(), Vec2::new(mid, BUTTON));
+    let id = ui.next_auto_id().with("number-field");
+    let minus = field_step(ui, minus_rect, id.with("minus"), egui_phosphor::regular::MINUS, *value > lo);
+    let plus = field_step(ui, plus_rect, id.with("plus"), egui_phosphor::regular::PLUS, *value < hi);
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(mid_rect).layout(Layout::left_to_right(Align::Center)));
+    let mut resp = {
+        let s = child.style_mut();
+        s.override_font_id = Some(font);
+        s.spacing.interact_size = Vec2::new(mid, BUTTON);
+        s.spacing.button_padding = Vec2::new(space::S4, 0.0);
+        let w = &mut s.visuals.widgets;
+        for v in [&mut w.inactive, &mut w.hovered, &mut w.active] {
+            v.bg_stroke = Stroke::NONE;
+            v.expansion = 0.0;
+            v.corner_radius = corner::CHIP;
+            v.fg_stroke.color = pal::TEXT;
+        }
+        w.inactive.weak_bg_fill = Color32::TRANSPARENT;
+        w.hovered.weak_bg_fill = pal::CARD;
+        w.active.weak_bg_fill = pal::CARD_HI;
+        let speed = match steps {
+            Steps::By(d) => d / 4.0,
+            Steps::Through(_) => (hi - lo) / 600.0,
+        };
+        child.add_sized(
+            mid_rect.size(),
+            egui::DragValue::new(&mut *value)
+                .range(range.clone())
+                .speed(speed)
+                .fixed_decimals(decimals)
+                .suffix(suffix)
+                .custom_formatter(move |v, _| grouped(v, decimals))
+                .custom_parser(move |s| parse_typed(s, suffix)),
+        )
+    };
+    let round = |v: f64| {
+        let k = 10f64.powi(decimals as i32);
+        ((v * k).round() / k).clamp(lo, hi)
+    };
+    if minus.clicked() {
+        *value = round(steps.step(*value, false, lo, hi));
+    }
+    if plus.clicked() {
+        *value = round(steps.step(*value, true, lo, hi));
+    }
+    if *value != before {
+        resp.mark_changed();
+    }
+    let hovered = ui.rect_contains_pointer(rect);
+    ui.painter().set(under, egui::Shape::Vec(field_box(rect, hovered, resp.has_focus())));
+    resp
+}
+
+/// Space inside a [`number_field`]'s box around its − and +, and their size.
+const NUMBER_FIELD_PAD: f32 = 4.0;
+const NUMBER_FIELD_BUTTON: f32 = 28.0;
+
+/// How wide a [`number_field`] for `range` is (room for its widest value, so the box keeps its size as the value
+/// changes), for laying out a row before it's drawn.
+pub fn number_field_width(ui: &Ui, range: &std::ops::RangeInclusive<f64>, decimals: usize, suffix: &str) -> f32 {
+    let font = role::BODY.semibold().tabular().font();
+    let widest = [*range.start(), *range.end()].map(|v| ui.painter().layout_no_wrap(format!("{}{suffix}", grouped(v, decimals)), font.clone(), pal::TEXT).size().x);
+    let mid = (widest[0].max(widest[1]) + space::S16).max(50.0);
+    2.0 * (NUMBER_FIELD_PAD + NUMBER_FIELD_BUTTON + 2.0) + mid
+}
+
+/// A [`number_field`] of whole units (stops, light years, percent).
+pub fn whole_field(ui: &mut Ui, value: &mut u32, range: std::ops::RangeInclusive<u32>, steps: Steps, suffix: &str) -> Response {
+    let mut v = f64::from(*value);
+    let resp = number_field(ui, &mut v, f64::from(*range.start())..=f64::from(*range.end()), steps, 0, suffix);
+    *value = (v.round().max(0.0) as u32).clamp(*range.start(), *range.end());
+    resp
+}
+
+/// The − or + of a [`number_field`]: a quiet 28-pt button, its glyph `DIM` until hovered, `FAINT` at the end of the range.
+fn field_step(ui: &mut Ui, rect: Rect, id: egui::Id, glyph: &str, enabled: bool) -> Response {
+    let resp = ui.interact(rect, id, if enabled { Sense::click() } else { Sense::hover() });
+    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, if glyph == egui_phosphor::regular::MINUS { "Less" } else { "More" }));
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        if enabled && resp.hovered() {
+            let fill = if resp.is_pointer_button_down_on() { pal::CONTROL } else { ui.visuals().widgets.hovered.weak_bg_fill };
+            p.rect_filled(rect, corner::CHIP, fill);
+        }
+        let ink = match (enabled, resp.hovered()) {
+            (false, _) => pal::FAINT,
+            (true, true) => pal::TEXT,
+            (true, false) => pal::DIM,
+        };
+        p.text(rect.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(15.0), ink);
+        if resp.has_focus() {
+            p.rect_stroke(rect, corner::CHIP, Stroke::new(2.0, pal::ACCENT), egui::StrokeKind::Inside);
+        }
+    }
+    resp
+}
+
+/// A select as the canvas draws one (Components › Fields, "Landing pad"): a [`text_field`]'s box with the choice in
+/// 14 pt and a chevron at the right; its list opens under it. `add` fills the list (`ui.selectable_value`). `width` is
+/// the whole box's. Returns what `add` returned while the list is open.
+pub fn select<R>(ui: &mut Ui, id_salt: impl egui::AsIdSalt, selected: &str, width: f32, add: impl FnOnce(&mut Ui) -> R) -> Option<R> {
+    ui.scope(|ui| {
+        let s = ui.style_mut();
+        s.spacing.interact_size.y = FIELD_H;
+        s.spacing.button_padding = Vec2::new(space::S12, 0.0);
+        s.spacing.icon_spacing = space::S8;
+        let w = &mut s.visuals.widgets;
+        for (v, rim) in [(&mut w.inactive, pal::CARD_HI), (&mut w.hovered, pal::CONTROL), (&mut w.active, pal::CONTROL), (&mut w.open, pal::ACCENT)] {
+            v.weak_bg_fill = pal::FIELD;
+            v.bg_stroke = Stroke::new(1.0, rim);
+            v.corner_radius = corner::CONTROL;
+            v.expansion = 0.0;
+            v.fg_stroke.color = pal::TEXT;
+        }
+        egui::ComboBox::from_id_salt(id_salt)
+            .width(width)
+            .selected_text(role::BODY.text(selected))
+            .icon(|ui, rect, _, _| {
+                // A chevron, as the canvas draws it.
+                let c = rect.center();
+                let points = vec![c + Vec2::new(-4.5, -2.0), c + Vec2::new(0.0, 2.5), c + Vec2::new(4.5, -2.0)];
+                ui.painter().add(egui::Shape::line(points, Stroke::new(1.8, pal::DIM)));
+            })
+            .show_ui(ui, add)
+            .inner
+    })
+    .inner
+}
+
+/// A button as tall as the fields beside it ([`FIELD_H`]), for the action at the end of a form's row ("Plot route"):
+/// [`action`]'s look and states at 36 pt.
+pub fn action_tall(ui: &mut Ui, text: &str, kind: Action) -> Response {
+    let strong = matches!(kind, Action::Primary | Action::Destructive);
+    let font = if strong { BUTTON_LABEL.semibold().font() } else { BUTTON_LABEL.font() };
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, Color32::PLACEHOLDER);
+    let pad = if kind == Action::Primary { 18.0 } else { 14.0 };
+    let width = (galley.size().x + 2.0 * pad).max(if kind == Action::Primary { 64.0 } else { 0.0 });
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, FIELD_H), Sense::click());
+    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), text));
+    if !ui.is_rect_visible(rect) {
+        return resp;
+    }
+    let look = if !ui.is_enabled() {
+        Look::Disabled
+    } else if resp.is_pointer_button_down_on() {
+        Look::Pressed
+    } else if resp.has_focus() {
+        Look::Focused
+    } else if resp.hovered() {
+        Look::Hovered
+    } else {
+        Look::Rest
+    };
+    let hover = ui.visuals().widgets.hovered.weak_bg_fill;
+    let (fill, ink) = match (kind, look) {
+        (_, Look::Disabled) => (pal::CARD_HI, pal::FAINT),
+        (Action::Primary, Look::Hovered) => (pal::ACCENT_SOFT, pal::ON_ACCENT),
+        (Action::Primary, Look::Pressed) => (lerp_color(pal::ACCENT, Color32::BLACK, 0.14), pal::ON_ACCENT),
+        (Action::Primary, _) => (pal::ACCENT, pal::ON_ACCENT),
+        (Action::Secondary, Look::Hovered) => (hover, pal::TEXT),
+        (Action::Secondary, Look::Pressed) => (pal::CONTROL, pal::TEXT),
+        (Action::Secondary, _) => (pal::CARD_HI, pal::TEXT),
+        (Action::Ghost, Look::Hovered | Look::Pressed) => (hover, pal::TEXT),
+        (Action::Ghost, _) => (Color32::TRANSPARENT, pal::TEXT),
+        (Action::Destructive, Look::Hovered | Look::Pressed) => (hover, pal::BAD_TEXT),
+        (Action::Destructive, _) => (Color32::TRANSPARENT, pal::BAD_TEXT),
+    };
+    let p = ui.painter();
+    p.rect_filled(rect, corner::CONTROL, fill);
+    if kind == Action::Destructive && look != Look::Disabled {
+        p.rect_stroke(rect, corner::CONTROL, Stroke::new(1.0, pal::BAD.gamma_multiply(0.45)), egui::StrokeKind::Inside);
+    }
+    if look == Look::Focused {
+        p.rect_stroke(rect.expand(3.0), CornerRadius::same(11), Stroke::new(2.0, pal::ACCENT), egui::StrokeKind::Inside);
+    }
+    p.galley(rect.center() - galley.size() / 2.0, galley, ink);
+    resp
+}
+
+// ---------------------------------------------------------------------------------------------
 // Patterns: the redesign canvas's blocks that pages are built from (docs/DESIGN.md › Components; the Kit's Patterns
 // tab shows each).
 

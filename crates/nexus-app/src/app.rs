@@ -361,7 +361,11 @@ impl NexusApp {
         }
         if let Some(cb) = self.clipboard.as_mut() {
             match cb.set_text(next.clone()) {
-                Ok(()) => self.notify(Alert::new(nexus_journal::Timestamp::now(), nexus_model::AlertKind::Navigation, Priority::Low, format!("Next: {next}")).detail("Copied to clipboard")),
+                Ok(()) => {
+                    // The route's Next says "copied" while this is still next.
+                    self.nav.copied = Some(next.clone());
+                    self.notify(Alert::new(nexus_journal::Timestamp::now(), nexus_model::AlertKind::Navigation, Priority::Low, format!("Next: {next}")).detail("Copied to clipboard"));
+                }
                 Err(e) => tracing::warn!("clipboard: {e}"),
             }
         }
@@ -775,6 +779,12 @@ impl NexusApp {
             return;
         };
         let (title, mut subtitle) = page_heading(self.page, gs);
+        // Navigation says where the route it follows goes.
+        if self.page == Page::Navigation
+            && let Some(line) = pages::navigation::header_line(gs, &self.nav)
+        {
+            subtitle = line;
+        }
         drop(model);
         if self.page == Page::Settings {
             subtitle = self.settings_about().to_string();
@@ -1008,6 +1018,7 @@ impl NexusApp {
                 self.exo.tab = pages::exobio::Tab::Find;
                 self.page = Page::Exobiology;
             }
+            Some(pages::navigation::Goto::Carrier) => self.page = Page::Carrier,
             None => {}
         }
         self.after_settings(ui.ctx(), settings_changed, test_voice, restart);
@@ -1565,6 +1576,17 @@ impl eframe::App for NexusApp {
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         self.draw(ui);
+        // What this frame put on the clipboard, from any page: the route's Next says "copied" only while it's that.
+        let copied = ui.ctx().output(|o| {
+            o.commands.iter().rev().find_map(|c| match c {
+                egui::OutputCommand::CopyText(t) => Some(Some(t.clone())),
+                egui::OutputCommand::CopyImage(_) => Some(None),
+                _ => None,
+            })
+        });
+        if let Some(copied) = copied {
+            self.nav.copied = copied;
+        }
         // A frame that took long goes to nexus.log with its page, so a report of the window freezing can be traced.
         if let Some(took) = self.frame_started.take().map(|t| t.elapsed())
             && took > Duration::from_millis(250)
