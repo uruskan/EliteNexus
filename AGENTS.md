@@ -124,10 +124,11 @@ a layout changes.
   theme; add `,options` to open the protection's options, or `,hue:120` to set the Colour slider to 120° on top of
   the theme; nothing is written). `find`, `untouched`, `known`, `buy`,
   `buy-one`, the `where` tabs and `route-carrier` start their search on the first frame: add
-  `-Delay 15` to `-Delay 25` for Spansh to answer. `routes` (Market › Trade routes) searches the local database on the
-  first frame too, `station` (Market › Station) opens four markets side by side: your system's, then the nearest,
-  `browse` opens Market › Find commodity with its search field's whole list open, and `trip` opens Market › Shopping
-  trip, planned for the goods the settings hold (`market.trip`).
+  `-Delay 15` to `-Delay 25` for Spansh to answer. `routes` (Market › Trade routes) and `hotspots` (Market › Mining
+  hotspots) search the local database on the first frame too, `station` (Market › Station) opens four markets side by
+  side: your system's, then the nearest, `browse` opens Market › Find commodity with its search field's whole list
+  open, `pick` opens it with its first row picked (the market's card), and `trip` opens Market › Shopping trip,
+  planned for the goods the settings hold (`market.trip`).
 * HUD & cockpit with a game folder of your own making: set `ELITE_NEXUS_GAME_DIR` to a folder holding a dummy
   `EliteDangerous64.exe`; add a `d3dx.ini` starting `; Elite Nexus` with a `[Constants]` section (`x1 = 1` switches
   the HUD colour protection on) and an `EliteNexus-3Dmigoto.json` of `{"migoto_version":"1.4.9","files":[]}` for

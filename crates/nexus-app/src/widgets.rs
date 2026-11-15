@@ -3195,6 +3195,14 @@ pub fn number_field(ui: &mut Ui, value: &mut f64, range: std::ops::RangeInclusiv
     resp
 }
 
+/// A [`number_field`] of whole units (tonnes, stops).
+pub fn whole_field(ui: &mut Ui, value: &mut u32, range: std::ops::RangeInclusive<u32>, steps: Steps, suffix: &str) -> Response {
+    let mut v = f64::from(*value);
+    let resp = number_field(ui, &mut v, f64::from(*range.start())..=f64::from(*range.end()), steps, 0, suffix);
+    *value = (v.round().max(0.0) as u32).clamp(*range.start(), *range.end());
+    resp
+}
+
 /// The − or + of a [`number_field`]: a ghost button in `rect`, its glyph `DIM` (`TEXT` while hovered).
 fn field_step(ui: &mut Ui, rect: Rect, id: egui::Id, glyph: &str, enabled: bool) -> Response {
     let resp = ui.interact(rect, id, if enabled { Sense::click() } else { Sense::hover() });
