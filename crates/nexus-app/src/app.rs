@@ -519,8 +519,14 @@ impl NexusApp {
         }
     }
 
+    /// The line under Settings' title: it can't promise saving when the settings file couldn't be read.
+    fn settings_about(&self) -> &'static str {
+        if self.settings_read_only { "Changes aren't saved this run, so your settings file stays as it was" } else { page_about(Page::Settings) }
+    }
+
     /// The toolbar capsule's items, left to right: credits, the EDDN feed, uploads sent this session, their pause, the
-    /// live state. `short` 1 gives the credits in short and leaves out the feed's trend line; 2 also the feed's name.
+    /// live state. `short` 1 gives the credits in short and leaves out the feed's trend line; 2 also the feed's name,
+    /// the uploads still queued and what the pause is for (their tooltips still say).
     fn toolbar_items(&self, status: &crate::core::CoreStatus, short: u8) -> Vec<CapItem> {
         let mut items = Vec::new();
         let model = self.core.model.read();
@@ -531,6 +537,8 @@ impl NexusApp {
             items.push(CapItem::new(&[(&figure, CAP_FIGURE), (" Cr", CAP_UNIT)]).tip("Credit balance"));
         }
         if let Some((connected, per_min)) = self.market.feed_state() {
+            // `--demo` screenshots: the rate where the sample line ends, not the few seconds the run has been connected.
+            let per_min = if self.overrides.demo && self.shot.is_some() { self.eddn_trend.back().map_or(per_min, |v| *v as u64) } else { per_min };
             let mut tip = "Live market feed from EDDN: messages received in the last minute.".to_string();
             let item = if connected {
                 let rate = format!("{per_min}/min");
@@ -555,7 +563,7 @@ impl NexusApp {
             let sent = nexus_data::names::group_digits(i64::try_from(sent).unwrap_or(i64::MAX));
             let waiting = format!(" · {queued} queued");
             let mut parts = vec![("Sent ", CAP_DIM), (sent.as_str(), CAP_FIGURE)];
-            if queued > 0 {
+            if queued > 0 && short < 2 {
                 parts.push((waiting.as_str(), CAP_DIM));
             }
             let mut item = CapItem::new(&parts);
@@ -571,16 +579,22 @@ impl NexusApp {
         if !uploads.is_empty() {
             let names: Vec<&str> = uploads.iter().map(|u| u.0).collect();
             let paused: Vec<&str> = uploads.iter().filter(|u| u.1).map(|u| u.0).collect();
-            let what = if let [(one, _)] = uploads.as_slice() { *one } else { "uploads" };
+            let what = if short > 1 {
+                ""
+            } else if let [(one, _)] = uploads.as_slice() {
+                *one
+            } else {
+                "uploads"
+            };
             let item = if paused.is_empty() {
                 let mut tip = format!("Stop sharing with {}, e.g. to keep where you are to yourself. What happens while paused is dropped, not sent later.", crate::settings::and_list(&names));
                 if names.contains(&"EDDN") {
                     tip += " Prices go to EDDN only when you undock, so pausing while docked keeps a market you just found to yourself.";
                 }
-                CapItem::new(&[(&format!("{} ", icon::PAUSE), CAP_DIM), (&format!("Pause {what}"), CAP_TEXT)]).tip(tip)
+                CapItem::new(&[(&format!("{} ", icon::PAUSE), CAP_DIM), (format!("Pause {what}").trim_end(), CAP_TEXT)]).tip(tip)
             } else {
                 let tip = format!("Paused: {}. What happens meanwhile is dropped, not sent later. Click to share again.", crate::settings::and_list(&paused));
-                CapItem::new(&[(&format!("{} ", icon::PLAY), CAP_DIM.with_color(pal::WARN)), (&format!("Resume {what}"), CAP_TEXT)]).tip(tip)
+                CapItem::new(&[(&format!("{} ", icon::PLAY), CAP_DIM.with_color(pal::WARN)), (format!("Resume {what}").trim_end(), CAP_TEXT)]).tip(tip)
             };
             items.push(item.action(CapAction::TogglePause));
         }
@@ -644,10 +658,19 @@ impl NexusApp {
                     }
                 }
             }
-            // The capsule as long as the room beside the title lets it be.
-            let title_w = ui.painter().layout_job(LayoutJob::single_section(title.to_owned(), role::PAGE_TITLE.format())).size().x;
-            let room = ui.available_width() - title_w - space::S16;
-            let items = (0..2).map(|short| self.toolbar_items(&status, short)).find(|items| capsule_width(ui, items) <= room).unwrap_or_else(|| self.toolbar_items(&status, 2));
+            // The capsule as long as the room beside the title lets it be: shorter credits to keep the line under the
+            // title whole, and shorter still to keep the title whole.
+            let width = |text: &str, look: Role| ui.painter().layout_job(LayoutJob::single_section(text.to_owned(), look.format())).size().x;
+            let title_w = width(title, role::PAGE_TITLE);
+            let lines_w = title_w.max(width(subtitle, role::BODY));
+            let fits = |items: &[CapItem], beside: f32| capsule_width(ui, items) <= ui.available_width() - beside - space::S16;
+            let mut items = self.toolbar_items(&status, 0);
+            if !fits(&items, lines_w) {
+                items = self.toolbar_items(&status, 1);
+            }
+            if !fits(&items, title_w) {
+                items = self.toolbar_items(&status, 2);
+            }
             action = toolbar_capsule(ui, &items);
             ui.add_space(space::S16 - space::S8);
             // The title and the line under it, in the room that's left.
@@ -737,8 +760,11 @@ impl NexusApp {
             self.before_commander(ui, &status, icon::USER, "No commander found", hint);
             return;
         };
-        let (title, subtitle) = page_heading(self.page, gs);
+        let (title, mut subtitle) = page_heading(self.page, gs);
         drop(model);
+        if self.page == Page::Settings {
+            subtitle = self.settings_about().to_string();
+        }
         self.page_header(ui, &title, &subtitle);
         let model = self.core.model.read();
         let Some(gs) = model.active() else { return };
@@ -956,7 +982,7 @@ impl NexusApp {
     fn before_commander(&mut self, ui: &mut Ui, status: &crate::core::CoreStatus, icon: &str, title: &str, hint: &str) {
         let settings_page = self.page == Page::Settings;
         if settings_page {
-            self.page_header(ui, Page::Settings.label(), page_about(Page::Settings));
+            self.page_header(ui, Page::Settings.label(), self.settings_about());
         }
         let mut cx = pages::settings::SettingsCtx {
             settings: &mut self.settings,
@@ -1309,8 +1335,8 @@ fn sidebar_app(ui: &mut Ui, wide: bool) {
 const SIDEBAR_FOOT: f32 = 20.0 + 1.0 + 14.0 + 32.0;
 
 /// How tall the sidebar's rows are: 34 pt with roomy group labels while the window has the height for them, closer
-/// together in a short one (down to 28 pt, 24 on the icon rail), so every page shows without scrolling as long as it
-/// can.
+/// together in a short one, down to 28 pt (docs/DESIGN.md's least for a control); a window shorter still scrolls the
+/// list.
 struct NavFit {
     item_h: f32,
     /// Room over a group's label; on the rail, between the groups.
@@ -1322,15 +1348,14 @@ impl NavFit {
     fn new(room: f32, wide: bool) -> Self {
         let groups = Page::GROUPS.len() as f32;
         let items = Page::GROUPS.iter().map(|g| g.1.len()).sum::<usize>() as f32;
-        let item_give = if wide { 6.0 } else { 10.0 };
         // Each row and label is 1 pt from the next.
         let (natural, give) = if wide {
-            (groups * (16.0 + role::LABEL.line + 6.0 + 1.0) + items * (34.0 + 1.0), groups * 10.0 + items * item_give)
+            (groups * (16.0 + role::LABEL.line + 6.0 + 1.0) + items * (34.0 + 1.0), groups * 10.0 + items * 6.0)
         } else {
-            ((groups - 1.0) * (16.0 + 1.0) + items * (34.0 + 1.0), (groups - 1.0) * 8.0 + items * item_give)
+            ((groups - 1.0) * (16.0 + 1.0) + items * (34.0 + 1.0), (groups - 1.0) * 8.0 + items * 6.0)
         };
         let t = ((natural - room) / give).clamp(0.0, 1.0);
-        NavFit { item_h: 34.0 - item_give * t, label_top: 16.0 - 10.0 * t, group_gap: 16.0 - 8.0 * t }
+        NavFit { item_h: 34.0 - 6.0 * t, label_top: 16.0 - 10.0 * t, group_gap: 16.0 - 8.0 * t }
     }
 }
 

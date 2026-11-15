@@ -17,8 +17,9 @@ coffee. Settings › About links GitHub Sponsors too.
 
 ## The window
 
-The **sidebar** on the left lists every page; on narrow windows it shrinks to icons (hover for names), and in a short
-window its rows close up so every page still shows. At its foot is your commander: name, **In game** or **Offline**,
+The **sidebar** on the left lists every page; on narrow windows it shrinks to icons (hover for names). In a short
+window its rows close up, and the list scrolls only when even that isn't enough. At its foot is your commander: name,
+**In game** or **Offline**,
 and the current system (hover for ship and situation, click for the Dashboard). Your fuel is on the Dashboard's ship
 card.
 

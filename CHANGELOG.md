@@ -18,8 +18,8 @@ release time that section becomes the new version and the release workflow publi
   read, an unclean exit, running from the zip, an old cockpit-light dimmer) are yellow banners: what happened and
   what to do in one paragraph, their buttons at the right.
 - **The window's frame, redrawn**: the sidebar is a flat panel with grey group names, roomier rows that close up in
-  a short window (so every page shows without scrolling, on the icon rail too), and at its foot your commander with
-  **In game** or **Offline** and the current system. The fuel gauge that was there has gone; your fuel is on the
+  a short window before the list has to scroll, and at its foot your commander with **In game** or **Offline** and
+  the current system. The fuel gauge that was there has gone; your fuel is on the
   Dashboard's ship card. Every page has a line under its title saying where you are or where its data comes from.
   The toolbar is quieter: credits in white, the EDDN rate with a small line showing how it went over the last ten
   minutes, uploads as **Sent n** with an amber dot when a service is paused or rejecting, and flat round buttons; the

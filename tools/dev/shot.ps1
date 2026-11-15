@@ -37,8 +37,9 @@
 # -JournalDir: read a test journal folder instead of the real one (test runs never upload).
 # -Overlay: an overlay moment with sample content, compact and expanded (jump, hyperspace, arrival, approach,
 #        sampling, close, mining, trade, docking, docked, carrier, two, alert, quiet).
-# -Demo: a sample Ask conversation, an alert banner and sample alerts in the alert history; with
-#        -Tab bell the history (the list under the toolbar's bell) is open.
+# -Demo: a sample Ask conversation, an alert banner, sample alerts in the alert history and ten
+#        minutes of the toolbar's EDDN trend line; with -Tab bell the history (the list under the
+#        toolbar's bell) is open.
 # -Exe: another build (e.g. one from your own CARGO_TARGET_DIR). The data folder is the build's own
 #        (target\debug\nexus-data).
 param(
