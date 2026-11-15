@@ -7,12 +7,15 @@ use crate::widgets;
 use egui::{Align, Color32, Layout, Rect, Sense, Stroke, Ui, Vec2};
 use egui_phosphor::regular as icon;
 
-/// The kit's sections, one screenful each at 1600×1000.
+/// The kit's sections, one screenful each at 1600×1000, so one screenshot shows a whole section.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Tab {
     #[default]
-    Foundations,
+    Colour,
+    Type,
+    Space,
     Components,
+    Choosing,
     Data,
     Tables,
     Messages,
@@ -20,20 +23,27 @@ pub enum Tab {
 }
 
 impl Tab {
-    const ALL: [(Tab, &'static str); 6] = [
-        (Tab::Foundations, "Foundations"),
-        (Tab::Components, "Components"),
+    const ALL: [(Tab, &'static str); 9] = [
+        (Tab::Colour, "Colour"),
+        (Tab::Type, "Type"),
+        (Tab::Space, "Space and shape"),
+        (Tab::Components, "Buttons and fields"),
+        (Tab::Choosing, "Choosing"),
         (Tab::Data, "Showing data"),
         (Tab::Tables, "Tables and lists"),
         (Tab::Messages, "Telling you things"),
         (Tab::Charts, "Charts"),
     ];
 
-    /// `--tab` names: `foundations`, `components`, `data`, `tables`, `messages`, `charts`.
+    /// `--tab` names: `colour` (or `foundations`, its name before it was split), `type`, `space`, `components`,
+    /// `choosing`, `data`, `tables`, `messages`, `charts`.
     fn from_name(name: &str) -> Option<Tab> {
         Some(match name.to_ascii_lowercase().as_str() {
-            "foundations" => Tab::Foundations,
+            "colour" | "foundations" => Tab::Colour,
+            "type" => Tab::Type,
+            "space" => Tab::Space,
             "components" => Tab::Components,
+            "choosing" => Tab::Choosing,
             "data" => Tab::Data,
             "tables" => Tab::Tables,
             "messages" => Tab::Messages,
@@ -84,8 +94,11 @@ pub fn show(ui: &mut Ui, st: &mut KitUi) {
     }
     ui.add_space(space::S16);
     match st.tab {
-        Tab::Foundations => foundations(ui),
+        Tab::Colour => colour(ui),
+        Tab::Type => type_roles(ui),
+        Tab::Space => space_and_shape(ui),
         Tab::Components => components(ui, st),
+        Tab::Choosing => choosing(ui, st),
         Tab::Data => data(ui),
         Tab::Tables => tables(ui),
         Tab::Messages => messages(ui),
@@ -114,9 +127,9 @@ fn hex(c: Color32) -> String {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Foundations: colour, type, space and shape.
+// Foundations: colour; type, space and shape.
 
-fn foundations(ui: &mut Ui) {
+fn colour(ui: &mut Ui) {
     heading(ui, "Colour", "theme::pal. A colour always means something; surfaces are neutral charcoal and only floating things get a shadow.");
     widgets::cards(ui, 2, 460.0, |c| {
         c.add(|ui| {
@@ -186,8 +199,14 @@ fn foundations(ui: &mut Ui) {
             });
         });
     });
+}
 
+fn type_roles(ui: &mut Ui) {
     heading(ui, "Type", "theme::role: Inter in its static weights; Hack for identifiers and times. Nothing is smaller than 12 pt; letter spacing only from 20 pt up.");
+    widgets::split(ui, 0.62, 380.0, roles, tabular_figures);
+}
+
+fn roles(ui: &mut Ui) {
     widgets::card(ui, "Roles", |ui| {
         let roles: [(&str, Role, &str); 10] = [
             ("FIGURE", role::FIGURE, "27.63 B Cr"),
@@ -216,26 +235,31 @@ fn foundations(ui: &mut Ui) {
         job.append("Cr", space::S8, role::HEADING.with_color(pal::DIM).format());
         ui.label(job);
     });
-    ui.add_space(space::CARD_GAP);
-    widgets::cards(ui, 3, 300.0, |c| {
-        c.add(|ui| {
-            widgets::card(ui, "Tabular figures", |ui| {
-                ui.add(egui::Label::new(role::SECONDARY.paragraph("Columns of numbers line up with tabular digits (role.tabular()); a big figure on its own keeps Inter's own.")).wrap());
-                ui.add_space(space::S8);
-                ui.horizontal(|ui| {
-                    for (name, r) in [("Proportional", role::BODY), ("Tabular", role::BODY.tabular())] {
-                        ui.allocate_ui_with_layout(Vec2::new(120.0, 0.0), Layout::top_down(Align::Max), |ui| {
-                            ui.spacing_mut().item_spacing.y = space::S4;
-                            label(ui, name);
-                            for n in ["1,111.11", "7,747.17", "10,480.00", "-0.42"] {
-                                ui.label(r.text(n));
-                            }
-                        });
-                        ui.add_space(space::S16);
+}
+
+fn tabular_figures(ui: &mut Ui) {
+    widgets::card(ui, "Tabular figures", |ui| {
+        ui.add(egui::Label::new(role::SECONDARY.paragraph("Columns of numbers line up with tabular digits (role.tabular()); a big figure on its own keeps Inter's own.")).wrap());
+        ui.add_space(space::S8);
+        // Tops lined up (a `horizontal` row would centre each column on the row as it grows).
+        ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
+            for (name, r) in [("Proportional", role::BODY), ("Tabular", role::BODY.tabular())] {
+                ui.allocate_ui_with_layout(Vec2::new(120.0, 0.0), Layout::top_down(Align::Max), |ui| {
+                    ui.spacing_mut().item_spacing.y = space::S4;
+                    label(ui, name);
+                    for n in ["1,111.11", "7,747.17", "10,480.00", "-0.42"] {
+                        ui.label(r.text(n));
                     }
                 });
-            });
+                ui.add_space(space::S16);
+            }
         });
+    });
+}
+
+fn space_and_shape(ui: &mut Ui) {
+    heading(ui, "Space and shape", "Spacing on a 4-pt base, and corners that nest: the smaller a thing, the smaller its corner.");
+    widgets::cards(ui, 2, 300.0, |c| {
         c.add(|ui| {
             widgets::card(ui, "Space", |ui| {
                 ui.add(egui::Label::new(role::SECONDARY.paragraph("theme::space, on a 4-pt base. Cards pad CARD_PAD and sit CARD_GAP apart.")).wrap());
@@ -270,7 +294,9 @@ fn foundations(ui: &mut Ui) {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(space::S16, space::S12);
                     for (name, c) in [("CHIP", corner::CHIP), ("CONTROL", corner::CONTROL), ("CALLOUT", corner::CALLOUT), ("CARD", corner::CARD), ("SIDEBAR", corner::SIDEBAR), ("ROUND", corner::ROUND)] {
-                        ui.allocate_ui_with_layout(Vec2::new(72.0, 0.0), Layout::top_down(Align::Center), |ui| {
+                        // Each as tall as it is (the shape, then its name), so the row lines them up.
+                        ui.allocate_ui_with_layout(Vec2::new(72.0, 40.0 + space::S4 + role::MONO.line), Layout::top_down(Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.y = space::S4;
                             let (r, _) = ui.allocate_exact_size(Vec2::new(64.0, 40.0), Sense::hover());
                             ui.painter().rect_filled(r, c, pal::CARD_HI);
                             ui.label(role::MONO.with_color(pal::DIM).text(name));
@@ -363,7 +389,7 @@ fn in_out(ui: &mut Ui) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Components: buttons, fields, choosing.
+// Components: buttons and fields; choosing.
 
 fn components(ui: &mut Ui, st: &mut KitUi) {
     heading(ui, "Buttons", "One orange action per view. Everything else is secondary or ghost; a destructive action says so in red.");
@@ -418,7 +444,9 @@ fn components(ui: &mut Ui, st: &mut KitUi) {
             });
         });
     });
+}
 
+fn choosing(ui: &mut Ui, st: &mut KitUi) {
     heading(ui, "Choosing", "Segments for a few exclusive options, tabs for sections of a page, switches for settings that act at once, checkboxes and chips for options inside a form.");
     widgets::cards(ui, 2, 420.0, |c| {
         c.add(|ui| {
