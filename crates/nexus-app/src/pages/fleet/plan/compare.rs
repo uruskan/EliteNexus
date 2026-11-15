@@ -1,7 +1,7 @@
 //! The Compare panel: what the plan comes to beside another build (your ship as it is, the hull as a shipyard sells
 //! it, a saved build, another of your ships), figure by figure.
 
-use crate::theme::{display, pal, size};
+use crate::theme::{pal, role};
 use crate::widgets::{self, short_credits};
 use egui::{Label, RichText, Ui};
 use egui_extras::Column;
@@ -166,10 +166,12 @@ pub fn table(ui: &mut Ui, ours: &Figures, label: &str, short: &str, theirs: &Fig
             .column(Column::exact(v))
             .column(Column::exact(v))
             .column(Column::exact(v))
-            .header(30.0, |mut h| {
-                for (t, tip) in [("", ""), ("This plan", "This plan"), (short, label), ("Difference", "This plan less the other")] {
+            .header(super::panels::HEAD_H, |mut h| {
+                // Headings as `widgets::th` draws them; the figures' against the right edge, as their numbers are.
+                for (i, (t, tip)) in [("", ""), ("This plan", "This plan"), (short, label), ("Difference", "This plan less the other")].into_iter().enumerate() {
                     h.col(|ui| {
-                        let r = ui.add(Label::new(RichText::new(t).font(display(size::FOOTNOTE)).color(pal::DIM)).truncate());
+                        let head = |ui: &mut Ui| ui.add(Label::new(role::LABEL.semibold().text(t)).truncate());
+                        let r = if i == 0 { head(ui) } else { widgets::right(ui, head) };
                         if !tip.is_empty() {
                             r.on_hover_text(tip);
                         }
@@ -177,33 +179,34 @@ pub fn table(ui: &mut Ui, ours: &Figures, label: &str, short: &str, theirs: &Fig
                 }
             })
             .body(|body| {
-                body.rows(28.0, rows.len(), |mut row| {
+                body.rows(super::panels::LINE_ROW_H, rows.len(), |mut row| {
                     let i = row.index();
                     let Some(r) = rows.get(i) else { return };
                     row.col(|ui| {
-                        let name = ui.add(Label::new(RichText::new(r.name).color(pal::DIM)).truncate());
+                        // The figure's name as a key is (docs/DESIGN.md › Key and value rows): `DIM`, its values reading first.
+                        let name = ui.add(Label::new(role::BODY.with_color(pal::DIM).text(r.name)).truncate());
                         if let Some(tip) = tips.get(i).filter(|t| !t.is_empty()) {
                             name.on_hover_text(*tip);
                         }
                     });
                     row.col(|ui| {
-                        ui.label(r.unit.write(r.ours));
+                        widgets::td_num(ui, r.unit.write(r.ours));
                     });
                     row.col(|ui| {
-                        ui.label(r.unit.write(r.theirs));
+                        widgets::td_num(ui, r.unit.write(r.theirs));
                     });
                     row.col(|ui| {
                         let d = r.ours - r.theirs;
                         if !d.is_finite() || r.unit.same(d) {
-                            ui.label(RichText::new("Same").color(pal::FAINT));
+                            widgets::td_num(ui, RichText::new("Same").color(pal::DIM));
                             return;
                         }
                         let col = match r.more_is_better {
                             Some(more) if (d > 0.0) == more => pal::GOOD,
-                            Some(_) => pal::BAD,
+                            Some(_) => pal::BAD_TEXT,
                             None => pal::TEXT,
                         };
-                        ui.label(RichText::new(r.unit.change(d)).color(col));
+                        widgets::td_num(ui, RichText::new(r.unit.change(d)).color(col));
                     });
                 });
             });

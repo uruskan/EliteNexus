@@ -1,12 +1,12 @@
 use crate::jobs::Slot;
 use crate::shopping::{self, Build, Need, Offer, Outcome, Search};
-use crate::theme::{display, pal, size};
-use crate::widgets::{self, badge, badge_size, card, card_with, empty, footnote, short_credits};
-use egui::{Grid, Label, RichText, Sense, TextEdit, Ui};
-use egui_extras::{Column, TableBuilder};
+use crate::theme::{corner, pal, role, space, Role, Weight};
+use crate::widgets::{self, badge, card, empty, footnote, short_credits, Figure, Tone};
+use egui::{Align, Label, Layout, Response, RichText, Sense, TextEdit, Ui, Vec2};
+use egui_extras::Column;
 use egui_phosphor::regular as icon;
 use nexus_journal::Timestamp;
-use nexus_model::fleet::{Ship, ShipModule, ShipPlace};
+use nexus_model::fleet::{Ship, ShipLocation, ShipModule, ShipPlace};
 use nexus_model::GameState;
 use nexus_spansh::{Coords, Reference, Spansh};
 
@@ -211,18 +211,6 @@ fn start_search(ui: &Ui, slot: &mut Slot<Found>, spansh: &Spansh, rt: &tokio::ru
     });
 }
 
-/// A search's answer under the search, or its error.
-fn found(ui: &mut Ui, slot: &Slot<Found>) -> Option<FleetAction> {
-    match &slot.last {
-        Some((_, _, Err(e))) => {
-            ui.add(Label::new(RichText::new(format!("{} {e}", icon::WARNING_CIRCLE)).color(pal::BAD)).wrap());
-            None
-        }
-        Some((q, from, Ok(out))) => outcome(ui, out, q, from),
-        None => None,
-    }
-}
-
 pub fn show(ui: &mut Ui, gs: &GameState, st: &mut FleetUi, spansh: &Spansh, rt: &tokio::runtime::Handle) -> Option<FleetAction> {
     st.buy.job.tick();
     st.buy.one_job.tick();
@@ -291,110 +279,183 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut FleetUi, spansh: &Spansh, rt: 
     }
 }
 
+/// Below this width the ship list goes above the selected ship instead of beside it, which then keeps about 560 pt.
+const SHIPS_SIDE_BY_SIDE: f32 = 1020.0;
+/// The ship list beside the selected ship (a name, its ident and Active side by side), and how many ships it shows
+/// above it in a narrow window: the rest scroll.
+const SHIP_LIST_W: f32 = 440.0;
+const SHIP_ROWS_NARROW: f32 = 3.0;
+/// A ship's row in the list (three lines beside its tile), and its tile.
+const SHIP_ROW_H: f32 = 80.0;
+const SHIP_TILE: f32 = 36.0;
+/// The figures at the right of a ship's row.
+const SHIP_FIGURES_W: f32 = 88.0;
+/// A module's row: its name over its slot.
+const MODULE_ROW_H: f32 = 58.0;
+/// A name in a list or a table: 14 pt Medium, as `widgets::NameCell` has it.
+const NAME: Role = Role { weight: Weight::Medium, ..role::BODY };
+
 /// The ships and the selected one's loadout. Returns a ship whose "Plan changes" was clicked.
 fn ships_tab(ui: &mut Ui, gs: &GameState, st: &mut FleetUi) -> Option<u64> {
     if gs.fleet.ships.is_empty() {
-        empty(ui, icon::ROCKET, "No ships yet", "Your ships appear once the game records them: the one you fly when you start the game, the others when you open a shipyard.");
+        card(ui, "", |ui| empty(ui, icon::ROCKET, "No ships yet", "Your ships appear once the game records them: the one you fly when you start the game, the others when you open a shipyard."));
         return None;
     }
     let selected = st.selected.or(gs.fleet.current_ship_id);
     let mut ships: Vec<&Ship> = gs.fleet.ships.values().collect();
     ships.sort_by(|a, b| (Some(b.id) == gs.fleet.current_ship_id).cmp(&(Some(a.id) == gs.fleet.current_ship_id)).then(b.total_value().cmp(&a.total_value())));
     let mut plan = None;
-    // The ship list goes beside the loadout only where that leaves the loadout about 700 pt, which its module table
-    // needs for long module names and engineering badges; in a narrower window the ships are pills above it.
-    if ui.available_width() < 1050.0 {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-            for s in &ships {
-                let name = if s.name.trim().is_empty() { s.type_name.clone() } else { s.name.clone() };
-                if crate::widgets::pill(ui, selected == Some(s.id), &name).clicked() {
-                    st.selected = Some(s.id);
-                }
-            }
-        });
-        ui.add_space(crate::widgets::GAP);
+    let detail = |ui: &mut Ui, plan: &mut Option<u64>| {
         if let Some(s) = selected.and_then(|id| gs.fleet.ships.get(&id))
             && ship_detail(ui, gs, s)
         {
-            plan = Some(s.id);
+            *plan = Some(s.id);
         }
+    };
+    if ui.available_width() < SHIPS_SIDE_BY_SIDE {
+        // The list, a few ships high, above the selected one; the tab scrolls as a whole.
+        egui::ScrollArea::vertical().id_salt("ships").auto_shrink([false, false]).show(ui, |ui| {
+            ship_list(ui, gs, &ships, selected, &mut st.selected, None);
+            ui.add_space(widgets::GAP - ui.spacing().item_spacing.y);
+            detail(ui, &mut plan);
+        });
         return plan;
     }
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
-            ui.set_width(330.0);
-            ui.label(RichText::new(format!("{} ships · {}", ships.len(), short_credits(gs.fleet.total_value()))).font(display(16.0)).color(pal::GOLD));
-            egui::ScrollArea::vertical().id_salt("shiplist").show(ui, |ui| {
-                for s in &ships {
-                    ship_tile(ui, gs, s, selected == Some(s.id), st);
-                    ui.add_space(4.0);
-                }
-            });
+            ui.set_width(SHIP_LIST_W);
+            let height = ui.available_height();
+            ship_list(ui, gs, &ships, selected, &mut st.selected, Some(height));
         });
-        ui.add_space(crate::widgets::GAP - ui.spacing().item_spacing.x);
+        ui.add_space(widgets::GAP - ui.spacing().item_spacing.x);
         ui.vertical(|ui| {
-            if let Some(s) = selected.and_then(|id| gs.fleet.ships.get(&id))
-                && ship_detail(ui, gs, s)
-            {
-                plan = Some(s.id);
-            }
+            egui::ScrollArea::vertical().id_salt("ship-detail").auto_shrink([false, false]).show(ui, |ui| detail(ui, &mut plan));
         });
     });
     plan
 }
 
-fn ship_tile(ui: &mut Ui, gs: &GameState, s: &Ship, selected: bool, st: &mut FleetUi) {
+/// Every ship, the one you fly first, as rows to pick from (docs/DESIGN.md › Table): its tile (the accent's for the one
+/// you fly), its name with its ident and state, what it is and where, and its value over its jump range. The card is
+/// at most `height` tall (None: [`SHIP_ROWS_NARROW`] ships high), its rows scrolling inside it with the scroll bar
+/// showing, as `widgets::capped_list` shows it.
+fn ship_list(ui: &mut Ui, gs: &GameState, ships: &[&Ship], selected: Option<u64>, pick: &mut Option<u64>, height: Option<f32>) {
+    let count = if ships.len() == 1 { "1 ship".to_string() } else { format!("{} ships", ships.len()) };
+    let note = format!("{count} · {} with their modules", short_credits(gs.fleet.total_value()));
+    let top = ui.cursor().top();
+    widgets::panel(ui, "Your ships", &note, |_| {}, |ui| {
+        let gap = ui.spacing().item_spacing.y;
+        let rows = match height {
+            // What's left of `height` under the title, less the card's padding under the rows.
+            Some(h) => (h - (ui.cursor().top() - top) - space::CARD_PAD).max(SHIP_ROW_H),
+            // Whole rows, so none is cut in half.
+            None => SHIP_ROWS_NARROW * (SHIP_ROW_H + gap) - gap,
+        };
+        // The theme's floating bars hide until hovered; this one shows that there are more ships.
+        let scroll = &mut ui.spacing_mut().scroll;
+        scroll.dormant_handle_opacity = 0.5;
+        scroll.floating_allocated_width = scroll.bar_width + space::S4;
+        widgets::table(ui, "fleet-ships", |t| {
+            t.sense(Sense::click())
+                .vscroll(true)
+                .max_scroll_height(rows)
+                .column(widgets::flex_column(160.0))
+                .column(Column::exact(SHIP_FIGURES_W))
+                .body(|mut body| {
+                    for s in ships {
+                        body.row(SHIP_ROW_H, |mut row| {
+                            row.set_selected(selected == Some(s.id));
+                            row.col(|ui| ship_cell(ui, gs, s));
+                            row.col(|ui| ship_figures(ui, s));
+                            if row.response().on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                *pick = Some(s.id);
+                            }
+                        });
+                    }
+                });
+        });
+    });
+}
+
+/// A ship's cell in the list: its tile, then its name with its ident and state chips, what it is, and where it is.
+/// Its labels take no clicks, so a click anywhere on the row picks the ship.
+fn ship_cell(ui: &mut Ui, gs: &GameState, s: &Ship) {
     let current = Some(s.id) == gs.fleet.current_ship_id;
-    let fill = if selected { pal::CARD_HI } else { pal::CARD };
-    let stroke = if selected { egui::Stroke::new(1.5, pal::ACCENT) } else { egui::Stroke::NONE };
-    let resp = egui::Frame::new()
-        .fill(fill)
-        .stroke(stroke)
-        .corner_radius(14)
-        .inner_margin(14)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(if s.name.trim().is_empty() { &s.type_name } else { &s.name }).font(display(16.0)).color(pal::TEXT));
-                if current {
-                    badge(ui, "Active", pal::GOOD);
-                }
-                if s.hot {
-                    badge(ui, "Hot", pal::BAD);
-                }
+    widgets::icon_tile(ui, icon::ROCKET, SHIP_TILE, if current { pal::ACCENT } else { pal::TEXT });
+    ui.add_space(space::S12 - ui.spacing().item_spacing.x);
+    let named = !s.name.trim().is_empty();
+    let ident = s.ident.trim();
+    let chip = widgets::badge_size(ui, "A").y;
+    let block = chip + line_h(ui, role::SECONDARY) * 2.0 + 2.0 * 2.0;
+    ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), block), Layout::top_down(Align::Min), |ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = space::S8;
+            ui.spacing_mut().interact_size.y = 0.0;
+            // The chips keep their room; a long name ends in "…" (hover it for the whole name).
+            let chips: f32 = [(!ident.is_empty()).then_some(ident), current.then_some("Active"), s.hot.then_some("Hot")].into_iter().flatten().map(|t| widgets::badge_size(ui, t).x + space::S8).sum();
+            ui.scope(|ui| {
+                ui.set_max_width((ui.available_width() - chips).max(40.0));
+                ui.add(Label::new(NAME.text(if named { s.name.trim() } else { &s.type_name })).selectable(false).truncate());
             });
-            // A hull newer than this build's ship list has no pad to show, rather than a wrong one.
-            let kind = match nexus_data::ships::known_pad_size(&s.ship_type) {
-                Some(pad) => format!("{} · {pad} pad", s.type_name),
-                None => s.type_name.clone(),
-            };
-            ui.label(RichText::new(kind).color(pal::DIM));
-            ui.horizontal(|ui| {
-                if s.max_jump_range > 0.0 {
-                    ui.label(RichText::new(format!("{} {:.1} ly", icon::ARROW_FAT_RIGHT, s.max_jump_range)).color(pal::ACCENT_SOFT));
-                }
-                ui.label(RichText::new(short_credits(s.total_value())).color(pal::GOLD));
-                if s.engineered_modules() > 0 {
-                    ui.label(RichText::new(format!("{} {}", icon::WRENCH, s.engineered_modules())).color(pal::PURPLE));
-                }
-            });
-            let loc = match gs.ship_place(s) {
-                ShipPlace::WithYou => gs.location.situation(),
-                ShipPlace::Left(l) => format!("{} Left at {}", icon::MAP_PIN, l.text().unwrap_or_else(|| "a place your journal doesn't name".into())),
-                ShipPlace::Away => format!("{} Not with you: your journal doesn't say where you left it", icon::MAP_PIN),
-                ShipPlace::Stored(l) if l.in_transit_at(Timestamp::now()) => format!("{} In transit → {}", icon::TRUCK, l.text().unwrap_or_default()),
-                ShipPlace::Stored(l) => format!("{} {}", icon::MAP_PIN, l.text().unwrap_or_default()),
-                ShipPlace::Unknown => "Location unknown".into(),
-            };
-            ui.add(Label::new(RichText::new(loc).small().color(pal::DIM)).wrap());
-        })
-        .response
-        .interact(Sense::click());
-    if resp.clicked() {
-        st.selected = Some(s.id);
+            if !ident.is_empty() {
+                widgets::badge_mono(ui, ident);
+            }
+            if current {
+                badge(ui, "Active", pal::ACCENT);
+            }
+            if s.hot {
+                badge(ui, "Hot", pal::BAD);
+            }
+        });
+        ui.add(Label::new(role::SECONDARY.text(kind_line(s, false))).selectable(false).truncate());
+        ui.add(Label::new(role::SECONDARY.text(ship_where(gs, s).0)).selectable(false).truncate());
+    });
+}
+
+/// A ship's value over its jump range, at the right of its row.
+fn ship_figures(ui: &mut Ui, s: &Ship) {
+    let value = s.total_value();
+    let price = if value > 0 { short_credits(value) } else { "—".into() };
+    let jump = format!("{:.1} ly", s.max_jump_range);
+    let mut lines = vec![(if value > 0 { role::BODY.semibold().tabular() } else { role::BODY.with_color(pal::DIM) }, price.as_str())];
+    if s.max_jump_range > 0.0 {
+        lines.push((role::SECONDARY.tabular(), jump.as_str()));
     }
-    ui.add_space(4.0);
+    right_lines(ui, &lines);
+}
+
+/// What a ship is: its type when it has a name of its own, the pad it needs and its engineering ("Python · Medium pad ·
+/// 3 engineered modules"; `long`: "modules" said).
+fn kind_line(s: &Ship, long: bool) -> String {
+    let mut parts = Vec::new();
+    if !s.name.trim().is_empty() {
+        parts.push(s.type_name.clone());
+    }
+    // A hull newer than this build's ship list has no pad to show, rather than a wrong one.
+    if let Some(pad) = nexus_data::ships::known_pad_size(&s.ship_type) {
+        parts.push(format!("{} pad", pad_name(pad)));
+    }
+    let modules = if long { " modules" } else { "" };
+    match s.engineered_modules() {
+        0 => {}
+        1 => parts.push(format!("1 engineered{}", if long { " module" } else { "" })),
+        n => parts.push(format!("{n} engineered{modules}")),
+    }
+    parts.join(" · ")
+}
+
+/// Where a ship is, as a line after its icon, and its system to copy when there's one.
+fn ship_where(gs: &GameState, s: &Ship) -> (String, Option<String>) {
+    let system = |l: &ShipLocation| l.system.clone().filter(|s| !s.trim().is_empty());
+    match gs.ship_place(s) {
+        ShipPlace::WithYou => (format!("{} {}", icon::MAP_PIN, gs.location.situation()), Some(gs.location.system.clone()).filter(|s| !s.trim().is_empty())),
+        ShipPlace::Left(l) => (format!("{} Left at {}", icon::MAP_PIN, l.text().unwrap_or_else(|| "a place your journal doesn't name".into())), system(&l)),
+        ShipPlace::Away => (format!("{} Not with you: your journal doesn't say where you left it", icon::MAP_PIN), None),
+        ShipPlace::Stored(l) if l.in_transit_at(Timestamp::now()) => (format!("{} In transit → {}", icon::TRUCK, l.text().unwrap_or_default()), system(&l)),
+        ShipPlace::Stored(l) => (format!("{} {}", icon::MAP_PIN, l.text().unwrap_or_else(|| "Location unknown".into())), system(&l)),
+        ShipPlace::Unknown => (format!("{} Location unknown", icon::MAP_PIN), None),
+    }
 }
 
 fn slot_group(slot: &str) -> (u8, &'static str) {
@@ -413,238 +474,227 @@ fn slot_group(slot: &str) -> (u8, &'static str) {
     }
 }
 
-/// The Loadout card's buttons for the ship's build, as they read from left to right.
-#[derive(Clone, Copy)]
-enum BuildButton {
-    PlanChanges,
-    CopyBuild,
-    Edsy,
-    Coriolis,
+/// A credit figure for a fact, or a `DIM` dash when there's none (a ship whose loadout the game never wrote).
+fn credits_fact(v: i64) -> RichText {
+    if v > 0 { RichText::new(short_credits(v)) } else { RichText::new("—").color(pal::DIM) }
 }
 
-impl BuildButton {
-    const ALL: [BuildButton; 4] = [BuildButton::PlanChanges, BuildButton::CopyBuild, BuildButton::Edsy, BuildButton::Coriolis];
-
-    fn label(self) -> String {
-        match self {
-            BuildButton::PlanChanges => format!("{} Plan changes", icon::WRENCH),
-            BuildButton::CopyBuild => format!("{} Copy build", icon::COPY),
-            BuildButton::Edsy => format!("{} EDSY", icon::ARROW_SQUARE_OUT),
-            BuildButton::Coriolis => format!("{} Coriolis", icon::ARROW_SQUARE_OUT),
-        }
-    }
-
-    fn tip(self) -> Option<&'static str> {
-        match self {
-            BuildButton::PlanChanges => Some("Plan changes to this ship's modules and see what they come to (jump range, speed, shields, armour, power, cost), then find where to buy what's new"),
-            BuildButton::CopyBuild => Some("Copy the build as the game records it, to paste into EDSY, Coriolis or Where to buy"),
-            BuildButton::Edsy => Some("Open this exact build in edsy.org"),
-            BuildButton::Coriolis => Some("Open this exact build in coriolis.io"),
-        }
-    }
-}
-
-/// The build's buttons in a row; `right_to_left` adds them from the right edge, so they still read in the same
-/// order. Returns the one clicked.
-fn build_buttons(ui: &mut Ui, right_to_left: bool) -> Option<BuildButton> {
-    let mut clicked = None;
-    let mut add = |ui: &mut Ui, b: BuildButton| {
-        let r = ui.button(b.label());
-        let r = match b.tip() {
-            Some(tip) => r.on_hover_text(tip),
-            None => r,
-        };
-        if r.clicked() {
-            clicked = Some(b);
-        }
-    };
-    if right_to_left {
-        BuildButton::ALL.into_iter().rev().for_each(|b| add(ui, b));
-    } else {
-        BuildButton::ALL.into_iter().for_each(|b| add(ui, b));
-    }
-    clicked
-}
-
-/// The selected ship's loadout. Returns true when "Plan changes" was clicked.
-fn ship_detail(ui: &mut Ui, _gs: &GameState, s: &Ship) -> bool {
+/// The selected ship as the Dashboard's Ship card has it (Main.dc.html): its name, what it is and where (with its system
+/// to copy), its figures and facts, and what to do with its build; then its modules. Returns true when "Plan changes"
+/// was clicked.
+fn ship_detail(ui: &mut Ui, gs: &GameState, s: &Ship) -> bool {
     let mut plan = false;
-    card(ui, "Loadout", |ui| {
-        let name = RichText::new(s.display_name()).font(display(22.0));
-        match &s.loadout_json {
-            None => {
-                ui.add(Label::new(name).wrap());
+    let current = Some(s.id) == gs.fleet.current_ship_id;
+    let named = !s.name.trim().is_empty();
+    widgets::card_with(
+        ui,
+        "Ship",
+        // Right to left: the first is the rightmost.
+        |ui| {
+            if s.hot {
+                badge(ui, "Hot", pal::BAD);
             }
-            Some(json) => {
-                // The name and the buttons share a row while both fit whole; in a narrower card the buttons go under
-                // the name (and wrap if they must) instead of running over it.
-                let gap = ui.spacing().item_spacing.x;
-                let font = egui::TextStyle::Button.resolve(ui.style());
-                let pad = 2.0 * ui.spacing().button_padding.x;
-                let buttons_w: f32 = BuildButton::ALL.iter().map(|b| ui.painter().layout_no_wrap(b.label(), font.clone(), pal::TEXT).size().x + pad + gap).sum();
-                let name_w = ui.painter().layout_no_wrap(s.display_name(), display(22.0), pal::TEXT).size().x;
-                let clicked = if name_w + gap + buttons_w <= ui.available_width() {
-                    ui.horizontal(|ui| {
-                        ui.label(name);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| build_buttons(ui, true)).inner
-                    })
-                    .inner
-                } else {
-                    ui.add(Label::new(name).wrap());
-                    ui.horizontal_wrapped(|ui| build_buttons(ui, false)).inner
-                };
-                match clicked {
-                    Some(BuildButton::PlanChanges) => plan = true,
-                    Some(BuildButton::CopyBuild) => ui.ctx().copy_text(json.clone()),
-                    Some(BuildButton::Edsy) => {
-                        if let Some(url) = crate::export::edsy_url(json) {
-                            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
-                        }
-                    }
-                    Some(BuildButton::Coriolis) => {
-                        if let Some(url) = crate::export::coriolis_url(json) {
-                            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
-                        }
-                    }
-                    None => {}
+            if current {
+                badge(ui, "Active", pal::ACCENT).on_hover_text("The ship you fly");
+            }
+            if !s.ident.trim().is_empty() {
+                widgets::badge_mono(ui, s.ident.trim());
+            }
+        },
+        |ui| {
+            ui.scope(|ui| {
+                ui.spacing_mut().item_spacing.y = space::S4;
+                ui.add(Label::new(role::HEADING.text(if named { s.name.trim() } else { &s.type_name })).wrap());
+                let kind = kind_line(s, true);
+                if !kind.is_empty() {
+                    ui.add(Label::new(role::SECONDARY.paragraph(kind)).wrap());
                 }
+                let (place, system) = ship_where(gs, s);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = space::S4;
+                    ui.spacing_mut().interact_size.y = 0.0;
+                    ui.add(Label::new(role::SECONDARY.text(place)).truncate());
+                    if let Some(system) = &system {
+                        widgets::copy_icon(ui, system);
+                    }
+                });
+            });
+            widgets::block_gap(ui);
+            let jump = format!("{:.2} ly", s.max_jump_range);
+            let value = short_credits(s.total_value());
+            let rebuy = short_credits(s.rebuy);
+            let cargo = format!("{} t", s.cargo_capacity);
+            widgets::figure_row(
+                ui,
+                &[
+                    Figure::new(&jump, "Max jump").zero(s.max_jump_range <= 0.0).tip("With no cargo and the fuel for one jump, as the game gave it at the last loadout"),
+                    Figure::new(&value, "Value").zero(s.total_value() == 0).tip("The hull and its modules"),
+                    Figure::new(&rebuy, "Rebuy").zero(s.rebuy == 0),
+                    Figure::new(&cargo, "Cargo").zero(s.cargo_capacity == 0).tip("What its cargo racks hold"),
+                ],
+            );
+            widgets::divider(ui);
+            let seen = if s.loadout_ts.is_zero() { RichText::new("never").color(pal::DIM) } else { RichText::new(s.loadout_ts.to_local_string("%d %b %Y")) };
+            widgets::facts(
+                ui,
+                [
+                    ("Hull value", credits_fact(s.hull_value)),
+                    ("Modules", credits_fact(s.modules_value)),
+                    ("Unladen mass", RichText::new(format!("{:.1} t", s.unladen_mass))),
+                    ("Fuel tank", RichText::new(format!("{:.0} t", s.fuel_main_capacity))),
+                    ("Hull", RichText::new(format!("{:.0}%", s.hull_health * 100.0))),
+                    ("Loadout seen", seen),
+                ],
+            );
+            if let Some(json) = &s.loadout_json {
+                widgets::block_gap(ui);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::splat(space::S8);
+                    if widgets::primary_button(ui, "Plan changes")
+                        .on_hover_text("Plan changes to this ship's modules and see what they come to (jump range, speed, shields, armour, power, cost), then find where to buy what's new")
+                        .clicked()
+                    {
+                        plan = true;
+                    }
+                    if widgets::button(ui, &format!("{} Copy build", icon::COPY)).on_hover_text("Copy the build as the game records it, to paste into EDSY, Coriolis or Where to buy").clicked() {
+                        ui.ctx().copy_text(json.clone());
+                        widgets::toast(ui.ctx(), "Copied the build");
+                    }
+                    if widgets::button(ui, &format!("{} EDSY", icon::ARROW_SQUARE_OUT)).on_hover_text("Open this exact build in edsy.org").clicked()
+                        && let Some(url) = crate::export::edsy_url(json)
+                    {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                    }
+                    if widgets::button(ui, &format!("{} Coriolis", icon::ARROW_SQUARE_OUT)).on_hover_text("Open this exact build in coriolis.io").clicked()
+                        && let Some(url) = crate::export::coriolis_url(json)
+                    {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                    }
+                });
             }
-        }
-        Grid::new("shipstats").num_columns(6).spacing([14.0, 3.0]).show(ui, |ui| {
-            kv_inline(ui, "Jump range", format!("{:.2} ly", s.max_jump_range));
-            kv_inline(ui, "Cargo", format!("{} t", s.cargo_capacity));
-            kv_inline(ui, "Fuel", format!("{:.0} t", s.fuel_main_capacity));
-            ui.end_row();
-            kv_inline(ui, "Hull value", short_credits(s.hull_value));
-            kv_inline(ui, "Modules", short_credits(s.modules_value));
-            kv_inline(ui, "Rebuy", short_credits(s.rebuy));
-            ui.end_row();
-            kv_inline(ui, "Unladen mass", format!("{:.1} t", s.unladen_mass));
-            kv_inline(ui, "Hull", format!("{:.0}%", s.hull_health * 100.0));
-            kv_inline(ui, "Loadout seen", if s.loadout_ts.is_zero() { "never".into() } else { s.loadout_ts.to_local_string("%d %b %Y") });
-            ui.end_row();
-            if let Some(pad) = nexus_data::ships::known_pad_size(&s.ship_type) {
-                kv_inline(ui, "Landing pad", match pad {
-                    'L' => "Large",
-                    'M' => "Medium",
-                    _ => "Small",
-                }.into());
-                ui.end_row();
-            }
-        });
-    });
-    ui.add_space(8.0);
+        },
+    );
+    ui.add_space(widgets::GAP - ui.spacing().item_spacing.y);
     if s.modules.is_empty() {
         card(ui, "Modules", |ui| {
-            ui.label(RichText::new("No loadout recorded for this ship yet — fly it once and Elite Nexus captures the full build.").color(pal::DIM));
+            ui.add(Label::new(role::SECONDARY.paragraph("No loadout recorded for this ship yet — fly it once and Elite Nexus captures the full build.")).wrap());
         });
         return plan;
     }
     let mut modules: Vec<&ShipModule> = s.modules.iter().filter(|m| !m.item.contains("_cockpit") && !m.slot.eq_ignore_ascii_case("VesselVoice") && !m.slot.contains("Paint") && !m.slot.contains("Decal") && !m.slot.contains("Name") && !m.slot.contains("Bobble") && !m.slot.contains("Livery")).collect();
     modules.sort_by(|a, b| slot_group(&a.slot).0.cmp(&slot_group(&b.slot).0).then(a.slot.cmp(&b.slot)));
-    // Slot and Module are as wide as their longest text, Module only as far as the engineering badges leave room, and
-    // together at least the 370 they always had while the window allows. A name that still doesn't fit ends in "…" and
-    // shows whole on hover ("8A Mk II Supercharge Optimised Frame Shift Drive (SCO)"). Where a blueprint's badge and
-    // its experimental effect's side by side would squeeze Module below that, the effect goes under the blueprint in a
-    // taller row, so the badges always stay inside the table; Module then stops at those 370 and leaves the badges the
-    // rest, so few rows need the second line.
-    let slots: Vec<String> = modules.iter().map(|m| nexus_data::outfitting::slot_display(&m.slot)).collect();
+    let engineered = modules.iter().filter(|m| m.engineering.is_some()).count();
+    let note = match engineered {
+        0 => format!("{} modules, none engineered", modules.len()),
+        n => format!("{} modules, {n} engineered: point at a blueprint for what it changes", modules.len()),
+    };
+    widgets::panel(ui, "Modules", &note, |_| {}, |ui| module_table(ui, &modules));
+    plan
+}
+
+/// The ship's modules (docs/DESIGN.md › Table): each name over its slot, its engineering as chips that wrap (the
+/// blueprint by the game's name with its grade, then the experimental effect), and its value.
+fn module_table(ui: &mut Ui, modules: &[&ShipModule]) {
     let names: Vec<String> = modules.iter().map(|m| nexus_data::outfitting::display_name(&m.item)).collect();
-    let values: Vec<String> = modules.iter().map(|m| m.value.map(short_credits).unwrap_or_default()).collect();
+    let slots: Vec<String> = modules.iter().map(|m| nexus_data::outfitting::slot_display(&m.slot)).collect();
     // The game's names for blueprints ("G5 Increased FSD Range", not `FSD_LongRange`), as the Engineering page has them.
-    let blueprints: Vec<Option<String>> = modules.iter().map(|m| m.engineering.as_ref().map(|e| format!("G{} {}", e.level, nexus_data::engineering::blueprint_name(&m.item, &e.blueprint)))).collect();
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    let widest = |texts: &[String]| texts.iter().map(|t| ui.painter().layout_no_wrap(t.clone(), font.clone(), pal::TEXT).size().x + 8.0).fold(0.0, f32::max);
-    let gap = ui.spacing().item_spacing.x;
-    // Each row's blueprint and experimental badge widths (0: none), and the column they need side by side or stacked.
-    let badge_w: Vec<[f32; 2]> = modules
+    let tags: Vec<Vec<(String, egui::Color32)>> = modules
         .iter()
-        .zip(&blueprints)
-        .map(|(m, bp)| [bp.as_deref(), m.engineering.as_ref().and_then(|e| e.experimental.as_deref())].map(|t| t.map_or(0.0, |t| badge_size(ui, t).x)))
-        .collect();
-    let pair = |[b, x]: [f32; 2]| if x > 0.0 { b + gap + x } else { b };
-    let side_by_side = badge_w.iter().map(|w| pair(*w)).fold(120.0, f32::max);
-    let stacked = badge_w.iter().map(|[b, x]| b.max(*x)).fold(120.0, f32::max);
-    let slot_w = widest(&slots).clamp(130.0, 180.0);
-    let value_w = widest(&values).max(80.0);
-    let room = ui.available_width() - slot_w - value_w - 3.0 * gap;
-    let (module_want, floor) = (widest(&names), 370.0 - slot_w);
-    let stack = room - side_by_side < module_want.min(floor);
-    let (eng_w, module_max) = if stack { (stacked, module_want.min(floor)) } else { (side_by_side, module_want.max(floor)) };
-    let module_w = (room - eng_w).min(module_max).max(100.0);
-    // A row whose badges are stacked is one badge, and the 4 pt between them, taller.
-    let badge_h = badge_size(ui, "G5").y;
-    let heights: Vec<f32> = badge_w.iter().map(|w| if w[1] > 0.0 && pair(*w) > room - module_w { 36.0 + badge_h } else { 32.0 }).collect();
-    TableBuilder::new(ui)
-        .striped(true)
-        .resizable(false)
-        .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-        .column(Column::exact(slot_w).clip(true))
-        .column(Column::exact(module_w).clip(true))
-        .column(Column::exact(value_w))
-        .column(Column::remainder().clip(true))
-        .header(30.0, |mut h| {
-            for t in ["Slot", "Module", "Value", "Engineering"] {
-                h.col(|ui| {
-                    crate::widgets::th(ui, t);
-                });
+        .map(|m| match &m.engineering {
+            Some(e) => {
+                let mut t = vec![(format!("G{} {}", e.level, nexus_data::engineering::blueprint_name(&m.item, &e.blueprint)), pal::TEXT)];
+                t.extend(e.experimental.clone().map(|x| (x, pal::DIM)));
+                t
             }
+            None => Vec::new(),
         })
-        .body(|body| {
-            body.heterogeneous_rows(heights.iter().copied(), |mut row| {
-                let i = row.index();
-                let m = modules[i];
-                row.col(|ui| {
-                    ui.add(egui::Label::new(RichText::new(&slots[i]).color(pal::DIM)).truncate());
-                });
-                row.col(|ui| {
-                    let t = RichText::new(&names[i]);
-                    ui.add(egui::Label::new(if m.on { t } else { t.color(pal::FAINT) }).truncate());
-                });
-                row.col(|ui| {
-                    if m.value.is_some() {
-                        ui.label(RichText::new(&values[i]).color(pal::DIM));
-                    }
-                });
-                row.col(|ui| {
-                    if let (Some(e), Some(bp)) = (&m.engineering, &blueprints[i]) {
-                        let badges = |ui: &mut Ui| {
-                            badge(ui, bp, pal::PURPLE);
-                            if let Some(x) = &e.experimental {
-                                badge(ui, x, pal::ACCENT);
-                            }
-                        };
-                        let shown = if heights[i] > 32.0 {
-                            ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = 4.0;
-                                ui.add_space((ui.available_height() - 2.0 * badge_h - 4.0) / 2.0);
-                                badges(ui);
-                            })
-                        } else {
-                            ui.horizontal(badges)
-                        };
-                        shown.response.on_hover_ui(|ui| {
+        .collect();
+    let ctx = ui.ctx().clone();
+    widgets::table(ui, "fleet-modules", |t| {
+        t.vscroll(false)
+            .column(widgets::flex_column(180.0))
+            .column(widgets::flex_column(180.0))
+            .column(Column::exact(96.0))
+            .header(44.0, |mut h| {
+                h.col(|ui| widgets::th(ui, "Module"));
+                h.col(|ui| widgets::th(ui, "Engineering"));
+                h.col(|ui| widgets::right(ui, |ui| widgets::th(ui, "Value")));
+            })
+            .body(|body| {
+                // A row grows with its chips when they wrap onto a second line.
+                let width = body.widths().get(1).copied().unwrap_or(180.0);
+                let heights: Vec<f32> = tags.iter().map(|t| (widgets::badge_wrap_height(&ctx, t.iter().map(|(s, _)| s.as_str()), width) + 2.0 * space::S12).max(MODULE_ROW_H)).collect();
+                body.heterogeneous_rows(heights.into_iter(), |mut row| {
+                    let i = row.index();
+                    let m = modules[i];
+                    row.col(|ui| module_cell(ui, &names[i], &slots[i], m.on));
+                    let (_, cell) = row.col(|ui| {
+                        if !tags[i].is_empty() {
+                            widgets::badge_wrap(ui, tags[i].iter().map(|(t, c)| (t.as_str(), *c)));
+                        }
+                    });
+                    if let Some(e) = &m.engineering {
+                        cell.on_hover_ui(|ui| {
                             for md in &e.modifiers {
                                 if let Some(p) = md.improvement_pct() {
-                                    let col = if p >= 0.0 { pal::GOOD } else { pal::BAD };
-                                    ui.label(RichText::new(format!("{}: {:+.1}%", md.label, p)).color(col));
+                                    let ink = if p >= 0.0 { pal::GOOD } else { pal::BAD_TEXT };
+                                    ui.label(role::BODY.with_color(ink).text(format!("{}: {:+.1}%", md.label, p)));
                                 }
                             }
                         });
                     }
+                    row.col(|ui| {
+                        match m.value {
+                            Some(v) => widgets::td_num(ui, short_credits(v)),
+                            None => widgets::right(ui, |ui| ui.label(role::BODY.with_color(pal::DIM).text("—"))),
+                        };
+                    });
                 });
             });
-        });
-    plan
+    });
 }
 
-fn kv_inline(ui: &mut Ui, k: &str, v: String) {
-    ui.label(RichText::new(k).color(pal::DIM));
-    ui.label(RichText::new(v).color(pal::TEXT));
+/// A module's name over its slot, the block centred in its row; a module switched off says so, its name `DIM`. A name
+/// that doesn't fit ends in "…": hover it for the whole name.
+fn module_cell(ui: &mut Ui, name: &str, slot: &str, on: bool) {
+    let height = line_h(ui, role::BODY) + 2.0 + line_h(ui, role::SECONDARY);
+    ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), height), Layout::top_down(Align::Min), |ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        let look = if on { NAME } else { NAME.with_color(pal::DIM) };
+        ui.add(Label::new(look.text(name)).truncate());
+        let slot = if on { slot.to_string() } else { format!("{slot} · switched off") };
+        ui.add(Label::new(role::SECONDARY.text(slot)).truncate());
+    });
 }
 
 // ---------------------------------------------------------------------------------------------
 // Where to buy
+
+/// A filter card's controls are this tall (as widgets' buttons and chips are): a value shown among them sits level.
+const CONTROL_H: f32 = 30.0;
+/// A table row with a name over its system, and one with a line under them.
+const ROW_H: f32 = 58.0;
+const ROW_H3: f32 = 78.0;
+/// Where `widgets::NameCell` starts its name: after its 28-pt tile and 10 of space. A line under the name starts there too.
+const NAME_INDENT: f32 = 38.0;
+/// The name cell's tile, which its two lines are centred on.
+const NAME_TILE: f32 = 28.0;
+/// Under a checkbox's text, past its box (the theme's `icon_width` and `icon_spacing`).
+const CHECK_INDENT: f32 = 24.0;
+/// A left-aligned column after a right-aligned one starts this far in, clear of its figures.
+const DATA_INSET: f32 = 12.0;
+/// The item field, the system field and the paste card: about as wide as what goes in them.
+const ITEM_W: f32 = 320.0;
+const NEAR_W: f32 = 190.0;
+const PASTE_W: f32 = 760.0;
+/// The paste card keeps to `PASTE_W` only in a page at least this wide: 240 pt or more left beside it reads as meant.
+const PASTE_CAP_FROM: f32 = 1000.0;
+/// A ship to start from, as a pill names it (`widgets::pill`): 13 pt Medium.
+const PILL: Role = Role { weight: Weight::Medium, color: pal::TEXT, ..role::SECONDARY };
+
+/// Where Where to buy's stations come from, under what it found.
+const ONE_SOURCE: &str = "Stations, prices and data dates come from Spansh, which players' tools keep up to date through EDDN; a station's list is only as new as the last visit by someone who shares data. Fleet carriers move, and their owners change what they stock. Each station is checked for the exact module, a weapon's mount and a hull's own bulkheads included. To buy a whole build at once, switch to A whole build. Station data © Spansh (spansh.co.uk).";
+const BUILD_SOURCE: &str = "Stations, prices and data dates come from Spansh, which players' tools keep up to date through EDDN; a station's list is only as new as the last visit by someone who shares data. Outfitting rarely changes, but fleet carriers move and their owners change what they stock. Each station is checked for the exact module, a weapon's mount and the hull's own bulkheads included. Station data © Spansh (spansh.co.uk).";
 
 fn buy_tab(ui: &mut Ui, gs: &GameState, st: &mut BuyUi, spansh: &Spansh, rt: &tokio::runtime::Handle) -> Option<FleetAction> {
     let mut search_now = std::mem::take(&mut st.search) && st.build.is_some();
@@ -665,82 +715,207 @@ fn buy_tab(ui: &mut Ui, gs: &GameState, st: &mut BuyUi, spansh: &Spansh, rt: &to
     }
     let mut action = None;
     egui::ScrollArea::vertical().id_salt("buy").auto_shrink([false, false]).show(ui, |ui| {
-        widgets::segmented(ui, &mut st.mode, &[(Mode::One, "A ship or module"), (Mode::Build, "A whole build")]);
-        ui.add_space(widgets::GAP);
-        if st.mode == Mode::One {
-            action = one_card(ui, gs, st, spansh, rt, one_now);
-            return;
+        // What to look for, each way saying what it does.
+        let modes = [
+            widgets::Choice { value: Mode::One, icon: icon::MAGNIFYING_GLASS, title: "A ship or module", detail: "The nearest stations that sell one ship or module: type it and pick it from the list." },
+            widgets::Choice {
+                value: Mode::Build,
+                icon: icon::LIST_CHECKS,
+                title: "A whole build",
+                detail: "A build you paste or one of your ships, as a shopping list: the stations that sell all of it, or the stops that cover it between them.",
+            },
+        ];
+        if let Some(m) = widgets::choices(ui, st.mode, &modes, 280.0) {
+            st.mode = m;
         }
-        let avail = ui.available_width();
-        if avail >= 880.0 {
-            ui.horizontal_top(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_width((avail * 0.42).clamp(380.0, 560.0));
-                    build_card(ui, gs, st);
-                });
-                ui.add_space(widgets::GAP - ui.spacing().item_spacing.x);
-                ui.vertical(|ui| action = search_card(ui, gs, st, spansh, rt, search_now));
-            });
-        } else if st.build.is_some() {
-            // Stacked, the results come first and the list to edit under them.
-            action = search_card(ui, gs, st, spansh, rt, search_now);
-            ui.add_space(widgets::GAP);
-            build_card(ui, gs, st);
-        } else {
-            build_card(ui, gs, st);
-            ui.add_space(widgets::GAP);
-            action = search_card(ui, gs, st, spansh, rt, search_now);
-        }
+        ui.add_space(widgets::GAP - ui.spacing().item_spacing.y);
+        action = match st.mode {
+            Mode::One => one_view(ui, gs, st, spansh, rt, one_now),
+            Mode::Build => build_view(ui, gs, st, spansh, rt, search_now),
+        };
     });
     action
 }
 
-/// The build's shopping list, or where to paste one.
-fn build_card(ui: &mut Ui, gs: &GameState, st: &mut BuyUi) {
-    if st.build.is_none() {
-        card(ui, "Build", |ui| paste_box(ui, gs, st));
-        return;
+/// One ship or module: type it and pick it, and the nearest stations that sell it.
+fn one_view(ui: &mut Ui, gs: &GameState, st: &mut BuyUi, spansh: &Spansh, rt: &tokio::runtime::Handle, search_now: bool) -> Option<FleetAction> {
+    // A hull is bought where it lands (its own pad); a module, where the ship you fly lands.
+    let flying = gs.fleet.current();
+    let flying_type = flying.map(|s| s.ship_type.clone()).unwrap_or_default();
+    let busy = st.one_job.busy();
+    let mut run = search_now;
+    let mut clicked = false;
+    widgets::filter_card(ui, |f| {
+        f.field("Ship or module", "Type what you want to buy and pick it from the list", |ui| {
+            let width = ITEM_W.min(ui.available_width());
+            let done = widgets::autocomplete(ui, "buy-one", &mut st.item_text, "Anaconda, 6A FSD, gimballed multi-cannon…", width, |typed| {
+                shopping::suggest(typed, 80).into_iter().map(|i| widgets::Suggestion { text: i.name(), detail: i.kind(), starred: false }).collect()
+            });
+            if let Some(name) = done.picked.or_else(|| done.submitted.then(|| st.item_text.clone())) {
+                match pick_by_name(&name) {
+                    Ok(item) => {
+                        st.pick(item);
+                        run = true;
+                    }
+                    Err(e) => st.unpick(e),
+                }
+            }
+        });
+        let hull = st.item.map_or_else(|| flying_type.clone(), |i| i.pad_hull(&flying_type));
+        let who = match st.item {
+            Some(shopping::Item::Hull(s)) => format!("{} {}", a_or_an(&s.name), s.name),
+            _ => flying.map_or_else(|| "Your ship".into(), |s| format!("Your {}", s.type_name)),
+        };
+        st.one_pending |= search_fields(f, gs, &mut st.near, &mut st.carriers, &mut st.max_age, &hull, &who);
+        let ready = st.item.is_some() || !st.item_text.trim().is_empty();
+        clicked = f.action(|ui| find_button(ui, busy, ready, "Type a ship or module first"));
+    });
+    // A click searches for what the field says: typed over the last pick, it's looked up first.
+    if clicked && st.item.is_none_or(|i| i.name() != st.item_text.trim()) {
+        match pick_by_name(&st.item_text) {
+            Ok(item) => st.pick(item),
+            Err(e) => st.unpick(e),
+        }
     }
-    let (title, loadout) = match &st.build {
-        Some(b) => (b.name.clone().map_or_else(|| nexus_data::ships::ship_name(&b.ship), |n| format!("{n} · {}", nexus_data::ships::ship_name(&b.ship))), b.loadout.clone()),
-        None => return,
+    if let Some(item) = st.item
+        && !st.one_job.busy()
+        && (clicked || run || (st.one_pending && st.one_job.last.is_some()))
+    {
+        let (near, from) = near_ref(gs, &st.near);
+        start_search(ui, &mut st.one_job, spansh, rt, Search::new(&[item.need()], &item.pad_hull(&flying_type), near, st.carriers, st.max_age), from);
+        st.one_pending = false;
+    }
+    ui.add_space(space::S12);
+    if let Some(e) = &st.item_error {
+        error_line(ui, e);
+        ui.add_space(space::S8);
+    }
+    let idle = match st.item {
+        Some(item) => {
+            widgets::results_line(ui, &format!("{} · {}", item.name(), item.kind()), &found_count(&st.one_job));
+            if let Some(u) = item.need().unlock {
+                ui.add_space(space::S8);
+                widgets::banner(ui, Tone::Warn, &format!("{}:", u.label()), u.explain());
+            }
+            ui.add_space(space::S12);
+            ("No search yet", "Find stations asks Spansh for the nearest stations that sell it.")
+        }
+        None => ("Pick a ship or module first", "Type what you want to buy and pick it from the list: Elite Nexus finds the nearest stations that sell it, starports, outposts, settlements and fleet carriers."),
     };
+    let action = results(ui, &st.one_job, "buy-one", idle);
+    ui.add_space(space::S12);
+    footnote(ui, ONE_SOURCE);
+    action
+}
+
+/// A whole build: the search's settings over its shopping list and what the search found, side by side.
+fn build_view(ui: &mut Ui, gs: &GameState, st: &mut BuyUi, spansh: &Spansh, rt: &tokio::runtime::Handle, search_now: bool) -> Option<FleetAction> {
+    let Some(ship) = st.build.as_ref().map(|b| b.ship.clone()) else {
+        paste_card(ui, gs, st);
+        return None;
+    };
+    let name = nexus_data::ships::ship_name(&ship);
+    let who = format!("{} {name}", a_or_an(&name));
+    let busy = st.job.busy();
+    let wanted = st.needs.iter().filter(|n| n.buy).count();
+    let mut clicked = false;
+    widgets::filter_card(ui, |f| {
+        // A changed setting searches again once there are results to change, after the search running now if one is.
+        st.pending |= search_fields(f, gs, &mut st.near, &mut st.carriers, &mut st.max_age, &ship, &who);
+        clicked = f.action(|ui| find_button(ui, busy, wanted > 0, "Nothing ticked to buy"));
+    });
+    if (clicked || search_now || (st.pending && st.job.last.is_some())) && !busy && wanted > 0 {
+        let (near, from) = near_ref(gs, &st.near);
+        start_search(ui, &mut st.job, spansh, rt, Search::new(&st.needs, &ship, near, st.carriers, st.max_age), from);
+        st.pending = false;
+    }
+    ui.add_space(space::S12);
+    let (what, idle) = if wanted == 0 {
+        ("Nothing ticked to buy: tick what you need on the shopping list.", ("Nothing ticked to buy", "Tick what you need on the shopping list, then Find stations."))
+    } else {
+        (
+            "Stations that sell everything ticked on the shopping list, nearest first; where none does, the stops that cover it between them.",
+            ("No search yet", "Find stations asks Spansh for the nearest stations that sell everything ticked: starports, outposts, settlements and fleet carriers."),
+        )
+    };
+    widgets::results_line(ui, what, &found_count(&st.job));
+    ui.add_space(space::S12);
+    let mut action = None;
+    let avail = ui.available_width();
+    if avail >= 880.0 {
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width((avail * 0.42).clamp(380.0, 560.0));
+                list_card(ui, st);
+            });
+            ui.add_space(widgets::GAP - ui.spacing().item_spacing.x);
+            ui.vertical(|ui| action = results(ui, &st.job, "buy-build", idle));
+        });
+    } else {
+        // Stacked, what the search found comes first and the list to edit under it.
+        action = results(ui, &st.job, "buy-build", idle);
+        ui.add_space(widgets::GAP);
+        list_card(ui, st);
+    }
+    ui.add_space(space::S12);
+    footnote(ui, BUILD_SOURCE);
+    action
+}
+
+/// The build's shopping list: the hull and each module once, ticked to buy, and why what isn't ticked needn't be.
+fn list_card(ui: &mut Ui, st: &mut BuyUi) {
+    let Some((title, loadout)) = st.build.as_ref().map(|b| {
+        let hull = nexus_data::ships::ship_name(&b.ship);
+        (b.name.as_ref().map_or_else(|| hull.clone(), |n| format!("{n} · {hull}")), b.loadout.clone())
+    }) else {
+        return;
+    };
+    let to_buy = st.needs.iter().filter(|n| n.buy).count();
+    let note = format!("{to_buy} of {} to buy · from {}", st.needs.len(), st.source);
     let mut change = false;
-    card_with(
+    widgets::panel(
         ui,
         &title,
+        &note,
+        |ui| change = widgets::button(ui, "Change").on_hover_text("Paste another build or pick another ship").clicked(),
         |ui| {
-            change = widgets::button(ui, "Change").on_hover_text("Paste another build or pick another ship").clicked();
-            if ui.button(format!("{} Coriolis", icon::ARROW_SQUARE_OUT)).on_hover_text("Open this build in coriolis.io: power, shields, jump range").clicked()
-                && let Some(url) = crate::export::coriolis_url(&loadout)
-            {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
-            }
-            if ui.button(format!("{} EDSY", icon::ARROW_SQUARE_OUT)).on_hover_text("Open this build in edsy.org: power, shields, jump range").clicked()
-                && let Some(url) = crate::export::edsy_url(&loadout)
-            {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
-            }
-        },
-        |ui| {
-            let to_buy = st.needs.iter().filter(|n| n.buy).count();
-            ui.label(RichText::new(format!("{to_buy} of {} to buy · from {}", st.needs.len(), st.source)).color(pal::DIM));
             // A build they have all of (one of their own ships): say so, rather than leave an empty list to puzzle over.
             if to_buy == 0 && st.needs.iter().all(|n| n.had) {
-                ui.add_space(4.0);
-                ui.add(Label::new(RichText::new(format!("{} You have all of it already: the hull, and every module fitted on it or in your storage. Tick what you'd buy again, for a second ship like it, or plan changes to it on the Plan a loadout tab.", icon::CHECK_CIRCLE)).color(pal::GOOD)).wrap());
+                widgets::callout(
+                    ui,
+                    Tone::Info,
+                    "You have all of it already:",
+                    "the hull, and every module fitted on it or in your storage. Tick what you'd buy again, for a second ship like it, or plan changes to it on the Plan a loadout tab.",
+                    "",
+                );
             }
-            ui.add_space(2.0);
             let mut last = None;
             for n in &mut st.needs {
-                if last != Some(n.group) {
+                if last == Some(n.group) {
+                    ui.add_space(2.0);
+                    widgets::hairline(ui);
+                    ui.add_space(10.0);
+                } else {
                     widgets::section(ui, n.group.label());
                     last = Some(n.group);
                 }
                 need_row(ui, n);
             }
-            ui.add_space(4.0);
+            widgets::block_gap(ui);
             footnote(ui, "Untick what you don't need to buy. Stations sell modules plain: engineer them afterwards.");
+            widgets::block_gap(ui);
+            ui.horizontal_wrapped(|ui| {
+                if widgets::button(ui, &format!("{} EDSY", icon::ARROW_SQUARE_OUT)).on_hover_text("Open this build in edsy.org: power, shields, jump range").clicked()
+                    && let Some(url) = crate::export::edsy_url(&loadout)
+                {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                }
+                if widgets::button(ui, &format!("{} Coriolis", icon::ARROW_SQUARE_OUT)).on_hover_text("Open this build in coriolis.io: power, shields, jump range").clicked()
+                    && let Some(url) = crate::export::coriolis_url(&loadout)
+                {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                }
+            });
         },
     );
     if change {
@@ -750,40 +925,53 @@ fn build_card(ui: &mut Ui, gs: &GameState, st: &mut BuyUi) {
     }
 }
 
+/// One row of the shopping list: ticked to buy (its name and how many), then what it carries (an unlock, engineering)
+/// and why it may not need buying.
 fn need_row(ui: &mut Ui, n: &mut Need) {
     let name = if n.count > 1 { format!("{} ×{}", n.name, n.count) } else { n.name.clone() };
-    let col = if n.buy { pal::TEXT } else { pal::DIM };
-    ui.checkbox(&mut n.buy, RichText::new(name).color(col));
-    let extra = n.unlock.is_some() || n.note.is_some() || !n.engineering.is_empty();
-    if extra {
+    let look = if n.buy { role::BODY } else { role::BODY.with_color(pal::DIM) };
+    ui.checkbox(&mut n.buy, look.text(name));
+    if n.unlock.is_none() && n.note.is_none() && n.engineering.is_empty() {
+        return;
+    }
+    // Under the name, past the box: wrapped lines start there too.
+    ui.add_space(space::S4 - ui.spacing().item_spacing.y);
+    egui::Frame::new().inner_margin(egui::Margin { left: CHECK_INDENT as i8, ..Default::default() }).show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
-            ui.add_space(26.0);
-            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.spacing_mut().item_spacing = Vec2::new(space::S8, space::S4);
+            // Lines as tall as their text and chips, not a control's height.
+            ui.spacing_mut().interact_size.y = 0.0;
             if let Some(u) = n.unlock {
                 badge(ui, u.label(), pal::WARN).on_hover_text(u.explain());
             }
             if !n.engineering.is_empty() {
                 let mut e = n.engineering.clone();
                 e.dedup();
-                badge(ui, &e.join(" · "), pal::PURPLE).on_hover_text("Engineered in the build: stations sell the plain module, and engineers do the rest");
+                badge(ui, &e.join(" · "), pal::TEXT).on_hover_text("Engineered in the build: stations sell the plain module, and engineers do the rest");
             }
             if let Some(note) = &n.note {
-                ui.label(RichText::new(note).size(size::FOOTNOTE).color(pal::DIM));
+                ui.label(role::SECONDARY.text(note));
             }
         });
-    }
+    });
+}
+
+/// Where a build comes from, before there's one: pasted, or one of the commander's ships.
+fn paste_card(ui: &mut Ui, gs: &GameState, st: &mut BuyUi) {
+    ui.scope(|ui| {
+        // A form reads best about a line's length wide, where that leaves a clear space beside it; in a narrower
+        // window the card takes the whole width rather than stop just short of the cards above it.
+        if ui.available_width() >= PASTE_CAP_FROM {
+            ui.set_max_width(PASTE_W);
+        }
+        card(ui, "Build", |ui| paste_box(ui, gs, st));
+    });
 }
 
 fn paste_box(ui: &mut Ui, gs: &GameState, st: &mut BuyUi) {
-    ui.add(
-        Label::new(
-            RichText::new("Paste a ship build: exported from EDSY (OPS › Export… › SLEF) or Coriolis (name the build, then Export › SLEF), a link from EDSY or Coriolis that opens a build, or one of your ships' builds copied on the Ships tab.")
-                .color(pal::DIM),
-        )
-        .wrap(),
-    );
-    ui.add_space(8.0);
-    let edit = ui.add(TextEdit::multiline(&mut st.paste).hint_text("Paste the build here").desired_rows(4).desired_width(f32::INFINITY));
+    ui.add(Label::new(role::BODY.paragraph("Paste a build or pick one of your ships, and this finds the nearest stations that sell all of it: starports, outposts, settlements and fleet carriers.")).wrap());
+    widgets::block_gap(ui);
+    let edit = widgets::labelled(ui, "Paste a build", |ui| ui.add(TextEdit::multiline(&mut st.paste).hint_text("Paste the build here").desired_rows(4).desired_width(f32::INFINITY)));
     // A pasted build reads at once, and a paste it can't read says why.
     if edit.changed() {
         match shopping::parse_build(&st.paste) {
@@ -794,38 +982,37 @@ fn paste_box(ui: &mut Ui, gs: &GameState, st: &mut BuyUi) {
             Err(e) => st.error = (!st.paste.trim().is_empty()).then_some(e),
         }
     }
-    ui.add_space(6.0);
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-        let ready = !st.paste.trim().is_empty();
-        if ui.add_enabled_ui(ready, |ui| widgets::primary_button(ui, "Read build")).inner.clicked() {
-            match shopping::parse_build(&st.paste) {
-                Ok(b) => st.load(b, "pasted".into(), gs),
-                Err(e) => st.error = Some(e),
-            }
-        }
-    });
+    ui.add(
+        Label::new(role::SECONDARY.paragraph(
+            "A ship build exported from EDSY (OPS › Export… › SLEF) or Coriolis (name the build, then Export › SLEF), a link from EDSY or Coriolis that opens a build, or one of your ships' builds copied on the Ships tab.",
+        ))
+        .wrap(),
+    );
     if let Some(e) = &st.error {
-        ui.add_space(4.0);
-        ui.add(Label::new(RichText::new(format!("{} {e}", icon::WARNING_CIRCLE)).color(pal::BAD)).wrap());
+        error_line(ui, e);
+    }
+    ui.add_space(space::S4);
+    let ready = !st.paste.trim().is_empty();
+    if ui.add_enabled_ui(ready, |ui| widgets::primary_button(ui, "Read build")).inner.clicked() {
+        match shopping::parse_build(&st.paste) {
+            Ok(b) => st.load(b, "pasted".into(), gs),
+            Err(e) => st.error = Some(e),
+        }
     }
     // Every ship, in the Ships tab's order; one whose modules the journal never recorded can't be picked, and says why.
     let mut mine: Vec<&Ship> = gs.fleet.ships.values().collect();
     mine.sort_by(|a, b| (Some(b.id) == gs.fleet.current_ship_id).cmp(&(Some(a.id) == gs.fleet.current_ship_id)).then(b.total_value().cmp(&a.total_value())));
-    if !mine.is_empty() {
-        ui.add_space(10.0);
-        ui.label(RichText::new("Or start from one of your ships").color(pal::DIM));
-        ui.add_space(4.0);
-        let mut pick = None;
+    if mine.is_empty() {
+        return;
+    }
+    widgets::divider(ui);
+    let mut pick = None;
+    widgets::labelled(ui, "Or start from one of your ships", |ui| {
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+            ui.spacing_mut().item_spacing = Vec2::splat(space::S8);
             for s in &mine {
-                let name = ship_label(s);
                 let known = s.loadout_json.is_some();
-                // A pill as widgets::pill draws it, greyed when there's no build. (Not add_enabled_ui: its child Ui gets
-                // only the rest of the row, and the name then wraps a letter a line.)
-                let text = RichText::new(&name).size(size::CALLOUT).color(pal::TEXT);
-                let r = ui.add_enabled(known, egui::Button::new(text).fill(pal::CARD_HI).corner_radius(egui::CornerRadius::same(255)).min_size(egui::vec2(0.0, 30.0)));
+                let r = ship_pill(ui, known, &ship_label(s));
                 if r.clicked() {
                     pick = Some(*s);
                 }
@@ -834,20 +1021,26 @@ fn paste_box(ui: &mut Ui, gs: &GameState, st: &mut BuyUi) {
                 }
             }
         });
-        let unknown = mine.iter().filter(|s| s.loadout_json.is_none()).count();
-        if unknown > 0 {
-            ui.add_space(2.0);
-            let which = match unknown {
-                n if n == mine.len() => "None of your ships has a recorded build yet".to_string(),
-                1 => "One of your ships has no recorded build yet, so it can't be picked".to_string(),
-                n => format!("{n} of your {} ships have no recorded build yet, so they can't be picked", mine.len()),
-            };
-            footnote(ui, &format!("{which}. {WHEN_BUILDS_ARE_RECORDED}"));
-        }
-        if let Some(s) = pick {
-            st.load_ship(s, gs);
-        }
+    });
+    let unknown = mine.iter().filter(|s| s.loadout_json.is_none()).count();
+    if unknown > 0 {
+        ui.add_space(space::S4);
+        let which = match unknown {
+            n if n == mine.len() => "None of your ships has a recorded build yet".to_string(),
+            1 => "One of your ships has no recorded build yet, so it can't be picked".to_string(),
+            n => format!("{n} of your {} ships have no recorded build yet, so they can't be picked", mine.len()),
+        };
+        footnote(ui, &format!("{which}. {WHEN_BUILDS_ARE_RECORDED}"));
     }
+    if let Some(s) = pick {
+        st.load_ship(s, gs);
+    }
+}
+
+/// A ship to start from, as a pill: greyed when it has no build. (Not `add_enabled_ui` around `widgets::pill`: its child
+/// Ui gets only the rest of the row, and the name then wraps a letter a line.)
+fn ship_pill(ui: &mut Ui, enabled: bool, name: &str) -> Response {
+    ui.add_enabled(enabled, egui::Button::new(PILL.text(name)).fill(pal::CARD_HI).corner_radius(corner::CONTROL).min_size(Vec2::new(0.0, CONTROL_H)))
 }
 
 /// A ship as a pill names it: "Wayfarer · Krait Phantom", or the type alone when it has no name of its own (or is
@@ -860,127 +1053,14 @@ fn ship_label(s: &Ship) -> String {
 /// Why a ship has no build to start from.
 const WHEN_BUILDS_ARE_RECORDED: &str = "The game writes a ship's modules to its journal only while you fly it (when you board it, log in in it or change its outfitting), and the journals Elite Nexus has read have none for ships you haven't flown since they begin. Fly a ship once and its build appears.";
 
-/// Where to search, the search button and what it found.
-fn search_card(ui: &mut Ui, gs: &GameState, st: &mut BuyUi, spansh: &Spansh, rt: &tokio::runtime::Handle, search_now: bool) -> Option<FleetAction> {
-    let mut action = None;
-    card(ui, "Find stations", |ui| {
-        let Some(build) = &st.build else {
-            ui.add(Label::new(RichText::new("Paste a build or pick one of your ships, and this finds the nearest stations that sell all of it: starports, outposts, settlements and fleet carriers.").color(pal::DIM)).wrap());
-            return;
-        };
-        let ship = build.ship.clone();
-        let name = nexus_data::ships::ship_name(&ship);
-        // A changed setting searches again once there are results to change, after the search running now if one is.
-        st.pending |= search_settings(ui, gs, st, &ship, &format!("{} {name}", a_or_an(&name)));
-        ui.add_space(4.0);
-        let busy = st.job.busy();
-        let wanted = st.needs.iter().filter(|n| n.buy).count();
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(10.0, 10.0);
-            let label = if busy { format!("{} Searching…", icon::HOURGLASS) } else { format!("{} Find stations", icon::MAGNIFYING_GLASS) };
-            let clicked = ui.add_enabled_ui(!busy && wanted > 0, |ui| widgets::primary_button(ui, &label)).inner.clicked();
-            if (clicked || search_now || (st.pending && st.job.last.is_some())) && !busy && wanted > 0 {
-                let (near, from) = near_ref(gs, &st.near);
-                start_search(ui, &mut st.job, spansh, rt, Search::new(&st.needs, &ship, near, st.carriers, st.max_age), from);
-                st.pending = false;
-            }
-            if busy {
-                ui.spinner();
-                ui.label(RichText::new("Spansh checks the nearest stations first, a page at a time").color(pal::DIM));
-            } else if wanted == 0 {
-                ui.label(RichText::new("Nothing ticked to buy").color(pal::DIM));
-            }
-        });
-        ui.add_space(8.0);
-        action = found(ui, &st.job);
-        ui.add_space(6.0);
-        footnote(
-            ui,
-            "Stations, prices and data dates come from Spansh, which players' tools keep up to date through EDDN; a station's list is only as new as the last visit by someone who shares data. Outfitting rarely changes, but fleet carriers move and their owners change what they stock. Each station is checked for the exact module, a weapon's mount and the hull's own bulkheads included.",
-        );
-        ui.label(RichText::new("Station data © Spansh (spansh.co.uk)").size(size::CAPTION).color(pal::FAINT));
-    });
-    action
-}
-
-/// One ship or module: type it, pick it, and the nearest stations that sell it.
-fn one_card(ui: &mut Ui, gs: &GameState, st: &mut BuyUi, spansh: &Spansh, rt: &tokio::runtime::Handle, search_now: bool) -> Option<FleetAction> {
-    let mut action = None;
-    card(ui, "Find a ship or module", |ui| {
-        ui.add(Label::new(RichText::new("Type what you want to buy and pick it from the list: Elite Nexus finds the nearest stations that sell it, starports, outposts, settlements and fleet carriers.").color(pal::DIM)).wrap());
-        ui.add_space(8.0);
-        let width = ui.available_width().min(560.0);
-        let done = widgets::autocomplete(ui, "buy-one", &mut st.item_text, "A ship or module: Anaconda, 6A FSD, gimballed multi-cannon…", width, |typed| {
-            shopping::suggest(typed, 80).into_iter().map(|i| widgets::Suggestion { text: i.name(), detail: i.kind(), starred: false }).collect()
-        });
-        let mut run = search_now;
-        if let Some(name) = done.picked.or_else(|| done.submitted.then(|| st.item_text.clone())) {
-            match pick_by_name(&name) {
-                Ok(item) => {
-                    st.pick(item);
-                    run = true;
-                }
-                Err(e) => st.unpick(e),
-            }
-        }
-        if let Some(e) = &st.item_error {
-            ui.add_space(4.0);
-            ui.add(Label::new(RichText::new(format!("{} {e}", icon::WARNING_CIRCLE)).color(pal::BAD)).wrap());
-        }
-        ui.add_space(10.0);
-        // A hull is bought where it lands (its own pad); a module, where the ship you fly lands.
-        let flying = gs.fleet.current();
-        let flying_type = flying.map(|s| s.ship_type.clone()).unwrap_or_default();
-        let hull = st.item.map_or_else(|| flying_type.clone(), |i| i.pad_hull(&flying_type));
-        let who = match st.item {
-            Some(shopping::Item::Hull(s)) => format!("{} {}", a_or_an(&s.name), s.name),
-            _ => flying.map_or_else(|| "Your ship".into(), |s| format!("Your {}", s.type_name)),
-        };
-        st.one_pending |= search_settings(ui, gs, st, &hull, &who);
-        ui.add_space(4.0);
-        let busy = st.one_job.busy();
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(10.0, 10.0);
-            let label = if busy { format!("{} Searching…", icon::HOURGLASS) } else { format!("{} Find stations", icon::MAGNIFYING_GLASS) };
-            let typed = !st.item_text.trim().is_empty();
-            let clicked = ui.add_enabled_ui(!busy && (st.item.is_some() || typed), |ui| widgets::primary_button(ui, &label)).inner.clicked();
-            // A click searches for what the field says: typed over the last pick, it's looked up first.
-            if clicked && st.item.is_none_or(|i| i.name() != st.item_text.trim()) {
-                match pick_by_name(&st.item_text) {
-                    Ok(item) => st.pick(item),
-                    Err(e) => st.unpick(e),
-                }
-            }
-            if let Some(item) = st.item
-                && !busy
-                && (clicked || run || (st.one_pending && st.one_job.last.is_some()))
-            {
-                let (near, from) = near_ref(gs, &st.near);
-                start_search(ui, &mut st.one_job, spansh, rt, Search::new(&[item.need()], &item.pad_hull(&flying_type), near, st.carriers, st.max_age), from);
-                st.one_pending = false;
-            }
-            if busy {
-                ui.spinner();
-                ui.label(RichText::new("Spansh checks the nearest stations first, a page at a time").color(pal::DIM));
-            } else if let Some(item) = st.item {
-                ui.label(RichText::new(format!("{} · {}", item.name(), item.kind())).color(pal::DIM));
-                if let Some(u) = item.need().unlock {
-                    badge(ui, u.label(), pal::WARN).on_hover_text(u.explain());
-                }
-            } else {
-                ui.label(RichText::new("Pick a ship or module first").color(pal::DIM));
-            }
-        });
-        ui.add_space(8.0);
-        action = found(ui, &st.one_job);
-        ui.add_space(6.0);
-        footnote(
-            ui,
-            "Stations, prices and data dates come from Spansh, which players' tools keep up to date through EDDN; a station's list is only as new as the last visit by someone who shares data. Fleet carriers move, and their owners change what they stock. Each station is checked for the exact module, a weapon's mount and a hull's own bulkheads included. To buy a whole build at once, switch to A whole build.",
-        );
-        ui.label(RichText::new("Station data © Spansh (spansh.co.uk)").size(size::CAPTION).color(pal::FAINT));
-    });
-    action
+/// The view's search, last in its filter card: Find stations, greyed (saying why) until there's something to look for,
+/// and what it's doing while it searches. True when clicked.
+fn find_button(ui: &mut Ui, busy: bool, ready: bool, why: &str) -> bool {
+    if busy {
+        widgets::busy_button(ui, "Searching…");
+        return false;
+    }
+    ui.add_enabled_ui(ready, |ui| widgets::primary_button(ui, "Find stations")).inner.on_disabled_hover_text(why).clicked()
 }
 
 /// What a picked or typed name is: the suggestion of that name (each is offered once), else a lookup by name.
@@ -992,25 +1072,35 @@ fn pick_by_name(name: &str) -> Result<shopping::Item, String> {
     shopping::suggest(name, 200).into_iter().find(|i| i.name().eq_ignore_ascii_case(name)).map_or_else(|| shopping::find_item(name), Ok)
 }
 
-/// Where to search from and which stations count, all in view: near which system, the landing pad `hull` needs
-/// (`who` lands there: "An Anaconda", "Your Kestrel Mk II"), fleet carriers, and how old a station's list may be.
-/// Returns true when a setting changed (the system: once Enter is pressed).
-fn search_settings(ui: &mut Ui, gs: &GameState, st: &mut BuyUi, hull: &str, who: &str) -> bool {
+/// Where to search from and which stations count, as fields of the view's filter card: near which system, the landing
+/// pad `hull` needs (`who` lands there: "An Anaconda", "Your Kestrel Mk II"), fleet carriers, and how old a station's
+/// list may be. Returns true when a setting changed (the system: once Enter is pressed).
+fn search_fields(f: &mut widgets::Filters, gs: &GameState, near: &mut String, carriers: &mut bool, max_age: &mut Option<u32>, hull: &str, who: &str) -> bool {
     let mut changed = false;
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(10.0, 10.0);
-        ui.label(RichText::new("Near").color(pal::DIM));
-        let near = ui.add(TextEdit::singleline(&mut st.near).hint_text(gs.location.system.as_str()).desired_width(190.0).margin(egui::Margin::symmetric(10, 6)));
-        changed |= near.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    f.field("Near", "The system to search from; left empty, where you are. Press Enter to search from a system typed here.", |ui| {
+        let r = ui.add(TextEdit::singleline(near).hint_text(gs.location.system.as_str()).desired_width(NEAR_W).margin(egui::Margin::symmetric(10, 6)));
+        changed |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    });
+    f.field("Landing pad", "", |ui| {
         // A hull newer than this build's ship list is searched with any pad (Search::new), and says so.
-        match nexus_data::ships::known_pad_size(hull) {
-            Some(pad) => badge(ui, &format!("{pad} pad"), pal::GRAY).on_hover_text(format!("{who} lands on {} pads: stations without one are left out.", pad_word(pad))),
-            None if hull.is_empty() => badge(ui, "Any pad", pal::GRAY).on_hover_text("Elite Nexus doesn't know which ship you fly yet, so stations with any pad are listed: check a station's pads before you fly there."),
-            None => badge(ui, "Pad unknown", pal::WARN).on_hover_text(format!("This version of Elite Nexus doesn't know which landing pad the {} needs (a ship newer than it), so stations with any pad are listed: check a station's pads before you fly there.", nexus_data::ships::ship_name(hull))),
+        let (text, color, tip) = match nexus_data::ships::known_pad_size(hull) {
+            Some(pad) => (pad_name(pad), pal::TEXT, format!("{who} lands on {} pads: stations without one are left out.", pad_word(pad))),
+            None if hull.is_empty() => ("Any", pal::TEXT, "Elite Nexus doesn't know which ship you fly yet, so stations with any pad are listed: check a station's pads before you fly there.".to_string()),
+            None => (
+                "Unknown",
+                pal::WARN,
+                format!("This version of Elite Nexus doesn't know which landing pad the {} needs (a ship newer than it), so stations with any pad are listed: check a station's pads before you fly there.", nexus_data::ships::ship_name(hull)),
+            ),
         };
-        changed |= widgets::toggle(ui, &mut st.carriers, "Fleet carriers").on_hover_text("Carriers sell what their owner stocks, and they move. Those that let only the owner's friends or squadron dock are left out.").changed();
-        ui.label(RichText::new("Outfitting data no older than").color(pal::DIM));
-        changed |= widgets::segmented(ui, &mut st.max_age, &[(None, "Any age"), (Some(30), "30 days"), (Some(7), "7 days")]);
+        // Level with the controls beside it.
+        let width = widgets::badge_size(ui, text).x;
+        ui.allocate_ui_with_layout(Vec2::new(width, CONTROL_H), Layout::left_to_right(Align::Center), |ui| badge(ui, text, color)).inner.on_hover_text(tip);
+    });
+    f.field("Include", "", |ui| {
+        changed |= widgets::chip_toggle(ui, carriers, "Fleet carriers").on_hover_text("Carriers sell what their owner stocks, and they move. Those that let only the owner's friends or squadron dock are left out.").changed();
+    });
+    f.field("Outfitting data no older than", "", |ui| {
+        changed |= widgets::segmented(ui, max_age, &[(None, "Any age"), (Some(30), "30 days"), (Some(7), "7 days")]);
     });
     changed
 }
@@ -1037,68 +1127,127 @@ fn pad_word(pad: char) -> &'static str {
     }
 }
 
-/// The search's answer: the stations that sell everything, or the stops that cover it between them.
-fn outcome(ui: &mut Ui, out: &Outcome, q: &Search, from: &str) -> Option<FleetAction> {
+fn pad_name(pad: char) -> &'static str {
+    match pad {
+        'L' => "Large",
+        'M' => "Medium",
+        _ => "Small",
+    }
+}
+
+/// What's wrong with what was typed or pasted, under its field: `BAD_TEXT` after its icon.
+fn error_line(ui: &mut Ui, text: &str) {
+    ui.add(Label::new(role::SECONDARY.with_color(pal::BAD_TEXT).paragraph(format!("{} {text}", icon::WARNING_CIRCLE))).wrap());
+}
+
+/// What a search found, dimmed under a progress bar while the next one runs; before any search, what to do first
+/// (`idle`: a title and a line).
+fn results(ui: &mut Ui, slot: &Slot<Found>, id: &str, idle: (&str, &str)) -> Option<FleetAction> {
+    let busy = slot.busy();
+    if slot.last.is_none() && !busy {
+        card(ui, "", |ui| empty(ui, icon::STOREFRONT, idle.0, idle.1));
+        return None;
+    }
+    widgets::loading(ui, busy, "Searching Spansh…", "The nearest stations first, a page at a time", |ui| found(ui, slot, id))
+}
+
+/// A search's answer, or its error.
+fn found(ui: &mut Ui, slot: &Slot<Found>, id: &str) -> Option<FleetAction> {
+    match &slot.last {
+        Some((_, _, Err(e))) => {
+            widgets::banner(ui, Tone::Danger, e, "");
+            None
+        }
+        Some((q, from, Ok(out))) => outcome(ui, out, q, from, id),
+        None => None,
+    }
+}
+
+/// How many stations the last search lists and how long it took ("20 stations in 3.1 s"); empty before one.
+fn found_count(slot: &Slot<Found>) -> String {
+    let Some((_, _, Ok(out))) = &slot.last else { return String::new() };
+    let n = if !out.one_stop.is_empty() {
+        out.one_stop.len()
+    } else if out.first.is_none() {
+        0
+    } else if out.second.is_some() {
+        2
+    } else {
+        1 + out.elsewhere.iter().filter(|(_, seller)| seller.is_some()).count()
+    };
+    let count = if n == 1 { "1 station".to_string() } else { format!("{n} stations") };
+    match slot.took {
+        Some(t) => format!("{count} in {:.1} s", t.as_secs_f64()),
+        None => count,
+    }
+}
+
+/// The search's answer: the stations that sell everything, or the stops that cover it between them, in a panel whose
+/// line says what Spansh matched and what was left out.
+fn outcome(ui: &mut Ui, out: &Outcome, q: &Search, from: &str, id: &str) -> Option<FleetAction> {
     let n = q.wanted.len();
     let all: Vec<usize> = (0..n).collect();
+    let stats = stats_text(out, q);
     if !out.one_stop.is_empty() {
         let what = if n == 1 { format!("Nearest to {from} that sell {}", q.wanted[0].name) } else { format!("Nearest to {from} that sell all {n}") };
-        ui.label(RichText::new(what).font(display(size::HEADLINE)).color(pal::GOLD));
-        stats_line(ui, out, q);
-        ui.add_space(6.0);
-        let rows: Vec<Row> = out.one_stop.iter().map(|o| Row { offer: o, items: all.clone(), distance: format!("{:.1} ly", o.distance_ly) }).collect();
-        let action = offers_table(ui, "buy-one-stop", &rows, q);
-        arx_note(ui, &rows, q);
-        return action;
+        let rows: Vec<Stop> = out.one_stop.iter().map(|o| Stop { offer: o, items: all.clone(), distance: format!("{:.1} ly", o.distance_ly) }).collect();
+        return widgets::panel(ui, &what, &stats, |_| {}, |ui| {
+            let action = offers_table(ui, &format!("{id}-one-stop"), &rows, q);
+            arx_note(ui, &rows, q);
+            action
+        });
     }
     let Some(first) = &out.first else {
         let what = if n == 1 { q.wanted[0].name.clone() } else { format!("any of these {n} items") };
-        empty(ui, icon::STOREFRONT, "No station found", &format!("Spansh knows no station near {from} that sells {what}{}. Try without the data-age limit, with fleet carriers, or from another system.", pad_clause(q)));
+        card(ui, "", |ui| {
+            empty(ui, icon::STOREFRONT, "No station found", &format!("Spansh knows no station near {from} that sells {what}{}. Try without the data-age limit, with fleet carriers, or from another system.", pad_clause(q)));
+        });
         return None;
     };
-    ui.label(RichText::new(format!("No station near {from} sells all {n}")).font(display(size::HEADLINE)).color(pal::WARN));
-    stats_line(ui, out, q);
-    ui.add_space(6.0);
     let have: Vec<usize> = all.iter().copied().filter(|&i| first.sells(i)).collect();
     let rest: Vec<usize> = all.iter().copied().filter(|&i| !first.sells(i)).collect();
-    let mut rows = vec![Row { offer: first, items: have.clone(), distance: format!("{:.1} ly", first.distance_ly) }];
-    if let Some(second) = &out.second {
-        rows.push(Row { offer: second, items: rest.clone(), distance: format!("+{:.1} ly", second.distance_ly) });
-        let action = offers_table(ui, "buy-stops", &rows, q);
-        ui.add_space(4.0);
-        footnote(ui, &format!("Two stops: {} sells {} of the {n}, and {}, {:.1} ly further, the rest.", first.station, have.len(), second.station, second.distance_ly));
-        arx_note(ui, &rows, q);
-        return action;
-    }
-    // No second stop has all the rest: the nearest seller of each piece.
-    let mut nowhere = Vec::new();
-    for (i, seller) in &out.elsewhere {
-        match seller {
-            Some(o) => rows.push(Row { offer: o, items: vec![*i], distance: format!("{:.1} ly", o.distance_ly) }),
-            None => nowhere.extend(q.wanted.get(*i).map(|w| w.name.as_str())),
+    let mut rows = vec![Stop { offer: first, items: have.clone(), distance: format!("{:.1} ly", first.distance_ly) }];
+    widgets::panel(ui, &format!("No station near {from} sells all {n}"), &stats, |_| {}, |ui| {
+        if let Some(second) = &out.second {
+            rows.push(Stop { offer: second, items: rest.clone(), distance: format!("+{:.1} ly", second.distance_ly) });
+            widgets::callout(ui, Tone::Info, "Two stops:", &format!("{} sells {} of the {n}, and {}, {:.1} ly further, the rest.", first.station, have.len(), second.station, second.distance_ly), "");
+            ui.add_space(space::S8);
+            let action = offers_table(ui, &format!("{id}-stops"), &rows, q);
+            arx_note(ui, &rows, q);
+            return action;
         }
-    }
-    let action = offers_table(ui, "buy-stops", &rows, q);
-    ui.add_space(4.0);
-    footnote(ui, &format!("{} sells {} of the {n}. No one station near it sells the rest, so the rows under it are the nearest seller of each other piece.", first.station, have.len()));
-    arx_note(ui, &rows, q);
-    if !nowhere.is_empty() {
-        ui.add(Label::new(RichText::new(format!("{} No station Spansh knows near {from} sells: {}.", icon::WARNING_CIRCLE, nowhere.join(", "))).color(pal::WARN)).wrap());
-    }
-    if out.not_looked_up > 0 {
-        footnote(ui, &format!("{} more weren't looked up one by one (at most {} are).", out.not_looked_up, shopping::SINGLES));
-    }
-    action
+        // No second stop has all the rest: the nearest seller of each piece.
+        let mut nowhere = Vec::new();
+        for (i, seller) in &out.elsewhere {
+            match seller {
+                Some(o) => rows.push(Stop { offer: o, items: vec![*i], distance: format!("{:.1} ly", o.distance_ly) }),
+                None => nowhere.extend(q.wanted.get(*i).map(|w| w.name.as_str())),
+            }
+        }
+        widgets::callout(ui, Tone::Info, &format!("{} sells {} of the {n}.", first.station, have.len()), "No one station near it sells the rest, so the rows under it are the nearest seller of each other piece.", "");
+        ui.add_space(space::S8);
+        let action = offers_table(ui, &format!("{id}-stops"), &rows, q);
+        arx_note(ui, &rows, q);
+        if !nowhere.is_empty() {
+            ui.add_space(space::S8);
+            widgets::callout(ui, Tone::Warn, &format!("No station Spansh knows near {from} sells:"), &format!("{}.", nowhere.join(", ")), "");
+        }
+        if out.not_looked_up > 0 {
+            ui.add_space(space::S8);
+            footnote(ui, &format!("{} more weren't looked up one by one (at most {} are).", out.not_looked_up, shopping::SINGLES));
+        }
+        action
+    })
 }
 
 /// When none of the listed stations has a credit price for the hull: new hulls are sold for ARX
 /// first (early access), and FDevIDs isn't a reliable guide to when that ends.
-fn arx_note(ui: &mut Ui, rows: &[Row], q: &Search) {
+fn arx_note(ui: &mut Ui, rows: &[Stop], q: &Search) {
     let Some(hull) = q.wanted.iter().position(|w| w.hull) else { return };
     let sellers: Vec<_> = rows.iter().filter_map(|r| r.offer.sells.iter().find(|(i, _)| *i == hull)).collect();
     if !sellers.is_empty() && sellers.iter().all(|(_, price)| price.is_none()) {
-        ui.add_space(2.0);
-        ui.add(Label::new(RichText::new(format!("{} Spansh lists no credit price for the {} at these stations: it may still be sold for ARX only (early access), so the totals leave it out.", icon::INFO, q.wanted[hull].name)).color(pal::WARN)).wrap());
+        ui.add_space(space::S8);
+        widgets::callout(ui, Tone::Warn, &format!("Spansh lists no credit price for the {} at these stations:", q.wanted[hull].name), "it may still be sold for ARX only (early access), so the totals leave it out.", "");
     }
 }
 
@@ -1111,61 +1260,78 @@ fn pad_clause(q: &Search) -> String {
 }
 
 /// One station in a results table: what to buy there, and its distance as shown.
-struct Row<'a> {
+struct Stop<'a> {
     offer: &'a Offer,
     items: Vec<usize>,
     distance: String,
 }
 
-/// Stations with their distance, data age, price and buttons. Inside the tab's own scroll area,
-/// so the table doesn't scroll by itself.
-fn offers_table(ui: &mut Ui, id: &str, rows: &[Row], q: &Search) -> Option<FleetAction> {
+/// The stations found: each name over its system (with a copy button), how far, how fresh its list is, what the row
+/// costs there, and buttons to plot a route or open it on Spansh. Inside the tab's own scroll area, so the table doesn't
+/// scroll by itself.
+fn offers_table(ui: &mut Ui, id: &str, rows: &[Stop], q: &Search) -> Option<FleetAction> {
     let mut action = None;
-    TableBuilder::new(ui)
-        .id_salt(id)
-        .vscroll(false)
-        .striped(true)
-        .resizable(false)
-        .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-        .column(Column::remainder().at_least(150.0).clip(true))
-        .column(Column::initial(72.0))
-        .column(Column::initial(78.0))
-        .column(Column::initial(92.0))
-        .column(Column::initial(68.0))
-        .header(28.0, |mut h| {
-            for t in ["Station", "Distance", "Data", "Price", ""] {
-                h.col(|ui| widgets::th(ui, t));
-            }
-        })
-        .body(|mut body| {
-            for r in rows {
-                let lines = 2 + usize::from(r.offer.state.is_some()) + usize::from(r.items.len() < q.wanted.len());
-                body.row(12.0 + 18.0 * lines as f32, |mut row| {
-                    row.col(|ui| station_cell(ui, r, q));
-                    row.col(|ui| {
-                        ui.label(RichText::new(&r.distance).color(pal::TEXT));
-                    });
-                    row.col(|ui| {
-                        let (age, col) = data_age(r.offer.updated);
-                        ui.label(RichText::new(age).color(col)).on_hover_text("When Spansh last had this station's outfitting list (the shipyard too, for a hull)");
-                    });
-                    row.col(|ui| price_cell(ui, r, q));
-                    row.col(|ui| {
-                        if widgets::icon_button(ui, icon::NAVIGATION_ARROW, "Plot a route there on the Navigation page").clicked() {
-                            action = Some(FleetAction::PlotTo(r.offer.system.clone()));
-                        }
-                        if r.offer.market_id > 0 && widgets::icon_button(ui, icon::ARROW_SQUARE_OUT, "Open on Spansh: everything this station sells").clicked() {
-                            ui.ctx().open_url(egui::OpenUrl::new_tab(nexus_spansh::station_url(r.offer.market_id)));
-                        }
-                    });
+    // What every station sells without a price (free bulkheads, say) is said once under the table, not on every row.
+    let everywhere = rows.first().map(unpriced).filter(|u| !u.is_empty() && rows.iter().all(|r| unpriced(r) == *u));
+    widgets::table(ui, id, |t| {
+        t.vscroll(false)
+            .column(widgets::flex_column(180.0))
+            .column(Column::exact(84.0))
+            .column(Column::exact(100.0))
+            .column(Column::exact(100.0))
+            .column(Column::exact(68.0))
+            .header(44.0, |mut h| {
+                h.col(|ui| widgets::th(ui, "Station"));
+                h.col(|ui| widgets::right(ui, |ui| widgets::th(ui, "Distance")));
+                h.col(|ui| {
+                    ui.add_space(DATA_INSET);
+                    widgets::th(ui, "Data");
                 });
-            }
-        });
+                h.col(|ui| widgets::right(ui, |ui| widgets::th(ui, "Price")));
+                h.col(|_| {});
+            })
+            .body(|mut body| {
+                for r in rows {
+                    let split = r.items.len() < q.wanted.len();
+                    body.row(if split { ROW_H3 } else { ROW_H }, |mut row| {
+                        row.col(|ui| station_cell(ui, r, q));
+                        row.col(|ui| distance_cell(ui, r));
+                        row.col(|ui| {
+                            // Clear of the distances, which end at the column's right edge.
+                            ui.add_space(DATA_INSET);
+                            let (age, dot) = data_age(r.offer.updated);
+                            widgets::status_dot(ui, dot, &age).on_hover_text("When Spansh last had this station's outfitting list (the shipyard too, for a hull)");
+                        });
+                        row.col(|ui| price_cell(ui, r, q, everywhere.is_none()));
+                        row.col(|ui| {
+                            if widgets::icon_button(ui, icon::NAVIGATION_ARROW, "Plot a route there on the Navigation page").clicked() {
+                                action = Some(FleetAction::PlotTo(r.offer.system.clone()));
+                            }
+                            if r.offer.market_id > 0 && widgets::icon_button(ui, icon::ARROW_SQUARE_OUT, "Open on Spansh: everything this station sells").clicked() {
+                                ui.ctx().open_url(egui::OpenUrl::new_tab(nexus_spansh::station_url(r.offer.market_id)));
+                            }
+                        });
+                    });
+                }
+            });
+    });
+    // A hull without a price is the ARX note's (`arx_note`).
+    let names: Vec<&str> = everywhere.iter().flatten().filter_map(|&i| q.wanted.get(i)).filter(|w| !w.hull).map(|w| w.name.as_str()).collect();
+    if !names.is_empty() {
+        ui.add_space(space::S8);
+        let them = if names.len() == 1 { "it" } else { "them" };
+        footnote(ui, &format!("Spansh has no price for {} at these stations, so the totals leave {them} out.", list_or_count(&names)));
+    }
     action
 }
 
+/// The items a row's total leaves out: those its station sells with no price on Spansh.
+fn unpriced(r: &Stop) -> Vec<usize> {
+    r.items.iter().copied().filter(|i| r.offer.sells.iter().any(|(j, p)| j == i && p.is_none())).collect()
+}
+
 /// What was left out of the stations Spansh matched, and why.
-fn stats_line(ui: &mut Ui, out: &Outcome, q: &Search) {
+fn stats_text(out: &Outcome, q: &Search) -> String {
     let s = &out.stats;
     let mut parts = Vec::new();
     if s.not_exact > 0 {
@@ -1183,51 +1349,107 @@ fn stats_line(ui: &mut Ui, out: &Outcome, q: &Search) {
         line.push_str(&format!(": {}", parts.join(", ")));
     }
     line.push('.');
-    footnote(ui, &line);
+    line
 }
 
-/// The station's name over its system (click to copy), its state, and what to buy there.
-fn station_cell(ui: &mut Ui, r: &Row, q: &Search) {
+/// The station's name over its system (with a copy button for the system), its kind as its icon, the state Spansh last
+/// saw it in, and for a stop that sells only part of the list, what to buy there. A click on the name opens it on
+/// Spansh.
+fn station_cell(ui: &mut Ui, r: &Stop, q: &Search) {
     let o = r.offer;
-    ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = 1.0;
-        let (mark, tip) = if o.carrier {
-            (format!("{} ", icon::ANCHOR), "Fleet carrier: its owner stocks it, and it moves")
-        } else if o.planetary {
-            (format!("{} ", icon::PLANET), "Planetary port or settlement")
-        } else {
-            (String::new(), "")
-        };
-        let name = ui.add(Label::new(RichText::new(format!("{mark}{}", o.station)).color(pal::TEXT)).truncate());
-        let kind = o.station_type.as_deref().unwrap_or("Station");
-        name.on_hover_text(if tip.is_empty() { kind.to_string() } else { format!("{kind}. {tip}") });
-        let sys = match o.arrival_ls {
-            Some(ls) => format!("{} · {ls:.0} ls", o.system),
-            None => o.system.clone(),
-        };
-        if ui.add(Label::new(RichText::new(sys).size(size::CAPTION).color(pal::DIM)).truncate().sense(Sense::click())).on_hover_text("Click to copy the system").clicked() {
-            ui.ctx().copy_text(o.system.clone());
+    let (glyph, tip) = if o.carrier {
+        (icon::ANCHOR, "Fleet carrier: its owner stocks it, and it moves")
+    } else if o.planetary {
+        (icon::PLANET, "Planetary port or settlement")
+    } else {
+        (icon::STOREFRONT, "")
+    };
+    let kind = o.station_type.as_deref().unwrap_or("Station");
+    let mut about = if tip.is_empty() { kind.to_string() } else { format!("{kind}. {tip}") };
+    if o.state.is_some() {
+        about.push_str("\n\nSpansh last saw the station in this state: its services may be down");
+    }
+    if o.market_id > 0 {
+        about.push_str("\n\nClick to open it on Spansh: everything this station sells");
+    }
+    let name = |ui: &mut Ui| {
+        let mut cell = widgets::NameCell::new(glyph, &o.station).system(&o.system);
+        if o.carrier {
+            cell = cell.mono();
         }
         if let Some(state) = &o.state {
-            badge(ui, state, pal::WARN).on_hover_text("Spansh last saw the station in this state: its services may be down");
+            cell = cell.tag(state, pal::WARN);
         }
-        if r.items.len() < q.wanted.len() {
-            let names: Vec<&str> = r.items.iter().filter_map(|&i| q.wanted.get(i)).map(|w| w.name.as_str()).collect();
-            ui.add(Label::new(RichText::new(format!("Buy {} here", list_or_count(&names))).size(size::CAPTION).color(pal::ACCENT_SOFT)).truncate()).on_hover_text(names.join("\n"));
+        let resp = cell.show(ui).on_hover_text(about.as_str());
+        if o.market_id > 0 && resp.clicked() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(nexus_spansh::station_url(o.market_id)));
         }
+    };
+    if r.items.len() >= q.wanted.len() {
+        name(ui);
+        return;
+    }
+    // A stop for part of the list: what to buy there, under the name, the three lines centred in the row together.
+    let names: Vec<&str> = r.items.iter().filter_map(|&i| q.wanted.get(i)).map(|w| w.name.as_str()).collect();
+    let block = (line_h(ui, role::BODY) + line_h(ui, role::LABEL)).max(NAME_TILE) + space::S4 + line_h(ui, role::SECONDARY);
+    ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), block), Layout::top_down(Align::Min), |ui| {
+        ui.spacing_mut().item_spacing.y = space::S4;
+        name(ui);
+        egui::Frame::new().inner_margin(egui::Margin { left: NAME_INDENT as i8, ..Default::default() }).show(ui, |ui| {
+            ui.add(Label::new(role::SECONDARY.with_color(pal::TEXT).text(format!("Buy {} here", list_or_count(&names)))).truncate()).on_hover_text(names.join("\n"));
+        });
     });
 }
 
-/// What the row's items cost there, and a tooltip for what has no price.
-fn price_cell(ui: &mut Ui, r: &Row, q: &Search) {
+/// How far the station is ("8.0 ly", "+4.2 ly" from the stop before), over how far it is from the system's arrival star.
+fn distance_cell(ui: &mut Ui, r: &Stop) {
+    let ls = r.offer.arrival_ls.map(|ls| format!("{} ls", nexus_data::names::group_digits(ls.round() as i64)));
+    let mut lines = vec![(role::BODY.tabular(), r.distance.as_str())];
+    if let Some(ls) = &ls {
+        lines.push((role::SECONDARY.tabular(), ls.as_str()));
+    }
+    right_lines(ui, &lines);
+}
+
+/// What the row's items cost there, with how many have no price on Spansh (the total leaves them out) under it when
+/// `count_unpriced` (not when every row lacks the same ones: the table says so once).
+fn price_cell(ui: &mut Ui, r: &Stop, q: &Search, count_unpriced: bool) {
     let (total, unpriced) = r.offer.cost(&r.items, &q.wanted);
-    let price = if total > 0 { short_credits(total as i64) } else { "—".into() };
-    let label = ui.label(RichText::new(price).color(pal::GOLD));
+    let cell = if total > 0 {
+        let price = short_credits(total as i64);
+        let missing = format!("{unpriced} unpriced");
+        let mut lines = vec![(role::BODY.semibold().tabular(), price.as_str())];
+        if unpriced > 0 && count_unpriced {
+            lines.push((role::SECONDARY.tabular(), missing.as_str()));
+        }
+        right_lines(ui, &lines)
+    } else {
+        right_lines(ui, &[(role::BODY.with_color(pal::DIM), "—")])
+    };
     if unpriced > 0 {
         let hull = r.items.iter().any(|&i| q.wanted.get(i).is_some_and(|w| w.hull) && r.offer.sells.iter().any(|(j, p)| *j == i && p.is_none()));
         let why = if hull { " A hull without a credit price may be sold for ARX only (early access)." } else { "" };
-        label.on_hover_text(format!("{unpriced} of these have no price on Spansh, so the total leaves them out.{why}"));
+        cell.on_hover_text(format!("{unpriced} of these have no price on Spansh, so the total leaves them out.{why}"));
     }
+}
+
+/// Lines against a table cell's right edge, the block centred in the row: a figure over what qualifies it ("8.0 ly"
+/// over "1,512 ls"). The response is the block's, for a tooltip.
+fn right_lines(ui: &mut Ui, lines: &[(Role, &str)]) -> Response {
+    const GAP: f32 = 1.0;
+    let height = lines.iter().map(|(look, _)| line_h(ui, *look)).sum::<f32>() + GAP * lines.len().saturating_sub(1) as f32;
+    ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), height), Layout::top_down(Align::Max), |ui| {
+        ui.spacing_mut().item_spacing.y = GAP;
+        for (look, text) in lines {
+            ui.add(Label::new(look.text(*text)).selectable(false));
+        }
+    })
+    .response
+}
+
+/// A line's height in `look`, as a label lays it out.
+fn line_h(ui: &Ui, look: Role) -> f32 {
+    ui.ctx().fonts_mut(|f| f.row_height(&look.font()))
 }
 
 /// "the Anaconda and 4A Gimballed Multi-cannon", "these 22".
@@ -1241,7 +1463,8 @@ fn list_or_count(names: &[&str]) -> String {
     }
 }
 
-/// "today", "3 d ago", "5 wk ago", "7 mo ago": green within a week, warning past a month.
+/// "today", "3 d ago", "5 wk ago", "7 mo ago", and the colour of its dot: green within a week, grey within a month,
+/// yellow past it.
 fn data_age(updated: Option<i64>) -> (String, egui::Color32) {
     let Some(t) = updated else { return ("unknown".into(), pal::FAINT) };
     let days = (nexus_journal::Timestamp::now().0 - t).max(0) / 86_400;
@@ -1252,8 +1475,8 @@ fn data_age(updated: Option<i64>) -> (String, egui::Color32) {
         60..=729 => format!("{} mo ago", days / 30),
         _ => format!("{} y ago", days / 365),
     };
-    let col = if days <= 7 { pal::GOOD } else if days <= 30 { pal::DIM } else { pal::WARN };
-    (text, col)
+    let dot = if days <= 7 { pal::GOOD } else if days <= 30 { pal::GRAY } else { pal::WARN };
+    (text, dot)
 }
 
 #[cfg(test)]
