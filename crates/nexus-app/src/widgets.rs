@@ -3102,6 +3102,119 @@ pub fn results_count(n: usize, took: Option<std::time::Duration>) -> String {
     }
 }
 
+/// A [`filter_card`]'s action as an icon (`Market.dc.html`'s Search again, for a search that runs by itself as the
+/// filters change and only needs a way to run again): a `CARD_HI` square as tall as a [`segmented`] control, the icon
+/// in `TEXT`, what it does in its tooltip. Put it in [`Filters::action`].
+pub fn icon_action(ui: &mut Ui, icon: &str, tip: &str) -> Response {
+    const SIDE: f32 = 32.0;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(SIDE), Sense::click());
+    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), tip));
+    if ui.is_rect_visible(rect) {
+        let fill = if resp.is_pointer_button_down_on() {
+            pal::CONTROL
+        } else if resp.hovered() {
+            ui.visuals().widgets.hovered.weak_bg_fill
+        } else {
+            pal::CARD_HI
+        };
+        let p = ui.painter();
+        p.rect_filled(rect, CornerRadius::same(9), fill);
+        p.text(rect.center(), Align2::CENTER_CENTER, icon, FontId::proportional(17.0), pal::TEXT);
+        if resp.has_focus() {
+            p.rect_stroke(rect.expand(2.0), CornerRadius::same(11), Stroke::new(2.0, pal::ACCENT), egui::StrokeKind::Outside);
+        }
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip)
+}
+
+/// [`number`] as a [`filter_card`] draws it (`Market.dc.html`'s Prices no older than): − and + as ghost buttons and the
+/// value between them in 13 pt SemiBold, on a `FIELD` track as tall as a [`segmented`] control, which it sits beside.
+/// The same steps, typing ("50k") and dragging as [`number`]; the response is the value's and reports `changed()`.
+pub fn number_field(ui: &mut Ui, value: &mut f64, range: std::ops::RangeInclusive<f64>, steps: Steps, decimals: usize, suffix: &str) -> Response {
+    const INSET: f32 = 3.0;
+    const SIDE: f32 = 26.0;
+    const GAP: f32 = 2.0;
+    let (lo, hi) = (*range.start(), *range.end());
+    let before = *value;
+    let font = role::SECONDARY.semibold().tabular().font();
+    // Room for the widest value, so the track keeps its size as the value changes.
+    let widest = [lo, hi].map(|v| ui.painter().layout_no_wrap(format!("{}{suffix}", grouped(v, decimals)), font.clone(), pal::TEXT).size().x);
+    let mid = (widest[0].max(widest[1]) + 16.0).max(56.0);
+    let (rect, track) = ui.allocate_exact_size(Vec2::new(2.0 * (INSET + SIDE + GAP) + mid, SIDE + 2.0 * INSET), Sense::hover());
+    let minus_rect = Rect::from_min_size(rect.min + Vec2::splat(INSET), Vec2::splat(SIDE));
+    let value_rect = Rect::from_min_size(Pos2::new(minus_rect.right() + GAP, minus_rect.top()), Vec2::new(mid, SIDE));
+    let plus_rect = Rect::from_min_size(Pos2::new(value_rect.right() + GAP, minus_rect.top()), Vec2::splat(SIDE));
+    if ui.is_rect_visible(rect) {
+        ui.painter().rect_filled(rect, CornerRadius::same(9), pal::FIELD);
+    }
+    let minus = field_step(ui, minus_rect, track.id.with("minus"), egui_phosphor::regular::MINUS, *value > lo);
+    let plus = field_step(ui, plus_rect, track.id.with("plus"), egui_phosphor::regular::PLUS, *value < hi);
+    // The value: click to type, drag to slide; inside the track, so the cursor stays after it.
+    let mut cell = ui.new_child(egui::UiBuilder::new().max_rect(value_rect).layout(Layout::centered_and_justified(egui::Direction::LeftToRight)));
+    let s = cell.style_mut();
+    s.spacing.interact_size = Vec2::new(mid, SIDE);
+    s.spacing.button_padding = Vec2::new(6.0, 0.0);
+    s.text_styles.insert(egui::TextStyle::Button, font);
+    s.drag_value_text_style = egui::TextStyle::Button;
+    s.visuals.override_text_color = Some(pal::TEXT);
+    let w = &mut s.visuals.widgets;
+    for v in [&mut w.inactive, &mut w.hovered, &mut w.active] {
+        v.bg_stroke = Stroke::NONE;
+        v.expansion = 0.0;
+        v.corner_radius = CornerRadius::same(6);
+    }
+    w.inactive.weak_bg_fill = Color32::TRANSPARENT;
+    w.hovered.weak_bg_fill = pal::CARD_HI;
+    w.active.weak_bg_fill = pal::CONTROL;
+    let speed = match steps {
+        Steps::By(d) => d / 4.0,
+        Steps::Through(_) => (hi - lo) / 600.0,
+    };
+    let mut resp = cell.add(
+        egui::DragValue::new(&mut *value)
+            .range(range.clone())
+            .speed(speed)
+            .fixed_decimals(decimals)
+            .suffix(suffix)
+            .custom_formatter(move |v, _| grouped(v, decimals))
+            .custom_parser(move |s| parse_typed(s, suffix)),
+    );
+    let round = |v: f64| {
+        let k = 10f64.powi(decimals as i32);
+        ((v * k).round() / k).clamp(lo, hi)
+    };
+    if minus.clicked() {
+        *value = round(steps.step(*value, false, lo, hi));
+    }
+    if plus.clicked() {
+        *value = round(steps.step(*value, true, lo, hi));
+    }
+    if *value != before {
+        resp.mark_changed();
+    }
+    resp
+}
+
+/// The − or + of a [`number_field`]: a ghost button in `rect`, its glyph `DIM` (`TEXT` while hovered).
+fn field_step(ui: &mut Ui, rect: Rect, id: egui::Id, glyph: &str, enabled: bool) -> Response {
+    let resp = ui.interact(rect, id, if enabled { Sense::click() } else { Sense::hover() });
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        if enabled && resp.hovered() {
+            p.rect_filled(rect, CornerRadius::same(6), if resp.is_pointer_button_down_on() { pal::CONTROL } else { pal::CARD_HI });
+        }
+        let ink = if !enabled {
+            pal::FAINT
+        } else if resp.hovered() {
+            pal::TEXT
+        } else {
+            pal::DIM
+        };
+        p.text(rect.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(16.0), ink);
+    }
+    resp
+}
+
 /// A table's name in Medium (`Market.dc.html`'s station names are weight 550, Medium).
 const NAME_TEXT: Role = Role { weight: Weight::Medium, ..role::BODY };
 /// A carrier's callsign as a table's name: 13 pt mono.
