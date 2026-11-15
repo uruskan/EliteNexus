@@ -325,15 +325,15 @@ type TipLine = (Option<Color32>, String);
 pub type Tip = (String, Vec<String>);
 
 /// A chart's tooltip, floating over everything on a popover's surface: `title` small and dim, then its lines, the
-/// first (or with `all_strong`, every one) in semibold, each after its series' mark. Kept on the screen, and inside
-/// `clip` when given.
+/// first (or with `all_strong`, every one) in semibold, each after its series' mark, drawn as the chart's legend draws
+/// it. Kept on the screen, and inside `clip` when given.
 #[allow(clippy::too_many_arguments, reason = "one call per chart form, each passing its own")]
-fn tooltip(ui: &Ui, id: Id, at: Pos2, place: Place, title: &str, lines: &[TipLine], all_strong: bool, clip: Option<Rect>) {
+fn tooltip(ui: &Ui, id: Id, at: Pos2, place: Place, title: &str, lines: &[TipLine], mark: Mark, all_strong: bool, clip: Option<Rect>) {
     let pad = Vec2::new(12.0, 9.0);
     let head = text(ui, title, SMALL);
     let rows: Vec<(Option<Color32>, Arc<Galley>)> = lines.iter().enumerate().map(|(i, (c, s))| (*c, text(ui, s.clone(), if i == 0 || all_strong { VALUE } else { MORE }))).collect();
-    let mark = if rows.iter().any(|r| r.0.is_some()) { 20.0 } else { 0.0 };
-    let w = rows.iter().map(|r| r.1.size().x + mark).fold(head.size().x, f32::max) + 2.0 * pad.x;
+    let room = if rows.iter().any(|r| r.0.is_some()) { 20.0 } else { 0.0 };
+    let w = rows.iter().map(|r| r.1.size().x + room).fold(head.size().x, f32::max) + 2.0 * pad.x;
     let h = head.size().y + rows.iter().map(|r| r.1.size().y + 3.0).sum::<f32>() + 2.0 * pad.y;
     let screen = ui.ctx().content_rect().shrink(4.0);
     let min = match place {
@@ -356,9 +356,9 @@ fn tooltip(ui: &Ui, id: Id, at: Pos2, place: Place, title: &str, lines: &[TipLin
     for (c, g) in rows {
         let x = r.left() + pad.x;
         if let Some(c) = c {
-            p.rect_filled(Rect::from_min_size(Pos2::new(x, y + g.size().y / 2.0 - 1.0), Vec2::new(12.0, 2.0)), CornerRadius::same(1), c);
+            paint_mark(&p, Pos2::new(x, y + g.size().y / 2.0), mark, c);
         }
-        p.galley(Pos2::new(x + mark, y), g.clone(), pal::TEXT);
+        p.galley(Pos2::new(x + room, y), g.clone(), pal::TEXT);
         y += g.size().y + 3.0;
     }
 }
@@ -557,7 +557,7 @@ pub fn line(ui: &mut Ui, id: impl Hash + Debug, c: &Line) -> Response {
         }
         let place = if x > plot.left() + plot.width() * 0.6 { Place::Left } else { Place::Right };
         let clip = c.pinned.is_some().then(|| ui.clip_rect());
-        tooltip(ui, resp.id, Pos2::new(x, plot.top() + 6.0), place, &title, &lines, true, clip);
+        tooltip(ui, resp.id, Pos2::new(x, plot.top() + 6.0), place, &title, &lines, Mark::Line, true, clip);
         let said: Vec<String> = lines.into_iter().map(|l| l.1).collect();
         describe(&resp, &what, Some((&title, &said)));
     } else {
@@ -681,7 +681,7 @@ pub fn columns(ui: &mut Ui, id: impl Hash + Debug, c: &Columns) -> Response {
         let (title, words) = (c.tip)(i);
         let lines: Vec<TipLine> = words.iter().map(|l| (None, l.clone())).collect();
         let clip = c.pinned.is_some().then(|| ui.clip_rect());
-        tooltip(ui, resp.id, Pos2::new(centre(i), top.max(plot.top())), Place::Above, &title, &lines, false, clip);
+        tooltip(ui, resp.id, Pos2::new(centre(i), top.max(plot.top())), Place::Above, &title, &lines, Mark::Square, false, clip);
         describe(&resp, c.name, Some((&title, &words)));
     } else {
         describe(&resp, c.name, None);
@@ -771,7 +771,7 @@ pub fn in_out(ui: &mut Ui, id: impl Hash + Debug, names: (&str, &str), rows: &[F
         if r.outflow > 0.0 {
             lines.push((Some(series_color(1)), format!("{} {}", names.1, r.out_text)));
         }
-        tooltip(ui, resp.id, Pos2::new(mid, rect.top() + i as f32 * row_h), Place::Above, &r.name, &lines, true, None);
+        tooltip(ui, resp.id, Pos2::new(mid, rect.top() + i as f32 * row_h), Place::Above, &r.name, &lines, Mark::Square, true, None);
     }
     resp.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, format!("{} and {} by category", names.0, names.1)));
     resp
@@ -857,7 +857,7 @@ pub fn share_bar(ui: &mut Ui, id: impl Hash + Debug, parts: &[Share], tall: bool
     }
     if let Some(n) = sel {
         let (i, r) = segs[n];
-        tooltip(ui, resp.id, Pos2::new(r.center().x, r.top()), Place::Above, &parts[i].name, &[(Some(series_color(i)), parts[i].detail.clone())], true, None);
+        tooltip(ui, resp.id, Pos2::new(r.center().x, r.top()), Place::Above, &parts[i].name, &[(Some(series_color(i)), parts[i].detail.clone())], Mark::Square, true, None);
     }
     let words: Vec<String> = parts.iter().map(|s| format!("{} {}", s.name, share_text(s.value, total))).collect();
     resp.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, words.join(", ")));
@@ -901,11 +901,22 @@ pub fn share_list(ui: &mut Ui, id: impl Hash + Debug, rows: &[ShareRow]) {
 // ---------------------------------------------------------------------------------------------
 // Legend
 
-/// What a legend draws before a series' name: a short line for lines, a square for bars and areas.
+/// What a legend draws before a series' name, and a tooltip before its value: a short line for lines, a square for
+/// bars and areas.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Mark {
     Line,
     Square,
+}
+
+/// A series' mark in colour `c`, from `at` (the middle of its left end): a line 14 points long, or a square of 10 in
+/// the middle of 12.
+fn paint_mark(p: &egui::Painter, at: Pos2, mark: Mark, c: Color32) {
+    let (shape, round) = match mark {
+        Mark::Line => (Rect::from_min_size(Pos2::new(at.x, at.y - 1.0), Vec2::new(14.0, 2.0)), 1),
+        Mark::Square => (Rect::from_min_size(Pos2::new(at.x + 1.0, at.y - 5.0), Vec2::splat(10.0)), 3),
+    };
+    p.rect_filled(shape, CornerRadius::same(round), c);
 }
 
 /// A legend, for a chart of two series or more: each series' mark in its colour (`items`: its colour index and name),
@@ -926,9 +937,7 @@ pub fn legend(ui: &mut Ui, items: &[(usize, &str)], mark: Mark) {
                 if !ui.is_rect_visible(r) {
                     continue;
                 }
-                let at = Pos2::new(r.left() + mark_w / 2.0, r.center().y);
-                let shape = if mark == Mark::Line { Rect::from_center_size(at, Vec2::new(14.0, 2.0)) } else { Rect::from_center_size(at, Vec2::splat(10.0)) };
-                ui.painter().rect_filled(shape, CornerRadius::same(if mark == Mark::Line { 1 } else { 3 }), series_color(*colour));
+                paint_mark(ui.painter(), Pos2::new(r.left(), r.center().y), mark, series_color(*colour));
                 ui.painter().galley(Pos2::new(r.left() + mark_w + 7.0, r.center().y - g.size().y / 2.0), g, SMALL.color);
             }
         });
@@ -995,7 +1004,7 @@ pub fn heat_map(ui: &mut Ui, id: impl Hash + Debug, weeks: &[[Option<HeatDay>; 7
         let r = cell_at(w, k);
         p.rect_stroke(r, CornerRadius::same(3), Stroke::new(1.5, pal::TEXT), StrokeKind::Outside);
         let (title, rest) = day.tip.split_once(": ").unwrap_or((day.tip.as_str(), ""));
-        tooltip(ui, resp.id, Pos2::new(r.center().x, r.top()), Place::Above, title, &[(None, rest.to_string())], true, None);
+        tooltip(ui, resp.id, Pos2::new(r.center().x, r.top()), Place::Above, title, &[(None, rest.to_string())], Mark::Square, true, None);
     }
     resp.widget_info(|| WidgetInfo::labeled(WidgetType::Other, true, note.to_string()));
     ui.add_space(4.0);
