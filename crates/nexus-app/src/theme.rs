@@ -61,10 +61,8 @@ pub mod pal {
     // Text tones of the two system colours too dark for text on a card (`BAD` is 4.1:1 there, `BLUE` 3.8:1); these
     // reach 4.9:1.
     /// `BAD` as text: danger, loss, wanted.
-    #[allow(dead_code, reason = "the UI overhaul's components and pages use it from step 2 on")]
     pub const BAD_TEXT: Color32 = Color32::from_rgb(255, 105, 97);
     /// `BLUE` as text: information.
-    #[allow(dead_code, reason = "the UI overhaul's components and pages use it from step 2 on")]
     pub const BLUE_TEXT: Color32 = Color32::from_rgb(64, 156, 255);
 
     // The overlay's island: pure black, white text, and opaque equivalents of Apple's translucent greys on black.
@@ -80,7 +78,6 @@ pub mod pal {
 
     /// Chart colours (docs/DESIGN.md › Data colours), for charts only: a status colour never stands for a series, and
     /// a series colour never stands for a status.
-    #[allow(dead_code, reason = "charts.rs and the Kit page use them")]
     pub mod data {
         use super::{BLUE, CARD_HI, PINK, PURPLE};
         use egui::Color32;
@@ -143,7 +140,6 @@ const TABULAR_MEDIUM: &str = "tabular-medium";
 const TABULAR_SEMIBOLD: &str = "tabular-semibold";
 
 /// The family of a weight, with Inter's tabular figures or its proportional ones.
-#[allow(dead_code, reason = "Role::font uses it, from the UI overhaul's step 2 on")]
 fn family(weight: Weight, tabular: bool) -> FontFamily {
     match (weight, tabular) {
         (Weight::Mono, _) => FontFamily::Monospace,
@@ -178,7 +174,6 @@ pub mod size {
 }
 
 /// Spacing on a 4-pt base (docs/DESIGN.md › Space and shape). Each step is named for its value in points.
-#[allow(dead_code, reason = "the UI overhaul's components use them from step 2 on")]
 pub mod space {
     pub const S4: f32 = 4.0;
     pub const S8: f32 = 8.0;
@@ -196,7 +191,6 @@ pub mod space {
 
 /// Corner radii (docs/DESIGN.md › Space and shape): smaller things get smaller corners, so nested shapes stay
 /// concentric.
-#[allow(dead_code, reason = "the UI overhaul's components use them from step 2 on")]
 pub mod corner {
     use egui::CornerRadius;
 
@@ -240,7 +234,6 @@ pub struct Role {
     pub tabular_figures: bool,
 }
 
-#[allow(dead_code, reason = "the UI overhaul's components, its Kit page and charts.rs use them")]
 impl Role {
     /// This role with tabular figures.
     pub const fn tabular(self) -> Role {
@@ -283,7 +276,6 @@ impl Role {
 }
 
 /// The type roles of docs/DESIGN.md › Type. The canvas's weights 550 and 650 are Medium and SemiBold here.
-#[allow(dead_code, reason = "the UI overhaul's components, its Kit page and charts.rs use them")]
 pub mod role {
     use super::{Role, Weight, pal};
     use egui::Color32;

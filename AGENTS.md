@@ -100,7 +100,10 @@ The window renders at -20000,-20000 (never visible, no taskbar button, so it nev
 saves `target\shots\<Out>.png` and exits; open the PNG to look at it. Check a narrow (1000 px) and a wide size when
 a layout changes.
 
-* `-Page`: a sidebar page (`Dashboard`, `Exploration`, `Exobiology`, `Navigation`, `Market`, `Settings`, ...).
+* `-Page`: a sidebar page (`Dashboard`, `Exploration`, `Exobiology`, `Navigation`, `Market`, `Settings`, ...), or
+  `Kit`: the UI kit, not in the sidebar, showing every token, type role, component and state of `docs/DESIGN.md` with
+  sample data, one screenful per tab (`-Tab foundations`, `components`, `data`, `messages`, `charts`). It needs no
+  journals. Check it after any change to `theme.rs` or `widgets.rs`, at 100 % and 125 %.
 * `-Tab`: `abnormal`, `database`, ... (Market), `galaxy` (whole-galaxy map), `find`, `history`, `unsold`
   (Exploration), `carrier`, `exact`, `neutron`, `route-carrier` (Navigation: that planner; `route-carrier` plots a
   route for your ship to your carrier on the first frame), `untouched`, `known` (Exobiology > Find planets), `clear-unsold` (Exobiology > This system, with the unsold list's Clear list asking to confirm), `buy` (Fleet > Where to buy, from the current

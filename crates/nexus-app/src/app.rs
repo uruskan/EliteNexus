@@ -139,6 +139,8 @@ pub struct NexusApp {
     deposits_rev: (String, u64, u64),
     /// The support card shown at start (`support::at_start`) until it's closed.
     support: Option<crate::support::Card>,
+    /// The UI kit's sample controls (`--page Kit`).
+    kit: pages::kit::KitUi,
 }
 
 impl NexusApp {
@@ -200,6 +202,7 @@ impl NexusApp {
         // "alerts": Market has a tab of that name).
         let demo = ov.demo && shot.is_some();
         let shot_tab = ov.tab.clone().filter(|_| shot.is_some());
+        let kit = pages::kit::KitUi::new(ov.tab.as_deref());
         let mut alert_history = crate::alert_history::AlertHistory::default();
         if demo {
             // As if Elite Nexus had been running for an hour.
@@ -275,6 +278,7 @@ impl NexusApp {
             slow_frame_logged: Some(Instant::now()),
             deposits_rev: (String::new(), 0, 0),
             support: crate::support::at_start(live_run, shot_tab.as_deref()),
+            kit,
         }
     }
 
@@ -655,6 +659,12 @@ impl NexusApp {
 
     fn content(&mut self, ui: &mut Ui) {
         self.notices(ui);
+        if self.page == Page::Kit {
+            // Sample data only: the kit needs no commander, nor journals read.
+            self.page_header(ui, "UI kit", "Every token, type role and component of docs/DESIGN.md, with sample data");
+            egui::ScrollArea::vertical().id_salt(("page", Page::Kit as u8)).auto_shrink([false, false]).show(ui, |ui| pages::kit::show(ui, &mut self.kit));
+            return;
+        }
         let status = self.core.status.read().clone();
         match &status.phase {
             Phase::Loading { done, total } => {
@@ -840,6 +850,8 @@ impl NexusApp {
                 // The feed's counters move every second or so.
                 ui.ctx().request_repaint_after(Duration::from_millis(1000));
             }
+            // Shown before the commander is looked at (above).
+            Page::Kit => {}
         };
         if scroll {
             egui::ScrollArea::vertical().id_salt(("page", page as u8)).auto_shrink([false, false]).show(ui, |ui| body(ui));
@@ -1337,7 +1349,10 @@ impl eframe::App for NexusApp {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        eframe::set_value(storage, "page", &self.page);
+        // The kit is for checking the design: the next start opens on the page before it.
+        if !Page::HIDDEN.contains(&self.page) {
+            eframe::set_value(storage, "page", &self.page);
+        }
         self.save_settings();
     }
 
