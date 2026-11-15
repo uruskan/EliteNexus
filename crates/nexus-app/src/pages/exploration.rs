@@ -1,6 +1,6 @@
 use crate::jobs::Slot;
 use crate::pages::navigation::PlannedRoute;
-use crate::theme::{display, pal, role, size, space, Role, Weight};
+use crate::theme::{pal, role, space, Role, Weight};
 use crate::tours::{self, Tour, limits};
 use crate::widgets::{self, Figure, Tone, GAP, Steps, badge, empty, footnote, short_credits, th};
 use egui::{Align, Color32, Layout, RichText, Sense, Ui, Vec2};
@@ -138,8 +138,12 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut ExplorationUi, high_value: i64
         Tab::Find => {
             egui::ScrollArea::vertical().id_salt("find-bodies").auto_shrink([false, false]).show(ui, |ui| follow = find_bodies(ui, gs, &mut st.find, spansh, rt));
         }
-        Tab::Unsold => systems_list(ui, gs.exploration.unsold().collect(), st, "No unsold cartographic data."),
-        Tab::History => history(ui, gs, st),
+        Tab::Unsold => {
+            egui::ScrollArea::vertical().id_salt("exploration-unsold").auto_shrink([false, false]).show(ui, |ui| unsold_view(ui, gs, st));
+        }
+        Tab::History => {
+            egui::ScrollArea::vertical().id_salt("exploration-history").auto_shrink([false, false]).show(ui, |ui| history(ui, gs, st));
+        }
         Tab::Codex => codex(ui, gs),
     }
     follow
@@ -296,86 +300,53 @@ fn status_badge(ui: &mut Ui, s: &SystemScan) -> egui::Response {
     }
 }
 
-/// Every system with scans, and what became of the data.
+/// Every system you scanned and what became of its data: a filter by that, a line with your sales, then the systems,
+/// the last visited first.
 fn history(ui: &mut Ui, gs: &GameState, st: &mut ExplorationUi) {
     let ex = &gs.exploration;
     let all: Vec<&SystemScan> = ex.history().collect();
     if all.is_empty() {
-        empty(ui, icon::CLOCK_COUNTER_CLOCKWISE, "No scans yet", "Every system you scan is listed here, sold or not.");
+        widgets::card(ui, "", |ui| empty(ui, icon::CLOCK_COUNTER_CLOCKWISE, "No scans yet", "Every system you scan is listed here, sold or not."));
         return;
     }
-    let count = |f: HistoryFilter| all.iter().filter(|s| keep(f, s.status())).count();
-    ui.horizontal_wrapped(|ui| {
-        ui.label(
-            RichText::new(format!("{} systems scanned · {} sales · {} earned", all.len(), ex.sales.len(), short_credits(ex.sold_total)))
-                .font(display(size::HEADLINE))
-                .color(pal::GOLD),
-        );
-    });
-    ui.add_space(6.0);
+    let count_of = |f: HistoryFilter| all.iter().filter(|s| keep(f, s.status())).count();
     let mut options = vec![
         (HistoryFilter::All, format!("All {}", all.len())),
-        (HistoryFilter::Unsold, format!("Unsold {}", count(HistoryFilter::Unsold))),
-        (HistoryFilter::Sold, format!("Sold {}", count(HistoryFilter::Sold))),
-        (HistoryFilter::NotSellable, format!("Not sellable {}", count(HistoryFilter::NotSellable))),
+        (HistoryFilter::Unsold, format!("Unsold {}", count_of(HistoryFilter::Unsold))),
+        (HistoryFilter::Sold, format!("Sold {}", count_of(HistoryFilter::Sold))),
+        (HistoryFilter::NotSellable, format!("Not sellable {}", count_of(HistoryFilter::NotSellable))),
     ];
-    let lost = count(HistoryFilter::Lost);
+    let lost = count_of(HistoryFilter::Lost);
     if lost > 0 {
         options.push((HistoryFilter::Lost, format!("Lost {lost}")));
     }
     let opts: Vec<(HistoryFilter, &str)> = options.iter().map(|(f, l)| (*f, l.as_str())).collect();
-    widgets::segmented(ui, &mut st.history, &opts);
+    widgets::filter_card(ui, |c| {
+        c.field("Show", "What became of each system's data", |ui| {
+            widgets::segmented(ui, &mut st.history, &opts);
+        });
+    });
     if st.history == HistoryFilter::NotSellable {
+        ui.add_space(space::S12);
         footnote(ui, "Data scanned before a sale that Universal Cartographics didn't buy. The game keeps refusing it, so it's left out of unsold totals.");
     }
-    ui.add_space(6.0);
-    let mut list: Vec<&SystemScan> = all.into_iter().filter(|s| keep(st.history, s.status())).collect();
+    ui.add_space(space::S12);
+    let mut list: Vec<&SystemScan> = all.iter().copied().filter(|s| keep(st.history, s.status())).collect();
     list.sort_by_key(|s| std::cmp::Reverse(s.last_visit));
-    if list.is_empty() {
-        empty(ui, icon::CHECK_CIRCLE, "Nothing here", "");
-        return;
-    }
-    TableBuilder::new(ui)
-        .id_salt("history")
-        .striped(true)
-        .resizable(false)
-        .sense(Sense::click())
-        .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-        .column(Column::initial(280.0).at_least(160.0).clip(true))
-        .column(Column::initial(70.0))
-        .column(Column::initial(100.0))
-        .column(Column::initial(130.0))
-        .column(Column::remainder())
-        .header(30.0, |mut h| {
-            for t in ["System", "Bodies", "Value", "Data", "Last visit"] {
-                h.col(|ui| th(ui, t));
-            }
-        })
-        .body(|body| {
-            body.rows(30.0, list.len(), |mut row| {
-                let s = list[row.index()];
-                row.col(|ui| {
-                    ui.label(&s.name);
-                });
-                row.col(|ui| {
-                    ui.label(s.scanned_bodies().to_string());
-                });
-                row.col(|ui| {
-                    ui.label(RichText::new(short_credits(s.value())).color(pal::GOLD));
-                });
-                row.col(|ui| {
-                    status_badge(ui, s);
-                });
-                row.col(|ui| {
-                    ui.label(RichText::new(s.last_visit.to_local_string("%d %b %H:%M")).color(pal::DIM));
-                });
-                if row.response().clicked() {
-                    st.system = Some(s.address);
-                    st.selected_body = None;
-                    st.tab = Tab::Current;
-                }
-            });
-        });
+    let sold = match ex.sales.len() {
+        0 => "nothing sold yet".to_string(),
+        1 => format!("1 sale has earned {}", short_credits(ex.sold_total)),
+        n => format!("{} sales have earned {}", group(n), short_credits(ex.sold_total)),
+    };
+    widgets::results_line(ui, &format!("{} scanned, the last visited first; {sold}.", count(all.len(), "system", "systems")), &count(list.len(), "system", "systems"));
+    ui.add_space(space::S12);
+    widgets::panel(ui, "Systems", "What became of each one's data. Pick one to see its bodies.", |_| {}, |ui| {
+        if list.is_empty() {
+            empty(ui, icon::CHECK_CIRCLE, "Nothing here", "Show All for every system you've scanned.");
+            return;
+        }
+        systems_table(ui, "exploration-history", &list, st, false);
+    });
 }
 
 fn keep(f: HistoryFilter, s: DataStatus) -> bool {
@@ -638,61 +609,139 @@ fn lines_cell(ui: &mut Ui, lines: &[(String, String)], width: f32) {
     });
 }
 
-fn systems_list(ui: &mut Ui, mut list: Vec<&SystemScan>, st: &mut ExplorationUi, empty_text: &str) {
+/// The systems whose data isn't sold: what it's worth together beside what you've sold, then the systems, the most
+/// valuable first.
+fn unsold_view(ui: &mut Ui, gs: &GameState, st: &mut ExplorationUi) {
+    let ex = &gs.exploration;
+    let mut list: Vec<&SystemScan> = ex.unsold().collect();
+    list.sort_by_key(|s| std::cmp::Reverse(s.unsold_value()));
+    let mut history = false;
+    widgets::cards(ui, 2, 340.0, |c| {
+        c.add(|ui| {
+            if list.is_empty() {
+                widgets::card(ui, "Unsold", |ui| {
+                    empty(ui, icon::CHECK_CIRCLE, "No unsold cartographic data", "Each system you scan waits here, with what its data should pay, until you sell it at Universal Cartographics.");
+                });
+            } else {
+                unsold_total(ui, &list);
+            }
+        });
+        c.add(|ui| history = sold_card(ui, ex));
+    });
+    if history {
+        st.tab = Tab::History;
+    }
     if list.is_empty() {
-        empty(ui, icon::CHECK_CIRCLE, empty_text, "");
         return;
     }
-    list.sort_by_key(|s| std::cmp::Reverse(s.unsold_value()));
+    ui.add_space(GAP);
+    widgets::panel(ui, "Systems with unsold data", "The most valuable first. Pick one to see its bodies.", |_| {}, |ui| {
+        systems_table(ui, "exploration-unsold", &list, st, true);
+        if list.iter().any(|s| s.sold_at.is_some()) {
+            ui.add_space(space::S12);
+            footnote(
+                ui,
+                "Where you sold data before, only what you scanned or mapped since counts. A planet mapped after you sold its scan counts at its full mapped value: what Universal Cartographics pays for it then isn't known.",
+            );
+        }
+    });
+}
+
+/// What the unsold data is worth together, the view's one big figure, then how many systems and bodies it covers and
+/// what it would be worth with every planet among it mapped.
+fn unsold_total(ui: &mut Ui, list: &[&SystemScan]) {
     let total: i64 = list.iter().map(|s| s.unsold_value()).sum();
-    ui.label(RichText::new(format!("{} systems · {}", list.len(), short_credits(total))).font(display(size::HEADLINE)).color(pal::GOLD));
-    if list.iter().any(|s| s.sold_at.is_some()) {
-        footnote(
+    let bodies: usize = list.iter().map(|s| s.unsold_bodies()).sum();
+    let potential: i64 = list.iter().map(|s| s.unsold_potential_value()).sum();
+    widgets::card(ui, "Unsold", |ui| {
+        widgets::hero(ui, &short_credits(total), &format!("{}, estimated", widgets::credits(total)), None);
+        widgets::block_gap(ui);
+        let (systems, scanned, mapped) = (list.len().to_string(), bodies.to_string(), short_credits(potential));
+        widgets::figure_row(
             ui,
-            "Where you sold data before, only what you scanned or mapped since counts. A planet mapped after you sold its scan counts at its full mapped value: what Universal Cartographics pays for it then isn't known.",
+            &[
+                Figure::new(&systems, "Systems").zero(list.is_empty()),
+                Figure::new(&scanned, "Bodies").zero(bodies == 0).tip("Stars and planets whose scan or map isn't sold"),
+                Figure::new(&mapped, "If mapped").zero(potential == 0).tip("What it would be worth with every planet among it mapped"),
+            ],
         );
-    }
-    ui.add_space(4.0);
-    TableBuilder::new(ui)
-        .striped(true)
-        .resizable(false)
-        .sense(Sense::click())
-        .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-        .column(Column::initial(280.0).at_least(160.0).clip(true))
-        .column(Column::initial(80.0))
-        .column(Column::initial(110.0))
-        .column(Column::initial(110.0))
-        .column(Column::remainder())
-        .header(30.0, |mut h| {
-            for t in ["System", "Bodies", "Value", "If mapped", "Last visit"] {
-                h.col(|ui| th(ui, t));
-            }
-        })
-        .body(|body| {
-            body.rows(30.0, list.len(), |mut row| {
-                let s = list[row.index()];
-                row.col(|ui| {
-                    ui.label(&s.name);
-                });
-                row.col(|ui| {
-                    ui.label(s.unsold_bodies().to_string());
-                });
-                row.col(|ui| {
-                    ui.label(RichText::new(short_credits(s.unsold_value())).color(pal::GOLD));
-                });
-                row.col(|ui| {
-                    ui.label(short_credits(s.unsold_potential_value()));
-                });
-                row.col(|ui| {
-                    ui.label(RichText::new(s.last_visit.to_local_string("%d %b %H:%M")).color(pal::DIM));
-                });
-                if row.response().clicked() {
-                    st.system = Some(s.address);
-                    st.selected_body = None;
-                    st.tab = Tab::Current;
-                }
-            });
+        widgets::block_gap(ui);
+        widgets::card_bottom(ui, |ui| {
+            widgets::hairline(ui);
+            ui.add_space(space::S12);
+            ui.add(egui::Label::new(role::SECONDARY.paragraph("Cartographic data is lost if your ship is destroyed. Sell it at Universal Cartographics.")).wrap());
         });
+    });
+}
+
+/// What you've sold: the last sale, how many, and what they earned, with a link to History. True when it's clicked.
+fn sold_card(ui: &mut Ui, ex: &nexus_model::exploration::Exploration) -> bool {
+    let mut history = false;
+    widgets::card(ui, "Sold", |ui| {
+        let last = ex.last_sale().map_or_else(|| quiet("None yet".to_string(), true), |s| RichText::new(format!("{} · {}", s.ts.to_local_string("%d %b"), short_credits(s.earnings))));
+        widgets::kv_list(
+            ui,
+            [
+                ("Last sale", last),
+                ("Sales", quiet(ex.sales.len().to_string(), ex.sales.is_empty())),
+                ("Earned", quiet(short_credits(ex.sold_total), ex.sold_total == 0)),
+            ],
+        );
+        widgets::block_gap(ui);
+        history = widgets::card_footer(ui, "", "History");
+    });
+    history
+}
+
+/// Rows of [`systems_table`]: a name with its copy button.
+const LINE_ROW: f32 = 44.0;
+
+/// Systems in a table: each name with its copy button, what became of its data, its bodies and value (`unsold`: what
+/// isn't sold yet, and that with every planet mapped), and the last visit. A click opens the system on Current system.
+fn systems_table(ui: &mut Ui, id: &str, list: &[&SystemScan], st: &mut ExplorationUi, unsold: bool) {
+    widgets::table(ui, id, |t| {
+        let mut t = t.vscroll(false).sense(Sense::click()).column(widgets::flex_column(200.0)).column(Column::exact(124.0)).column(Column::exact(64.0)).column(Column::exact(96.0));
+        if unsold {
+            t = t.column(Column::exact(96.0));
+        }
+        t.column(Column::exact(112.0))
+            .header(HEAD, |mut h| {
+                h.col(|ui| th(ui, "System"));
+                h.col(|ui| th(ui, "Data"));
+                h.col(|ui| widgets::right(ui, |ui| th(ui, "Bodies")));
+                h.col(|ui| widgets::right(ui, |ui| th(ui, "Value")));
+                if unsold {
+                    h.col(|ui| widgets::right(ui, |ui| th(ui, "If mapped")));
+                }
+                h.col(|ui| widgets::right(ui, |ui| th(ui, "Last visit")));
+            })
+            .body(|body| {
+                body.rows(LINE_ROW, list.len(), |mut row| {
+                    let s = list[row.index()];
+                    let (bodies, value) = if unsold { (s.unsold_bodies(), s.unsold_value()) } else { (s.scanned_bodies(), s.value()) };
+                    row.col(|ui| {
+                        ui.spacing_mut().item_spacing.x = space::S4;
+                        ui.add(egui::Label::new(NAME.text(&s.name)).selectable(false));
+                        widgets::copy_icon(ui, &s.name);
+                    });
+                    row.col(|ui| {
+                        status_badge(ui, s);
+                    });
+                    row.col(|ui| num(ui, quiet_num(bodies.to_string(), bodies == 0)));
+                    row.col(|ui| num(ui, (if value == 0 { NUM.with_color(pal::DIM) } else { VALUE }).text(short_credits(value))));
+                    if unsold {
+                        let mapped = s.unsold_potential_value();
+                        row.col(|ui| num(ui, quiet_num(short_credits(mapped), mapped == 0)));
+                    }
+                    row.col(|ui| num(ui, NUM.with_color(pal::DIM).text(s.last_visit.to_local_string("%d %b %H:%M"))));
+                    if row.response().clicked() {
+                        st.system = Some(s.address);
+                        st.selected_body = None;
+                        st.tab = Tab::Current;
+                    }
+                });
+            });
+    });
 }
 
 /// Width of a body's details beside the bodies table.
@@ -1626,6 +1675,17 @@ fn group(n: usize) -> String {
 fn capitalised(s: &str) -> String {
     let mut chars = s.chars();
     chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
+
+/// A value in a list, in `DIM` when it's a zero or nothing yet.
+fn quiet(text: String, zero: bool) -> RichText {
+    let t = RichText::new(text);
+    if zero { t.color(pal::DIM) } else { t }
+}
+
+/// A number in a table, in `DIM` when it's a zero.
+fn quiet_num(text: String, zero: bool) -> RichText {
+    (if zero { NUM.with_color(pal::DIM) } else { NUM }).text(text)
 }
 
 #[cfg(test)]
