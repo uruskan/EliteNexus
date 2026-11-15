@@ -1512,6 +1512,8 @@ fn ships_table(ui: &mut Ui, rows: &[ShipRow], selected: Option<u64>) -> Option<O
     let wide = ui.available_width() >= 980.0;
     let mut sort = widgets::TableSort::load(ui, TABLE);
     let mut clicked = None;
+    // Words that could be selected would take the click from their row: a click on a name or a figure opens it too.
+    ui.style_mut().interaction.selectable_labels = false;
     // Sortable columns: 0 ship, 1 time, 2 jumps, 3 distance, 4 earned, 5 kills, 6 deaths, 7 costs, 8 bought, 9 sold.
     let mut heads: Vec<(&str, u8, bool, f32)> =
         vec![("Time", 1, true, 84.0), ("Jumps", 2, true, 60.0), ("Distance", 3, true, 84.0), ("Earned", 4, true, 92.0), ("Kills", 5, true, 52.0), ("Deaths", 6, true, 60.0), ("Costs", 7, true, 84.0)];
