@@ -357,13 +357,38 @@ fn in_out(ui: &mut Ui) {
 // Components: buttons, fields, choosing.
 
 fn components(ui: &mut Ui, st: &mut KitUi) {
-    heading(ui, "Buttons", "One orange action per view. Everything else is secondary; a destructive action says so in red.");
-    widgets::card(ui, "Kinds", |ui| {
+    heading(ui, "Buttons", "One orange action per view. Everything else is secondary or ghost; a destructive action says so in red.");
+    widgets::card(ui, "", |ui| {
+        label(ui, "Kinds");
+        ui.add_space(space::S4);
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = space::S12;
             widgets::primary_button(ui, "Plot route");
             widgets::button(ui, &format!("{} Copy build", icon::COPY));
-            widgets::button(ui, "Cancel");
+            widgets::ghost_button(ui, "Cancel");
+            widgets::destructive_button(ui, "Delete the route");
             widgets::icon_button(ui, icon::COPY, "Copy Orrere");
+        });
+        ui.add_space(space::S16);
+        label(ui, "States");
+        ui.add_space(space::S4);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = space::S24;
+            use widgets::Look;
+            for (look, name) in [(Look::Rest, "At rest"), (Look::Hovered, "Hovered"), (Look::Pressed, "Pressed"), (Look::Focused, "Keyboard focus"), (Look::Disabled, "Disabled")] {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = space::S8;
+                    for kind in [widgets::Action::Primary, widgets::Action::Secondary, widgets::Action::Ghost, widgets::Action::Destructive] {
+                        widgets::action(ui, "Plot route", kind, Some(look));
+                    }
+                    ui.label(role::LABEL.text(name));
+                });
+            }
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = space::S8;
+                widgets::busy_button(ui, "Plotting");
+                ui.label(role::LABEL.text("Busy"));
+            });
         });
     });
 
@@ -469,20 +494,27 @@ fn data(ui: &mut Ui) {
         c.add(|ui| {
             widgets::card(ui, "Meters", |ui| {
                 for (name, value, frac, color, note) in [
-                    ("Fuel", "15.6 / 16 t", 0.975, pal::TEXT, "Neutral while all is well."),
+                    ("Fuel", "15.6 / 16 t", 0.975, widgets::neutral(), "Neutral while all is well."),
                     ("Fuel", "3.1 / 16 t", 0.194, pal::WARN, "Low: scoop at the next K, G, B, F, O, A or M star."),
                     ("Hull", "18%", 0.18, pal::BAD, "Danger: repair before you jump."),
                 ] {
+                    let ink = match color {
+                        c if c == pal::BAD => pal::BAD_TEXT,
+                        c if c == pal::WARN => pal::WARN,
+                        _ => pal::TEXT,
+                    };
                     ui.horizontal(|ui| {
                         ui.label(role::SECONDARY.text(name));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.label(role::SECONDARY.semibold().tabular().with_color(if color == pal::BAD { pal::BAD_TEXT } else { color }).text(value));
+                            ui.label(role::SECONDARY.semibold().tabular().with_color(ink).text(value));
                         });
                     });
                     widgets::bar(ui, frac, color, 6.0, None);
                     ui.label(role::LABEL.text(note));
                     ui.add_space(space::S8);
                 }
+                label(ui, "With its amount beside it");
+                widgets::bar(ui, 0.62, widgets::neutral(), 12.0, Some("430 / 692 t"));
             });
         });
         c.add(|ui| {
@@ -490,24 +522,36 @@ fn data(ui: &mut Ui) {
                 ui.horizontal_wrapped(|ui| {
                     widgets::badge(ui, "Open", pal::GOOD);
                     widgets::badge(ui, "Squadron", pal::GOLD);
+                    widgets::badge(ui, "Wanted", pal::BAD);
                     widgets::badge(ui, "Docking unknown", pal::TEXT);
                     widgets::badge(ui, "First logged ×5", pal::ACCENT);
-                    widgets::badge(ui, "KFK-L3V", pal::DIM);
+                    widgets::badge_dot(ui, "Live", pal::GOOD);
+                    widgets::badge_dot(ui, "Offline", pal::GRAY);
+                    widgets::badge_mono(ui, "KFK-L3V");
                 });
             });
         });
         c.add(|ui| {
             widgets::card(ui, "Key and value rows", |ui| {
+                widgets::kv_list(
+                    ui,
+                    [
+                        ("Species analysed", egui::RichText::new("42")),
+                        ("Sold to Vista Genomics", egui::RichText::new("1,284,330,500 Cr")),
+                        ("Exobiologist rank", egui::RichText::new("Genome Mapper")),
+                    ],
+                );
+                ui.add_space(space::S12);
+                label(ui, "In a grid (widgets::kv): no hairlines, values left");
                 egui::Grid::new("kit-kv").num_columns(2).spacing([space::S16, space::S8]).max_col_width(ui.available_width()).show(ui, |ui| {
                     widgets::kv(ui, "Species analysed", "42");
-                    widgets::kv(ui, "Sold to Vista Genomics", "1,284,330,500 Cr");
                     widgets::kv(ui, "Exobiologist rank", "Genome Mapper");
                 });
             });
         });
     });
     ui.add_space(space::CARD_GAP);
-    widgets::card(ui, "Table", table);
+    widgets::panel(ui, "Table", "Rows at rest, hovered and selected; the amount sorted, biggest first", |_| {}, table);
 }
 
 /// The table anatomy: a sorted amount, a factor, a name over its system, a state; rows at rest, hovered and selected.
@@ -569,7 +613,7 @@ fn messages(ui: &mut Ui) {
     widgets::cards(ui, 2, 420.0, |c| {
         c.add(|ui| {
             widgets::card(ui, "", |ui| {
-                widgets::empty(ui, icon::NAVIGATION_ARROW, "No route plotted", "Plot one above, or in the game's galaxy map: either shows here.");
+                widgets::empty_with(ui, icon::NAVIGATION_ARROW, "No route plotted", "Plot one above, or in the game's galaxy map: either shows here.", Some("Plot a route"));
             });
         });
         c.add(|ui| {

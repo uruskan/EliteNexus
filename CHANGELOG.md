@@ -6,6 +6,11 @@ release time that section becomes the new version and the release workflow publi
 ## Unreleased
 
 ### Changed
+- **A quieter, clearer look** (the first part of the redesign, docs/DESIGN.md): card titles are small and grey
+  instead of coloured with an icon, so what a card holds reads first; figures set their unit smaller and grey
+  (`19.6 ly`, `35.5 M Cr`); meters are slim, with an amount beside them instead of inside; badges are small rounded
+  tiles, tinted only when the colour means something; buttons have rounded corners, a delete button says so in red,
+  and keyboard focus shows a ring. Cards sit a little further apart, and source notes start with an info icon.
 - **Monospaced text** (the HUD colour matrix you paste in, a Logbook event's JSON, the likelihoods of a body's
   predicted species on Exploration) is set in Hack, the font that comes with Elite Nexus, on Windows too. It was
   Cascadia Mono or Consolas from Windows, so it looked different there than on Linux and macOS.

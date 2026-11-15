@@ -1,15 +1,27 @@
-//! The Elite Nexus component library (see theme.rs for colours and type): cards, grouped lists in the
-//! style of System Settings, segmented controls, switches, capsule buttons, badges, meters.
+//! The Elite Nexus component library (see theme.rs for colours and type, docs/DESIGN.md › Components for which to use
+//! where): cards, grouped lists in the style of System Settings, segmented controls and tabs, switches, buttons, badges,
+//! meters, tables. The kit page (`--page Kit`) shows each one in each of its states.
 
-use crate::theme::{display, pal, size};
+use crate::theme::{corner, display, pal, role, size, space, Role, Weight};
 use egui::{Align, Align2, Color32, CornerRadius, FontId, Frame, Layout, Margin, Pos2, Rect, Response, RichText, Sense, Shadow, Stroke, Ui, Vec2, WidgetInfo, WidgetType};
+
+/// A figure in a row of figures ([`stat`]): the canvas's in-card figures, a size between `HEADING` and `PAGE_TITLE`.
+const STAT_VALUE: Role = Role { size: 22.0, line: 28.0, tracking: -0.02, ..role::HEADING };
+/// A figure's unit: smaller than the figure and `DIM` (`19.6 ly`).
+const UNIT: Role = Role { weight: Weight::Medium, ..role::SECONDARY };
+/// What a figure is, under it; a source note: 12 pt Regular `DIM`.
+const CAPTION: Role = Role { size: 12.0, line: 17.0, ..role::SECONDARY };
+/// A button's text, Medium; the primary and destructive buttons' are SemiBold.
+const BUTTON_LABEL: Role = Role { weight: Weight::Medium, ..role::BODY };
+/// Buttons, chips and pills: within the 28 to 36 pt of docs/DESIGN.md, the height the app's rows were laid out for.
+const CONTROL_H: f32 = 30.0;
 
 // ---------------------------------------------------------------------------------------------
 // Surfaces
 
-/// The card surface: a flat rounded panel one step lighter than the window.
+/// The card surface: a flat rounded panel one step lighter than the window, with no border.
 pub fn card_frame() -> Frame {
-    Frame::new().fill(pal::CARD).corner_radius(CornerRadius::same(16)).inner_margin(Margin::same(18))
+    Frame::new().fill(pal::CARD).corner_radius(corner::CARD).inner_margin(Margin::same(space::CARD_PAD as i8))
 }
 
 /// A popover's surface (the alert history): a card that floats, with the theme's window rim and popup shadow.
@@ -17,7 +29,7 @@ pub fn popover_frame(style: &egui::Style) -> Frame {
     Frame::popup(style).fill(pal::CARD).corner_radius(CornerRadius::same(14)).inner_margin(Margin::same(16))
 }
 
-/// A titled panel ("card").
+/// A titled card. Its title is small, SemiBold and `DIM` (`role::CARD_TITLE`): what the card holds reads first.
 pub fn card<R>(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
     card_with(ui, title, |_| {}, add)
 }
@@ -27,24 +39,36 @@ pub fn card_with<R>(ui: &mut Ui, title: &str, title_right: impl FnOnce(&mut Ui),
     card_impl(ui, |ui| {
         if !title.is_empty() {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(title).font(display(size::HEADLINE)).color(pal::TEXT));
+                ui.label(role::CARD_TITLE.text(title));
                 ui.with_layout(Layout::right_to_left(Align::Center), title_right);
             });
-            ui.add_space(4.0);
+            ui.add_space(space::S8);
         }
         add(ui)
     })
 }
 
-/// A card headed like Apple's Health summaries: a tinted icon and label, then the content.
-pub fn card_tinted<R>(ui: &mut Ui, icon: &str, title: &str, tint: Color32, add: impl FnOnce(&mut Ui) -> R) -> R {
+/// A card as [`card`] draws it. The icon and the tint are no longer drawn: a card's title is neutral, since a colour
+/// always means something (docs/DESIGN.md › Principles). They stay arguments until the pages stop passing them.
+pub fn card_tinted<R>(ui: &mut Ui, _icon: &str, title: &str, _tint: Color32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    card(ui, title, add)
+}
+
+/// A card that holds a chart or a table: its title in `role::PANEL_TITLE` with a line under it saying what it shows,
+/// and `right` (a segmented control, a button) at the right of the title.
+pub fn panel<R>(ui: &mut Ui, title: &str, note: &str, right: impl FnOnce(&mut Ui), add: impl FnOnce(&mut Ui) -> R) -> R {
     card_impl(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            ui.label(RichText::new(icon).size(15.0).color(tint));
-            ui.label(RichText::new(title).font(display(size::CALLOUT)).color(tint));
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.label(role::PANEL_TITLE.text(title));
+                if !note.is_empty() {
+                    ui.add(egui::Label::new(role::SECONDARY.text(note)).wrap());
+                }
+            });
+            ui.with_layout(Layout::right_to_left(Align::Min), right);
         });
-        ui.add_space(2.0);
+        ui.add_space(space::S8);
         add(ui)
     })
 }
@@ -78,7 +102,7 @@ fn card_impl<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 const ROW_FILL: &str = "card-row-fill";
 const ROW_NATURAL: &str = "card-row-natural";
 /// Space between cards.
-pub const GAP: f32 = 14.0;
+pub const GAP: f32 = space::CARD_GAP;
 
 /// Cards in a responsive grid: up to `max_cols` per row, each at least `min_width` wide, wrapping to
 /// fewer columns as the window narrows. Cards in a row share the height of the tallest.
@@ -223,7 +247,7 @@ pub fn glass(p: &egui::Painter, rect: Rect, radius: u8, fill: Color32) {
 pub fn group<R>(ui: &mut Ui, add: impl FnOnce(&mut Group) -> R) -> R {
     Frame::new()
         .fill(pal::CARD)
-        .corner_radius(CornerRadius::same(12))
+        .corner_radius(corner::CARD)
         .inner_margin(Margin::symmetric(16, 4))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -247,7 +271,7 @@ impl Group<'_> {
         if self.rows > 0 {
             let rect = self.ui.available_rect_before_wrap();
             let y = rect.top();
-            self.ui.painter().hline(rect.x_range(), y, Stroke::new(1.0, pal::SEPARATOR));
+            self.ui.painter().hline(rect.x_range(), y, Stroke::new(1.0, pal::CARD_HI));
         }
         self.rows += 1;
     }
@@ -263,7 +287,7 @@ impl Group<'_> {
                 let full = ui.available_width();
                 // Keep room for the title (up to half the row), so a long value such as a path
                 // truncates instead of squeezing the title into one letter per line.
-                let title_w = ui.painter().layout_no_wrap(title.to_owned(), FontId::proportional(size::BODY), pal::TEXT).size().x;
+                let title_w = ui.painter().layout_no_wrap(title.to_owned(), BUTTON_LABEL.font(), pal::TEXT).size().x;
                 let reserve = (title_w + 16.0).min(full * 0.5);
                 // Trailing control first (right-to-left), then the text in the remaining width.
                 let r = ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -277,10 +301,10 @@ impl Group<'_> {
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                         ui.set_max_width(rest);
                         ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 1.0;
-                            ui.add(egui::Label::new(RichText::new(title).size(size::BODY).color(pal::TEXT)).wrap());
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.add(egui::Label::new(BUTTON_LABEL.text(title)).wrap());
                             if !detail.is_empty() {
-                                ui.add(egui::Label::new(RichText::new(detail).size(size::FOOTNOTE).color(pal::DIM)).wrap());
+                                ui.add(egui::Label::new(role::SECONDARY.text(detail)).wrap());
                             }
                         });
                     });
@@ -331,55 +355,163 @@ impl ColorIfDefault for RichText {
 pub fn section(ui: &mut Ui, title: &str) {
     ui.add_space(10.0);
     let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 18.0), Sense::hover());
-    ui.painter().text(r.left_center() + Vec2::new(4.0, 0.0), Align2::LEFT_CENTER, title, display(size::FOOTNOTE), pal::DIM);
+    ui.painter().text(r.left_center() + Vec2::new(4.0, 0.0), Align2::LEFT_CENTER, title, role::CARD_TITLE.font(), pal::DIM);
     ui.add_space(2.0);
 }
 
-/// Explanatory text under a group.
+/// A source note: where the data comes from and what it can't show, or what a setting does, after an info icon in
+/// `DIM`.
 pub fn footnote(ui: &mut Ui, text: &str) {
     ui.add_space(2.0);
-    ui.add(egui::Label::new(RichText::new(text).size(size::FOOTNOTE).color(pal::DIM)).wrap());
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = space::S8;
+        ui.add(egui::Label::new(CAPTION.text(egui_phosphor::regular::INFO)).selectable(false));
+        ui.add(egui::Label::new(CAPTION.paragraph(text)).wrap());
+    });
 }
 
 // ---------------------------------------------------------------------------------------------
 // Text and figures
 
-/// Large number with a small caption underneath. Never breaks inside: measured first, so in a
-/// wrapping row the whole figure moves to the next line.
+/// A figure with what it is under it: the number first in its colour, its unit smaller and `DIM` ("19.6" "ly"), the
+/// caption in `DIM`. A colour should mean something (a gain, a loss); otherwise pass `pal::TEXT`. Never breaks inside:
+/// measured first, so in a wrapping row the whole figure moves to the next line.
 pub fn stat(ui: &mut Ui, caption: &str, value: impl Into<String>, color: Color32) -> Response {
-    let v = ui.painter().layout_no_wrap(value.into(), display(24.0), color);
-    let c = ui.painter().layout_no_wrap(caption.to_owned(), FontId::proportional(size::FOOTNOTE), pal::DIM);
-    let size = Vec2::new(v.size().x.max(c.size().x), v.size().y + c.size().y);
+    let value = value.into();
+    let (number, unit) = split_unit(&value);
+    let mut job = egui::text::LayoutJob::default();
+    job.append(number, 0.0, STAT_VALUE.with_color(color).format());
+    if !unit.is_empty() {
+        job.append(unit, 5.0, UNIT.format());
+    }
+    let v = ui.painter().layout_job(job);
+    let c = ui.painter().layout_no_wrap(caption.to_owned(), CAPTION.font(), pal::DIM);
+    let size = Vec2::new(v.size().x.max(c.size().x), v.size().y + 2.0 + c.size().y);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
     if ui.is_rect_visible(rect) {
         let vh = v.size().y;
         ui.painter().galley(rect.min, v, color);
-        ui.painter().galley(rect.min + Vec2::new(0.0, vh), c, pal::DIM);
+        ui.painter().galley(rect.min + Vec2::new(0.0, vh + 2.0), c, pal::DIM);
     }
     resp
 }
 
-/// Key/value line for inside a `Grid`.
+/// A figure's number and its unit ("19.6 ly": "19.6" and "ly"), for setting the unit smaller: the words after the last
+/// figure, with a k, M or B kept with the number ("27.63 B Cr": "27.63 B" and "Cr"). Only a value that starts with a
+/// figure has a unit, and only one whose words all come after its figures ("3h 05m", "4 / 7" and "Genome Mapper" stay
+/// whole).
+pub fn split_unit(value: &str) -> (&str, &str) {
+    let whole = (value, "");
+    let starts_with_figure = value.trim_start().chars().next().is_some_and(|c| c.is_ascii_digit() || matches!(c, '-' | '+' | '\u{2212}'));
+    if !starts_with_figure {
+        return whole;
+    }
+    let figure = |w: &str| w.chars().any(|c| c.is_ascii_digit());
+    let magnitude = |w: &str| matches!(w, "k" | "K" | "M" | "B" | "T");
+    // Each word with where it starts (`split_whitespace` hands out slices of `value`).
+    let words: Vec<(usize, &str)> = value.split_whitespace().map(|w| (w.as_ptr() as usize - value.as_ptr() as usize, w)).collect();
+    // The words after the last one with a figure in it; a magnitude among them stays with the number.
+    let Some(last_figure) = words.iter().rposition(|(_, w)| figure(w)) else { return whole };
+    let mut first_unit = last_figure + 1;
+    if words.get(first_unit).is_some_and(|(_, w)| magnitude(w)) {
+        first_unit += 1;
+    }
+    let Some(&(unit_start, _)) = words.get(first_unit) else { return whole };
+    // Words in among the figures ("3 h 20 min") make it one value.
+    if words[..first_unit].iter().any(|(_, w)| !figure(w) && !magnitude(w) && w.chars().any(char::is_alphabetic)) {
+        return whole;
+    }
+    (value[..unit_start].trim_end(), value[unit_start..].trim())
+}
+
+#[cfg(test)]
+mod figure_tests {
+    use super::split_unit;
+
+    /// Values as the pages pass them to `stat`: compact credits, light years, tonnes, durations, ranks and powers.
+    #[test]
+    fn a_unit_after_the_figure_is_set_apart() {
+        for (value, number, unit) in [
+            ("19.6 ly", "19.6", "ly"),
+            ("27.63 B Cr", "27.63 B", "Cr"),
+            ("35.5 M Cr", "35.5 M", "Cr"),
+            ("50 k Cr", "50 k", "Cr"),
+            ("999 Cr", "999", "Cr"),
+            ("-1.2 M Cr", "-1.2 M", "Cr"),
+            ("\u{2212}3.2 %", "\u{2212}3.2", "%"),
+            ("430 t", "430", "t"),
+            ("12.5 t", "12.5", "t"),
+            ("0 / 3 t", "0 / 3", "t"),
+            ("1,234 light years", "1,234", "light years"),
+        ] {
+            assert_eq!(split_unit(value), (number, unit), "{value}");
+        }
+        // Whole: no figure first, words in among the figures, nothing after the last figure.
+        for value in ["Archon Delaine", "—", "3h 05m", "12m 09s", "3 h 20 min", "4 / 7", "12 / 30 / 4", "4 · 7", "97.5%", "2 of 3", "35.5 M", "42", ""] {
+            assert_eq!(split_unit(value), (value, ""), "{value}");
+        }
+    }
+}
+
+/// Key/value line for inside a `Grid`: the key in `DIM`, the value as given (`TEXT` unless it says otherwise).
 pub fn kv(ui: &mut Ui, key: &str, value: impl Into<RichText>) {
-    ui.label(RichText::new(key).color(pal::DIM));
+    ui.label(role::BODY.with_color(pal::DIM).text(key));
     ui.label(value.into());
     ui.end_row();
 }
 
-/// Big centred hint for empty pages.
-pub fn empty(ui: &mut Ui, icon: &str, title: &str, hint: &str) {
-    ui.add_space(48.0);
-    ui.vertical_centered(|ui| {
-        ui.label(RichText::new(icon).size(44.0).color(pal::FAINT));
-        ui.add_space(8.0);
-        ui.label(RichText::new(title).font(display(size::TITLE3)).color(pal::TEXT));
-        ui.add_space(2.0);
-        ui.scope(|ui| {
-            ui.set_max_width(ui.available_width().min(460.0));
-            ui.add(egui::Label::new(RichText::new(hint).size(size::CALLOUT).color(pal::DIM)).wrap().halign(Align::Center));
-        });
+/// Key and value rows as docs/DESIGN.md draws them: the key in `DIM` on the left, the value on the right with tabular
+/// figures, a hairline between rows.
+pub fn kv_list<'a>(ui: &mut Ui, rows: impl IntoIterator<Item = (&'a str, RichText)>) {
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        // Rows as tall as their text, not a control's height.
+        ui.spacing_mut().interact_size.y = 0.0;
+        for (i, (key, value)) in rows.into_iter().enumerate() {
+            if i > 0 {
+                let r = ui.available_rect_before_wrap();
+                ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, pal::CARD_HI));
+            }
+            ui.add_space(9.0);
+            ui.horizontal(|ui| {
+                ui.label(role::BODY.with_color(pal::DIM).text(key));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add(egui::Label::new(value.font(role::BODY.semibold().tabular().font())).truncate());
+                });
+            });
+            ui.add_space(9.0);
+        }
     });
-    ui.add_space(24.0);
+}
+
+/// The empty state: an icon in a circle, what's missing, and one line saying how to fill it.
+pub fn empty(ui: &mut Ui, icon: &str, title: &str, hint: &str) {
+    empty_with(ui, icon, title, hint, None);
+}
+
+/// [`empty`] with an action under it; true when it's clicked.
+pub fn empty_with(ui: &mut Ui, icon: &str, title: &str, hint: &str, action: Option<&str>) -> bool {
+    let mut clicked = false;
+    ui.add_space(space::S32);
+    ui.vertical_centered(|ui| {
+        let (r, _) = ui.allocate_exact_size(Vec2::splat(48.0), Sense::hover());
+        ui.painter().circle_filled(r.center(), 24.0, pal::CARD_HI);
+        ui.painter().text(r.center(), Align2::CENTER_CENTER, icon, FontId::proportional(22.0), pal::DIM);
+        ui.add_space(space::S4);
+        ui.label(role::PANEL_TITLE.text(title));
+        if !hint.is_empty() {
+            ui.scope(|ui| {
+                ui.set_max_width(ui.available_width().min(380.0));
+                ui.add(egui::Label::new(role::SECONDARY.paragraph(hint)).wrap().halign(Align::Center));
+            });
+        }
+        if let Some(a) = action {
+            ui.add_space(space::S8);
+            clicked = button(ui, a).clicked();
+        }
+    });
+    ui.add_space(space::S24);
+    clicked
 }
 
 /// A table column heading.
@@ -482,23 +614,37 @@ pub fn cmp_text(a: &str, b: &str) -> std::cmp::Ordering {
 // ---------------------------------------------------------------------------------------------
 // Meters and tags
 
-/// Slim rounded meter with optional overlay text.
+/// A meter: a slim rounded bar, 4 to 6 pt whatever `height` asks for, on a `CARD_HI` track. Neutral ([`neutral`])
+/// while all is well; `WARN` or `BAD` past a threshold, with a word that says so next to it. `text` (an amount) goes to
+/// the right of the bar, in 12 pt.
 pub fn bar(ui: &mut Ui, frac: f32, color: Color32, height: f32, text: Option<&str>) -> Response {
+    let h = height.clamp(4.0, 6.0);
     let width = ui.available_width().max(40.0);
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+    let galley = text.map(|t| ui.painter().layout_no_wrap(t.to_owned(), role::LABEL.semibold().tabular().font(), pal::TEXT));
+    let row_h = galley.as_ref().map_or(h, |g| g.size().y.max(h));
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, row_h), Sense::hover());
+    if !ui.is_rect_visible(rect) {
+        return resp;
+    }
     let p = ui.painter();
-    let r = CornerRadius::same((height / 2.0).min(255.0) as u8);
-    p.rect_filled(rect, r, Color32::from_white_alpha(18));
+    let track_w = galley.as_ref().map_or(rect.width(), |g| (rect.width() - g.size().x - space::S8).max(h));
+    let track = Rect::from_center_size(Pos2::new(rect.left() + track_w / 2.0, rect.center().y), Vec2::new(track_w, h));
+    p.rect_filled(track, corner::ROUND, pal::CARD_HI);
     let f = frac.clamp(0.0, 1.0);
     if f > 0.0 {
-        let mut fill = rect;
-        fill.set_width((rect.width() * f).max(height));
-        p.rect_filled(fill, r, color);
+        let mut fill = track;
+        fill.set_width((track.width() * f).max(h));
+        p.rect_filled(fill, corner::ROUND, color);
     }
-    if let Some(t) = text {
-        p.text(rect.center(), Align2::CENTER_CENTER, t, display((height - 3.0).clamp(10.0, 12.0)), Color32::WHITE);
+    if let Some(g) = galley {
+        p.galley(Pos2::new(rect.right() - g.size().x, rect.center().y - g.size().y / 2.0), g, pal::TEXT);
     }
     resp
+}
+
+/// A meter's fill while all is well: `TEXT` at 82 %, so it reads without a colour that would mean something.
+pub fn neutral() -> Color32 {
+    pal::TEXT.gamma_multiply(0.82)
 }
 
 /// Steps in order as dots: the `done` first ones filled green, the next one filled in `now` (the step being worked on),
@@ -573,20 +719,56 @@ pub fn share_widths(values: impl Iterator<Item = f64>, width: f32, gap: f32, lea
 /// A small tinted pill (status, count, tag). Never wraps: in a wrapping row the whole pill moves to
 /// the next line.
 pub fn badge(ui: &mut Ui, text: &str, color: Color32) -> Response {
-    let galley = ui.painter().layout_no_wrap(text.to_owned(), display(size::CAPTION), color);
-    let (rect, resp) = ui.allocate_exact_size(galley.size() + BADGE_PAD * 2.0, Sense::hover());
+    // A state or a tag in 12 pt SemiBold on a small rounded tile, tinted only when the colour means something.
+    let (fill, ink) = badge_colours(color);
+    badge_impl(ui, text, BADGE_FONT.font(), fill, ink, None)
+}
+
+/// A neutral badge with a coloured dot before the word: a state ("Live", "Open play").
+pub fn badge_dot(ui: &mut Ui, text: &str, dot: Color32) -> Response {
+    badge_impl(ui, text, BADGE_FONT.font(), pal::CARD_HI, pal::TEXT, Some(dot))
+}
+
+/// A neutral badge in the mono face: an identifier (`KFK-L3V`).
+pub fn badge_mono(ui: &mut Ui, text: &str) -> Response {
+    badge_impl(ui, text, role::MONO.font(), pal::CARD_HI, pal::TEXT, None)
+}
+
+const BADGE_FONT: Role = role::LABEL.semibold();
+const BADGE_PAD: Vec2 = Vec2::new(9.0, 4.0);
+const BADGE_DOT: f32 = 6.0;
+
+/// A badge's tile and text for `color`: neutral for the greys, the accent's tint for the accent, else the colour at
+/// 16 % behind its text tone.
+fn badge_colours(color: Color32) -> (Color32, Color32) {
+    match color {
+        c if c == pal::TEXT => (pal::CARD_HI, pal::TEXT),
+        c if c == pal::DIM || c == pal::GRAY || c == pal::FAINT => (pal::CARD_HI, pal::DIM),
+        c if c == pal::ACCENT => (pal::ACCENT_BG, pal::ACCENT),
+        c if c == pal::BAD => (c.gamma_multiply(0.16), pal::BAD_TEXT),
+        c if c == pal::BLUE => (c.gamma_multiply(0.16), pal::BLUE_TEXT),
+        c => (c.gamma_multiply(0.16), c),
+    }
+}
+
+fn badge_impl(ui: &mut Ui, text: &str, font: FontId, fill: Color32, ink: Color32, dot: Option<Color32>) -> Response {
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, ink);
+    let lead = if dot.is_some() { BADGE_DOT + 6.0 } else { 0.0 };
+    let (rect, resp) = ui.allocate_exact_size(galley.size() + BADGE_PAD * 2.0 + Vec2::new(lead, 0.0), Sense::hover());
     if ui.is_rect_visible(rect) {
-        ui.painter().rect_filled(rect, CornerRadius::same(255), color.gamma_multiply(0.18));
-        ui.painter().galley(rect.min + BADGE_PAD, galley, color);
+        let p = ui.painter();
+        p.rect_filled(rect, corner::CHIP, fill);
+        if let Some(d) = dot {
+            p.circle_filled(Pos2::new(rect.left() + BADGE_PAD.x + BADGE_DOT / 2.0, rect.center().y), BADGE_DOT / 2.0, d);
+        }
+        p.galley(Pos2::new(rect.left() + BADGE_PAD.x + lead, rect.center().y - galley.size().y / 2.0), galley, ink);
     }
     resp
 }
 
-const BADGE_PAD: Vec2 = Vec2::new(8.0, 3.0);
-
 /// The size [`badge`] takes for `text`, for sizing a table column before its rows are drawn.
 pub fn badge_size(ui: &Ui, text: &str) -> Vec2 {
-    ui.painter().layout_no_wrap(text.to_owned(), display(size::CAPTION), pal::TEXT).size() + BADGE_PAD * 2.0
+    ui.painter().layout_no_wrap(text.to_owned(), BADGE_FONT.font(), pal::TEXT).size() + BADGE_PAD * 2.0
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -761,14 +943,106 @@ fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
     Color32::from_rgb(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()))
 }
 
-/// The main action of a view: a filled accent capsule.
+/// The main action of a view, one per view: an accent fill.
 pub fn primary_button(ui: &mut Ui, text: &str) -> Response {
-    ui.add(
-        egui::Button::new(RichText::new(text).font(display(size::CALLOUT)).color(pal::ON_ACCENT))
-            .fill(pal::ACCENT)
-            .corner_radius(CornerRadius::same(255))
-            .min_size(Vec2::new(64.0, 30.0)),
-    )
+    action(ui, text, Action::Primary, None)
+}
+
+/// What a button is for, which sets how it looks (docs/DESIGN.md › Components › Buttons).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    /// The one main action of a view: an accent fill.
+    Primary,
+    /// Any other action: a grey fill.
+    Secondary,
+    /// A quiet action beside others (Cancel): no fill until hovered.
+    Ghost,
+    /// An action that deletes or undoes something: red text with a red hairline.
+    Destructive,
+}
+
+/// A state a button is drawn in, for the kit page, which shows every state at once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Look {
+    Rest,
+    Hovered,
+    Pressed,
+    Focused,
+    Disabled,
+}
+
+/// A button for `kind`, drawn as `look` says, or as the pointer and keyboard leave it.
+pub fn action(ui: &mut Ui, text: &str, kind: Action, look: Option<Look>) -> Response {
+    let strong = matches!(kind, Action::Primary | Action::Destructive);
+    let font = if strong { BUTTON_LABEL.semibold().font() } else { BUTTON_LABEL.font() };
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, Color32::PLACEHOLDER);
+    let pad = if kind == Action::Primary { 18.0 } else { 14.0 };
+    let width = (galley.size().x + 2.0 * pad).max(if kind == Action::Primary { 64.0 } else { 0.0 });
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, CONTROL_H), Sense::click());
+    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), text));
+    if !ui.is_rect_visible(rect) {
+        return resp;
+    }
+    let look = look.unwrap_or(if !ui.is_enabled() {
+        Look::Disabled
+    } else if resp.is_pointer_button_down_on() {
+        Look::Pressed
+    } else if resp.has_focus() {
+        Look::Focused
+    } else if resp.hovered() {
+        Look::Hovered
+    } else {
+        Look::Rest
+    });
+    let hover = ui.visuals().widgets.hovered.weak_bg_fill;
+    let (fill, ink) = match (kind, look) {
+        (_, Look::Disabled) => (pal::CARD_HI, pal::FAINT),
+        (Action::Primary, Look::Hovered) => (pal::ACCENT_SOFT, pal::ON_ACCENT),
+        (Action::Primary, Look::Pressed) => (lerp_color(pal::ACCENT, Color32::BLACK, 0.14), pal::ON_ACCENT),
+        (Action::Primary, _) => (pal::ACCENT, pal::ON_ACCENT),
+        (Action::Secondary, Look::Hovered) => (hover, pal::TEXT),
+        (Action::Secondary, Look::Pressed) => (pal::CONTROL, pal::TEXT),
+        (Action::Secondary, _) => (pal::CARD_HI, pal::TEXT),
+        (Action::Ghost, Look::Hovered | Look::Pressed) => (hover, pal::TEXT),
+        (Action::Ghost, _) => (Color32::TRANSPARENT, pal::TEXT),
+        (Action::Destructive, Look::Hovered | Look::Pressed) => (hover, pal::BAD_TEXT),
+        (Action::Destructive, _) => (Color32::TRANSPARENT, pal::BAD_TEXT),
+    };
+    let p = ui.painter();
+    p.rect_filled(rect, corner::CONTROL, fill);
+    if kind == Action::Destructive && look != Look::Disabled {
+        p.rect_stroke(rect, corner::CONTROL, Stroke::new(1.0, pal::BAD.gamma_multiply(0.45)), egui::StrokeKind::Inside);
+    }
+    if look == Look::Focused {
+        p.rect_stroke(rect.expand(3.0), CornerRadius::same(11), Stroke::new(2.0, pal::ACCENT), egui::StrokeKind::Inside);
+    }
+    p.galley(rect.center() - galley.size() / 2.0, galley, ink);
+    resp
+}
+
+/// A button that waits on something (a route being plotted): a spinner and what it's doing, not clickable.
+pub fn busy_button(ui: &mut Ui, text: &str) -> Response {
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), BUTTON_LABEL.font(), pal::DIM);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + 2.0 * 14.0 + 14.0 + space::S8, CONTROL_H), Sense::hover());
+    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, false, text));
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        p.rect_filled(rect, corner::CONTROL, pal::CARD_HI);
+        spinner(ui, Pos2::new(rect.left() + 14.0 + 7.0, rect.center().y), 7.0);
+        ui.painter().galley(Pos2::new(rect.left() + 14.0 + 14.0 + space::S8, rect.center().y - galley.size().y / 2.0), galley, pal::DIM);
+    }
+    resp
+}
+
+/// A small spinner turning about `center`: a `FAINT` ring with a `TEXT` arc.
+pub fn spinner(ui: &Ui, center: Pos2, radius: f32) {
+    let t = ui.input(|i| i.time) as f32;
+    let p = ui.painter();
+    p.circle_stroke(center, radius - 1.0, Stroke::new(2.0, pal::FAINT));
+    let start = t * std::f32::consts::TAU * 0.8;
+    let points: Vec<Pos2> = (0..=12).map(|i| start + i as f32 / 12.0 * std::f32::consts::FRAC_PI_2).map(|a| center + Vec2::angled(a) * (radius - 1.0)).collect();
+    p.add(egui::Shape::line(points, Stroke::new(2.0, pal::TEXT)));
+    ui.ctx().request_repaint();
 }
 
 /// A capsule in a colour of its own with its own text colour (the support buttons, in their brands' colours).
@@ -777,57 +1051,71 @@ pub fn tinted_button(ui: &mut Ui, text: &str, fill: Color32, ink: Color32, min_s
         .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// A secondary action: a grey capsule.
+/// A secondary action: a grey fill.
 pub fn button(ui: &mut Ui, text: &str) -> Response {
-    ui.add(egui::Button::new(RichText::new(text).size(size::CALLOUT).color(pal::TEXT)).corner_radius(CornerRadius::same(255)).min_size(Vec2::new(0.0, 30.0)))
+    action(ui, text, Action::Secondary, None)
+}
+
+/// A quiet action beside others (Cancel): no fill until hovered.
+pub fn ghost_button(ui: &mut Ui, text: &str) -> Response {
+    action(ui, text, Action::Ghost, None)
+}
+
+/// An action that deletes or undoes something: red text with a red hairline.
+pub fn destructive_button(ui: &mut Ui, text: &str) -> Response {
+    action(ui, text, Action::Destructive, None)
 }
 
 /// A frameless icon button with a tooltip.
 pub fn icon_button(ui: &mut Ui, icon: &str, tip: &str) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(CONTROL_H), Sense::click());
     if resp.hovered() {
-        ui.painter().circle_filled(rect.center(), 15.0, Color32::from_white_alpha(14));
+        ui.painter().rect_filled(rect, corner::CONTROL, ui.visuals().widgets.hovered.weak_bg_fill);
     }
     let col = if resp.hovered() { pal::TEXT } else { pal::DIM };
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, icon, FontId::proportional(17.0), col);
     resp.on_hover_text(tip)
 }
 
-/// A selectable pill (filters): accent when selected.
+/// A selectable pill (filters): the accent's tint when selected.
 pub fn pill(ui: &mut Ui, selected: bool, text: &str) -> Response {
-    let (fill, col) = if selected { (pal::ACCENT, pal::ON_ACCENT) } else { (pal::CARD_HI, pal::TEXT) };
-    let font = if selected { display(size::CALLOUT) } else { FontId::proportional(size::CALLOUT) };
-    ui.add(egui::Button::new(RichText::new(text).font(font).color(col)).fill(fill).corner_radius(CornerRadius::same(255)).min_size(Vec2::new(0.0, 30.0)))
+    let (fill, col, stroke) = if selected { (pal::ACCENT_BG, pal::ACCENT, pal::ACCENT.gamma_multiply(0.5)) } else { (pal::CARD_HI, pal::TEXT, pal::CARD_HI) };
+    let font = if selected { role::SECONDARY.semibold().font() } else { UNIT.font() };
+    ui.add(egui::Button::new(RichText::new(text).font(font).color(col)).fill(fill).stroke(Stroke::new(1.0, stroke)).corner_radius(corner::CONTROL).min_size(Vec2::new(0.0, CONTROL_H)))
 }
 
-/// A rounded suggestion chip.
+/// A suggestion chip.
 pub fn chip(ui: &mut Ui, text: &str) -> Response {
-    ui.add(egui::Button::new(RichText::new(text).size(size::CALLOUT).color(pal::TEXT)).fill(pal::CARD).corner_radius(CornerRadius::same(255)).min_size(Vec2::new(0.0, 32.0)))
+    ui.add(egui::Button::new(BUTTON_LABEL.text(text)).fill(pal::CARD).corner_radius(corner::CONTROL).min_size(Vec2::new(0.0, 32.0)))
 }
 
-/// A count on a capsule after its caption ("G3 4": the caption dim, the count bright), for a set of numbers that open
-/// to change on a click.
+/// A count after its caption ("G3 4": the caption dim, the count bright), for a set of numbers that open to change on
+/// a click.
 pub fn count_chip(ui: &mut Ui, caption: &str, count: &str) -> Response {
     let mut job = egui::text::LayoutJob::default();
     let format = |font_id: FontId, color: Color32| egui::TextFormat { font_id, color, valign: Align::Center, ..Default::default() };
-    job.append(caption, 0.0, format(FontId::proportional(size::FOOTNOTE), pal::DIM));
-    job.append(count, 6.0, format(display(size::CALLOUT), pal::TEXT));
-    ui.add(egui::Button::new(job).fill(pal::CARD_HI).corner_radius(CornerRadius::same(255)).min_size(Vec2::new(0.0, 28.0)))
+    job.append(caption, 0.0, format(role::SECONDARY.font(), pal::DIM));
+    job.append(count, 6.0, format(BUTTON_LABEL.semibold().tabular().font(), pal::TEXT));
+    ui.add(egui::Button::new(job).fill(pal::CARD_HI).corner_radius(corner::CONTROL).min_size(Vec2::new(0.0, 28.0)))
 }
 
 // ---------------------------------------------------------------------------------------------
 // Filter chips
 
-/// A filter chip that switches something on and off: "✓ Fleet carriers" on an orange tint when on, "+ Fleet carriers"
-/// on grey when off. The response reports `changed()` when flipped.
+/// A filter chip that switches something on and off: "✓ Fleet carriers" in the accent's tint when on, "+ Fleet
+/// carriers" on grey when off. The response reports `changed()` when flipped.
 pub fn chip_toggle(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
-    let (glyph, fill, col) = if *on {
-        (egui_phosphor::regular::CHECK, pal::ACCENT_BG, pal::ACCENT_SOFT)
+    let (glyph, fill, col, stroke) = if *on {
+        (egui_phosphor::regular::CHECK, pal::ACCENT_BG, pal::ACCENT, pal::ACCENT.gamma_multiply(0.5))
     } else {
-        (egui_phosphor::regular::PLUS, Color32::from_white_alpha(16), pal::TEXT)
+        (egui_phosphor::regular::PLUS, pal::CARD_HI, pal::TEXT, pal::CARD_HI)
     };
     let mut r = ui.add(
-        egui::Button::new(RichText::new(format!("{glyph}  {label}")).size(size::CALLOUT).color(col)).fill(fill).corner_radius(CornerRadius::same(255)).min_size(Vec2::new(0.0, 30.0)),
+        egui::Button::new(role::SECONDARY.semibold().with_color(col).text(format!("{glyph}  {label}")))
+            .fill(fill)
+            .stroke(Stroke::new(1.0, stroke))
+            .corner_radius(corner::CONTROL)
+            .min_size(Vec2::new(0.0, CONTROL_H)),
     );
     if r.clicked() {
         *on = !*on;
@@ -1130,8 +1418,8 @@ pub fn choices<T: PartialEq + Copy>(ui: &mut Ui, value: T, options: &[Choice<'_,
     let text: Vec<_> = options
         .iter()
         .map(|o| {
-            let title = ui.painter().layout(o.title.to_owned(), display(size::HEADLINE), pal::TEXT, w - 2.0 * PAD - ICON);
-            let detail = ui.painter().layout(o.detail.to_owned(), FontId::proportional(size::FOOTNOTE), pal::DIM, w - 2.0 * PAD);
+            let title = ui.painter().layout(o.title.to_owned(), role::BODY.semibold().font(), pal::TEXT, w - 2.0 * PAD - ICON);
+            let detail = ui.painter().layout(o.detail.to_owned(), CAPTION.font(), pal::DIM, w - 2.0 * PAD);
             (title, detail)
         })
         .collect();
@@ -1153,12 +1441,16 @@ pub fn choices<T: PartialEq + Copy>(ui: &mut Ui, value: T, options: &[Choice<'_,
                 continue;
             }
             let p = ui.painter();
-            let round = CornerRadius::same(12);
-            p.rect_filled(rect, round, if resp.hovered() && !picked { Color32::from_rgb(52, 52, 55) } else { pal::CARD });
-            if picked {
-                p.rect_filled(rect, round, pal::ACCENT.gamma_multiply(0.08));
-                p.rect_stroke(rect, round, Stroke::new(1.5, pal::ACCENT), egui::StrokeKind::Inside);
-            }
+            let round = corner::CALLOUT;
+            p.rect_filled(rect, round, pal::FIELD);
+            let ring = if picked {
+                pal::ACCENT
+            } else if resp.hovered() {
+                pal::CONTROL
+            } else {
+                pal::CARD_HI
+            };
+            p.rect_stroke(rect, round, Stroke::new(1.5, ring), egui::StrokeKind::Inside);
             let top = rect.min + Vec2::splat(PAD);
             p.text(Pos2::new(top.x, top.y + title.size().y / 2.0), Align2::LEFT_CENTER, o.icon, FontId::proportional(17.0), if picked { pal::ACCENT } else { pal::DIM });
             p.galley(Pos2::new(top.x + ICON, top.y), title.clone(), pal::TEXT);
