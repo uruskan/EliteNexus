@@ -911,18 +911,27 @@ pub enum Mark {
 /// A legend, for a chart of two series or more: each series' mark in its colour (`items`: its colour index and name),
 /// the names `DIM`, in a row that wraps.
 pub fn legend(ui: &mut Ui, items: &[(usize, &str)], mark: Mark) {
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = Vec2::new(16.0, 6.0);
-        for (colour, name) in items {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 7.0;
-                let size = if mark == Mark::Line { Vec2::new(14.0, 12.0) } else { Vec2::splat(12.0) };
-                let (r, _) = ui.allocate_exact_size(size, Sense::hover());
-                let shape = if mark == Mark::Line { Rect::from_center_size(r.center(), Vec2::new(14.0, 2.0)) } else { Rect::from_center_size(r.center(), Vec2::splat(10.0)) };
+    let mark_w = if mark == Mark::Line { 14.0 } else { 12.0 };
+    ui.scope(|ui| {
+        // Rows as tall as the names rather than a control's 28 points, so a legend that wraps stays one block.
+        ui.spacing_mut().interact_size.y = 16.0;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(16.0, 6.0);
+            for (colour, name) in items {
+                // One allocation an item, mark and name together: a row that runs out of room moves the whole item
+                // to the next, where a nested `horizontal` would be cut off at the card's edge.
+                let g = text(ui, *name, SMALL);
+                let (r, resp) = ui.allocate_exact_size(Vec2::new(mark_w + 7.0 + g.size().x, g.size().y.max(12.0)), Sense::hover());
+                resp.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, *name));
+                if !ui.is_rect_visible(r) {
+                    continue;
+                }
+                let at = Pos2::new(r.left() + mark_w / 2.0, r.center().y);
+                let shape = if mark == Mark::Line { Rect::from_center_size(at, Vec2::new(14.0, 2.0)) } else { Rect::from_center_size(at, Vec2::splat(10.0)) };
                 ui.painter().rect_filled(shape, CornerRadius::same(if mark == Mark::Line { 1 } else { 3 }), series_color(*colour));
-                ui.label(SMALL.text(*name));
-            });
-        }
+                ui.painter().galley(Pos2::new(r.left() + mark_w + 7.0, r.center().y - g.size().y / 2.0), g, SMALL.color);
+            }
+        });
     });
 }
 
@@ -1416,5 +1425,29 @@ mod tests {
         ctx.data_mut(|d| d.insert_persisted(Id::new(("chart-view", "kit-line")), true));
         frame(&ctx, Some(Pos2::new(400.0, 500.0)));
         frame(&ctx, Some(Pos2::new(400.0, 500.0)));
+    }
+
+    #[test]
+    fn a_legend_wraps_whole_items_in_rows_as_tall_as_the_names() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let items = [(0, "Kinetic 25 %"), (1, "Thermal 44 %"), (2, "Explosive 12 %"), (3, "Absolute 18 %")];
+        let mut rect = Rect::NOTHING;
+        for _ in 0..2 {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 400.0))), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                rect = ui
+                    .scope(|ui| {
+                        ui.set_max_width(200.0);
+                        legend(ui, &items, Mark::Square);
+                    })
+                    .response
+                    .rect;
+            });
+            out.textures_delta.clear();
+        }
+        // Too wide for one row of 200 points: it wraps inside them, at most four rows of 16 points 6 apart.
+        assert!(rect.width() <= 200.5, "{rect:?}");
+        assert!(rect.height() > 16.0 + 6.0 && rect.height() <= 4.0 * 16.0 + 3.0 * 6.0 + 0.5, "{rect:?}");
     }
 }
