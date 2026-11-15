@@ -167,10 +167,18 @@ fn ship(ui: &mut Ui, gs: &GameState, goto: &mut Option<Goto>) {
             let cargo = gs.inventory.cargo.total();
             ui.scope(|ui| {
                 ui.spacing_mut().item_spacing.y = 14.0;
-                widgets::meter(ui, "Fuel", &low(fuel_frac, format!("{fuel:.1} / {:.0} t", s.fuel_main_capacity)), fuel_frac, (fuel_frac < 0.25).then_some(pal::BAD));
+                // Before the game writes the ship's loadout its tank and racks aren't known: not empty.
+                let unknown = || VALUE.with_color(pal::DIM).text("Not known yet");
+                if s.fuel_main_capacity > 0.0 {
+                    widgets::meter(ui, "Fuel", &low(fuel_frac, format!("{fuel:.1} / {:.0} t", s.fuel_main_capacity)), fuel_frac, (fuel_frac < 0.25).then_some(pal::BAD));
+                } else {
+                    widgets::kv_line(ui, "Fuel", unknown());
+                }
                 widgets::meter(ui, "Hull", &low(hull, format!("{:.0}%", s.hull_health * 100.0)), hull, (hull < 0.25).then_some(pal::BAD));
                 if s.cargo_capacity > 0 {
                     widgets::meter(ui, "Cargo", &format!("{cargo} / {} t", s.cargo_capacity), cargo as f32 / s.cargo_capacity as f32, None);
+                } else if s.loadout_ts.is_zero() {
+                    widgets::kv_line(ui, "Cargo", unknown());
                 } else {
                     widgets::kv_line(ui, "Cargo", role::SECONDARY.text("No cargo racks"));
                 }
