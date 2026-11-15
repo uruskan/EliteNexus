@@ -1,12 +1,12 @@
-use crate::theme::{display, pal, size};
-use crate::widgets::{self, GAP, badge, button, card_tinted, cards, credits, empty, footnote, kv, short_credits, th};
-use egui::{Color32, Grid, Pos2, RichText, Sense, Stroke, Ui, Vec2};
+use crate::theme::{display, pal, role, size, space, Role, Weight};
+use crate::widgets::{self, Figure, Tone, GAP, badge, card_tinted, empty, footnote, short_credits, th};
+use egui::{Align, Color32, Grid, Layout, Pos2, RichText, Sense, Stroke, Ui, Vec2};
 use egui_extras::Column;
 use egui_phosphor::regular as icon;
+use nexus_data::ranks::RankKind;
 use nexus_journal::Timestamp;
-use nexus_model::exobio::{ExoBio, SampleInProgress};
-use nexus_model::exploration::Body;
-use nexus_model::location::surface_distance;
+use nexus_model::exobio::{BioRecord, ExoBio, SampleInProgress};
+use nexus_model::exploration::{Body, SystemScan};
 use nexus_model::GameState;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -133,10 +133,20 @@ impl Default for ExobioUi {
 
 /// Rows of results shown at a time.
 const ROWS: usize = 25;
-/// The unsold Vista Genomics list's tallest: about eight samples, more scroll inside it.
+/// The unsold Vista Genomics list's tallest: about four samples, more scroll inside it, so the card stays about as tall
+/// as the Sampling card beside it and the biological signals below stay in reach (GitHub discussion #21).
 const UNSOLD_LIST_HEIGHT: f32 = 200.0;
 /// Planets on a bonus-hunt tour.
 const TOUR_PLANETS: usize = 15;
+/// A table's heading row and its rows with a name over a second line (docs/DESIGN.md › Table).
+const HEAD: f32 = 44.0;
+const ROW: f32 = 58.0;
+/// A name in a list or a table: 14 pt Medium.
+const NAME: Role = Role { weight: Weight::Medium, ..role::BODY };
+/// An amount in a list or a table: 14 pt SemiBold with tabular figures.
+const VALUE: Role = role::BODY.semibold().tabular();
+/// What a sample's payout says when the first-logged bonus is expected.
+const BONUS_TIP: &str = "Includes the first-logged bonus (5× total)";
 
 impl ExobioUi {
     /// Opens on `tab` ("untouched" or "known": Find planets with that strategy; "clear-unsold": This system, with the
@@ -524,34 +534,49 @@ fn known_species(ui: &mut Ui, gs: &GameState, st: &mut ExobioUi, spansh: &nexus_
     action
 }
 
-/// Sampling and unsold data. Returns the time to clear the unsold list up to, once Clear list is confirmed.
-fn show_page(ui: &mut Ui, gs: &GameState, confirm_clear: &mut bool) -> Option<Timestamp> {
-    let pos = gs.status.as_ref().and_then(|s| s.lat_lon());
-    let radius = gs.status.as_ref().and_then(|s| s.planet_radius);
-    let heading = gs.status.as_ref().and_then(|s| s.heading);
-    let mut clear = None;
+// ---------------------------------------------------------------------------------------------
+// This system
 
-    cards(ui, 2, 340.0, |c| {
-        c.add(|ui| {
-            card_tinted(ui, icon::PLANT, "Sampling", pal::GOOD, |ui| match &gs.exobio.current {
-                Some(cur) => sampling(ui, cur, pos, radius, heading),
-                None => {
-                    ui.label(RichText::new("No sample in progress").font(display(size::TITLE3)).color(pal::TEXT));
-                    ui.add(egui::Label::new(RichText::new("Use the genetic sampler on a plant: progress, the distance to the next valid sample and the colony range appear here live.").color(pal::DIM)).wrap());
-                }
-            });
-        });
+/// The Sampling and Unsold cards side by side. Returns the time to clear the unsold list up to, once Clear list is
+/// confirmed.
+fn show_page(ui: &mut Ui, gs: &GameState, confirm_clear: &mut bool) -> Option<Timestamp> {
+    let mut clear = None;
+    widgets::cards(ui, 2, 340.0, |c| {
+        c.add(|ui| sampling_card(ui, gs));
         c.add(|ui| clear = unsold(ui, &gs.exobio, confirm_clear));
     });
     clear
+}
+
+/// The organism being sampled, live, with your exobiology totals at the card's bottom.
+fn sampling_card(ui: &mut Ui, gs: &GameState) {
+    let status = gs.status.as_ref();
+    let (pos, radius, heading) = (status.and_then(|s| s.lat_lon()), status.and_then(|s| s.planet_radius), status.and_then(|s| s.heading));
+    widgets::card(ui, "Sampling", |ui| {
+        match &gs.exobio.current {
+            Some(cur) => sampling(ui, cur, pos, radius, heading),
+            None => empty(
+                ui,
+                icon::PLANT,
+                "No sample in progress",
+                "Use the genetic sampler on a plant: progress, the distance to the next valid sample and the colony range appear here live.",
+            ),
+        }
+        widgets::block_gap(ui);
+        widgets::card_bottom(ui, |ui| {
+            widgets::hairline(ui);
+            let n = gs.exobio.analysed_total;
+            widgets::kv_list(ui, [("Species analysed", quiet(n.to_string(), n == 0)), ("Exobiologist rank", RichText::new(gs.cmdr.rank_name(RankKind::Exobiologist)))]);
+        });
+    });
 }
 
 /// What Clear list does, and doesn't (its tooltip, and the text under its question).
 const CLEAR_TIP: &str = "This changes only this list in Elite Nexus, nothing in the game or its journals, and it stays cleared when Elite Nexus starts again. Clear it when Vista Genomics has nothing left to sell. \"Sold so far\" can't include sales the game didn't list.";
 
 /// What the unsold list says when the game logged sales without their samples (`sales`, oldest first, at least one),
-/// after the oldest sample listed was analysed.
-fn unlisted_note(sales: &[Timestamp]) -> String {
+/// after the oldest sample listed was analysed: what happened, then what it means and what to do.
+fn unlisted_note(sales: &[Timestamp]) -> (String, &'static str) {
     let date = |t: &Timestamp| t.to_local_string("%-d %b %Y");
     let (first, last) = (sales.first().map(date).unwrap_or_default(), sales.last().map(date).unwrap_or_default());
     let when = if first == last { format!("on {first}") } else { format!("between {first} and {last}") };
@@ -559,7 +584,7 @@ fn unlisted_note(sales: &[Timestamp]) -> String {
         1 => format!("a sale {when} without listing its samples"),
         n => format!("{n} sales {when} without listing their samples"),
     };
-    format!("The game logged {logged}, so Elite Nexus can't tell which of these were sold, or for how much. If Vista Genomics has nothing left to sell, use Clear list.")
+    (format!("The game logged {logged}."), "Elite Nexus can't tell which of these were sold, or for how much. If Vista Genomics has nothing left to sell, use Clear list.")
 }
 
 /// The question Clear list asks before it clears `n` samples.
@@ -573,119 +598,175 @@ fn clear_question(n: usize) -> String {
 /// The unsold Vista Genomics list, with Clear list for samples sold in a sale the game logged without them. Returns the
 /// time to clear the list up to, once the commander confirms.
 fn unsold(ui: &mut Ui, bio: &ExoBio, confirm: &mut bool) -> Option<Timestamp> {
-        let mut clear = None;
-        card_tinted(ui, icon::FLASK, "Unsold Vista Genomics data", pal::GOLD, |ui| {
-            let total = bio.unsold_value();
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 22.0;
-                crate::widgets::stat(ui, "estimated payout", short_credits(total), pal::GOLD);
-                crate::widgets::stat(ui, "samples", bio.unsold.len().to_string(), pal::TEXT);
-                crate::widgets::stat(ui, "sold so far", short_credits(bio.sold_total), pal::DIM);
+    let mut clear = None;
+    widgets::card(ui, "Unsold Vista Genomics data", |ui| {
+        if bio.unsold.is_empty() {
+            *confirm = false;
+            let title = if bio.cleared.is_some() { "Nothing unsold since you cleared this list." } else { "Everything sold." };
+            empty(ui, icon::FLASK, title, "Each species you analyse waits here, with what it should pay, until you sell it at Vista Genomics.");
+            widgets::block_gap(ui);
+            widgets::card_bottom(ui, |ui| {
+                widgets::hairline(ui);
+                widgets::kv_list(ui, [("Sold so far", quiet(short_credits(bio.sold_total), bio.sold_total == 0))]);
             });
-            ui.add_space(4.0);
-            if bio.unsold.is_empty() {
-                *confirm = false;
-                let text = if bio.cleared.is_some() { "Nothing unsold since you cleared this list." } else { "Everything sold." };
-                ui.label(RichText::new(text).color(pal::DIM));
-            } else {
-                let doubtful: Vec<Timestamp> = bio.doubtful_sales().collect();
-                if !doubtful.is_empty() {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(icon::WARNING).color(pal::WARN));
-                        ui.add(egui::Label::new(RichText::new(unlisted_note(&doubtful)).color(pal::TEXT)).wrap());
-                    });
-                    ui.add_space(6.0);
+            return;
+        }
+        let total = bio.unsold_value();
+        widgets::hero(ui, &short_credits(total), &format!("{} estimated payout", widgets::credits(total)), None);
+        widgets::block_gap(ui);
+        let samples = bio.unsold.len().to_string();
+        let sold = short_credits(bio.sold_total);
+        let sold_exact = widgets::credits(bio.sold_total);
+        widgets::figure_row(ui, &[Figure::new(&samples, "Samples"), Figure::new(&sold, "Sold so far").zero(bio.sold_total == 0).tip(&sold_exact)]);
+        let doubtful: Vec<Timestamp> = bio.doubtful_sales().collect();
+        if !doubtful.is_empty() {
+            widgets::block_gap(ui);
+            let (lead, detail) = unlisted_note(&doubtful);
+            widgets::callout(ui, Tone::Warn, &lead, detail, "");
+        }
+        widgets::block_gap(ui);
+        // The payouts in a column as wide as the widest, so the "×5" before them line up too.
+        let value_w = bio.unsold.iter().map(|r| ui.painter().layout_no_wrap(short_credits(r.expected_payout()), VALUE.font(), pal::TEXT).size().x).fold(0.0, f32::max);
+        // A long list scrolls inside the card, so the card beside it keeps its height and the biological signals below
+        // stay in reach (GitHub discussion #21).
+        widgets::capped_list(ui, "exobio-unsold", UNSOLD_LIST_HEIGHT, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for (i, r) in bio.unsold.iter().rev().enumerate() {
+                if i > 0 {
+                    widgets::hairline(ui);
                 }
-                if *confirm {
-                    ui.label(RichText::new(clear_question(bio.unsold.len())).color(pal::TEXT));
-                    footnote(ui, CLEAR_TIP);
-                    ui.add_space(4.0);
-                    ui.horizontal_wrapped(|ui| {
-                        if button(ui, "Clear").clicked() {
-                            clear = bio.clear_point();
-                            *confirm = false;
-                        }
-                        if button(ui, "Cancel").clicked() {
-                            *confirm = false;
-                        }
-                    });
-                } else if button(ui, "Clear list").on_hover_text(CLEAR_TIP).clicked() {
-                    *confirm = true;
-                }
-                ui.add_space(8.0);
-                // A long list scrolls inside the card, so the card beside it keeps its height and the biological signals
-                // below stay in reach (GitHub discussion #21).
-                widgets::capped_list(ui, "exobio-unsold", UNSOLD_LIST_HEIGHT, |ui| {
-                    Grid::new("unsoldbio").max_col_width(ui.available_width()).num_columns(3).striped(true).spacing([10.0, 3.0]).show(ui, |ui| {
-                        for r in bio.unsold.iter().rev() {
-                            ui.label(RichText::new(&r.species).color(pal::TEXT));
-                            ui.label(RichText::new(&r.body_name).color(pal::DIM));
-                            let mut t = RichText::new(short_credits(r.expected_payout())).color(pal::GOLD);
-                            if r.bonus_expected {
-                                t = t.strong();
-                            }
-                            ui.label(t).on_hover_text(if r.bonus_expected { "Includes the first-logged bonus (5× total)" } else { "Base value" });
-                            ui.end_row();
-                        }
+                unsold_row(ui, r, value_w);
+            }
+        });
+        widgets::block_gap(ui);
+        widgets::card_bottom(ui, |ui| {
+            widgets::hairline(ui);
+            ui.add_space(space::S12);
+            if *confirm {
+                ui.label(role::BODY.semibold().text(clear_question(bio.unsold.len())));
+                footnote(ui, CLEAR_TIP);
+                ui.add_space(space::S8);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = space::S8;
+                    if widgets::destructive_button(ui, "Clear").clicked() {
+                        clear = bio.clear_point();
+                        *confirm = false;
+                    }
+                    if widgets::ghost_button(ui, "Cancel").clicked() {
+                        *confirm = false;
+                    }
+                });
+                ui.add_space(space::S12);
+            }
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if !*confirm && widgets::button(ui, "Clear list").on_hover_text(CLEAR_TIP).clicked() {
+                        *confirm = true;
+                    }
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.vertical(|ui| {
+                            ui.add(egui::Label::new(role::SECONDARY.paragraph("Organic data is lost if you die. Sell it at Vista Genomics.")).wrap());
+                        });
                     });
                 });
-            }
-            ui.add_space(4.0);
-            ui.add(egui::Label::new(RichText::new("Organic data is lost if you die. Sell it at Vista Genomics.").size(size::FOOTNOTE).color(pal::DIM)).wrap());
+            });
         });
-        clear
+    });
+    clear
 }
 
-pub fn sampling(ui: &mut Ui, cur: &SampleInProgress, pos: Option<(f64, f64)>, radius: Option<f64>, heading: Option<f64>) {
+/// Space above and below a sample on the unsold list.
+const UNSOLD_PAD: f32 = 8.0;
+
+/// A sample on the unsold list: its species over the body it came from, and what it should pay at the right (in a
+/// column `value_w` wide), after "×5" when the first-logged bonus is expected.
+fn unsold_row(ui: &mut Ui, r: &BioRecord, value_w: f32) {
+    ui.add_space(UNSOLD_PAD);
     ui.horizontal(|ui| {
-        ui.add(egui::Label::new(RichText::new(&cur.species).font(display(size::TITLE))).wrap());
-        if let Some(v) = cur.value {
-            badge(ui, &short_credits(v), pal::GOLD);
-        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = space::S8;
+            let h = ui.ctx().fonts_mut(|f| f.row_height(&VALUE.font()));
+            let value = ui
+                .allocate_ui_with_layout(Vec2::new(value_w, h), Layout::right_to_left(Align::Center), |ui| {
+                    ui.set_min_width(value_w);
+                    ui.label(VALUE.text(short_credits(r.expected_payout())))
+                })
+                .inner;
+            if r.bonus_expected {
+                value.on_hover_text(BONUS_TIP);
+                badge(ui, "×5", pal::ACCENT).on_hover_text(BONUS_TIP);
+            } else {
+                value.on_hover_text("Base value");
+            }
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| two_lines(ui, &r.species, &r.body_name));
+        });
     });
-    if let Some(var) = &cur.variant {
-        ui.label(RichText::new(var).color(pal::DIM));
-    }
-    ui.label(RichText::new(format!("{} {}", icon::PLANET, cur.body_name)).color(pal::DIM));
-    ui.add_space(4.0);
+    ui.add_space(UNSOLD_PAD);
+}
+
+/// The organism being sampled: its species and where, the samples taken, its colony range and value, how far you are
+/// from the samples already taken, and the radar.
+fn sampling(ui: &mut Ui, cur: &SampleInProgress, pos: Option<(f64, f64)>, radius: Option<f64>, heading: Option<f64>) {
+    ui.add(egui::Label::new(role::HEADING.text(&cur.species)).wrap());
+    let under = match variant_name(cur) {
+        Some(v) => format!("{v} · {}", cur.body_name),
+        None => cur.body_name.clone(),
+    };
+    ui.add(egui::Label::new(role::SECONDARY.paragraph(under)).wrap());
+    widgets::block_gap(ui);
     ui.horizontal(|ui| {
-        for i in 1..=3u8 {
-            let done = cur.stage >= i;
-            let col = if done { pal::GOOD } else { pal::FAINT };
-            ui.label(RichText::new(if done { icon::CHECK_CIRCLE } else { icon::CIRCLE }).size(22.0).color(col));
-        }
-        ui.label(RichText::new(format!("Sample {} of 3", cur.stage)).font(display(size::HEADLINE)));
+        ui.spacing_mut().item_spacing.x = space::S12;
+        widgets::step_dots(ui, 3, usize::from(cur.stage), pal::ACCENT).on_hover_text("Three samples complete the analysis");
+        ui.label(role::BODY.semibold().text(format!("Sample {} of 3", cur.stage)));
     });
     let range = cur.colony_range_m.map(f64::from);
-    if let Some(r) = range {
-        ui.add(egui::Label::new(RichText::new(format!("Colony range {r:.0} m: samples must be at least this far apart.")).color(pal::DIM)).wrap());
+    let range_text = range.map(|r| format!("{r:.0} m"));
+    let value_text = cur.value.map(short_credits);
+    let mut figures = Vec::new();
+    if let Some(t) = &range_text {
+        figures.push(Figure::new(t, "Colony range").tip("Samples must be at least this far apart"));
+    }
+    if let Some(t) = &value_text {
+        figures.push(Figure::new(t, "Base value").tip("What Vista Genomics pays for it; the first to log a species on a body is paid 5× that"));
+    }
+    if !figures.is_empty() {
+        widgets::block_gap(ui);
+        widgets::figure_row(ui, &figures);
     }
     let (Some(p), Some(rad)) = (pos, radius) else {
-        ui.add(egui::Label::new(RichText::new("Position appears once you're on the surface.").size(size::FOOTNOTE).color(pal::DIM)).wrap());
+        widgets::block_gap(ui);
+        footnote(ui, "Position appears once you're on the surface.");
         return;
     };
     if cur.points.is_empty() {
-        ui.add(egui::Label::new(RichText::new("Sample positions are only recorded while Elite Nexus is running.").size(size::FOOTNOTE).color(pal::DIM)).wrap());
+        widgets::block_gap(ui);
+        footnote(ui, "Sample positions are only recorded while Elite Nexus is running.");
         return;
     }
     let nearest = cur.nearest_sample_m(p, rad).unwrap_or(0.0);
-    let ok = range.is_none_or(|r| nearest >= r);
-    ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        let (txt, col) = if ok { (format!("{} {:.0} m · OK to sample", icon::CHECK_CIRCLE, nearest), pal::GOOD) } else { (format!("{} {:.0} m · too close", icon::WARNING, nearest), pal::BAD) };
-        ui.label(RichText::new(txt).font(display(size::TITLE)).color(col));
-    });
-    if let Some(r) = range
-        && !ok {
-            ui.label(RichText::new(format!("Move another {:.0} m away from the nearest sample", (r - nearest).max(0.0))).color(pal::WARN));
+    widgets::block_gap(ui);
+    match range {
+        Some(r) if nearest < r => {
+            widgets::meter(ui, "Nearest sample", &format!("Too close · {nearest:.0} / {r:.0} m"), (nearest / r) as f32, Some(pal::BAD));
+            ui.add(egui::Label::new(role::SECONDARY.paragraph(format!("Move another {:.0} m away from the nearest sample", r - nearest))).wrap());
         }
+        Some(_) => widgets::meter(ui, "Nearest sample", &format!("{nearest:.0} m · OK to sample"), 1.0, None),
+        None => widgets::kv_line(ui, "Nearest sample", role::SECONDARY.semibold().with_color(pal::TEXT).text(format!("{nearest:.0} m"))),
+    }
+    widgets::block_gap(ui);
     radar(ui, cur, p, rad, heading.unwrap_or(0.0), range.unwrap_or(100.0));
+}
+
+/// The variant's own name ("Turquoise"): the game writes it after the species' ("Fungoida Stabitis - Turquoise").
+fn variant_name(cur: &SampleInProgress) -> Option<&str> {
+    let v = cur.variant.as_deref()?.trim();
+    let own = v.strip_prefix(cur.species.as_str()).map_or(v, |rest| rest.trim_start_matches(|c: char| c == '-' || c == '–' || c.is_whitespace()));
+    (!own.is_empty()).then_some(own)
 }
 
 /// Top-down radar centred on the commander, "up" = current heading.
 fn radar(ui: &mut Ui, cur: &SampleInProgress, me: (f64, f64), radius_m: f64, heading_deg: f64, range: f64) {
     let size = ui.available_width().min(320.0);
-    ui.add_space(6.0);
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
     let p = ui.painter_at(rect);
     let c = rect.center();
@@ -727,87 +808,106 @@ fn radar(ui: &mut Ui, cur: &SampleInProgress, me: (f64, f64), radius_m: f64, hea
         p.circle_filled(sp, (range * scale) as f32, col.gamma_multiply(0.12));
         p.circle_stroke(sp, (range * scale) as f32, Stroke::new(1.0, col.gamma_multiply(0.7)));
         p.circle_filled(sp, 5.0, col);
-        p.text(sp + Vec2::new(8.0, -8.0), egui::Align2::LEFT_BOTTOM, format!("#{}", i + 1), display(size::CAPTION), pal::TEXT);
+        p.text(sp + Vec2::new(8.0, -8.0), egui::Align2::LEFT_BOTTOM, format!("#{}", i + 1), role::LABEL.font(), pal::TEXT);
     }
-    // me
+    // You, in the accent.
     let tri = [c + Vec2::new(0.0, -9.0), c + Vec2::new(6.0, 7.0), c + Vec2::new(-6.0, 7.0)];
     p.add(egui::Shape::convex_polygon(tri.to_vec(), pal::ACCENT, Stroke::NONE));
-    p.text(rect.left_top() + Vec2::new(6.0, 4.0), egui::Align2::LEFT_TOP, format!("{:.0} m", max_d), egui::FontId::proportional(size::CAPTION), pal::DIM);
-    let _ = Color32::TRANSPARENT;
+    p.text(rect.left_top() + Vec2::new(6.0, 4.0), egui::Align2::LEFT_TOP, format!("{:.0} m", max_d), role::LABEL.font(), pal::DIM);
 }
 
+/// The bodies in this system with life: what you analysed, what you're sampling and what's likely there.
 fn bio_bodies(ui: &mut Ui, gs: &GameState) {
-    card_tinted(ui, icon::PLANET, "Biological signals in this system", pal::MINT, |ui| {
-        let Some(sys) = gs.exploration.current_system() else {
-            ui.label(RichText::new("No system data.").color(pal::DIM));
-            return;
-        };
-        let mut bodies: Vec<_> = sys.bodies.values().filter(|b| b.bio_signals > 0 || !b.organics.is_empty()).collect();
+    let Some(sys) = gs.exploration.current_system() else {
+        widgets::panel(ui, "Biological signals", "", |_| {}, |ui| empty(ui, icon::PLANT, "No system data.", "It fills in once you arrive in a system and scan it."));
+        return;
+    };
+    let mut bodies: Vec<&Body> = sys.bodies.values().filter(|b| b.bio_signals > 0 || !b.organics.is_empty()).collect();
+    bodies.sort_by(|a, b| a.distance_ls.total_cmp(&b.distance_ls));
+    let signals: u32 = bodies.iter().map(|b| b.bio_signals).sum();
+    let note = match bodies.len() {
+        0 => format!("In {}", sys.name),
+        n => format!("{} in {} with {} in all", count(n, "body", "bodies"), sys.name, count(signals as usize, "signal", "signals")),
+    };
+    widgets::panel(ui, "Biological signals", &note, |_| {}, |ui| {
         if bodies.is_empty() {
             empty(ui, icon::PLANT, "No biological signals detected", "FSS-scan the system; bodies with life appear here, DSS-map them to reveal the genera.");
             return;
         }
-        bodies.sort_by(|a, b| a.distance_ls.total_cmp(&b.distance_ls));
-        // Each body's genera and species as badges, worked out once: they wrap onto more lines rather than run off the
-        // card, and the row takes its height from them (GitHub discussion #21).
-        let tags: Vec<Vec<(String, Color32, String)>> = bodies.iter().map(|b| genus_tags(b)).collect();
-        let ctx = ui.ctx().clone();
-        widgets::table(ui, "exobio-bodies", |t| {
-            t.vscroll(false)
-                .column(Column::initial(110.0).clip(true))
-                .column(Column::initial(70.0))
-                .column(Column::initial(76.0))
-                .column(Column::initial(70.0))
-                .column(Column::initial(170.0).clip(true))
-                .column(widgets::flex_column(200.0))
-                .header(30.0, |mut h| {
-                    for t in ["Body", "Signals", "Gravity", "Temp", "Atmosphere", "Genera / species"] {
-                        h.col(|ui| th(ui, t));
-                    }
-                })
-                .body(|body| {
-                    let width = body.widths().get(5).copied().unwrap_or(200.0);
-                    let heights: Vec<f32> = tags.iter().map(|t| (widgets::badge_wrap_height(&ctx, t.iter().map(|(s, _, _)| s.as_str()), width) + 12.0).max(32.0)).collect();
-                    body.heterogeneous_rows(heights.into_iter(), |mut row| {
-                        let i = row.index();
-                        let b = bodies[i];
-                        row.col(|ui| {
-                            ui.label(b.short_name(&sys.name));
-                        });
-                        row.col(|ui| {
-                            ui.label(RichText::new(b.bio_signals.to_string()).color(pal::GOOD));
-                        });
-                        row.col(|ui| {
-                            if let Some(g) = b.gravity_g() {
-                                ui.label(format!("{g:.2} g"));
-                            }
-                        });
-                        row.col(|ui| {
-                            if let Some(t) = b.temperature_k {
-                                ui.label(format!("{t:.0} K"));
-                            }
-                        });
-                        row.col(|ui| {
-                            ui.label(RichText::new(b.atmosphere.clone().unwrap_or_else(|| "—".into())).color(pal::DIM));
-                        });
-                        row.col(|ui| widgets::badge_wrap_tips(ui, tags[i].iter().map(|(s, c, tip)| (s.as_str(), *c, tip.as_str()))));
-                    });
-                });
-        });
-    });
-    ui.add_space(GAP);
-    card_tinted(ui, icon::CHART_BAR, "Totals", pal::BLUE, |ui| {
-        Grid::new("biototals").max_col_width(ui.available_width()).num_columns(2).spacing([14.0, 6.0]).show(ui, |ui| {
-            kv(ui, "Species analysed", gs.exobio.analysed_total.to_string());
-            kv(ui, "Sold to Vista Genomics", credits(gs.exobio.sold_total));
-            kv(ui, "Exobiologist rank", gs.cmdr.rank_name(nexus_data::ranks::RankKind::Exobiologist));
-        });
-        let _ = surface_distance;
+        bio_table(ui, sys, &bodies);
+        ui.add_space(space::S12);
+        footnote(
+            ui,
+            &format!(
+                "{} marks a species you analysed, 2/3 the samples of one you're taking. For a genus you haven't sampled: its most likely species, what that pays and how far apart its samples must be; before a DSS map, the species likely there. Those are predictions from the body's conditions, not certain.",
+                icon::CHECK
+            ),
+        );
     });
 }
 
-/// A body's genera and species as badges (text, colour, tooltip): what you analysed, what you're sampling, and for each
-/// genus not sampled yet its most likely species; before a DSS map, the species likely there.
+/// Room before a column of tags that follows a column of numbers, whose figures sit against its right edge.
+const TAGS_LEAD: f32 = space::S16;
+
+/// The bodies with life, one a row: what they're like, and their genera and species as tags that wrap (GitHub
+/// discussion #21), the row as tall as its tags need.
+fn bio_table(ui: &mut Ui, sys: &SystemScan, bodies: &[&Body]) {
+    let tags: Vec<Vec<(String, Color32, String)>> = bodies.iter().map(|b| genus_tags(b)).collect();
+    let ctx = ui.ctx().clone();
+    widgets::table(ui, "exobio-bodies", |t| {
+        t.vscroll(false)
+            .column(Column::exact(150.0).clip(true))
+            .column(Column::exact(150.0).clip(true))
+            .column(Column::exact(64.0))
+            .column(Column::exact(64.0))
+            .column(Column::exact(60.0))
+            .column(widgets::flex_column(220.0))
+            .header(HEAD, |mut h| {
+                h.col(|ui| th(ui, "Body"));
+                h.col(|ui| th(ui, "Atmosphere"));
+                h.col(|ui| widgets::right(ui, |ui| th(ui, "Gravity")));
+                h.col(|ui| widgets::right(ui, |ui| th(ui, "Temp")));
+                h.col(|ui| widgets::right(ui, |ui| th(ui, "Signals")));
+                h.col(|ui| {
+                    ui.add_space(TAGS_LEAD);
+                    th(ui, "Genera and species");
+                });
+            })
+            .body(|body| {
+                let width = body.widths().get(5).copied().unwrap_or(220.0) - TAGS_LEAD;
+                let heights: Vec<f32> = tags.iter().map(|t| (widgets::badge_wrap_height(&ctx, t.iter().map(|(s, _, _)| s.as_str()), width) + 2.0 * space::S12).max(ROW)).collect();
+                body.heterogeneous_rows(heights.into_iter(), |mut row| {
+                    let i = row.index();
+                    let b = bodies[i];
+                    row.col(|ui| two_lines(ui, b.short_name(&sys.name), b.planet_class.as_deref().unwrap_or("")));
+                    row.col(|ui| {
+                        ui.label(role::SECONDARY.text(atmosphere(b)));
+                    });
+                    row.col(|ui| {
+                        if let Some(g) = b.gravity_g() {
+                            widgets::td_num(ui, format!("{g:.2} g"));
+                        }
+                    });
+                    row.col(|ui| {
+                        if let Some(t) = b.temperature_k {
+                            widgets::td_num(ui, format!("{t:.0} K"));
+                        }
+                    });
+                    row.col(|ui| {
+                        widgets::td_num(ui, b.bio_signals.to_string());
+                    });
+                    row.col(|ui| {
+                        ui.add_space(TAGS_LEAD);
+                        widgets::badge_wrap_tips(ui, tags[i].iter().map(|(s, c, tip)| (s.as_str(), *c, tip.as_str())));
+                    });
+                });
+            });
+    });
+}
+
+/// A body's genera and species as badges (text, colour, tooltip): what you analysed (`GOOD`), what you're sampling (the
+/// accent: progress), and for each genus not sampled yet its most likely species; before a DSS map, the species likely
+/// there (`DIM`).
 fn genus_tags(b: &Body) -> Vec<(String, Color32, String)> {
     let mut out = Vec::new();
     if b.genuses.is_empty() && b.organics.is_empty() {
@@ -816,13 +916,15 @@ fn genus_tags(b: &Body) -> Vec<(String, Color32, String)> {
             out.push(("Map with the DSS to reveal the genera".to_string(), pal::DIM, String::new()));
         }
         for p in likely.iter().take(4) {
-            out.push((format!("{} {:.0}%", p.species, p.likelihood * 100.0), pal::FAINT, format!("{} Cr · colony {} m", nexus_data::names::group_digits(p.value), p.colony_range_m)));
+            out.push((format!("{} {:.0}%", p.species, p.likelihood * 100.0), pal::DIM, format!("{} Cr · colony {} m", nexus_data::names::group_digits(p.value), p.colony_range_m)));
         }
     }
+    let sampled = |o: &nexus_model::exploration::OrganicSpecies| {
+        if o.analysed { (format!("{} {}", icon::CHECK, o.species), pal::GOOD, String::new()) } else { (format!("{} {}/3", o.species, o.samples), pal::ACCENT, String::new()) }
+    };
     for (i, g) in b.genuses.iter().enumerate() {
         match b.organics.iter().find(|o| o.genus.eq_ignore_ascii_case(g)) {
-            Some(o) if o.analysed => out.push((format!("{} {}", icon::CHECK, o.species), pal::GOOD, String::new())),
-            Some(o) => out.push((format!("{} {}/3", o.species, o.samples), pal::WARN, String::new())),
+            Some(o) => out.push(sampled(o)),
             None => {
                 // Not sampled yet: the most likely species of this genus. Predictions name genera as the exobiology data
                 // does (English); `g` is in the game's language.
@@ -831,19 +933,61 @@ fn genus_tags(b: &Body) -> Vec<(String, Color32, String)> {
                 let guess = b.predictions.iter().find(|p| p.genus.eq_ignore_ascii_case(key));
                 let range = known.map(|x| x.colony_range_m).or_else(|| nexus_data::exobio::colony_range_m(g)).map(|r| format!(" · {r} m")).unwrap_or_default();
                 match guess {
-                    Some(p) => out.push((format!("{}? {}{range}", p.species, short_credits(p.value)), pal::CYAN, String::new())),
-                    None => out.push((format!("{g}{range}"), pal::CYAN, String::new())),
+                    Some(p) => out.push((format!("{}? {}{range}", p.species, short_credits(p.value)), pal::TEXT, String::new())),
+                    None => out.push((format!("{g}{range}"), pal::TEXT, String::new())),
                 }
             }
         }
     }
+    // Sampled where no DSS map named the genus (sampled without mapping first, or named in another language).
+    for o in b.organics.iter().filter(|o| !b.genuses.iter().any(|g| o.genus.eq_ignore_ascii_case(g))) {
+        out.push(sampled(o));
+    }
     out
+}
+
+/// A cell or a list row on two lines: a name in Medium over what it is in `DIM`, each cut short if it must be, the two
+/// centred on the row.
+fn two_lines(ui: &mut Ui, name: &str, under: &str) {
+    let line = |r: Role| ui.ctx().fonts_mut(|f| f.row_height(&r.font()));
+    let h = line(NAME) + if under.is_empty() { 0.0 } else { line(role::SECONDARY) };
+    ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), h), Layout::top_down(Align::Min), |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.add(egui::Label::new(NAME.text(name)).truncate());
+        if !under.is_empty() {
+            ui.add(egui::Label::new(role::SECONDARY.text(under)).truncate());
+        }
+    });
+}
+
+/// A body's atmosphere in a few words ("Thin carbon dioxide"), or a dash for none.
+fn atmosphere(b: &Body) -> String {
+    match b.atmosphere.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
+        None => "—".into(),
+        Some(a) => capitalised(a.strip_suffix(" atmosphere").unwrap_or(a)),
+    }
+}
+
+/// `s` with its first letter a capital.
+fn capitalised(s: &str) -> String {
+    let mut chars = s.chars();
+    chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
+
+/// "1 body", "5 bodies".
+fn count(n: usize, one: &str, many: &str) -> String {
+    format!("{} {}", nexus_data::names::group_digits(n as i64), if n == 1 { one } else { many })
+}
+
+/// A row's value, in `DIM` when it's a zero or nothing yet.
+fn quiet(text: String, zero: bool) -> RichText {
+    let t = RichText::new(text);
+    if zero { t.color(pal::DIM) } else { t }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nexus_model::exobio::BioRecord;
 
     fn record(species: &str, ts: i64) -> BioRecord {
         BioRecord {
@@ -868,12 +1012,40 @@ mod tests {
         let (a, b) = (Timestamp(1_794_484_800), Timestamp(1_794_657_600));
         assert_eq!(
             unlisted_note(&[a]),
-            format!("The game logged a sale on {} without listing its samples, so Elite Nexus can't tell which of these were sold, or for how much. If Vista Genomics has nothing left to sell, use Clear list.", day(a))
+            (
+                format!("The game logged a sale on {} without listing its samples.", day(a)),
+                "Elite Nexus can't tell which of these were sold, or for how much. If Vista Genomics has nothing left to sell, use Clear list."
+            )
         );
-        assert!(unlisted_note(&[a, Timestamp(a.0 + 6), Timestamp(a.0 + 12)]).starts_with(&format!("The game logged 3 sales on {} without listing their samples,", day(a))));
-        assert!(unlisted_note(&[a, b]).starts_with(&format!("The game logged 2 sales between {} and {} without", day(a), day(b))));
+        assert!(unlisted_note(&[a, Timestamp(a.0 + 6), Timestamp(a.0 + 12)]).0.starts_with(&format!("The game logged 3 sales on {} without listing their samples", day(a))));
+        assert!(unlisted_note(&[a, b]).0.starts_with(&format!("The game logged 2 sales between {} and {} without", day(a), day(b))));
         assert_eq!(clear_question(1), "Clear this sample from the list?");
         assert_eq!(clear_question(74), "Clear these 74 samples from the list?");
+    }
+
+    #[test]
+    fn a_variant_reads_without_its_species() {
+        let mut cur = SampleInProgress {
+            genus: "Fungoida".into(),
+            species: "Fungoida Stabitis".into(),
+            species_symbol: String::new(),
+            variant: Some("Fungoida Stabitis - Turquoise".into()),
+            system_address: 1,
+            body_id: 2,
+            body_name: "Esker Vale A 3 a".into(),
+            points: Vec::new(),
+            stage: 2,
+            started: Timestamp(0),
+            colony_range_m: Some(300),
+            value: Some(2_680_300),
+        };
+        assert_eq!(variant_name(&cur), Some("Turquoise"));
+        cur.variant = Some("Turquoise".into());
+        assert_eq!(variant_name(&cur), Some("Turquoise"));
+        cur.variant = Some("Fungoida Stabitis".into());
+        assert_eq!(variant_name(&cur), None);
+        cur.variant = None;
+        assert_eq!(variant_name(&cur), None);
     }
 
     /// The unsold card drawn headless, with its buttons and text found the way a screen reader finds them.
