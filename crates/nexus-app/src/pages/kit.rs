@@ -585,12 +585,13 @@ const BALANCE: [f64; 14] = [25.5, 25.6, 25.6, 25.9, 26.0, 26.1, 26.1, 26.4, 26.6
 
 fn data(ui: &mut Ui) {
     heading(ui, "Showing data", "Meters stay neutral until they need you. Names you might paste into the game carry a visible copy button.");
-    // Four across, or two and two: never three and one left over.
+    // Four across, or two and two: never three and one left over. The trends sit level at the row's bottom, whatever
+    // lines a tile has above them; Time in the game has a change and a detail line.
     widgets::cards(ui, 4, 300.0, |c| {
-        c.add(|ui| widgets::StatTile::new("Earned", "1.24 B Cr").note("Sold, cashed in or handed in").trend(&EARNED).show(ui));
-        c.add(|ui| widgets::StatTile::new("Time in the game", "38h 20m").note("21 sessions over 26 days").trend(&PLAYED).show(ui));
-        c.add(|ui| widgets::StatTile::new("Spent", "386 M Cr").change("+18% on the 30 days before", false).trend(&SPENT).show(ui));
-        c.add(|ui| widgets::StatTile::new("Balance", "27.63 B Cr").change("+2.1 B Cr in the last 30 days", true).trend(&BALANCE).show(ui));
+        c.add(|ui| widgets::StatTile::new("Earned", "1.24 B Cr").note("Sold, cashed in or handed in").trend(&EARNED).trend_at_bottom().show(ui));
+        c.add(|ui| widgets::StatTile::new("Time in the game", "38h 20m").change("+132% on the 30 days before", true).detail("21 sessions over 26 days").trend(&PLAYED).trend_at_bottom().show(ui));
+        c.add(|ui| widgets::StatTile::new("Spent", "386 M Cr").change("+18% on the 30 days before", false).trend(&SPENT).trend_at_bottom().show(ui));
+        c.add(|ui| widgets::StatTile::new("Balance", "27.63 B Cr").change("+2.1 B Cr in the last 30 days", true).trend(&BALANCE).trend_at_bottom().show(ui));
     });
     ui.add_space(widgets::GAP);
     widgets::cards(ui, 3, 340.0, |c| {
@@ -756,12 +757,25 @@ fn list_rows(ui: &mut Ui, rows: &[(&str, &str)]) {
 }
 
 /// Bodies and their tags, as Exobiology's table has them: the rows take their height from the badges, which wrap in
-/// whatever width the column gets.
+/// whatever width the column gets; a predicted species says on hover what it pays and how far apart to sample
+/// (`badge_wrap_tips`).
 fn tags(ui: &mut Ui) {
-    let bodies: [(&str, &[(&str, Color32)]); 3] = [
-        ("A 2", &[("Stratum Tectonicas? 19 M", pal::CYAN), ("Bacterium · 500 m", pal::CYAN)]),
-        ("A 4", &[("Tussock Ventralis 2/3", pal::WARN), ("Fungoida Setisis", pal::GOOD), ("Concha? 2.4 M", pal::CYAN), ("Osseus · 800 m", pal::CYAN), ("Frutexa? 1.6 M", pal::CYAN)]),
-        ("B 1", &[("Map with the DSS to reveal the genera", pal::GRAY)]),
+    /// A tag: its text, its colour and its tooltip.
+    type Tag<'a> = (&'a str, Color32, &'a str);
+    const PREDICTED: &str = "Predicted from the body's conditions: what it pays and how far apart its samples must be";
+    let bodies: [(&str, &[Tag]); 3] = [
+        ("A 2", &[("Stratum Tectonicas? 19 M", pal::CYAN, PREDICTED), ("Bacterium · 500 m", pal::CYAN, PREDICTED)]),
+        (
+            "A 4",
+            &[
+                ("Tussock Ventralis 2/3", pal::WARN, "Being sampled: two of three samples taken"),
+                ("Fungoida Setisis", pal::GOOD, "Analysed"),
+                ("Concha? 2.4 M", pal::CYAN, PREDICTED),
+                ("Osseus · 800 m", pal::CYAN, PREDICTED),
+                ("Frutexa? 1.6 M", pal::CYAN, PREDICTED),
+            ],
+        ),
+        ("B 1", &[("Map with the DSS to reveal the genera", pal::GRAY, "")]),
     ];
     let ctx = ui.ctx().clone();
     widgets::table(ui, "kit-tags", |t| {
@@ -774,13 +788,13 @@ fn tags(ui: &mut Ui) {
             .body(|body| {
                 let width = body.widths().get(1).copied().unwrap_or(160.0);
                 // 8 pt above and below the badges; one line keeps the table's usual row.
-                let heights: Vec<f32> = bodies.iter().map(|(_, tags)| (widgets::badge_wrap_height(&ctx, tags.iter().map(|(t, _)| *t), width) + space::S16).max(40.0)).collect();
+                let heights: Vec<f32> = bodies.iter().map(|(_, tags)| (widgets::badge_wrap_height(&ctx, tags.iter().map(|(t, ..)| *t), width) + space::S16).max(40.0)).collect();
                 body.heterogeneous_rows(heights.into_iter(), |mut row| {
                     let (name, tags) = bodies[row.index()];
                     row.col(|ui| {
                         ui.label(role::BODY.text(name));
                     });
-                    row.col(|ui| widgets::badge_wrap(ui, tags.iter().copied()));
+                    row.col(|ui| widgets::badge_wrap_tips(ui, tags.iter().copied()));
                 });
             });
     });
