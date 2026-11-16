@@ -695,7 +695,7 @@ pub fn freshness(ui: &mut Ui, age_secs: i64) -> Response {
 }
 
 /// "just now", "41 min ago", "18 h ago", "3 d ago": an age in its largest whole unit, hours up to two days.
-fn age_text(secs: i64) -> String {
+pub fn age_text(secs: i64) -> String {
     match secs.max(0) {
         0..60 => "just now".into(),
         s @ 60..3600 => format!("{} min ago", s / 60),
