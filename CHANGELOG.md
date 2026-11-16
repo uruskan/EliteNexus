@@ -83,11 +83,31 @@ release time that section becomes the new version and the release workflow publi
   how long a search took and shows the event you open as JSON beside the list, with Copy JSON. **Travel** opens with
   your jumps, distance, systems visited and the system farthest from Sol, each system with a copy button; **Docking**
   shows each station over its system and what kind it is; the **Credits ledger** adds up what it lists, in and out.
+- **Exobiology is redesigned.** **This system**: the sample you're taking with its three steps, colony range, value
+  and a "Too close" meter on the surface, beside what your unsold samples should pay (two lines a sample, the
+  first-logged bonus marked); the biological signals as a table whose genera and species are tags: analysed, being
+  sampled, predicted. Species you sampled where no DSS map named the genus are listed now. **Find planets**: each
+  strategy explains itself; the search's settings sit in one card above the results, each under its label, with Sure
+  value's all in view; the bonus hunt's findings are a bar with a line per outcome, and the planets and routes are
+  tables with a copy button beside every system. A search that fails says so in a banner, and while a new one runs the
+  last results stay.
+- **Exploration is redesigned.** The line under the title says what you've explored and what's unsold. **Current
+  system**: cards for the system, its value and the bodies worth the most; the bodies as a table with tags (landable,
+  high gravity, biology, first discovery and more) that wrap; a body's details beside the table, staying in view as
+  you scroll; signal sources with a copy button on every name. **Find valuable bodies**: its settings in one card, the
+  tour as a table. **Unsold data**: what it's worth together and what you've sold, then the systems; **History**: pick
+  what to show above the list. **Codex**: each entry over its system, New marked; a click opens the system with the
+  body. Every system name has a copy button, and so has a body's in its details; values worth the high-value amount
+  are bold instead of gold.
 - **Monospaced text** (the HUD colour matrix you paste in, a Logbook event's JSON, the likelihoods of a body's
   predicted species on Exploration) is set in Hack, the font that comes with Elite Nexus, on Windows too. It was
   Cascadia Mono or Consolas from Windows, so it looked different there than on Linux and macOS.
 
 ### Fixed
+- **Exobiology › This system with many samples** (reported by WadRail in GitHub discussion #21): a long list of unsold
+  samples made the Unsold Vista Genomics data card so tall that the biological signals were several screens down, and
+  a body with many genera had its genus and species chips cut off at the edge of the table. The list now scrolls
+  inside its card, and the chips wrap onto more lines, each row as tall as they need.
 - **Exobiology › Unsold Vista Genomics data** (found while looking into GitHub issue #20): samples you had sold could
   stay on the list, and in the estimated payout, when the sale named a species differently from the scan (the names
   are in the game's language). A sale now takes each sample off by the species' codex id, which is the same in every

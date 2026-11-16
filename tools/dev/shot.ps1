@@ -5,7 +5,8 @@
 #        kit, every token and component of docs/DESIGN.md with sample data (-Tab colour, type,
 #        space, components, choosing, data, tables, messages, charts, patterns or filters).
 # -Tab:  market sections (abnormal, database, ...), galaxy (whole-galaxy map), find / history /
-#        unsold (Exploration), untouched / known (Exobiology > Find planets), where / where:Monazite /
+#        unsold / codex (Exploration; body: Current system with its most valuable body's details
+#        open), untouched / known (Exobiology > Find planets), where / where:Monazite /
 #        where-route (Mining > Where to mine: near you, near you for that material, or along a route
 #        towards Colonia), clear-unsold (Exobiology > This system, the unsold list's Clear list
 #        asking to confirm). find, untouched, known and the where tabs start their search on the first

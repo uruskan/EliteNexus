@@ -172,7 +172,7 @@ sidebar) shows each one in each of its states with sample data.
 | Form fields | `text_field`, `number_field`, `whole_field`, `select`, `action_tall` (`FIELD_H`) | A form's row: fields 36 high, each under its label (`labelled`); numbers in a stepper box (type, drag or step); the action ending the row as tall as the fields |
 | Buttons | `primary_button`, `button`, `ghost_button`, `destructive_button`, `busy_button`, `icon_button` | One primary per view; destructive is red text with a red hairline; icon buttons have a tooltip |
 | Badge | `badge`, `badge_dot`, `badge_mono` | A state or a tag: tinted only when the colour means something |
-| Tags that wrap | `badge_wrap`, `badge_wrap_height` | Badges wrap onto more lines and the row grows with them, never cut off; a table row takes its height from `badge_wrap_height` (`Body::heterogeneous_rows`) |
+| Tags that wrap | `badge_wrap`, `badge_wrap_tips`, `badge_wrap_height` | Badges wrap onto more lines and the row grows with them, never cut off; a table row takes its height from `badge_wrap_height` (`Body::heterogeneous_rows`) |
 | Freshness | `freshness` | A dot and "18 h ago": `GOOD` under 1 h, `GRAY` to 12 h, `WARN` older |
 | System name | `system_name`, `copy_button`, `copy_icon` | Name with a visible copy button; "Copied" toast |
 | Table | `table`, `th`, `th_sort`, `td_num` | Hairlines instead of stripes; headers 12 pt `DIM` with the sort arrow; numbers right-aligned and tabular; a name over its system in a two-line cell |
@@ -270,4 +270,8 @@ order, each step its own change:
      rows with hairlines, a sortable hairline table, a filter card). The Logbook: a filter card and a results line on
      every tab, the Dashboard's `FeedRow`s by day, `widgets::table` throughout, an event's JSON in mono on a `FIELD`
      well.
+   * **Exploration and Exobiology**: done. Filter cards and results lines on every search, hero figures and figure
+     rows, panels with tables on hairlines, tags that wrap (`badge_wrap`, `badge_wrap_tips`), a body's details beside
+     the table, copy buttons on every system name and in a body's details, warning banners for failed searches; the
+     long unsold list scrolls in its card (`capped_list`, GitHub discussion #21).
 5. **Screenshots.** Retake those in the README, on the site and in the user guide.
