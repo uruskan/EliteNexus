@@ -8,6 +8,8 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ### Fixed
 
+- **Auto-copy next system on Wayland** (Linux): background clipboard updates on a jump now support Wayland's
+  data-control protocol (`zwlr-data-control-v1`) in addition to X11/XWayland.
 - **Overlay focus detection on Wayland** (Linux): when running under Wayland or XWayland, switching from the game or
   Elite Nexus to a native Wayland window now hides the overlay when the game is in XWayland or not running, and
   returning from an XWayland window to a native-Wayland game brings it back.
