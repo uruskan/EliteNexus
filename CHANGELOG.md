@@ -288,6 +288,9 @@ worse than it did (GitHub issues or discussions). Smaller releases follow this o
   own.
 
 ### Added
+- **Native Wayland overlay (`wlr-layer-shell`)** (Linux): on Wayland desktops supporting `zwlr_layer_shell_v1` (KDE
+  Plasma, Sway, Hyprland, COSMIC), the in-game overlay now stays on top, anchors at the top of the screen, and avoids
+  stealing focus natively without needing `WAYLAND_DISPLAY= ./EliteNexus`. GNOME still needs XWayland for the overlay.
 - **Texts you've read can go.** The sentences under a page's filters (what the view shows, and facts about the result
   such as "The best 200 are listed") end in a small ×: closed, they go together with their line, and an info icon
   moves up with the result count into the filters' card, showing them when you hover it and bringing them back when you

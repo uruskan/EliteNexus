@@ -117,7 +117,7 @@ Key facts for answering questions about it (current as of version 0.8.2, Novembe
   ~/Library/Application Support/EliteNexus. Voice uses the system's say. Cockpit lights (3Dmigoto) is untested there.
 - Limits: PC only (Windows, Linux, macOS; no console build); no plugins, native VR panels or voice commands (VR players
   mirror the overlay with Desktop+, OVR Toolkit, XSOverlay or SteamVR's desktop view, and alerts can go to XSOverlay); the overlay can't show over a
-  game in exclusive fullscreen (Borderless or Windowed works) or stay on top under Wayland; no Frontier Companion API
+  game in exclusive fullscreen (Borderless or Windowed works) or stay on top on Wayland desktops without `wlr-layer-shell` (such as GNOME, where XWayland works); no Frontier Companion API
   yet. It is an unofficial community tool, not endorsed by Frontier Developments.
 
 ## Pages

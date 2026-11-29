@@ -133,6 +133,23 @@ pub fn wayland_session() -> bool {
     }
 }
 
+/// Whether the running Wayland desktop lacks `zwlr_layer_shell_v1` (e.g. GNOME), so the overlay needs XWayland
+/// (`WAYLAND_DISPLAY= ./EliteNexus`) to stay on top of the game.
+pub fn wayland_needs_xwayland() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        unsafe extern "C" {
+            fn elite_nexus_wayland_layer_shell() -> bool;
+        }
+        // SAFETY: reads an atomic flag exported by the vendored winit Wayland backend.
+        std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()) && !unsafe { elite_nexus_wayland_layer_shell() }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 /// Linux: whether something composes windows, so one can be see-through. A Wayland session always does, also for
 /// Elite Nexus run through XWayland; X11 only while a compositing manager runs (it owns the `_NET_WM_CM_S<screen>`
 /// selection). True when it can't be told (no X display, no libX11): only a desktop known not to compose rules
