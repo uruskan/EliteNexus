@@ -133,8 +133,8 @@ pub fn wayland_session() -> bool {
     }
 }
 
-/// Whether the running Wayland desktop lacks `zwlr_layer_shell_v1` (e.g. GNOME), so the overlay needs XWayland
-/// (`WAYLAND_DISPLAY= ./EliteNexus`) to stay on top of the game.
+/// Whether the running Wayland desktop lacks `zwlr_layer_shell_v1` (e.g. GNOME) and XWayland (`$DISPLAY`) is
+/// available, so the overlay should run in an isolated XWayland child process (`--overlay-x11`) to stay on top.
 pub fn wayland_needs_xwayland() -> bool {
     #[cfg(target_os = "linux")]
     {
@@ -142,7 +142,9 @@ pub fn wayland_needs_xwayland() -> bool {
             fn elite_nexus_wayland_layer_shell() -> bool;
         }
         // SAFETY: reads an atomic flag exported by the vendored winit Wayland backend.
-        std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()) && !unsafe { elite_nexus_wayland_layer_shell() }
+        std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
+            && std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty())
+            && !unsafe { elite_nexus_wayland_layer_shell() }
     }
     #[cfg(not(target_os = "linux"))]
     {

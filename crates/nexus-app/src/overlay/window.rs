@@ -214,6 +214,9 @@ pub struct Overlay {
     allowed: bool,
     /// `--overlay <moment>`: sample content, compact and expanded in turn.
     demo: Option<(IslandView, IslandView)>,
+    /// Wayland without `wlr-layer-shell` (e.g. GNOME): isolated XWayland overlay child process.
+    #[cfg(target_os = "linux")]
+    worker: super::worker::Client,
 }
 
 /// What the island's inputs are read from: when none of it changed, the model isn't read again.
@@ -289,6 +292,8 @@ impl Overlay {
             see_through,
             allowed,
             demo,
+            #[cfg(target_os = "linux")]
+            worker: Default::default(),
         }
     }
 
@@ -369,10 +374,48 @@ impl Overlay {
         // See-through off, the window is the island's own: sized for this view before it shows (with nothing to show it
         // keeps its size, and fades its content out). Measured once the window exists, so a frame has set up the fonts.
         if look.cut()
-            && self.sent.open
+            && (self.sent.open || platform::wayland_needs_xwayland())
             && let Some(c) = draw::cutout(ctx, &view, &look)
         {
             self.cutout = Some(c);
+        }
+        #[cfg(target_os = "linux")]
+        if platform::wayland_needs_xwayland() {
+            let (pos, size, offset) = self.frame(ctx, prefs, &look);
+            let frame = super::worker::Frame {
+                view,
+                look,
+                pos: pos.map(|p| [p.x, p.y]),
+                size: [size.x, size.y],
+                in_front,
+            };
+            for reply in self.worker.sync(&frame) {
+                match reply {
+                    super::worker::Reply::Clicked(moment) => {
+                        req.open = Some(moment.map_or(Page::Dashboard, |m| m.page()));
+                        ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Focus);
+                    }
+                    super::worker::Reply::Moved([x, y]) => {
+                        let canvas = Pos2::new(x, y) - offset;
+                        prefs.position = Some([canvas.x, canvas.y]);
+                        prefs.position_is_canvas = true;
+                        req.prefs_changed = true;
+                    }
+                    super::worker::Reply::Closed => {
+                        if self.demo.take().is_none() {
+                            prefs.enabled = false;
+                            req.prefs_changed = true;
+                        }
+                        self.close();
+                        return req;
+                    }
+                }
+            }
+            ctx.request_repaint_after(Duration::from_millis(if live { 500 } else { 1000 }));
+            if let Some(next) = self.view.next_change {
+                ctx.request_repaint_after(Duration::from_secs_f64((next - t).max(0.0)));
+            }
+            return req;
         }
         // The window follows it now, also when only this runs (the main window minimised or behind the game, so `show`
         // doesn't); `show` gives the viewport's builder the same.
@@ -526,6 +569,8 @@ impl Overlay {
 
     /// The overlay is off: its window closes (eframe drops a viewport no frame shows any more).
     fn close(&mut self) {
+        #[cfg(target_os = "linux")]
+        self.worker.stop();
         self.sent = Sent::default();
         self.placed = None;
         self.cutout = None;
@@ -555,7 +600,7 @@ impl Overlay {
 
     /// Keeps the overlay's window open, in `App::ui` (every frame of the main window, even minimised).
     pub fn show(&mut self, ctx: &Context, prefs: &OverlayPrefs) {
-        if !self.on(prefs) {
+        if !self.on(prefs) || platform::wayland_needs_xwayland() {
             return;
         }
         let look = self.look(prefs);

@@ -190,10 +190,10 @@ What each system can do:
 * **Windows**: in exclusive **Fullscreen** the game hides every other window, the overlay too: set Options ›
   Graphics › Display to **Borderless** or **Windowed**.
 * **Linux**: on X11 (and XWayland) and on Wayland desktops that support `wlr-layer-shell` (KDE Plasma, Sway,
-  Hyprland, COSMIC), it stays on top; see-through needs a compositing window manager running on X11 when Elite Nexus
-  starts (Wayland always composes), and without one the island stays its own opaque window and Settings › Overlay says
-  so. On Wayland desktops without layer-shell (GNOME), start Elite Nexus as `WAYLAND_DISPLAY= ./EliteNexus` to run it
-  through XWayland.
+  Hyprland, COSMIC), it stays on top natively; see-through needs a compositing window manager running on X11 when
+  Elite Nexus starts (Wayland always composes), and without one the island stays its own opaque window and Settings ›
+  Overlay says so. On Wayland desktops without layer-shell (GNOME), Elite Nexus keeps the main window on Wayland and
+  opens only the overlay window through XWayland automatically (over an XWayland game).
 * **macOS**: a game in full screen has a Space of its own, where other apps' windows don't show: run the game in a
   window. macOS doesn't say which window is in front, so the overlay always shows; with see-through off, macOS may
   bring the overlay to the front each time it appears.
@@ -342,8 +342,8 @@ yet. Reports are collected in GitHub discussion #17 (github.com/uruskan/EliteNex
   `speech-dispatcher-espeak-ng` on Fedora and Nobara). **API keys** aren't encrypted (Linux has no DPAPI); the settings
   file that holds them is readable only by your user account.
 * The window draws with Vulkan or OpenGL, on X11 or Wayland. On Wayland, the overlay uses `wlr-layer-shell` to stay on
-  top on desktops that support it (KDE Plasma, Sway, Hyprland, COSMIC); on GNOME, start Elite Nexus as
-  `WAYLAND_DISPLAY= ./EliteNexus` to run it through XWayland so the overlay can stay on top.
+  top on desktops that support it (KDE Plasma, Sway, Hyprland, COSMIC); on GNOME, Elite Nexus keeps the main window on
+  Wayland and automatically opens the overlay window through XWayland so it can stay on top of an XWayland game.
 
 ## macOS
 
