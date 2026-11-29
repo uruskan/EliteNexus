@@ -303,6 +303,9 @@ worse than it did (GitHub issues or discussions). Smaller releases follow this o
 
 ### Fixed
 
+- **Overlay focus detection on Wayland** (Linux): when running under Wayland or XWayland, switching from the game or
+  Elite Nexus to a native Wayland window now hides the overlay when the game is in XWayland or not running, and
+  returning from an XWayland window to a native-Wayland game brings it back.
 - **The window grew and closed when moved between screens** (Windows 11): dragged between monitors set to different
   display scales, the window could get bigger with every move until Elite Nexus closed. It now takes the size and
   place Windows suggests. Older Windows versions keep the old behaviour.
