@@ -698,8 +698,12 @@ impl Window {
 
     #[inline]
     pub fn current_monitor(&self) -> Option<MonitorHandle> {
-        let data = self.window.wl_surface().data::<SurfaceData>()?;
-        data.outputs().next().map(MonitorHandle::new)
+        let from_surface = self
+            .window
+            .wl_surface()
+            .data::<SurfaceData>()
+            .and_then(|data| data.outputs().next().map(MonitorHandle::new));
+        from_surface.or_else(|| self.primary_monitor())
     }
 
     #[inline]

@@ -342,7 +342,7 @@ impl Overlay {
         }
         if self.asked.is_none_or(|a| t - a >= 0.5) {
             self.asked = Some(t);
-            let own_focused = ctx.input(|i| i.raw.viewports.values().any(|v| v.focused == Some(true) && v.minimized != Some(true)));
+            let own_focused = ctx.input(|i| i.raw.viewports.get(&ViewportId::ROOT).is_some_and(|v| v.focused == Some(true) && v.minimized != Some(true)));
             match self.desktop.game_in_front(own_focused, live) {
                 Some(front) => self.in_front = Some(front),
                 // On Wayland without an XWayland game window, None means a native Wayland window (possibly the game)
@@ -423,6 +423,7 @@ impl Overlay {
             let (pos, size, offset) = self.frame(ctx, prefs, &look);
             if self.sent.size != Some(size) {
                 ctx.send_viewport_cmd_to(self.id, ViewportCommand::InnerSize(size));
+                ctx.request_repaint_of(self.id);
                 self.sent.size = Some(size);
             }
             if let Some(pos) = pos {
@@ -474,6 +475,7 @@ impl Overlay {
             ctx.request_repaint_of(self.id);
         } else if !show && self.sent.visible == Some(true) {
             ctx.send_viewport_cmd_to(self.id, ViewportCommand::Visible(false));
+            ctx.request_repaint_of(self.id);
             self.sent.visible = Some(false);
             s.hidden = true;
         }
@@ -481,6 +483,7 @@ impl Overlay {
         // Click-through only after it has shown and painted since.
         if self.sent.shown_at.is_some_and(|at| painted > at) && self.sent.passthrough != Some(prefs.locked) {
             ctx.send_viewport_cmd_to(self.id, ViewportCommand::MousePassthrough(prefs.locked));
+            ctx.request_repaint_of(self.id);
             self.sent.passthrough = Some(prefs.locked);
         }
         if self.sent.visible.is_some() {
@@ -558,6 +561,7 @@ impl Overlay {
     fn put(&mut self, ctx: &Context, pos: Pos2, offset: Vec2) {
         if self.placed.is_none_or(|(p, _, _)| p != pos) {
             ctx.send_viewport_cmd_to(self.id, ViewportCommand::OuterPosition(pos));
+            ctx.request_repaint_of(self.id);
             self.placed = Some((pos, self.clock(), offset));
         }
     }

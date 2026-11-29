@@ -215,6 +215,7 @@ pub struct WindowState {
     layer_position: LogicalPosition<i32>,
     layer_visible: bool,
     last_pointer_pos: Option<(f64, f64)>,
+    pointer_pressed_pos: Option<(f64, f64)>,
     layer_drag_origin: Option<(f64, f64)>,
 
     /// The underlying SCTK shell surface.
@@ -291,6 +292,7 @@ impl WindowState {
             layer_position: LogicalPosition::new(0, 0),
             layer_visible: true,
             last_pointer_pos: None,
+            pointer_pressed_pos: None,
             layer_drag_origin: None,
             window,
         }
@@ -545,7 +547,10 @@ impl WindowState {
                 xdg_toplevel._move(seat, serial);
             });
         } else if self.window.layer().is_some() {
-            self.layer_drag_origin = self.last_pointer_pos;
+            self.layer_drag_origin = self.pointer_pressed_pos.or(self.last_pointer_pos);
+            if let Some(pos) = self.last_pointer_pos {
+                self.note_pointer_pos(pos);
+            }
         }
 
         Ok(())
@@ -662,6 +667,7 @@ impl WindowState {
     #[inline]
     pub fn has_focus(&self) -> bool {
         !self.seat_focus.is_empty()
+            || (self.window.layer().is_some() && self.last_pointer_pos.is_some())
     }
 
     /// Whether the IME is allowed.
@@ -1282,6 +1288,9 @@ impl WindowState {
 
     pub fn set_outer_position(&mut self, position: Position) -> bool {
         let Some(_) = self.window.layer() else { return false };
+        if self.layer_drag_origin.is_some() {
+            return false;
+        }
         let pos: LogicalPosition<i32> = position.to_logical(self.scale_factor());
         if self.layer_position == pos {
             return false;
@@ -1336,8 +1345,17 @@ impl WindowState {
         true
     }
 
-    pub fn end_layer_drag(&mut self) {
-        self.layer_drag_origin = None;
+    pub fn note_pointer_press(&mut self, pos: (f64, f64)) {
+        self.last_pointer_pos = Some(pos);
+        self.pointer_pressed_pos = Some(pos);
+    }
+
+    pub fn end_layer_drag(&mut self, clear_pointer: bool) -> bool {
+        if clear_pointer {
+            self.last_pointer_pos = None;
+        }
+        self.pointer_pressed_pos = None;
+        self.layer_drag_origin.take().is_some()
     }
 }
 
