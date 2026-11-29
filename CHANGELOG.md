@@ -306,6 +306,8 @@ worse than it did (GitHub issues or discussions). Smaller releases follow this o
 
 ### Fixed
 
+- **Auto-copy next system on Wayland** (Linux): background clipboard updates on a jump now support Wayland's
+  data-control protocol (`zwlr-data-control-v1`) in addition to X11/XWayland.
 - **Window icon on Wayland** (Linux): desktops supporting `xdg-toplevel-icon-v1` (such as KDE Plasma) now show the
   Elite Nexus icon in the taskbar and window switcher directly, without needing the app-menu entry installed first.
 - **Overlay focus detection on Wayland** (Linux): when running under Wayland or XWayland, switching from the game or
