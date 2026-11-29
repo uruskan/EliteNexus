@@ -303,6 +303,8 @@ worse than it did (GitHub issues or discussions). Smaller releases follow this o
 
 ### Fixed
 
+- **Window icon on Wayland** (Linux): desktops supporting `xdg-toplevel-icon-v1` (such as KDE Plasma) now show the
+  Elite Nexus icon in the taskbar and window switcher directly, without needing the app-menu entry installed first.
 - **Overlay focus detection on Wayland** (Linux): when running under Wayland or XWayland, switching from the game or
   Elite Nexus to a native Wayland window now hides the overlay when the game is in XWayland or not running, and
   returning from an XWayland window to a native-Wayland game brings it back.

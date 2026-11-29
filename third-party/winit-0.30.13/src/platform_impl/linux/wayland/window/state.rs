@@ -25,7 +25,7 @@ use sctk::seat::pointer::{PointerDataExt, ThemedPointer};
 use sctk::shell::xdg::window::{DecorationMode, Window, WindowConfigure};
 use sctk::shell::xdg::XdgSurface;
 use sctk::shell::WaylandSurface;
-use sctk::shm::slot::SlotPool;
+use sctk::shm::slot::{Buffer, SlotPool};
 use sctk::shm::Shm;
 use sctk::subcompositor::SubcompositorState;
 use wayland_protocols_plasma::blur::client::org_kde_kwin_blur::OrgKdeKwinBlur;
@@ -36,7 +36,8 @@ use crate::error::{ExternalError, NotSupportedError};
 use crate::platform_impl::wayland::logical_to_physical_rounded;
 use crate::platform_impl::wayland::types::cursor::{CustomCursor, SelectedCursor};
 use crate::platform_impl::wayland::types::kwin_blur::KWinBlurManager;
-use crate::platform_impl::{PlatformCustomCursor, WindowId};
+use crate::platform_impl::wayland::types::xdg_toplevel_icon::XdgToplevelIconManager;
+use crate::platform_impl::{PlatformCustomCursor, PlatformIcon, WindowId};
 use crate::window::{CursorGrabMode, CursorIcon, ImePurpose, ResizeDirection, Theme};
 
 use crate::platform_impl::wayland::seat::{
@@ -145,6 +146,8 @@ pub struct WindowState {
     fractional_scale: Option<WpFractionalScaleV1>,
     blur: Option<OrgKdeKwinBlur>,
     blur_manager: Option<KWinBlurManager>,
+    toplevel_icon_manager: Option<XdgToplevelIconManager>,
+    toplevel_icon_buffer: Option<Buffer>,
 
     /// Whether the client side decorations have pending move operations.
     ///
@@ -186,6 +189,8 @@ impl WindowState {
         Self {
             blur: None,
             blur_manager: winit_state.kwin_blur_manager.clone(),
+            toplevel_icon_manager: winit_state.xdg_toplevel_icon_manager.clone(),
+            toplevel_icon_buffer: None,
             compositor,
             connection,
             csd_fails: false,
@@ -1144,6 +1149,18 @@ impl WindowState {
     #[inline]
     pub fn title(&self) -> &str {
         &self.title
+    }
+
+    /// Set the window icon via `xdg-toplevel-icon-v1` when the compositor supports it.
+    pub(crate) fn set_window_icon(&mut self, window_icon: Option<PlatformIcon>) {
+        let Some(manager) = self.toplevel_icon_manager.as_ref() else { return };
+        let Ok(mut pool) = self.custom_cursor_pool.lock() else { return };
+        self.toplevel_icon_buffer = manager.set_icon(
+            self.window.xdg_toplevel(),
+            &self.queue_handle,
+            &mut pool,
+            window_icon.as_ref(),
+        );
     }
 }
 
