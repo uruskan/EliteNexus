@@ -6,8 +6,12 @@ release time that section becomes the new version and the release workflow publi
 ## Unreleased
 
 ### Added
+
 - **Exploration › Current system** can show bodies in system-map order or newest activity first. Automatic, basic,
   FSS and DSS activity has badges and dates in Newest First, where mapping moves the same body back to the top.
+- **The toolbar shows whether the Elite Dangerous servers are up.** Servers, just left of Live, checks EDSM every
+  five minutes and asks Frontier when EDSM does not answer. Green, yellow and red follow that status. Gray means it
+  could not be read, or the status word was not a known one.
 
 ### Fixed
 

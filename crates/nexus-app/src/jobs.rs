@@ -7,6 +7,15 @@ use std::time::{Duration, Instant};
 pub struct Job<T> {
     rx: Receiver<T>,
     started: Instant,
+    /// Set for a tokio task, so a caller can stop it. A thread job has none.
+    abort: Option<tokio::task::AbortHandle>,
+}
+
+/// One poll of a [`Job`]: a value, still running, or a worker that died without sending one.
+pub enum JobState<T> {
+    Ready(T),
+    Pending,
+    Lost,
 }
 
 impl<T: Send + 'static> Job<T> {
@@ -17,19 +26,35 @@ impl<T: Send + 'static> Job<T> {
             let _ = tx.send(f());
             ctx.request_repaint();
         });
-        Job { rx, started: Instant::now() }
+        Job { rx, started: Instant::now(), abort: None }
     }
 
     /// The result once finished; afterwards the job is spent (keep the value yourself).
+    /// A worker that died without sending is the same as still running: [`JobState::Lost`] tells them apart.
     pub fn poll(&mut self) -> Option<T> {
+        match self.state() {
+            JobState::Ready(v) => Some(v),
+            JobState::Pending | JobState::Lost => None,
+        }
+    }
+
+    pub fn state(&mut self) -> JobState<T> {
         match self.rx.try_recv() {
-            Ok(v) => Some(v),
-            Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => None,
+            Ok(v) => JobState::Ready(v),
+            Err(TryRecvError::Empty) => JobState::Pending,
+            Err(TryRecvError::Disconnected) => JobState::Lost,
         }
     }
 
     pub fn elapsed(&self) -> Duration {
         self.started.elapsed()
+    }
+
+    /// Stops a tokio task. A thread job ignores this. Dropping the job does not stop it.
+    pub fn cancel(&self) {
+        if let Some(handle) = &self.abort {
+            handle.abort();
+        }
     }
 }
 
@@ -41,11 +66,11 @@ impl<T: Send + 'static> Job<T> {
     {
         let (tx, rx) = crossbeam_channel::bounded(1);
         let ctx = ctx.clone();
-        rt.spawn(async move {
+        let handle = rt.spawn(async move {
             let _ = tx.send(fut.await);
             ctx.request_repaint();
         });
-        Job { rx, started: Instant::now() }
+        Job { rx, started: Instant::now(), abort: Some(handle.abort_handle()) }
     }
 }
 
@@ -90,5 +115,24 @@ impl<T: Send + 'static> Slot<T> {
                 return true;
             }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dropped_sender_is_lost_and_a_value_is_ready() {
+        let (tx, rx) = crossbeam_channel::bounded::<u8>(1);
+        drop(tx);
+        let mut job = Job { rx, started: Instant::now(), abort: None };
+        assert!(matches!(job.state(), JobState::Lost));
+
+        let (tx, rx) = crossbeam_channel::bounded::<u8>(1);
+        let mut pending = Job { rx, started: Instant::now(), abort: None };
+        assert!(matches!(pending.state(), JobState::Pending));
+        assert!(tx.send(7).is_ok());
+        assert!(matches!(pending.state(), JobState::Ready(7)));
     }
 }
