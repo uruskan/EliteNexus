@@ -629,7 +629,9 @@ impl EventProcessor {
         // We don't want to send `Moved` when this is false, since then every `Resized`
         // (whether the window moved or not) is accompanied by an extraneous `Moved` event
         // that has a position relative to the parent window.
-        let is_synthetic = xev.send_event == xlib::True;
+        // Override-redirect windows are direct children of root and never receive synthetic
+        // WM ConfigureNotify events, so their real ConfigureNotify carries root coordinates.
+        let is_synthetic = xev.send_event == xlib::True || window.override_redirect;
 
         // These are both in physical space.
         let new_inner_size = (xev.width as u32, xev.height as u32);
@@ -1064,6 +1066,17 @@ impl EventProcessor {
             return;
         }
 
+        if event.detail as u32 == xlib::Button1 {
+            let xwindow = event.event as xproto::Window;
+            self.with_window(xwindow, |w| {
+                let mut shared = w.shared_state_lock();
+                match state {
+                    ElementState::Pressed => shared.pointer_root_pos = Some((event.root_x, event.root_y)),
+                    ElementState::Released => shared.dragging = None,
+                }
+            });
+        }
+
         let event = match event.detail as u32 {
             xlib::Button1 => {
                 WindowEvent::MouseInput { device_id, state, button: MouseButton::Left }
@@ -1114,6 +1127,39 @@ impl EventProcessor {
         let window = event.event as xproto::Window;
         let window_id = mkwid(window);
         let new_cursor_pos = (event.event_x, event.event_y);
+
+        let drag_pos = self
+            .with_window(window, |w| {
+                let mut shared = w.shared_state_lock();
+                shared.pointer_root_pos = Some((event.root_x, event.root_y));
+                if !w.override_redirect {
+                    return None;
+                }
+                let (off_x, off_y) = shared.dragging?;
+                let button1 = xlib::Button1 as usize;
+                let btn_pressed = !event.buttons.mask.is_null()
+                    && event.buttons.mask_len > 0
+                    && (event.buttons.mask_len as usize) > (button1 >> 3)
+                    && {
+                        let btn_mask = unsafe {
+                            slice::from_raw_parts(event.buttons.mask, event.buttons.mask_len as usize)
+                        };
+                        xinput2::XIMaskIsSet(btn_mask, xlib::Button1 as c_int)
+                    };
+                if !btn_pressed {
+                    shared.dragging = None;
+                    return None;
+                }
+                Some(((event.root_x + off_x).round() as i32, (event.root_y + off_y).round() as i32))
+            })
+            .flatten();
+        if let Some((x, y)) = drag_pos {
+            if let Some(w) = self.with_window(window, Arc::clone) {
+                w.set_position_physical(x, y);
+                let _ = wt.xconn.flush_requests();
+            }
+            return;
+        }
 
         let cursor_moved = self.with_window(window, |window| {
             let mut shared_state_lock = window.shared_state_lock();
@@ -1210,6 +1256,11 @@ impl EventProcessor {
         }
 
         if self.window_exists(window) {
+            self.with_window(window, |w| {
+                let mut state = w.shared_state_lock();
+                state.pointer_inside = true;
+                state.pointer_root_pos = Some((event.root_x, event.root_y));
+            });
             let position = PhysicalPosition::new(event.event_x, event.event_y);
 
             let event =
@@ -1237,6 +1288,9 @@ impl EventProcessor {
         // Leave, FocusIn, and FocusOut can be received by a window that's already
         // been destroyed, which the user presumably doesn't want to deal with.
         if self.window_exists(window) {
+            self.with_window(window, |w| {
+                w.shared_state_lock().pointer_inside = false;
+            });
             let event = Event::WindowEvent {
                 window_id: mkwid(window),
                 event: WindowEvent::CursorLeft {
