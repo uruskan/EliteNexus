@@ -490,12 +490,9 @@ mod tests {
     async fn live_edsm_and_frontier_parse() {
         let Some(http) = http_client() else { return };
         for url in [EDSM_ELITE_SERVER_URL, FRONTIER_ED_SERVER_STATUS_URL] {
-            match get_body(&http, url).await {
-                Ok(body) => {
-                    let reading = interpret(&body);
-                    assert!(matches!(reading.tone, Tone::Good | Tone::Warn | Tone::Bad | Tone::Neutral));
-                }
-                Err(()) => {}
+            if let Ok(body) = get_body(&http, url).await {
+                let reading = interpret(&body);
+                assert!(matches!(reading.tone, Tone::Good | Tone::Warn | Tone::Bad | Tone::Neutral));
             }
         }
     }
