@@ -25,7 +25,9 @@ market feed (**EDDN n/min**: click it for the market database), uploads sent thi
 amber = a service is paused or rejecting, click for details), **Pause uploads / Resume uploads** when you share with
 EDDN, EDSM, Inara or EDAstro (**Pause EDDN** and so on when you share with only one): it pauses every service you
 share with, or resumes them all, and what happens while they're paused is dropped, not sent later (market prices go
-to EDDN only when you undock, so pausing while docked keeps a market you just found to yourself), and
+to EDDN only when you undock, so pausing while docked keeps a market you just found to yourself),
+**Servers** (Elite Dangerous server status: green, yellow or red from EDSM, checked every five minutes, and from
+Frontier when EDSM does not answer; gray means it could not be read, or the status word was not a known one), and
 **Live / Offline** (Live = the game is running and writing events). The round button next to it switches the
 **overlay** on and off: a small black island at the top of the game's screen (see [Overlay](#overlay)). While it's on,
 the lock beside it locks it (clicks go to the game) or unlocks it to move it.

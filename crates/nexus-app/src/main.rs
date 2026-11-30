@@ -10,6 +10,7 @@ mod assistant;
 mod core;
 #[cfg(target_os = "linux")]
 mod desktop_entry;
+mod ed_frontier_server_status;
 mod export;
 mod finder;
 mod folders;

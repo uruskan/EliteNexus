@@ -145,6 +145,8 @@ pub struct NexusApp {
     support: Option<crate::support::Card>,
     /// Newer versions: the checks, the banner, the download (update.rs).
     update: crate::update::Updater,
+    /// Frontier's Elite Dangerous server status (EDSM, then Frontier's own feed).
+    ed_frontier: crate::ed_frontier_server_status::EdFrontierServerStatus,
 }
 
 impl NexusApp {
@@ -287,6 +289,7 @@ impl NexusApp {
             deposits_rev: (String::new(), 0, 0),
             support: crate::support::at_start(live_run, restarted, shot_tab.as_deref()),
             update,
+            ed_frontier: crate::ed_frontier_server_status::EdFrontierServerStatus::new(live_run),
         }
     }
 
@@ -566,6 +569,14 @@ impl NexusApp {
                 Phase::Loading { .. } | Phase::Starting => ("Loading", pal::WARN),
                 Phase::Error(_) => ("Error", pal::BAD),
             };
+            let servers = self.ed_frontier.marker();
+            let server_color = match servers.tone {
+                crate::ed_frontier_server_status::Tone::Good => pal::GOOD,
+                crate::ed_frontier_server_status::Tone::Warn => pal::WARN,
+                crate::ed_frontier_server_status::Tone::Bad => pal::BAD,
+                crate::ed_frontier_server_status::Tone::Neutral => pal::GRAY,
+            };
+            items.push(CapItem::new("Servers".to_string(), server_color, true).dot(server_color).tip(servers.tip));
             let tip = if label == "Live" { "The game is running; the journal is followed live." } else { "Waiting for the game." };
             items.push(CapItem::new(label.to_string(), col, true).dot(col).tip(tip));
         }
@@ -1295,6 +1306,7 @@ fn page_heading(page: Page, gs: &nexus_model::GameState) -> (String, String) {
 impl eframe::App for NexusApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.frame_started = Some(Instant::now());
+        self.ed_frontier.tick(ctx, self.rt.handle());
         self.screenshot_tick(ctx);
         self.drain_alerts();
         self.assistant.poll();
