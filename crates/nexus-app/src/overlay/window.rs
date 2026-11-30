@@ -171,6 +171,8 @@ struct Sent {
     size: Option<Vec2>,
     /// Opened as a Wayland `wlr-layer-shell` surface (rather than a regular window).
     layer_shell: bool,
+    /// Opened as an X11 `override_redirect` window (rather than a WM-managed window).
+    override_redirect: bool,
 }
 
 /// What the overlay asks of the main window.
@@ -286,6 +288,13 @@ fn window_level_for_overlay(native_wayland: bool, layer_shell: bool, vr: bool) -
     if native_wayland && (vr || !layer_shell) { WindowLevel::Normal } else { WindowLevel::AlwaysOnTop }
 }
 
+/// On Linux X11 and XWayland outside VR mode, request `override_redirect` so the overlay stays above
+/// borderless/fullscreen games and can be dragged when unlocked without stealing focus. VR mode stays a regular
+/// WM-managed window so VR mirroring tools can pick it from a window list.
+fn override_redirect_for_overlay(linux: bool, native_wayland: bool, vr: bool) -> bool {
+    linux && !native_wayland && !vr
+}
+
 impl Overlay {
     /// `see_through`: the renderer was set up for it at start (and nothing ruled it out: [`NoSeeThrough`]). `allowed`:
     /// off in screenshot runs. `layer_shell`: false under `--no-layer-shell`. `demo`: the `--overlay` moment.
@@ -349,8 +358,10 @@ impl Overlay {
             self.rhythm = Rhythm::default();
             return req;
         }
-        let want_layer_shell = platform::is_native_wayland() && self.layer_shell && !prefs.vr;
-        if platform::is_native_wayland() && self.sent.open && self.sent.layer_shell != want_layer_shell {
+        let native_wayland = platform::is_native_wayland();
+        let want_layer_shell = native_wayland && self.layer_shell && !prefs.vr;
+        let want_override_redirect = override_redirect_for_overlay(cfg!(target_os = "linux"), native_wayland, prefs.vr);
+        if self.sent.open && ((native_wayland && self.sent.layer_shell != want_layer_shell) || self.sent.override_redirect != want_override_redirect) {
             self.close();
             self.reopen_next_frame = true;
             ctx.request_repaint();
@@ -622,6 +633,7 @@ impl Overlay {
         let look = self.look(prefs);
         let native_wayland = platform::is_native_wayland();
         let want_layer_shell = native_wayland && self.layer_shell && !look.vr;
+        let want_override_redirect = override_redirect_for_overlay(cfg!(target_os = "linux"), native_wayland, look.vr);
         // See-through off: the island's own window, where the island would be in the canvas.
         let (pos, size, offset) = self.frame(ctx, prefs, &look);
         let mut builder = ViewportBuilder::default()
@@ -635,6 +647,7 @@ impl Overlay {
             .with_has_shadow(false)
             // X11: window managers don't give the focus to a notification.
             .with_window_type(X11WindowType::Notification)
+            .with_override_redirect(want_override_redirect)
             .with_inner_size(size);
         if let Some(pos) = pos {
             builder = builder.with_position(pos);
@@ -647,6 +660,7 @@ impl Overlay {
             builder = builder.with_visible(false);
             self.sent.open = true;
             self.sent.layer_shell = want_layer_shell;
+            self.sent.override_redirect = want_override_redirect;
             self.sent.size = Some(size);
             ctx.request_repaint_of(self.id);
         }
@@ -726,5 +740,13 @@ mod tests {
         assert_eq!(window_level_for_overlay(true, false, false), WindowLevel::Normal);
         assert_eq!(window_level_for_overlay(false, false, false), WindowLevel::AlwaysOnTop);
         assert_eq!(window_level_for_overlay(false, true, true), WindowLevel::AlwaysOnTop);
+    }
+
+    #[test]
+    fn override_redirect_applies_to_linux_x11_and_xwayland_outside_vr() {
+        assert!(override_redirect_for_overlay(true, false, false));
+        assert!(!override_redirect_for_overlay(true, false, true));
+        assert!(!override_redirect_for_overlay(true, true, false));
+        assert!(!override_redirect_for_overlay(false, false, false));
     }
 }
