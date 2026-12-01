@@ -110,6 +110,17 @@ release time that section becomes the new version and the release workflow publi
   what to show above the list. **Codex**: each entry over its system, New marked; a click opens the system with the
   body. Every system name has a copy button, and so has a body's in its details; values worth the high-value amount
   are bold instead of gold.
+- **Fleet carrier, Colonisation and Missions are redesigned.** **Fleet carrier**: your carrier and your squadron's
+  are tabs; the Carrier card leads with its name, its system with a copy button, its tritium, cargo and jump range;
+  the jump countdown or cooldown is the Jump card's big figure; finance is a row of figures with the tariffs under it,
+  and market orders, services and the jump history are tables and an activity list. **Colonisation**: each depot is a
+  card with its progress as figures and a meter, and what it still needs as a table beside them (above it in a narrow
+  window), with how far along each good is; a depot out of date says why in a note; where to buy lists each good's
+  nearest seller over its system, with a copy button and how fresh the price is; your claims and the depots you hid
+  are cards of their own. **Missions**: a massacre stack shows the kills to go beside each issuing faction's share;
+  active missions are a table with each mission over its faction, the destination system with a copy button over its
+  station, and the time left in yellow under six hours and red under one, with an icon; the goods your missions ask
+  for are rows with their tonnes; the history is a table with each outcome as a dot and a word.
 - **Monospaced text** (the HUD colour matrix you paste in, a Logbook event's JSON, the likelihoods of a body's
   predicted species on Exploration) is set in Hack, the font that comes with Elite Nexus, on Windows too. It was
   Cascadia Mono or Consolas from Windows, so it looked different there than on Linux and macOS.
