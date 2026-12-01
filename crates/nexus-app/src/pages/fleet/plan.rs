@@ -61,6 +61,8 @@ pub struct PlanUi {
     /// what's typed to pick another.
     compare: Option<CompareWith>,
     compare_text: String,
+    /// Scroll the open module list's bottom to the window's on the first frame (screenshot runs: `--tab plan-fsd`).
+    reveal_list: bool,
 }
 
 /// What a click in the planner asks the Fleet page to do.
@@ -130,6 +132,7 @@ impl PlanUi {
         if let Some(f) = plan.fitted.iter_mut().find(|f| f.slot == "FrameShiftDrive") {
             f.goal = Some(Goal { experimental: Some("special_fsd_heavy".into()), ..Goal::new("FSD_LongRange", 5) });
             self.open = Some(f.slot.clone());
+            self.reveal_list = true;
         }
     }
 
@@ -1275,6 +1278,9 @@ fn engineers_line(ui: &mut Ui, gs: &GameState, bp: &nexus_data::engineering::Blu
     });
 }
 
+/// How tall the list of modules a slot opens is before it scrolls.
+const LIST_H: f32 = 340.0;
+
 /// The modules that fit the open slot, to pick one, and the engineering to plan for the one in it.
 #[allow(clippy::too_many_arguments)]
 fn module_list(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &Hull, plan: &Plan, s: &SlotDef, fitted: Option<&Fitted>, out: &mut Option<PlanOut>) -> Option<SlotEdit> {
@@ -1323,7 +1329,10 @@ fn module_list(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &Hull, plan: 
         let scroll = &mut ui.spacing_mut().scroll;
         scroll.dormant_handle_opacity = 0.5;
         scroll.floating_allocated_width = scroll.bar_width + space::S4;
-        egui::ScrollArea::vertical().id_salt(("plan-list", &s.name)).max_height(340.0).show(ui, |ui| {
+        // As tall as LIST_H whatever room is left below it (GitHub issue #30): in the planner's scroll area that's what
+        // remains of the window, so near the bottom, or in a short window, egui shrank the list to its 64-pt minimum.
+        // The planner scrolls, so the list may run past the window's bottom instead; a shorter list shrinks to fit.
+        let list_rect = egui::ScrollArea::vertical().id_salt(("plan-list", &s.name)).max_height(LIST_H).min_scrolled_height(LIST_H).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             let mut last = String::new();
             for m in list {
@@ -1356,7 +1365,11 @@ fn module_list(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &Hull, plan: 
                     pick = Some(SlotEdit::Module(Some(m.symbol.clone())));
                 }
             }
-        });
+        })
+        .inner_rect;
+        if std::mem::take(&mut st.reveal_list) {
+            ui.scroll_to_rect(list_rect, Some(Align::BOTTOM));
+        }
     });
     pick
 }

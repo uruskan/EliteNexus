@@ -40,7 +40,7 @@ impl FleetUi {
     /// and searches on the first frame. `--tab buy-one` searches for one module (a 6A frame shift
     /// drive) on the first frame. `--tab buy-build` opens A whole build, with nothing loaded.
     /// `--tab plan` opens Plan a loadout with the current ship; `--tab plan-fsd` with its frame
-    /// shift drive's list open and engineering planned for it; `--tab plan-new` at its start (a
+    /// shift drive's list open, scrolled to the window's bottom, and engineering planned for it; `--tab plan-new` at its start (a
     /// hull, a ship, a saved build or a pasted build to start from, and every hull); `--tab plan-hull` with a new
     /// Python; `--tab plan-defence`, `plan-weapons`, `plan-power`, `plan-travel`, `plan-compare` with the current ship
     /// on that panel (Compare: beside the hull as a shipyard sells it; Weapons: against an Anaconda as sold).

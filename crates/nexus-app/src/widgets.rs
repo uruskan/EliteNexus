@@ -67,7 +67,7 @@ pub fn panel<R>(ui: &mut Ui, title: &str, note: &str, right: impl FnOnce(&mut Ui
                         ui.spacing_mut().item_spacing.y = 2.0;
                         ui.label(role::PANEL_TITLE.text(title));
                         if !note.is_empty() {
-                            ui.add(egui::Label::new(role::SECONDARY.text(note)).wrap());
+                            ui.add(egui::Label::new(role::SECONDARY.paragraph(note)).wrap());
                         }
                     });
                 });
@@ -546,6 +546,10 @@ pub struct StatTile<'a> {
     /// The line under the figure, and whether it's a change for the better (none: a note).
     sub: Option<(&'a str, Option<bool>)>,
     trend: &'a [f64],
+    /// A second line under the first, in `DIM` ([`StatTile::detail`]).
+    detail: Option<&'a str>,
+    /// The trend line at the tile's bottom ([`StatTile::trend_at_bottom`]).
+    trend_at_bottom: bool,
 }
 
 /// A stat tile's figure: `role::PAGE_TITLE` a little tighter, as the canvas sets it.
@@ -556,7 +560,19 @@ const TILE_UNIT: Role = Role { weight: Weight::Medium, color: pal::DIM, ..role::
 impl<'a> StatTile<'a> {
     /// `value` as [`stat`] takes it (`27.63 B Cr`): a unit after the figure is set smaller, in `DIM`.
     pub fn new(label: &'a str, value: &'a str) -> Self {
-        StatTile { label, value, sub: None, trend: &[] }
+        StatTile { label, value, sub: None, trend: &[], detail: None, trend_at_bottom: false }
+    }
+
+    /// A second line in `DIM` under the first, for a tile that has a note as well as its change ("18 sessions over 19
+    /// days" under "+132% on the 30 days before").
+    pub fn detail(self, detail: &'a str) -> Self {
+        StatTile { detail: Some(detail), ..self }
+    }
+
+    /// The trend line at the tile's bottom ([`card_bottom`]), level with the tiles beside it in a row of [`cards`]
+    /// when they have more lines or fewer.
+    pub fn trend_at_bottom(self) -> Self {
+        StatTile { trend_at_bottom: true, ..self }
     }
 
     /// A line under the figure in `DIM`: what it counts, or how it's made up.
@@ -602,16 +618,26 @@ impl<'a> StatTile<'a> {
                 }
                 None => {}
             }
+            if let Some(detail) = self.detail {
+                ui.add(egui::Label::new(role::SECONDARY.paragraph(detail)).wrap());
+            }
             if self.trend.len() >= 2 {
-                ui.add_space(space::S8);
-                let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::hover());
-                let points = trend_points(rect, self.trend);
-                if let Some(last) = points.last().copied() {
-                    let p = ui.painter();
-                    p.add(egui::Shape::line(points, Stroke::new(1.5, pal::GRAY)));
-                    // The latest point on the right edge: an accent dot ringed in the card's colour.
-                    p.circle_filled(last, 6.0, pal::CARD);
-                    p.circle_filled(last, 4.0, pal::ACCENT);
+                let trend = |ui: &mut Ui| {
+                    ui.add_space(space::S8);
+                    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::hover());
+                    let points = trend_points(rect, self.trend);
+                    if let Some(last) = points.last().copied() {
+                        let p = ui.painter();
+                        p.add(egui::Shape::line(points, Stroke::new(1.5, pal::GRAY)));
+                        // The latest point on the right edge: an accent dot ringed in the card's colour.
+                        p.circle_filled(last, 6.0, pal::CARD);
+                        p.circle_filled(last, 4.0, pal::ACCENT);
+                    }
+                };
+                if self.trend_at_bottom {
+                    card_bottom(ui, trend);
+                } else {
+                    trend(ui);
                 }
             }
         });
@@ -1033,7 +1059,7 @@ pub fn table<R>(ui: &mut Ui, id: &str, build: impl FnOnce(Table<'_>) -> R) -> R 
         }
         // A table scrolls in whatever height is left (egui_extras would take at least 200 points, past what's below).
         let inner = egui_extras::TableBuilder::new(ui).id_salt(id).striped(false).min_scrolled_height(0.0).cell_layout(Layout::left_to_right(Align::Center));
-        build(Table { inner })
+        build(Table { inner, clicks: false })
     })
     .inner
 }
@@ -1042,26 +1068,32 @@ pub fn table<R>(ui: &mut Ui, id: &str, build: impl FnOnce(Table<'_>) -> R) -> R 
 /// `TableBuilder` calls the pages make; another is a one-line addition here.
 pub struct Table<'a> {
     inner: egui_extras::TableBuilder<'a>,
+    /// Whether its rows take clicks (`sense`): then the words in them can't be selected, since a selectable label
+    /// would take the click from its row (a click on a name would select it instead of opening the row).
+    clicks: bool,
 }
 
 impl<'a> Table<'a> {
+    fn map(self, f: impl FnOnce(egui_extras::TableBuilder<'a>) -> egui_extras::TableBuilder<'a>) -> Self {
+        Table { inner: f(self.inner), clicks: self.clicks }
+    }
     pub fn sense(self, sense: Sense) -> Self {
-        Table { inner: self.inner.sense(sense) }
+        Table { inner: self.inner.sense(sense), clicks: sense.senses_click() }
     }
     pub fn vscroll(self, vscroll: bool) -> Self {
-        Table { inner: self.inner.vscroll(vscroll) }
+        self.map(|t| t.vscroll(vscroll))
     }
     pub fn min_scrolled_height(self, height: f32) -> Self {
-        Table { inner: self.inner.min_scrolled_height(height) }
+        self.map(|t| t.min_scrolled_height(height))
     }
     pub fn max_scroll_height(self, height: f32) -> Self {
-        Table { inner: self.inner.max_scroll_height(height) }
+        self.map(|t| t.max_scroll_height(height))
     }
     pub fn auto_shrink(self, auto_shrink: impl Into<egui::Vec2b>) -> Self {
-        Table { inner: self.inner.auto_shrink(auto_shrink) }
+        self.map(|t| t.auto_shrink(auto_shrink))
     }
     pub fn column(self, column: egui_extras::Column) -> Self {
-        Table { inner: self.inner.column(column) }
+        self.map(|t| t.column(column))
     }
     /// The heading row (egui_extras' own `TableRow`; put [`th`] or [`th_sort`] in its cells), with a hairline under
     /// it. The line is drawn here, outside the rows' scroll area, which would clip it.
@@ -1073,20 +1105,22 @@ impl<'a> Table<'a> {
         let x = ui.min_rect().x_range();
         let y = ui.cursor().top() - spacing.y / 2.0;
         ui.painter().hline(egui::Rangef::new(x.min - spacing.x / 2.0, x.max + spacing.x / 2.0), y, Stroke::new(1.0, pal::CARD_HI));
-        HeadedTable { inner }
+        HeadedTable { inner, clicks: self.clicks }
     }
     /// The rows, with no heading above them.
     pub fn body<F>(self, add: F) -> egui::scroll_area::ScrollAreaOutput<()>
     where
         F: for<'b> FnOnce(Body<'b>),
     {
-        self.inner.body(|b| add(Body::new(b)))
+        let clicks = self.clicks;
+        self.inner.body(|b| add(Body::new(b, clicks)))
     }
 }
 
 /// A [`table`] with its heading row.
 pub struct HeadedTable<'a> {
     inner: egui_extras::Table<'a>,
+    clicks: bool,
 }
 
 impl HeadedTable<'_> {
@@ -1094,7 +1128,8 @@ impl HeadedTable<'_> {
     where
         F: for<'b> FnOnce(Body<'b>),
     {
-        self.inner.body(|b| add(Body::new(b)))
+        let clicks = self.clicks;
+        self.inner.body(|b| add(Body::new(b, clicks)))
     }
 }
 
@@ -1116,7 +1151,11 @@ struct Hairline {
 }
 
 impl<'a> Body<'a> {
-    fn new(mut inner: egui_extras::TableBody<'a>) -> Self {
+    fn new(mut inner: egui_extras::TableBody<'a>, clicks: bool) -> Self {
+        if clicks {
+            // Rows that open on a click: their words can't be selected (the cells inherit this from the body's Ui).
+            inner.ui_mut().style_mut().interaction.selectable_labels = false;
+        }
         // This frame's geometry, as egui_extras lays the cells out (a cell's Response holds last frame's rect).
         let left = inner.max_rect().left();
         let (columns, width) = (inner.widths().len(), inner.widths().iter().sum::<f32>());
@@ -1447,6 +1486,33 @@ pub fn badge_wrap_height<'a>(ctx: &egui::Context, tags: impl IntoIterator<Item =
     let sizes: Vec<Vec2> = tags.into_iter().map(|t| badge_text_size(ctx, t)).collect();
     let widths: Vec<f32> = sizes.iter().map(|s| s.x).collect();
     stacked_height(wrap_lines(&widths, width, TAG_GAP).len(), sizes.first().map_or(0.0, |s| s.y), TAG_GAP)
+}
+
+/// [`badge_wrap`] with a tooltip on the badges that have one (an empty tip for none): what a predicted species pays and
+/// how far apart its samples must be, say. Each is a badge's text, its colour and its tip. In a table, size the row with
+/// [`badge_wrap_height`], as for [`badge_wrap`].
+pub fn badge_wrap_tips<'a>(ui: &mut Ui, tags: impl IntoIterator<Item = (&'a str, Color32, &'a str)>) {
+    let tags: Vec<(&str, Color32, &str)> = tags.into_iter().collect();
+    let sizes: Vec<Vec2> = tags.iter().map(|(t, _, _)| badge_size(ui, t)).collect();
+    let widths: Vec<f32> = sizes.iter().map(|s| s.x).collect();
+    let width = ui.available_width();
+    let lines = wrap_lines(&widths, width, TAG_GAP);
+    let height = stacked_height(lines.len(), sizes.first().map_or(0.0, |s| s.y), TAG_GAP);
+    ui.allocate_ui_with_layout(Vec2::new(width, height), Layout::top_down(Align::Min), |ui| {
+        ui.spacing_mut().item_spacing = Vec2::splat(TAG_GAP);
+        ui.spacing_mut().interact_size.y = 0.0;
+        for line in lines {
+            ui.horizontal(|ui| {
+                for i in line {
+                    let (text, color, tip) = tags[i];
+                    let r = badge(ui, text, color);
+                    if !tip.is_empty() {
+                        r.on_hover_text(tip);
+                    }
+                }
+            });
+        }
+    });
 }
 
 /// `lines` lines `height` tall, `gap` apart.
@@ -2569,12 +2635,25 @@ pub fn text_field(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> Res
 /// slides it; it's kept within `range`, written with `decimals` places, its thousands grouped, and `suffix` after it
 /// (" ly"). The response is the value's and reports `changed()` whichever way it changed.
 pub fn number_field(ui: &mut Ui, value: &mut f64, range: std::ops::RangeInclusive<f64>, steps: Steps, decimals: usize, suffix: &str) -> Response {
+    number_field_impl(ui, value, range, steps, decimals, suffix, None)
+}
+
+/// A [`number_field`] for a limit that may be left off: 0 means no limit and reads "Any" (typing "any" sets it), and
+/// there's no upper bound. The box is as wide as `widest` (or the value, when it's wider) needs.
+pub fn limit_field(ui: &mut Ui, value: &mut f64, widest: f64, steps: Steps, decimals: usize, suffix: &str) -> Response {
+    let sized = 0.0..=widest.max(*value);
+    number_field_impl(ui, value, 0.0..=f64::INFINITY, steps, decimals, suffix, Some(sized))
+}
+
+/// `any_at_zero`: a [`limit_field`], sized for that range instead of `range`.
+fn number_field_impl(ui: &mut Ui, value: &mut f64, range: std::ops::RangeInclusive<f64>, steps: Steps, decimals: usize, suffix: &str, any_at_zero: Option<std::ops::RangeInclusive<f64>>) -> Response {
     const PAD: f32 = NUMBER_FIELD_PAD;
     const BUTTON: f32 = NUMBER_FIELD_BUTTON;
     let (lo, hi) = (*range.start(), *range.end());
     let before = *value;
     let font = role::BODY.semibold().tabular().font();
-    let width = number_field_width(ui, &range, decimals, suffix);
+    let width = number_field_width(ui, any_at_zero.as_ref().unwrap_or(&range), decimals, suffix);
+    let any_at_zero = any_at_zero.is_some();
     let mid = width - 2.0 * (PAD + BUTTON + 2.0);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, FIELD_H), Sense::hover());
     let under = ui.painter().add(egui::Shape::Noop);
@@ -2610,9 +2689,9 @@ pub fn number_field(ui: &mut Ui, value: &mut f64, range: std::ops::RangeInclusiv
                 .range(range.clone())
                 .speed(speed)
                 .fixed_decimals(decimals)
-                .suffix(suffix)
-                .custom_formatter(move |v, _| grouped(v, decimals))
-                .custom_parser(move |s| parse_typed(s, suffix)),
+                .suffix(if any_at_zero { "" } else { suffix })
+                .custom_formatter(move |v, _| if any_at_zero { if v == 0.0 { "Any".to_owned() } else { format!("{}{suffix}", grouped(v, decimals)) } } else { grouped(v, decimals) })
+                .custom_parser(move |s| if any_at_zero && s.trim().eq_ignore_ascii_case("any") { Some(0.0) } else { parse_typed(s, suffix) }),
         )
     };
     let round = |v: f64| {
@@ -2795,6 +2874,22 @@ pub fn card_bottom<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     inner
 }
 
+/// The height for a chart or a list that fills its card down to the bottom of its row of [`cards`]: `base`, its own
+/// height, plus the room the card would otherwise leave empty under it and under the `below` points that follow it, up
+/// to `most` in all. Ask just before drawing it, with the `ui` the card hands its content, as for [`card_bottom`]; the
+/// room it takes is counted the same way, so the row still shrinks when the cards beside it do. Outside a row of
+/// cards, and on a card's first frame, `base`.
+pub fn card_fill(ui: &mut Ui, base: f32, below: f32, most: f32) -> f32 {
+    let key = ui.unique_id().with(CARD_BOTTOM);
+    let Some(bottom) = ui.data(|d| d.get_temp::<CardBottom>(key)).and_then(|b| b.y) else { return base };
+    let extra = (bottom - below - ui.cursor().top() - base).min(most - base);
+    if extra <= 0.0 {
+        return base;
+    }
+    ui.data_mut(|d| d.get_temp_mut_or_default::<CardBottom>(key).pushed += extra);
+    base + extra
+}
+
 /// A card's last line, at its bottom ([`card_bottom`]): `note` in `DIM` at the left (where its figures come from, how
 /// fresh they are) and a [`link`] at the right to where there's more ("Engineering", "Fleet"); either may be empty.
 /// True when the link is clicked.
@@ -2918,11 +3013,19 @@ pub struct Figure<'a> {
     label: &'a str,
     color: Color32,
     tip: &'a str,
+    /// A colour key before the label, in [`key_figures`].
+    key: Option<Color32>,
 }
 
 impl<'a> Figure<'a> {
     pub fn new(value: &'a str, label: &'a str) -> Self {
-        Figure { value, label, color: pal::TEXT, tip: "" }
+        Figure { value, label, color: pal::TEXT, tip: "", key: None }
+    }
+
+    /// A colour key before the label in [`key_figures`]: the figure names a chart's series (In, Out), so the figures
+    /// carry the chart's legend.
+    pub fn key(self, key: Color32) -> Self {
+        Figure { key: Some(key), ..self }
     }
 
     /// When `zero` holds: a zero, or nothing yet, in `DIM`, so the figures that matter stand out (docs/DESIGN.md ›
@@ -2974,6 +3077,58 @@ pub fn figure_row(ui: &mut Ui, figures: &[Figure<'_>]) {
                 let cell = Rect::from_min_size(Pos2::new(row.left() + j as f32 * (width + FIGURE_GAP), row.top()), Vec2::new(width, h));
                 if ui.is_rect_visible(cell) {
                     paint_stat(ui, cell.min, v.clone(), c.clone(), f.color);
+                }
+                if !f.tip.is_empty() {
+                    ui.interact(cell, base.with((r, j)), Sense::hover()).on_hover_text(f.tip);
+                }
+            }
+        }
+    });
+}
+
+/// A [`key_figures`] colour key: an 8-point square, 6 before its label.
+const KEY: f32 = 8.0;
+const KEY_GAP: f32 = 6.0;
+
+/// Figures with their labels over them, as the canvas heads Money in and out: each label 12 pt `DIM` after its colour
+/// key if it has one ([`Figure::key`]), its figure under it as in a [`figure_row`]; equal columns 12 apart, and fewer of
+/// them, on more lines, when the widest doesn't fit.
+pub fn key_figures(ui: &mut Ui, figures: &[Figure<'_>]) {
+    if figures.is_empty() {
+        return;
+    }
+    let avail = ui.available_width();
+    let laid: Vec<_> = figures
+        .iter()
+        .map(|f| {
+            let (v, c) = stat_galleys(ui, f.label, f.value, f.color);
+            let key = if f.key.is_some() { KEY + KEY_GAP } else { 0.0 };
+            let size = Vec2::new(v.size().x.max(key + c.size().x), c.size().y + 2.0 + v.size().y);
+            (v, c, size, f)
+        })
+        .collect();
+    let widths: Vec<f32> = laid.iter().map(|(_, _, s, _)| s.x).collect();
+    let cols = figure_columns(&widths, avail, FIGURE_GAP);
+    let width = (avail - FIGURE_GAP * (cols as f32 - 1.0)) / cols as f32;
+    let base = ui.id().with(("key-figures", ui.next_auto_id()));
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = FIGURE_GAP;
+        for (r, line) in laid.chunks(cols).enumerate() {
+            let h = line.iter().map(|(_, _, s, _)| s.y).fold(0.0, f32::max);
+            let (row, _) = ui.allocate_exact_size(Vec2::new(avail, h), Sense::hover());
+            for (j, (v, c, _, f)) in line.iter().enumerate() {
+                let cell = Rect::from_min_size(Pos2::new(row.left() + j as f32 * (width + FIGURE_GAP), row.top()), Vec2::new(width, h));
+                if ui.is_rect_visible(cell) {
+                    let p = ui.painter();
+                    let label_h = c.size().y;
+                    let mut x = cell.left();
+                    if let Some(key) = f.key {
+                        let square = Rect::from_center_size(Pos2::new(x + KEY / 2.0, cell.top() + label_h / 2.0), Vec2::splat(KEY));
+                        p.rect_filled(square, CornerRadius::same(2), key);
+                        x += KEY + KEY_GAP;
+                    }
+                    p.galley(Pos2::new(x, cell.top()), c.clone(), pal::DIM);
+                    p.galley(Pos2::new(cell.left(), cell.top() + label_h + 2.0), v.clone(), f.color);
                 }
                 if !f.tip.is_empty() {
                     ui.interact(cell, base.with((r, j)), Sense::hover()).on_hover_text(f.tip);
@@ -3468,6 +3623,17 @@ pub fn credits(v: i64) -> String {
 
 pub fn short_credits(v: i64) -> String {
     format!("{} Cr", nexus_data::names::compact_credits(v))
+}
+
+/// An amount with its sign, "+245.4 M Cr" or "−786 k Cr" (a true minus), and "0 Cr" for none. Under 10,000 it keeps
+/// every digit, grouped, as an exact amount reads ("−5,564 Cr").
+pub fn signed_credits(v: i64) -> String {
+    let size = |v: i64| if v < 10_000 { credits(v) } else { short_credits(v) };
+    match v.signum() {
+        1 => format!("+{}", size(v)),
+        -1 => format!("\u{2212}{}", size(v.saturating_neg())),
+        _ => short_credits(0),
+    }
 }
 
 /// "3 m ago", "2 h ago" for a unix timestamp.

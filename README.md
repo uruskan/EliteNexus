@@ -11,9 +11,10 @@ native app instead of a pile of tools and browser tabs.</p>
   <a href="https://github.com/uruskan/EliteNexus/releases/latest"><img src="https://img.shields.io/github/v/release/uruskan/EliteNexus?label=Download&logo=github" alt="Download the latest release"></a>
   <a href="https://uruskan.github.io/EliteNexus/"><img src="https://img.shields.io/badge/Website-uruskan.github.io%2FEliteNexus-0b7285" alt="Website"></a>
   <a href="https://github.com/sponsors/uruskan"><img src="https://img.shields.io/badge/Sponsor-%E2%9D%A4-ea4aaa?logo=githubsponsors" alt="Sponsor on GitHub"></a>
-  <a href="https://buymeacoffee.com/uruskan"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-%E2%98%95-ffdd00" alt="Buy me a coffee"></a>
+  <a href="https://buymeacoffee.com/uruskan"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-%E2%98%95-ffdd00?logo=buymeacoffee&logoColor=black" alt="Buy me a coffee"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-GPL--3.0-blue" alt="Licence: GPL-3.0-or-later"></a>
   <a href="https://github.com/uruskan/EliteNexus/actions/workflows/ci.yml"><img src="https://github.com/uruskan/EliteNexus/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
+  <img src="https://img.shields.io/badge/babayla-yar%C4%B1%C5%9F%C4%B1lmaz-ff69b4" alt="Babayla yarışılmaz">
 </p>
 
 Elite Nexus reads the game's journal as you play and brings together what commanders usually run side by side:
@@ -124,8 +125,18 @@ else's report, idea or help. Thank you, commanders.
 **Sponsors**
 
 * **[sjgarth](https://github.com/sjgarth)** (Alvarrune on the Frontier Forums),
-  **[Joseph-Davila](https://github.com/Joseph-Davila)**, and one sponsor who chose to stay anonymous. Everyone who
-  bought a coffee: thank you too.
+  **[mkulicke](https://github.com/mkulicke)** and **[Joseph-Davila](https://github.com/Joseph-Davila)** on GitHub
+  Sponsors, and the sponsors who chose to stay anonymous.
+* **yazcamapp** ([yazcam.com](https://yazcam.com/))
+* **NK**
+* **NetworX**
+* **CMDR Robbed**
+* **Fedifensor**
+* **Quwartos Grimmbart**
+* **Matt**
+* **CMDR Suganami**
+
+  They bought a coffee, and so did others who left no name: thank you too.
 
 **Bug reports and ideas on GitHub**
 
@@ -147,13 +158,19 @@ else's report, idea or help. Thank you, commanders.
 * **[WadRail](https://github.com/WadRail)**: sold exobiology data that stayed listed as unsold, and the journal lines
   that showed the game logging sales without their samples
   ([issue #20](https://github.com/uruskan/EliteNexus/issues/20)).
+* **[chrisvfritz](https://github.com/chrisvfritz)**: the Merc blueprints that were missing from Engineering
+  ([issue #10](https://github.com/uruskan/EliteNexus/issues/10)).
+* **[nEo-1664](https://github.com/nEo-1664)**: a long unsold exobiology list that pushed the rest of the page down,
+  which now scrolls inside its card ([issue #24](https://github.com/uruskan/EliteNexus/issues/24)).
+* **[yqol](https://github.com/yqol)**: the crash log of a graphics card that reset under Elite Nexus
+  ([issue #22](https://github.com/uruskan/EliteNexus/issues/22)).
 
 **Bug reports and ideas on the Frontier Forums**
 
 * **cmdr chequers**: journals on a network share, the fleet carrier jump and cooldown timers, and the memory
   comparison with EDDiscovery.
 * **Alvarrune**: a Steam library on another drive, a colonisation depot that wasn't theirs, the route countdown, the
-  dimmer crash, and screenshots saved as PNG.
+  dimmer crash, screenshots saved as PNG, and a notice in the app when a new version is out.
 * **Asmodeus**: Elite Nexus changing bindings (it never touches them now), and clearing the recent mission history.
 * **Smallfishnz**: the window vanishing, which is why there is a crash log.
 * **NetworX**: the BGS tick hour resetting, the merits earned in each system, trade routes from the station you're
@@ -241,5 +258,10 @@ Elite Nexus is free software: you can redistribute it and/or modify it under the
 License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later
 version. It comes with no warranty. See [LICENSE](LICENSE). Third-party data and fonts keep their own licences: see
 [NOTICE.md](NOTICE.md).
+
+The code is yours to build on; the name stays with the original. A changed version must say that it is one and must
+not be presented as Elite Nexus, and the licence gives no trademark rights to the name or the icon
+([LICENSE-ADDITIONAL-TERMS.md](LICENSE-ADDITIONAL-TERMS.md), under section 7 of the GPL). A fork needs a name and an
+icon of its own: [NAME-POLICY.md](NAME-POLICY.md).
 
 *Elite Dangerous is a trademark of Frontier Developments plc. Elite Nexus is an unofficial community tool.*
