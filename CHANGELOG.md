@@ -6,17 +6,28 @@ release time that section becomes the new version and the release workflow publi
 ## Unreleased
 
 ### Added
-- **Updates** (asked for by many of you): Elite Nexus now tells you when a new version is out. A minute after it
-  starts and every 12 hours, it asks GitHub which version is the newest, a download that sends nothing about you
-  (Settings › About › **Check for updates** switches it off, **Check now** asks once). A banner above every page says
-  what's out, with **What's new** from the changelog. On Windows and Linux, **Update** downloads it, checks it against
-  the release's signed manifest, and puts it in place when you close Elite Nexus, so nothing stops while you play, or
-  at once with **Restart now**. Your settings and data stay as they are, and the next start says what's new. A copy
-  that can't replace itself (on a Mac, in a folder it can't write to such as Program Files, run from inside the zip)
-  says why and offers the release page. This is the first version that knows about updates: earlier ones have to be
-  updated by hand this once.
+- **Exploration › Current system** can show bodies in system-map order or newest activity first. Automatic, basic,
+  FSS and DSS activity has badges and dates in Newest First, where mapping moves the same body back to the top.
+
+### Fixed
+
+- **The window grew and closed when moved between screens** (Windows 11): dragged between monitors set to different
+  display scales, the window could get bigger with every move until Elite Nexus closed. It now takes the size and
+  place Windows suggests. Older Windows versions keep the old behaviour.
+- **Exobiology › This system with many samples** (reported by WadRail in GitHub discussion #21): a long list of unsold
+  samples made the Unsold Vista Genomics data card so tall that the biological signals were several screens down, and
+  a body with many genera had its genus and species chips cut off at the edge of the table. The list now scrolls
+  inside its card, and the chips wrap onto more lines, each row as tall as they need.
+- **Fleet › Plan a loadout: the list of modules a slot opens was tiny** (reported by MightyHalfGinger in GitHub issue
+  #30): it took its height from the room left in the window, so a slot near the bottom, or any slot in a small window,
+  opened a list only a module or two tall. The list now keeps its height and may reach past the bottom of the window;
+  the planner scrolls to it.
+- **Galaxy map**: the distance to what you pick is the real one; it was measured across the flat map, leaving out how
+  far above or below the galactic plane it is. Shinrarta Dezhra was drawn in the wrong place, and a second landmark for
+  Colonia, under its old name, is gone.
 
 ### Changed
+
 - **A quieter, clearer look** (the first part of the redesign, docs/DESIGN.md): card titles are small and grey
   instead of coloured with an icon, so what a card holds reads first; figures set their unit smaller and grey
   (`19.6 ly`, `35.5 M Cr`); meters are slim, with an amount beside them instead of inside; badges are small rounded
@@ -51,11 +62,88 @@ release time that section becomes the new version and the release workflow publi
   name; Logbook › Activity still has them all. Fuel and hull turn red and say **Low** under a quarter. The Commander
   card no longer runs under the Ship card in windows about 1,300 px wide. Activity lines for docking and undocking now
   say the system.
+- **Navigation is redesigned.** The planners are cards to pick from, and each planner's form is a card with labelled
+  fields. The route is a card of its own: its figures, a ribbon of its stops showing where you are (between
+  waypoints too, on a neutron route), and a table of waypoints with copy buttons and their state (done, you are here,
+  next). **Next** copies the next system and says "copied" while that is the last thing Elite Nexus copied. The line
+  under the title says where your route goes. The fleet carrier planner shows your carrier and the nearest carrier
+  administrations as two cards.
+- **Galaxy map**: its controls, its layers and the card of what you pick look like the rest of the app, and a legend
+  says what each mark is. Fleet carriers are indigo and squadron carriers gold (green and purple mean other things
+  now), and you are orange. Search finds your route's stops, carriers and ships too.
+- **Fleet is redesigned.** **Ships** lists your ships beside the one you pick: each with its ident, pad, engineered
+  modules, where it is, its value and jump range, the one you fly first and marked Active. The ship's card leads with
+  its jump range, value, rebuy and cargo, copies its system with a button, and lists its modules over their slots with
+  their engineering as chips. **Plan a loadout** puts the build's name, cost and actions in one card and its slots in
+  rows; the pips and discount sit in a card above the panels; each figure says how it changed with an arrow; power is
+  a meter that turns yellow past 90 % of what the power plant makes and red over it; the tables line their figures up
+  on the right, and a click anywhere on a hull's row in Every hull starts a plan from it. **Where to buy** starts from
+  two cards, A ship or module and A whole build; its settings sit in one card above the stations it finds, each with
+  its kind, state, system (with a copy button), distance, how fresh its data is and the price; two stops, items no
+  station sells and prices Spansh doesn't have are notes among the results. Copying a build says so.
+- **Statistics is redesigned.** **Activity** says which days its period covers; its four tiles compare each figure
+  with as long a stretch just before and show a trend; Balance fills its card; **Money in and out** is one chart,
+  money in to the right of a line and money out to the left, under In, Out and Net, and names every category (no more
+  "1 more"); By day names its best day. **Career** shows where your credits came from and went, each activity's rank
+  as a meter, who you carried most and rolls by grade as ranked bars, and records and milestones in three cards.
+  **Ships** is a sortable table with the numbers lined up, and a click anywhere on a row opens the ship (a click on its
+  words used to select them instead). **All statistics** has Find a statistic and Show zeros at the top, and says how
+  many figures show.
+- **The Logbook is redesigned.** Each tab has its filter at the top and a line saying what the list shows and how
+  many. **Activity** is the Dashboard's Activity in full, by day, each system with a copy button. **Every event** says
+  how long a search took and shows the event you open as JSON beside the list, with Copy JSON. **Travel** opens with
+  your jumps, distance, systems visited and the system farthest from Sol, each system with a copy button; **Docking**
+  shows each station over its system and what kind it is; the **Credits ledger** adds up what it lists, in and out.
+- **Exobiology is redesigned.** **This system**: the sample you're taking with its three steps, colony range, value
+  and a "Too close" meter on the surface, beside what your unsold samples should pay (two lines a sample, the
+  first-logged bonus marked); the biological signals as a table whose genera and species are tags: analysed, being
+  sampled, predicted. Species you sampled where no DSS map named the genus are listed now. **Find planets**: each
+  strategy explains itself; the search's settings sit in one card above the results, each under its label, with Sure
+  value's all in view; the bonus hunt's findings are a bar with a line per outcome, and the planets and routes are
+  tables with a copy button beside every system. A search that fails says so in a banner, and while a new one runs the
+  last results stay.
+- **Exploration is redesigned.** The line under the title says what you've explored and what's unsold. **Current
+  system**: cards for the system, its value and the bodies worth the most; the bodies as a table with tags (landable,
+  high gravity, biology, first discovery and more) that wrap; a body's details beside the table, staying in view as
+  you scroll; signal sources with a copy button on every name. **Find valuable bodies**: its settings in one card, the
+  tour as a table. **Unsold data**: what it's worth together and what you've sold, then the systems; **History**: pick
+  what to show above the list. **Codex**: each entry over its system, New marked; a click opens the system with the
+  body. Every system name has a copy button, and so has a body's in its details; values worth the high-value amount
+  are bold instead of gold.
 - **Monospaced text** (the HUD colour matrix you paste in, a Logbook event's JSON, the likelihoods of a body's
   predicted species on Exploration) is set in Hack, the font that comes with Elite Nexus, on Windows too. It was
   Cascadia Mono or Consolas from Windows, so it looked different there than on Linux and macOS.
+- **The licence says what a changed version may call itself.** Elite Nexus stays free software under the GPL,
+  version 3 or later: anyone may run, change and share it. From this version on, two terms the GPL's section 7 allows
+  come with it (`LICENSE-ADDITIONAL-TERMS.md`): a changed version must say that it is one and must not be presented
+  as Elite Nexus or as its official successor, and the licence gives no trademark rights to the name or the icon.
+  `NAME-POLICY.md` says how the name may be used: unchanged copies keep it, a fork takes a name and an icon of its
+  own.
+
+## [0.8.2] - 2026-11-25
+
+Elite Nexus now says when a new version is out and installs it with a click, and sold exobiology data no longer stays
+on the unsold list. On Windows it draws with DirectX 12 now, and starts again by itself if the graphics card resets.
+The other fixes are mostly for games that run in a language other than English.
+
+### Added
+- **Updates** (asked for by Alvarrune on the Frontier Forums, and by many of you): Elite Nexus now tells you when a new version is out. A minute after it
+  starts and every 12 hours, it asks GitHub which version is the newest, a download that sends nothing about you
+  (Settings › About › **Check for updates** switches it off, **Check now** asks once). A banner above every page says
+  what's out, with **What's new** from the changelog. On Windows and Linux, **Update** downloads it, checks it against
+  the release's signed manifest, and puts it in place when you close Elite Nexus, so nothing stops while you play, or
+  at once with **Restart now**. Your settings and data stay as they are, and the next start says what's new. A copy
+  that can't replace itself (on a Mac, in a folder it can't write to such as Program Files, run from inside the zip)
+  says why and offers the release page. This is the first version that knows about updates: earlier ones have to be
+  updated by hand this once.
 
 ### Fixed
+- **Crashes after the graphics card resets** (reported by yqol in GitHub issue #22): when Windows or the graphics
+  driver reset the card (after sleep, a driver update, or the card stopping under load), Elite Nexus closed with
+  "Failed to create staging buffer" in crash.log. The window can't draw on a reset card, a limit of the UI library it's
+  built with, but on Windows it now draws with DirectX 12 where the computer has it, where this hasn't been reported,
+  instead of Vulkan. If the card is lost anyway, Elite Nexus starts again by itself and says why (at most once a
+  minute), and nexus.log names the graphics card and driver it draws with.
 - **Exobiology › Unsold Vista Genomics data** (found while looking into GitHub issue #20): samples you had sold could
   stay on the list, and in the estimated payout, when the sale named a species differently from the scan (the names
   are in the game's language). A sale now takes each sample off by the species' codex id, which is the same in every
@@ -68,6 +156,9 @@ release time that section becomes the new version and the release workflow publi
   once Vista Genomics has nothing left to sell. It changes only this list in Elite Nexus, nothing in the game or its
   journals, and the list stays cleared when Elite Nexus starts again; samples you analyse afterwards are listed as
   usual. The activity feed now says such a sale came without its samples, instead of "Sold exobiology data: 0 Cr".
+- **Exobiology › Unsold Vista Genomics data** on a long trip (reported by nEo-1664 in GitHub issue #24): the list grew
+  with every sample and pushed the rest of the page further and further down. From about eight samples on it now scrolls
+  inside its card, newest first, so the biological signals under it stay where they are.
 - **Exobiology › Sampling** in a game that names species in another language: a sample's value (and with it the
   estimated payout) and its colony range are now found by the species' codex id. Before, they were looked up by the
   English name, so another language left the value at 0 and the sampling radar without its colony-range circle.

@@ -4,7 +4,7 @@
 use crate::charts;
 use crate::pages::carrier::{carrier_name, decommission_line, jump_timer_line, PERSONAL_TANK_T};
 use crate::theme::{corner, pal, role, space, Role, Weight};
-use crate::widgets::{self, Figure, FeedRow, Tone, GAP};
+use crate::widgets::{self, signed_credits, Figure, FeedRow, Tone, GAP};
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{Align, Color32, Layout, Pos2, Rect, RichText, Sense, Ui, Vec2};
 use egui_phosphor::regular as icon;
@@ -765,8 +765,9 @@ fn session_span(s: &Session, now: Timestamp) -> String {
     }
 }
 
-/// An event's icon in the feed, and its colour: `TEXT`, or one that means something.
-fn event_icon(event: &str) -> (&'static str, Color32) {
+/// An event's icon in the feed, and its colour: `TEXT`, or one that means something. Logbook › Activity uses it too,
+/// so a line looks the same on both pages.
+pub(super) fn event_icon(event: &str) -> (&'static str, Color32) {
     let glyph = match event {
         "LoadGame" | "Shutdown" => icon::POWER,
         "Promotion" => icon::MEDAL,
@@ -844,15 +845,6 @@ fn capitalised(s: &str) -> String {
     chars.next().map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
 }
 
-/// Credits with their sign, a true minus for a loss: "+64.3 M Cr", "−115 Cr".
-fn signed_credits(v: i64) -> String {
-    match v.signum() {
-        1 => format!("+{}", widgets::short_credits(v)),
-        -1 => format!("\u{2212}{}", widgets::short_credits(v.saturating_abs())),
-        _ => widgets::short_credits(0),
-    }
-}
-
 /// A change in credits as a row's value: a gain in `GOOD`, a loss in `BAD_TEXT`, none in `DIM`.
 fn signed(v: i64) -> RichText {
     let color = match v.signum() {
@@ -885,7 +877,9 @@ mod tests {
     #[test]
     fn credit_changes_carry_their_sign() {
         assert_eq!(signed_credits(-115), "\u{2212}115 Cr");
+        assert_eq!(signed_credits(-5_564), "\u{2212}5,564 Cr");
         assert_eq!(signed_credits(64_300_000), "+64.3 M Cr");
+        assert_eq!(signed_credits(-786_000), "\u{2212}786 k Cr");
         assert_eq!(signed_credits(0), "0 Cr");
     }
 }
