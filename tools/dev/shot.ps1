@@ -5,7 +5,7 @@
 #        kit, every token and component of docs/DESIGN.md with sample data (-Tab colour, type,
 #        space, components, choosing, data, tables, messages, charts, patterns or filters).
 # -Tab:  market sections (abnormal, database, ...), galaxy (whole-galaxy map), recent / find /
-#        history / unsold / codex (Exploration; recent: Current system in Newest First order; body:
+#        history / unsold / codex (Exploration; recent: Current system in Newest First order, recent-body with a body open too; body:
 #        Current system with its most valuable body's details open), untouched / known (Exobiology >
 #        Find planets), where / where:Monazite /
 #        where-route (Mining > Where to mine: near you, near you for that material, or along a route

@@ -149,8 +149,8 @@ pub struct ExplorationUi {
 
 impl ExplorationUi {
     /// Opens on a tab by name (`find`, `history`, `unsold`, `codex`; `recent`: the current system in Newest First
-    /// order; `body`: the current system with its most valuable body's details open); `autorun` starts the Find search
-    /// on the first frame (screenshot runs).
+    /// order; `body`: the current system with its most valuable body's details open; `recent-body`: both); `autorun`
+    /// starts the Find search on the first frame (screenshot runs).
     pub fn new(tab: Option<&str>, autorun: bool) -> Self {
         let open = match tab {
             Some("find") => Tab::Find,
@@ -159,8 +159,9 @@ impl ExplorationUi {
             Some("codex") => Tab::Codex,
             _ => Tab::Current,
         };
-        let body_order = if tab == Some("recent") { BodyOrder::NewestFirst } else { BodyOrder::SystemMap };
-        let mut ui = ExplorationUi { tab: open, pick_best: tab == Some("body"), body_order, ..Default::default() };
+        let body_order = if matches!(tab, Some("recent" | "recent-body")) { BodyOrder::NewestFirst } else { BodyOrder::SystemMap };
+        let pick_best = matches!(tab, Some("body" | "recent-body"));
+        let mut ui = ExplorationUi { tab: open, pick_best, body_order, ..Default::default() };
         ui.find.autorun = autorun && open == Tab::Find;
         ui
     }
@@ -798,6 +799,9 @@ fn systems_table(ui: &mut Ui, id: &str, list: &[&SystemScan], st: &mut Explorati
 
 /// Width of a body's details beside the bodies table.
 const DETAIL_W: f32 = 360.0;
+/// Room for the bodies table at its narrowest with a body's details beside it; less, and the details go above it (at
+/// 1,000 the details card ran about 45 pt past the window's edge, and the tags were cut).
+const SIDE_BY_SIDE: f32 = 1080.0;
 
 /// A scanned system: its cards, its bodies (with the one picked beside or above them) and its signals.
 fn system_view(ui: &mut Ui, gs: &GameState, sys: &SystemScan, st: &mut ExplorationUi, high_value: i64) {
@@ -833,26 +837,27 @@ fn system_view(ui: &mut Ui, gs: &GameState, sys: &SystemScan, st: &mut Explorati
     go(st, to);
     ui.add_space(GAP);
 
-    // Newest First's filters in a card above the bodies (the order switch is on the Bodies panel); the cards above
-    // count every body.
+    // The order, and in Newest First its filters after it, in a card above the bodies (so the switch stays where it is
+    // when the filters appear); the cards above count every body.
+    order_card(ui, st, &bodies);
     let recent = st.body_order == BodyOrder::NewestFirst;
     if recent {
         let all = bodies.len();
-        recent_filters(ui, &mut st.recent_filters, &bodies);
         bodies.retain(|b| st.recent_filters.matches(b));
         // The latest scan or mapping first (journal order within a second); bodies never scanned last, in map order.
         bodies.sort_by_cached_key(|b| (std::cmp::Reverse(b.recent_scan.map(ScanActivity::order_key)), b.recent_scan.is_none().then(|| tree_key(b))));
         ui.add_space(space::S12);
         let shown = if bodies.len() == all { count(all, "body", "bodies") } else { format!("{} of {all} bodies", group(bodies.len())) };
         widgets::results_line(ui, "Each body by its latest scan or mapping, from this visit and earlier ones; mapping a body brings it back to the top.", &shown);
-        ui.add_space(GAP);
     }
+    ui.add_space(GAP);
 
     let selected = st.selected_body.and_then(|id| sys.bodies.get(&id)).filter(|b| !recent || bodies.iter().any(|row| row.id == b.id));
     match selected {
         // Wide windows: the table with the body's details beside it, kept in view as the page scrolls past the
         // table (never below its end); narrow: details first, scrolled into view when a body is picked.
-        Some(b) if ui.available_width() >= 1000.0 => {
+        // (The narrow table and the details need SIDE_BY_SIDE; Newest First's Last scan column that much more.)
+        Some(b) if ui.available_width() >= SIDE_BY_SIDE + if recent { SCAN_W_NARROW } else { 0.0 } => {
             ui.horizontal_top(|ui| {
                 let tw = ui.available_width() - DETAIL_W - GAP;
                 let table = ui
@@ -1016,10 +1021,17 @@ fn worth_card(ui: &mut Ui, sys: &SystemScan, bodies: &[&Body]) {
     });
 }
 
-/// Which bodies Newest First shows: a [`widgets::filter_card`] as History and Find valuable bodies have. `bodies` are
-/// every body of the system, for the Type list.
-fn recent_filters(ui: &mut Ui, f: &mut RecentFilters, bodies: &[&Body]) {
+/// How Current system orders its bodies and, in Newest First, which it shows: a [`widgets::filter_card`] as History
+/// and Find valuable bodies have, the order first. `bodies` are every body of the system, for the Type list.
+fn order_card(ui: &mut Ui, st: &mut ExplorationUi, bodies: &[&Body]) {
+    let f = &mut st.recent_filters;
     widgets::filter_card(ui, |c| {
+        c.field("Order", "System Map lists moons under their planet; Newest First puts the latest scan or mapping first, with what it was and when", |ui| {
+            widgets::segmented(ui, &mut st.body_order, &[(BodyOrder::SystemMap, "System Map"), (BodyOrder::NewestFirst, "Newest First")]);
+        });
+        if st.body_order != BodyOrder::NewestFirst {
+            return;
+        }
         c.field("Show", "", |ui| {
             widgets::segmented(ui, &mut f.mapping, &[(MappingFilter::All, "All bodies"), (MappingFilter::Unmapped, "Unmapped planets"), (MappingFilter::Mapped, "Mapped")]);
         });
@@ -1033,11 +1045,11 @@ fn recent_filters(ui: &mut Ui, f: &mut RecentFilters, bodies: &[&Body]) {
                 }
             });
         });
-        c.field("Value at least", "What it's worth as scanned; Any for no limit", |ui| widgets::limit_field(ui, &mut f.min_value, 1e9, Steps::By(10_000.0), 0, " Cr"));
-        c.field("If mapped at least", "Planets only: what it pays once mapped; Any for no limit", |ui| widgets::limit_field(ui, &mut f.min_mapped_value, 1e9, Steps::By(100_000.0), 0, " Cr"));
-        c.field("Distance up to", "From the arrival star; Any for no limit", |ui| widgets::limit_field(ui, &mut f.max_distance, 1e6, Steps::By(100.0), 0, " ls"));
-        c.field("Gravity up to", "Any for no limit", |ui| widgets::limit_field(ui, &mut f.max_gravity, 100.0, Steps::By(0.1), 2, " g"));
-        c.field("Temperature up to", "Any for no limit", |ui| widgets::limit_field(ui, &mut f.max_temperature, 100_000.0, Steps::By(10.0), 0, " K"));
+        c.field("Value at least", "What it's worth as scanned; Any for no limit", |ui| widgets::limit_field(ui, &mut f.min_value, 10_000_000.0, Steps::By(10_000.0), 0, " Cr"));
+        c.field("If mapped at least", "Planets only: what it pays once mapped; Any for no limit", |ui| widgets::limit_field(ui, &mut f.min_mapped_value, 10_000_000.0, Steps::By(100_000.0), 0, " Cr"));
+        c.field("Distance up to", "From the arrival star; Any for no limit", |ui| widgets::limit_field(ui, &mut f.max_distance, 100_000.0, Steps::By(100.0), 0, " ls"));
+        c.field("Gravity up to", "Any for no limit", |ui| widgets::limit_field(ui, &mut f.max_gravity, 10.0, Steps::By(0.1), 2, " g"));
+        c.field("Temperature up to", "Any for no limit", |ui| widgets::limit_field(ui, &mut f.max_temperature, 10_000.0, Steps::By(10.0), 0, " K"));
         if *f != RecentFilters::default() {
             c.action(|ui| {
                 if widgets::ghost_button(ui, "Reset filters").clicked() {
@@ -1054,11 +1066,7 @@ fn bodies_panel(ui: &mut Ui, sys: &SystemScan, bodies: &[&Body], st: &mut Explor
         BodyOrder::SystemMap => "In system-map order, moons under their planet. Pick one to see everything known about it.",
         BodyOrder::NewestFirst => "The latest scan or mapping first, with what it was and when. Pick one to see everything known about it.",
     };
-    // The order switch at the panel's right, as a chart's Chart / Table; the new order shows from the next frame.
-    let mut order = st.body_order;
-    widgets::panel(ui, "Bodies", note, |ui| {
-        widgets::segmented(ui, &mut order, &[(BodyOrder::SystemMap, "System Map"), (BodyOrder::NewestFirst, "Newest First")]);
-    }, |ui| {
+    widgets::panel(ui, "Bodies", note, |_| {}, |ui| {
         if bodies.is_empty() {
             empty(ui, icon::FUNNEL, "No matching bodies", "Change or reset the filters to see more bodies.");
             return;
@@ -1067,10 +1075,6 @@ fn bodies_panel(ui: &mut Ui, sys: &SystemScan, bodies: &[&Body], st: &mut Explor
         ui.add_space(space::S12);
         footnote(ui, &format!("Values are estimated from your scans. Those worth at least {} (Settings › High-value body) are in bold.", short_credits(high_value)));
     });
-    if order != st.body_order {
-        st.body_order = order;
-        ui.ctx().request_repaint();
-    }
 }
 
 /// What kind of signal source a signal is, in the order the kinds are listed: the few notable ones first, the

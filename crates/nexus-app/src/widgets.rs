@@ -2635,22 +2635,25 @@ pub fn text_field(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> Res
 /// slides it; it's kept within `range`, written with `decimals` places, its thousands grouped, and `suffix` after it
 /// (" ly"). The response is the value's and reports `changed()` whichever way it changed.
 pub fn number_field(ui: &mut Ui, value: &mut f64, range: std::ops::RangeInclusive<f64>, steps: Steps, decimals: usize, suffix: &str) -> Response {
-    number_field_impl(ui, value, range, steps, decimals, suffix, false)
+    number_field_impl(ui, value, range, steps, decimals, suffix, None)
 }
 
-/// A [`number_field`] for a limit that may be left off: 0 means no limit and reads "Any" (typing "any" sets it), up to
-/// `max`.
-pub fn limit_field(ui: &mut Ui, value: &mut f64, max: f64, steps: Steps, decimals: usize, suffix: &str) -> Response {
-    number_field_impl(ui, value, 0.0..=max, steps, decimals, suffix, true)
+/// A [`number_field`] for a limit that may be left off: 0 means no limit and reads "Any" (typing "any" sets it), and
+/// there's no upper bound. The box is as wide as `widest` (or the value, when it's wider) needs.
+pub fn limit_field(ui: &mut Ui, value: &mut f64, widest: f64, steps: Steps, decimals: usize, suffix: &str) -> Response {
+    let sized = 0.0..=widest.max(*value);
+    number_field_impl(ui, value, 0.0..=f64::INFINITY, steps, decimals, suffix, Some(sized))
 }
 
-fn number_field_impl(ui: &mut Ui, value: &mut f64, range: std::ops::RangeInclusive<f64>, steps: Steps, decimals: usize, suffix: &str, any_at_zero: bool) -> Response {
+/// `any_at_zero`: a [`limit_field`], sized for that range instead of `range`.
+fn number_field_impl(ui: &mut Ui, value: &mut f64, range: std::ops::RangeInclusive<f64>, steps: Steps, decimals: usize, suffix: &str, any_at_zero: Option<std::ops::RangeInclusive<f64>>) -> Response {
     const PAD: f32 = NUMBER_FIELD_PAD;
     const BUTTON: f32 = NUMBER_FIELD_BUTTON;
     let (lo, hi) = (*range.start(), *range.end());
     let before = *value;
     let font = role::BODY.semibold().tabular().font();
-    let width = number_field_width(ui, &range, decimals, suffix);
+    let width = number_field_width(ui, any_at_zero.as_ref().unwrap_or(&range), decimals, suffix);
+    let any_at_zero = any_at_zero.is_some();
     let mid = width - 2.0 * (PAD + BUTTON + 2.0);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, FIELD_H), Sense::hover());
     let under = ui.painter().add(egui::Shape::Noop);
