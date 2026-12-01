@@ -467,6 +467,9 @@ pub struct MarketUi {
     /// What the shown routes are, for the line under Trade routes' filters: written when they're searched, so it stays
     /// true while the filters change.
     routes_what: String,
+    /// Mining hotspots: what the shown rings and buyers are (as `routes_what`), and the commodity they're for.
+    hotspots_what: String,
+    hotspots_for: String,
     /// Shopping trip: what's typed in its field, text that matched no commodity, the trip, what the plan asked for
     /// last (any change plans it again: the goods, what's aboard, the filters, where you are; `None`: plan again), and
     /// what the trip shown was planned for.
@@ -556,6 +559,8 @@ impl MarketUi {
             routes: Slot::default(),
             routes_from: None,
             routes_what: String::new(),
+            hotspots_what: String::new(),
+            hotspots_for: String::new(),
             trip_input: String::new(),
             trip_unknown: None,
             trip: Slot::default(),
@@ -1496,7 +1501,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, svc: &mut MarketService, st: &mut Marke
     let feed = Feed::read(svc);
     // Tabs rebuilt to the redesign end their table cards with the feed's line; the others keep it in a slim bar along
     // the bottom, and get everything above it.
-    let bar = !matches!(st.tab, Tab::Abnormal | Tab::Commodity | Tab::Trip | Tab::Plan | Tab::Sell | Tab::Routes);
+    let bar = !matches!(st.tab, Tab::Abnormal | Tab::Commodity | Tab::Trip | Tab::Plan | Tab::Sell | Tab::Routes | Tab::Services | Tab::Hotspots);
     let full = ui.available_rect_before_wrap();
     let bar_rect = egui::Rect::from_min_max(egui::pos2(full.left(), full.bottom() - STATUS_BAR_H), full.max);
     let body_rect = if bar { egui::Rect::from_min_max(full.min, egui::pos2(full.right(), bar_rect.top() - 6.0)) } else { full };
@@ -1537,6 +1542,8 @@ pub fn show(ui: &mut Ui, gs: &GameState, svc: &mut MarketService, st: &mut Marke
                 Tab::Plan => nav = plan_tab(ui, gs, &db, st, &feed, height, top).or(nav.take()),
                 Tab::Sell => nav = sell_tab(ui, gs, &db, st, &feed, height, top).or(nav.take()),
                 Tab::Routes => nav = routes_tab(ui, gs, &db, st, &feed, height, top).or(nav.take()),
+                Tab::Services => nav = services_tab(ui, gs, &db, st, known_stations, &feed, height, top).or(nav.take()),
+                Tab::Hotspots => nav = hotspots_tab(ui, gs, &db, st, &feed, height, top).or(nav.take()),
                 _ => {}
             }
         });
@@ -1549,140 +1556,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, svc: &mut MarketService, st: &mut Marke
         nav = pins_panel(ui, gs, st);
     }
     match st.tab {
-        Tab::Commodity | Tab::Trip | Tab::Abnormal | Tab::Plan | Tab::Sell | Tab::Routes => {}
-        Tab::Services => {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-                for (i, (label, _)) in SERVICES.iter().enumerate() {
-                    if crate::widgets::pill(ui, st.service == i, label).clicked() && st.service != i {
-                        st.service = i;
-                        st.services_limit = SERVICES_STEP;
-                    }
-                }
-            });
-            ui.add_space(8.0);
-            let p = &mut st.prefs;
-            crate::widgets::settings_bar(ui, |bar| {
-                bar.field("Landing pad", PAD_TIP, |ui| {
-                    // A pad picked here stays: Find commodity no longer sets it from the ship.
-                    if pad_picker(ui, &mut p.min_pad) {
-                        p.pad_auto = false;
-                    }
-                });
-                bar.field("Include", "Fleet carriers move, and their owners switch services on and off, so they're left out unless you include them. Planetary: ports and settlements on planets' surfaces.", |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        crate::widgets::chip_toggle(ui, &mut p.services_carriers, "Fleet carriers");
-                        crate::widgets::chip_toggle(ui, &mut p.services_planetary, "Planetary");
-                    });
-                });
-            });
-            ui.add_space(6.0);
-            // Searches by itself: when the tab opens, when a service or filter is picked, and after every jump.
-            match origin {
-                None => empty(ui, icon::MAP_PIN, "Position unknown", "Jump or relog once so Elite Nexus knows where you are."),
-                Some(o) => {
-                    let p = &st.prefs;
-                    let key = (st.service, gs.location.system_address, p.min_pad, p.services_carriers, p.services_planetary, st.services_limit);
-                    if st.services_key != Some(key) && !st.stations.busy() {
-                        st.services_key = Some(key);
-                        let q = StationQuery { include_carriers: p.services_carriers, include_planetary: p.services_planetary, limit: st.services_limit, ..service_query(SERVICES[st.service].1, o, p.min_pad) };
-                        let db = db.clone();
-                        st.stations.run(&ctx, move || db.stations_near(&q).map_err(|e| e.to_string()));
-                    }
-                    let name = SERVICES[st.service].0;
-                    services_reach(ui, name, known_stations, st.services_limit);
-                    if !st.stations.busy() && matches!(&st.stations.last, Some(Ok(v)) if v.is_empty()) {
-                        let p = &st.prefs;
-                        let pad = p.min_pad.filter(|c| *c != 'S').map(|c| format!(" with an {c} pad")).unwrap_or_default();
-                        let mut out = Vec::new();
-                        if !p.services_carriers {
-                            out.push("fleet carriers");
-                        }
-                        if !p.services_planetary {
-                            out.push("planetary ports");
-                        }
-                        let left_out = if out.is_empty() { String::new() } else { format!(" ({} left out)", out.join(" and ")) };
-                        let hint = format!(
-                            "No station Elite Nexus knows has {}{pad}, at any distance{left_out}. It learns stations from the live feed, your journal and the Spansh import (Database & feed).",
-                            with_article(name)
-                        );
-                        empty(ui, icon::MAGNIFYING_GLASS, "None found", &hint);
-                    } else if services_summary(ui, &st.stations, st.services_limit) {
-                        st.services_limit += SERVICES_STEP;
-                    }
-                    results_stations(ui, &st.stations);
-                }
-            }
-        }
-        Tab::Hotspots => {
-            // Opened from a "where to get it" panel: search at once.
-            let mut find = std::mem::take(&mut st.autorun);
-            let p = &mut st.prefs;
-            crate::widgets::settings_bar(ui, |bar| {
-                bar.field("Hotspots of", "", |ui| {
-                    egui::ComboBox::from_id_salt("hsig").selected_text(p.hotspot_signal.clone()).width(200.0).show_ui(ui, |ui| {
-                        for s in HOTSPOT_SIGNALS {
-                            ui.selectable_value(&mut p.hotspot_signal, (*s).to_string(), *s);
-                        }
-                    });
-                });
-                bar.field("In one ring, at least", "Hotspots of this commodity in the same ring: overlapping hotspots yield more.", |ui| {
-                    let mut n = p.hotspot_min.clamp(1, 6) as u32;
-                    if crate::widgets::whole(ui, &mut n, 1..=6, Steps::By(1.0), "").changed() {
-                        p.hotspot_min = i64::from(n);
-                    }
-                });
-                bar.field("Within", "Every ring Elite Nexus knows, up to the whole galaxy.", |ui| {
-                    crate::widgets::number(ui, &mut p.max_dist, 1.0..=MAX_SEARCH_LY, Steps::Through(LY), 0, " ly");
-                });
-                bar.field("", "", |ui| find |= crate::widgets::primary_button(ui, "Find hotspots").clicked());
-            });
-            if find && let Some(o) = origin {
-                let p = &st.prefs;
-                let q = HotspotQuery { origin: o, signal: p.hotspot_signal.clone(), max_distance_ly: Some(p.max_dist), min_count: p.hotspot_min, limit: 50 };
-                let db2 = db.clone();
-                st.hotspots.run(&ctx, move || db2.hotspots_near(&q).map_err(|e| e.to_string()));
-                let pq = CommodityQuery {
-                    commodity: p.hotspot_signal.clone(),
-                    mode: TradeMode::SellToStation,
-                    origin: Some(o),
-                    max_distance_ly: Some(p.max_dist * 2.0),
-                    max_age_hours: Some(72.0),
-                    limit: 10,
-                    ..Default::default()
-                };
-                let db3 = db.clone();
-                st.hotspot_prices.run(&ctx, move || db3.search_commodity(&pq).map_err(|e| e.to_string()));
-            }
-            ui.add_space(4.0);
-            crate::widgets::footnote(ui, "Hotspots come from the ring scans (DSS) commanders share over the live feed, and your own. For galaxy-wide searches use Navigation › Spansh.");
-            ui.add_space(8.0);
-            let signal = st.prefs.hotspot_signal.clone();
-            crate::widgets::split(
-                ui,
-                0.5,
-                360.0,
-                |ui| results_hotspots(ui, &st.hotspots),
-                |ui| {
-                    card(ui, "Best places to sell nearby", |ui| {
-                        if st.hotspot_prices.last.is_none() && !st.hotspot_prices.busy() {
-                            ui.label(RichText::new("Where it sells best within twice that distance, with prices up to 72 h old.").size(size::FOOTNOTE).color(pal::DIM));
-                        }
-                        if !status(ui, &st.hotspot_prices) {
-                            return;
-                        }
-                        if let Some(Ok(hits)) = &st.hotspot_prices.last {
-                            if hits.is_empty() {
-                                ui.label(RichText::new("No buyer in range with recent prices.").color(pal::DIM));
-                            } else if hits_table(ui, "hotspot-sell", hits, TradeMode::SellToStation, None, None, None, None).is_some() {
-                                nav = Some(Nav::Commodity { name: signal.clone(), side: Some(Side::Sell) });
-                            }
-                        }
-                    });
-                },
-            );
-        }
+        Tab::Commodity | Tab::Trip | Tab::Abnormal | Tab::Plan | Tab::Sell | Tab::Routes | Tab::Services | Tab::Hotspots => {}
         // Card-style tabs scroll as a whole (the page itself does not scroll: tables scroll on their own).
         Tab::Alerts => {
             egui::ScrollArea::vertical().id_salt("malerts").auto_shrink([false, false]).show(ui, |ui| changed |= alerts_tab(ui, gs, svc, &db, st, watches));
@@ -4561,11 +4435,15 @@ fn with_article(name: &str) -> String {
 
 /// How many stations Services lists at first, and how many more each Show more adds.
 const SERVICES_STEP: usize = 25;
+/// Services' table, for its sort.
+const SERVICES_TABLE: &str = "services";
+/// Room under Services' table for Show more: the button, 12 above and below it.
+const MORE_H: f32 = space::S12 * 2.0 + 32.0;
 
-/// What Services' search covers, said plainly: the nearest stations with the service among every station the database
-/// knows, with no distance limit (a station far away shows once the nearer ones are listed), and where the database's
-/// stations come from.
-fn services_reach(ui: &mut Ui, service: &str, known: Option<u64>, limit: usize) {
+/// What Services' search covers, said plainly, for its note: the nearest stations with the service among every station
+/// the database knows, with no distance limit (a station far away shows once the nearer ones are listed), and where the
+/// database's stations come from.
+fn services_reach(service: &str, known: Option<u64>, limit: usize) -> String {
     let count = known.map(|n| format!(" ({} now)", nexus_data::names::group_digits(n as i64))).unwrap_or_default();
     let mut text = format!(
         "The {limit} nearest stations with {}, out of every station Elite Nexus knows{count}: those commanders report over the live feed, the ones you visit, and the Spansh import if you ran it. There's no distance limit: one 3,000 ly away is listed once the nearer ones are, so press Show more to reach further.",
@@ -4575,58 +4453,160 @@ fn services_reach(ui: &mut Ui, service: &str, known: Option<u64>, limit: usize) 
     if known.is_none_or(|n| n < 30_000) {
         text.push_str(" To search the whole galaxy, import every station from Spansh in Database & feed.");
     }
-    crate::widgets::footnote(ui, &text);
-    ui.add_space(4.0);
+    text
 }
 
-/// The line over Services' list: how many, how far they reach, how long it took, and Show more when there may be more.
-/// Returns true when Show more is pressed.
-fn services_summary(ui: &mut Ui, slot: &Slot<Res<StationHit>>, limit: usize) -> bool {
-    let mut more = false;
-    ui.horizontal(|ui| {
-        match &slot.last {
-            Some(Ok(list)) if !list.is_empty() => {
-                let (near, far) = (list.first().map_or(0.0, |h| h.distance_ly), list.last().map_or(0.0, |h| h.distance_ly));
-                let what = if list.len() < limit { format!("All {} known", list.len()) } else { format!("The {} nearest", list.len()) };
-                ui.label(RichText::new(format!("{what} · {near:.1} to {far:.1} ly")).font(display(size::FOOTNOTE)).color(pal::TEXT));
-                if let Some(t) = slot.took {
-                    ui.label(RichText::new(format!("· {:.1} ms", t.as_secs_f64() * 1e3)).size(size::FOOTNOTE).color(pal::FAINT));
-                }
-                // A full page may have more behind it.
-                if list.len() >= limit {
-                    more = crate::widgets::button(ui, &format!("Show {SERVICES_STEP} more")).on_hover_text("The next nearest stations with this service, however far").clicked();
-                }
-            }
-            Some(Err(e)) => {
-                ui.label(RichText::new(e).color(pal::BAD));
-            }
-            _ => {}
-        }
-        if slot.busy() {
-            ui.spinner();
-        }
-    });
-    more
-}
-
-fn results_stations(ui: &mut Ui, slot: &Slot<Res<StationHit>>) {
-    let Some(Ok(list)) = &slot.last else { return };
-    if list.is_empty() {
-        return;
+/// Services (`Market.dc.html`'s anatomy): which service, the pad and which stations in a card; what the list is under
+/// it; the nearest stations with the service in a table card, with Show more at its end; what the search covers at the
+/// end. It searches by itself: when the tab opens, when a service or a filter is picked, and after every jump. `known`:
+/// how many stations the database knows. `height` and `top`: the body's, for [`with_notes`].
+#[allow(clippy::too_many_arguments)]
+fn services_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, known: Option<u64>, feed: &Feed, height: f32, top: f32) -> Option<Nav> {
+    // The landing pad the current ship needs, until the commander picks one (as on Find commodity).
+    if st.prefs.pad_auto {
+        st.prefs.min_pad = finder::ship_pad(gs);
     }
-    const TABLE: &str = "services";
-    let mut sort = TableSort::load(ui, TABLE);
-    crate::widgets::table(ui, TABLE, |table| {
-        let table = table
-            .column(Column::initial(260.0).at_least(100.0).clip(true))
-            .column(Column::initial(220.0).at_least(100.0).clip(true))
-            .column(Column::initial(80.0).at_least(56.0).clip(true))
-            .column(Column::initial(80.0).at_least(56.0).clip(true))
-            .column(Column::initial(50.0).at_least(32.0).clip(true))
-            .column(Column::remainder().at_least(80.0).clip(true))
-            .header(30.0, |mut h| {
-                let heads: Heads = vec![("Station", Some((0, false))), ("System", Some((1, false))), ("Distance", Some((2, false))), ("From star", Some((3, false))), ("Pad", Some((4, true))), ("Economy", Some((5, false)))];
-                headings(&mut h, &heads, &mut sort, TABLE);
+    let mut picked = None;
+    {
+        let (p, service) = (&mut st.prefs, st.service);
+        widgets::filter_card(ui, |f| {
+            f.field("Service", "", |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(space::S8, space::S8);
+                    for (i, (label, _)) in SERVICES.iter().enumerate() {
+                        if widgets::pill(ui, service == i, label).clicked() && service != i {
+                            picked = Some(i);
+                        }
+                    }
+                });
+            });
+            f.ui.end_row();
+            pad_filter(f, p);
+            f.field(
+                "Include",
+                "Fleet carriers move, and their owners switch services on and off, so they're left out unless you include them. Planetary: ports and settlements on planets' surfaces.",
+                |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = space::S8;
+                        widgets::chip_toggle(ui, &mut p.services_carriers, "Fleet carriers");
+                        widgets::chip_toggle(ui, &mut p.services_planetary, "Planetary");
+                    });
+                },
+            );
+        });
+    }
+    if let Some(i) = picked {
+        st.service = i;
+        st.services_limit = SERVICES_STEP;
+    }
+    let Some(origin) = gs.location.star_pos else {
+        message_card(ui, icon::MAP_PIN, "Position unknown", "Jump or relog once so Elite Nexus knows where you are.");
+        return None;
+    };
+    // Searches by itself: when the tab opens, when a service or filter is picked, and after every jump.
+    let p = &st.prefs;
+    let key = (st.service, gs.location.system_address, p.min_pad, p.services_carriers, p.services_planetary, st.services_limit);
+    if st.services_key != Some(key) && !st.stations.busy() {
+        st.services_key = Some(key);
+        let q = StationQuery { include_carriers: p.services_carriers, include_planetary: p.services_planetary, limit: st.services_limit, ..service_query(SERVICES[st.service].1, origin, p.min_pad) };
+        let db = db.clone();
+        st.stations.run(ui.ctx(), move || db.stations_near(&q).map_err(|e| e.to_string()));
+    }
+    let (name, limit, busy) = (SERVICES[st.service].0, st.services_limit, st.stations.busy());
+    const SEARCHING: &str = "Searching the stations";
+    let list = match &st.stations.last {
+        None => {
+            widgets::loading(ui, true, SEARCHING, "", |_| {});
+            return None;
+        }
+        Some(Err(e)) => {
+            widgets::loading(ui, busy, SEARCHING, "", |ui| widgets::banner(ui, widgets::Tone::Danger, "The search failed", e));
+            return None;
+        }
+        Some(Ok(list)) => list,
+    };
+    if list.is_empty() {
+        let p = &st.prefs;
+        let pad = p.min_pad.filter(|c| *c != 'S').map(|c| format!(" with an {c} pad")).unwrap_or_default();
+        let mut out = Vec::new();
+        if !p.services_carriers {
+            out.push("fleet carriers");
+        }
+        if !p.services_planetary {
+            out.push("planetary ports");
+        }
+        let left_out = if out.is_empty() { String::new() } else { format!(" ({} left out)", out.join(" and ")) };
+        let hint = format!(
+            "No station Elite Nexus knows has {}{pad}, at any distance{left_out}. It learns stations from the live feed, your journal and the Spansh import (Database & feed).",
+            with_article(name)
+        );
+        widgets::loading(ui, busy, "Searching again", "", |ui| message_card(ui, icon::MAGNIFYING_GLASS, "None found", &hint));
+        return None;
+    }
+    let (near, far) = (list.first().map_or(0.0, |h| h.distance_ly), list.last().map_or(0.0, |h| h.distance_ly));
+    let what = if list.len() < limit {
+        format!("Every station with {} that Elite Nexus knows, {} to {} from you.", with_article(name), ly(near), ly(far))
+    } else {
+        format!("The {} nearest stations with {}, {} to {} from you.", list.len(), with_article(name), ly(near), ly(far))
+    };
+    let count = if busy { String::new() } else { took_words(list.len(), "station", "stations", st.stations.took) };
+    widgets::results_line(ui, &what, &count);
+    let notes = [services_reach(name, known, limit)];
+    // A full page may have more behind it.
+    let more_room = list.len() >= limit;
+    let (mut nav, mut more, mut foot) = (None, false, false);
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = space::S8;
+        widgets::loading(ui, busy, "Searching again", "The stations below are from before", |ui| {
+            ui.spacing_mut().item_spacing.y = BLOCK_GAP;
+            with_notes(ui, height, top, "services", &notes, |ui, room| {
+                ((nav, more), foot) = table_card(ui, room, Some((feed, false)), |ui, rows| {
+                    let rows = rows.map(|r| (r - if more_room { MORE_H } else { 0.0 }).max(ROW_H));
+                    let nav = services_table(ui, list, rows);
+                    let mut more = false;
+                    if more_room {
+                        ui.add_space(space::S12);
+                        more = widgets::button(ui, &format!("Show {SERVICES_STEP} more")).on_hover_text("The next nearest stations with this service, however far").clicked();
+                        ui.add_space(space::S12);
+                    }
+                    (nav, more)
+                });
+            });
+        });
+    });
+    if more {
+        st.services_limit += SERVICES_STEP;
+    }
+    if foot {
+        st.set_tab(Tab::Database);
+    }
+    nav
+}
+
+/// Services' stations (`Market.dc.html`'s table): the station's name cell, how far (and how far from its star), its pad
+/// and its economy. Its rows scroll in `rows` (all of them shown when `None`). Returns the station whose name was
+/// clicked: its whole market.
+fn services_table(ui: &mut Ui, list: &[StationHit], rows: Option<f32>) -> Option<Nav> {
+    let w = ui.available_width();
+    let (dist_w, pad_w) = (112.0, 44.0);
+    let flex = (w - dist_w - pad_w - COL_GAP * 3.0).max(0.0);
+    let economy_w = (flex * 0.32).clamp(140.0, 280.0);
+    let station_w = (flex - economy_w).max(160.0);
+    let mut nav = None;
+    let mut sort = TableSort::load(ui, SERVICES_TABLE);
+    widgets::table(ui, SERVICES_TABLE, |t| {
+        // Sortable columns: 0 station, 2 distance, 4 pad, 5 economy; 1 the system and 3 the distance from the star have
+        // no heading of their own since they sit under another column's.
+        let t = rows_scroll(t, rows)
+            .column(Column::exact(station_w))
+            .column(Column::exact(dist_w))
+            .column(Column::exact(pad_w))
+            .column(Column::exact(economy_w))
+            .header(HEAD_H, |mut h| {
+                h.col(|ui| widgets::th_sort(ui, "Station", 0, &mut sort, SERVICES_TABLE, false));
+                h.col(|ui| widgets::right(ui, |ui| widgets::th_sort(ui, "Distance", 2, &mut sort, SERVICES_TABLE, false)));
+                h.col(|ui| widgets::th_sort(ui, "Pad", 4, &mut sort, SERVICES_TABLE, true));
+                h.col(|ui| widgets::th_sort(ui, "Economy", 5, &mut sort, SERVICES_TABLE, false));
             });
         let order = sort.order(list, |a, b, c| match c {
             0 => cmp_text(&a.station.name, &b.station.name),
@@ -4636,57 +4616,228 @@ fn results_stations(ui: &mut Ui, slot: &Slot<Res<StationHit>>) {
             4 => pad_rank(a.station.max_pad).cmp(&pad_rank(b.station.max_pad)),
             _ => cmp_text(a.station.economy.as_deref().unwrap_or_default(), b.station.economy.as_deref().unwrap_or_default()),
         });
-        table
-            .body(|body| {
-                body.rows(32.0, list.len(), |mut row| {
-                    let s = &list[order[row.index()]];
-                    row.col(|ui| {
-                        ui.add(egui::Label::new(RichText::new(&s.station.name).color(pal::TEXT)).truncate());
-                    });
-                    row.col(|ui| {
-                        if ui.link(&s.station.system).on_hover_text("Click to copy").clicked() {
-                            ui.ctx().copy_text(s.station.system.clone());
-                        }
-                    });
-                    row.col(|ui| {
-                        ui.label(RichText::new(format!("{:.1} ly", s.distance_ly)).color(pal::DIM));
-                    });
-                    row.col(|ui| {
-                        ui.label(RichText::new(s.station.dist_ls.map(|d| format!("{d:.0} ls")).unwrap_or_default()).color(pal::DIM));
-                    });
-                    row.col(|ui| {
-                        ui.label(RichText::new(s.station.max_pad.map(String::from).unwrap_or_else(|| "?".into())).color(pal::DIM));
-                    });
-                    row.col(|ui| {
-                        ui.label(RichText::new(s.station.economy.clone().unwrap_or_default()).color(pal::DIM));
-                    });
+        t.body(|body| {
+            body.rows(ROW_H, list.len(), |mut row| {
+                let h = &list[order[row.index()]];
+                let s = &h.station;
+                row.col(|ui| {
+                    let place = Place {
+                        name: &s.name,
+                        system: &s.system,
+                        carrier: s.is_carrier,
+                        planetary: s.is_planetary,
+                        settlement: s.is_odyssey_settlement,
+                        access: s.carrier_docking_access.as_deref(),
+                        ..Default::default()
+                    };
+                    if place.show(ui) {
+                        nav = Some(Nav::Station(s.market_id));
+                    }
+                });
+                row.col(|ui| distance_cell(ui, Some(h.distance_ly), s.dist_ls));
+                row.col(|ui| {
+                    match s.max_pad {
+                        Some(p) => ui.label(NUM.text(p.to_string())),
+                        None => ui.label(NUM_DIM.text("?")).on_hover_text("Its landing pads were never reported"),
+                    };
+                });
+                row.col(|ui| {
+                    ui.add(egui::Label::new(role::BODY.text(s.economy.as_deref().unwrap_or_default())).truncate());
                 });
             });
+        });
     });
+    nav
 }
 
-fn results_hotspots(ui: &mut Ui, slot: &Slot<Res<HotspotHit>>) {
-    card(ui, "Rings", |ui| {
-        if slot.last.is_none() && !slot.busy() {
-            ui.label(RichText::new("Pick a commodity and press Find hotspots: the rings with the most hotspots of it, nearest first.").size(size::FOOTNOTE).color(pal::DIM));
-        }
-        if !status(ui, slot) {
-            return;
-        }
-        let Some(Ok(list)) = &slot.last else { return };
-        if list.is_empty() {
-            ui.label(RichText::new("No known hotspots in range yet.").color(pal::DIM));
-        }
-        for h in list {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("{}×", h.count)).font(display(15.0)).color(pal::GOLD));
-                ui.label(&h.body_name);
-                ui.label(RichText::new(format!("{:.1} ly · {}", h.distance_ly, h.ring_type.clone().unwrap_or_default())).small().color(pal::DIM));
-                if ui.small_button(icon::COPY).on_hover_text("Copy system").clicked() {
-                    ui.ctx().copy_text(h.system.clone());
+/// Mining hotspots' rings, for their table's sort.
+const RINGS_TABLE: &str = "hotspot-rings";
+/// Rings Mining hotspots shows before its table scrolls, so the buyers under it stay in reach.
+const RINGS_SHOWN: f32 = 6.0;
+
+/// Mining hotspots (`Market.dc.html`'s anatomy): which commodity, how many hotspots one ring needs and how far, in a card
+/// that ends with Find hotspots; what the results are under it; the rings with hotspots of it, nearest first, and where
+/// it sells best within twice that distance, each in a table card; where hotspots come from at the end. The search
+/// waits for Find hotspots (opened from a "where to get it" panel, it runs at once). `height` and `top`: the body's,
+/// for [`with_notes`].
+fn hotspots_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, feed: &Feed, height: f32, top: f32) -> Option<Nav> {
+    let mut find = std::mem::take(&mut st.autorun);
+    {
+        let p = &mut st.prefs;
+        widgets::filter_card(ui, |f| {
+            f.field("Hotspots of", "", |ui| {
+                egui::ComboBox::from_id_salt("hsig").selected_text(p.hotspot_signal.clone()).width(220.0).show_ui(ui, |ui| {
+                    for s in HOTSPOT_SIGNALS {
+                        ui.selectable_value(&mut p.hotspot_signal, (*s).to_string(), *s);
+                    }
+                });
+            });
+            f.field("In one ring, at least", "Hotspots of this commodity in the same ring: overlapping hotspots yield more.", |ui| {
+                let mut n = p.hotspot_min.clamp(1, 6) as u32;
+                if widgets::whole_field(ui, &mut n, 1..=6, Steps::By(1.0), "").changed() {
+                    p.hotspot_min = i64::from(n);
                 }
             });
+            f.field("Within", "Every ring Elite Nexus knows, up to the whole galaxy.", |ui| {
+                widgets::number_field(ui, &mut p.max_dist, 1.0..=MAX_SEARCH_LY, Steps::Through(LY), 0, " ly");
+            });
+            f.action(|ui| find |= widgets::primary_button(ui, "Find hotspots").clicked());
+        });
+    }
+    let Some(origin) = gs.location.star_pos else {
+        message_card(ui, icon::MAP_PIN, "Position unknown", "Jump or relog once so Elite Nexus knows where you are.");
+        return None;
+    };
+    if find {
+        let p = &st.prefs;
+        let q = HotspotQuery { origin, signal: p.hotspot_signal.clone(), max_distance_ly: Some(p.max_dist), min_count: p.hotspot_min, limit: 50 };
+        let db2 = db.clone();
+        st.hotspots.run(ui.ctx(), move || db2.hotspots_near(&q).map_err(|e| e.to_string()));
+        let pq = CommodityQuery {
+            commodity: p.hotspot_signal.clone(),
+            mode: TradeMode::SellToStation,
+            origin: Some(origin),
+            max_distance_ly: Some(p.max_dist * 2.0),
+            max_age_hours: Some(72.0),
+            limit: 10,
+            ..Default::default()
+        };
+        let db3 = db.clone();
+        st.hotspot_prices.run(ui.ctx(), move || db3.search_commodity(&pq).map_err(|e| e.to_string()));
+        let here = if gs.location.system.is_empty() { "where you are".to_string() } else { gs.location.system.clone() };
+        st.hotspots_what = format!(
+            "Rings within {} ly of {here} with {} or more hotspots of {} in one ring, nearest first; then where it sells best within {} ly.",
+            group(p.max_dist.round() as i64),
+            p.hotspot_min,
+            p.hotspot_signal,
+            group((p.max_dist * 2.0).round() as i64)
+        );
+        st.hotspots_for = p.hotspot_signal.clone();
+    }
+    let busy = st.hotspots.busy() || st.hotspot_prices.busy();
+    let notes = ["Hotspots come from the ring scans (DSS) commanders share over the live feed, and your own. For galaxy-wide searches use Navigation › Spansh.".to_string()];
+    const FINDING: &str = "Finding hotspots";
+    let rings = match &st.hotspots.last {
+        None if busy => {
+            widgets::loading(ui, true, FINDING, "", |_| {});
+            return None;
         }
+        None => {
+            message_card(
+                ui,
+                icon::DIAMOND,
+                "Find mining hotspots",
+                "Pick a commodity and press Find hotspots: the rings with hotspots of it, nearest first, and where it sells best within twice that distance, with prices up to 72 h old.",
+            );
+            for n in &notes {
+                widgets::footnote(ui, n);
+            }
+            return None;
+        }
+        Some(Err(e)) => {
+            widgets::loading(ui, busy, FINDING, "", |ui| widgets::banner(ui, widgets::Tone::Danger, "The search failed", e));
+            return None;
+        }
+        Some(Ok(list)) => list,
+    };
+    let count = if busy { String::new() } else { took_words(rings.len(), "ring", "rings", st.hotspots.took) };
+    widgets::results_line(ui, &st.hotspots_what, &count);
+    let signal = st.hotspots_for.as_str();
+    let (mut nav, mut foot) = (None, false);
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = space::S8;
+        widgets::loading(ui, busy, "Finding hotspots again", "The results below are from before", |ui| {
+            ui.spacing_mut().item_spacing.y = BLOCK_GAP;
+            with_notes(ui, height, top, "hotspots", &notes, |ui, _| {
+                table_card(ui, None, None, |ui, _| {
+                    panel_head(ui, "Rings", &format!("The rings with hotspots of {signal}, nearest first: several hotspots in one ring overlap, and yield more."));
+                    if rings.is_empty() {
+                        table_empty(
+                            ui,
+                            icon::DIAMOND,
+                            "No known hotspots in range yet",
+                            "Widen Within, or ask for fewer hotspots in one ring. A ring's hotspots are known once a commander maps it with the surface scanner.",
+                        );
+                    } else {
+                        rings_table(ui, rings, (rings.len() as f32 > RINGS_SHOWN).then_some(ROW_H * RINGS_SHOWN));
+                    }
+                });
+                (nav, foot) = table_card(ui, None, Some((feed, true)), |ui, _| {
+                    panel_head(ui, "Best places to sell nearby", &format!("Where {signal} sells best within twice that distance, with prices up to 72 h old."));
+                    match &st.hotspot_prices.last {
+                        Some(Ok(hits)) if !hits.is_empty() => match hits_table(ui, "hotspot-sell", hits, TradeMode::SellToStation, None, None, None, None) {
+                            Some(RowAction::Station(id)) => Some(Nav::Station(id)),
+                            // A row: every buyer and the latest prices.
+                            Some(_) => Some(Nav::Commodity { name: signal.to_string(), side: Some(Side::Sell) }),
+                            None => None,
+                        },
+                        Some(Ok(_)) => {
+                            table_empty(ui, icon::STOREFRONT, "No buyer in range with recent prices", "Find commodity lists every buyer, with older prices too.");
+                            None
+                        }
+                        Some(Err(e)) => {
+                            table_empty(ui, icon::WARNING, "The prices couldn't be read", e);
+                            None
+                        }
+                        None => None,
+                    }
+                });
+            });
+        });
+    });
+    if foot {
+        st.set_tab(Tab::Database);
+    }
+    nav
+}
+
+/// Mining hotspots' rings (`Market.dc.html`'s table): the ring with its system (a click copies the system), how many
+/// hotspots of the commodity it has, its type and how far. Its rows scroll in `rows` (all of them shown when `None`).
+fn rings_table(ui: &mut Ui, rings: &[HotspotHit], rows: Option<f32>) {
+    let w = ui.available_width();
+    let (count_w, dist_w) = (96.0, 104.0);
+    let flex = (w - count_w - dist_w - COL_GAP * 3.0).max(0.0);
+    let type_w = (flex * 0.3).clamp(120.0, 220.0);
+    let ring_w = (flex - type_w).max(180.0);
+    let mut sort = TableSort::load(ui, RINGS_TABLE);
+    widgets::table(ui, RINGS_TABLE, |t| {
+        // Sortable columns: 0 ring, 1 hotspots, 2 type, 3 distance.
+        let t = rows_scroll(t, rows)
+            .column(Column::exact(ring_w))
+            .column(Column::exact(count_w))
+            .column(Column::exact(type_w))
+            .column(Column::exact(dist_w))
+            .header(HEAD_H, |mut h| {
+                h.col(|ui| widgets::th_sort(ui, "Ring", 0, &mut sort, RINGS_TABLE, false));
+                h.col(|ui| widgets::right(ui, |ui| widgets::th_sort(ui, "Hotspots", 1, &mut sort, RINGS_TABLE, true)));
+                h.col(|ui| widgets::th_sort(ui, "Type", 2, &mut sort, RINGS_TABLE, false));
+                h.col(|ui| widgets::right(ui, |ui| widgets::th_sort(ui, "Distance", 3, &mut sort, RINGS_TABLE, false)));
+            });
+        let order = sort.order(rings, |a, b, c| match c {
+            0 => cmp_text(&a.body_name, &b.body_name),
+            1 => a.count.cmp(&b.count),
+            2 => cmp_text(a.ring_type.as_deref().unwrap_or_default(), b.ring_type.as_deref().unwrap_or_default()),
+            _ => a.distance_ly.total_cmp(&b.distance_ly),
+        });
+        t.body(|body| {
+            body.rows(ROW_H, rings.len(), |mut row| {
+                let h = &rings[order[row.index()]];
+                row.col(|ui| {
+                    let tip = format!("Click to copy its system, {}", h.system);
+                    if widgets::NameCell::new(icon::PLANET, &h.body_name).system(&h.system).show(ui).on_hover_text(tip).clicked() {
+                        ui.ctx().copy_text(h.system.clone());
+                        widgets::toast(ui.ctx(), format!("Copied {}", h.system));
+                    }
+                });
+                row.col(|ui| {
+                    widgets::right(ui, |ui| ui.label(FIGURE.text(h.count.to_string())));
+                });
+                row.col(|ui| {
+                    ui.add(egui::Label::new(role::BODY.text(h.ring_type.as_deref().unwrap_or_default())).truncate());
+                });
+                row.col(|ui| distance_cell(ui, Some(h.distance_ly), None));
+            });
+        });
     });
 }
 
