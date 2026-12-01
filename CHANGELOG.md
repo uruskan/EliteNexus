@@ -22,6 +22,9 @@ release time that section becomes the new version and the release workflow publi
   #30): it took its height from the room left in the window, so a slot near the bottom, or any slot in a small window,
   opened a list only a module or two tall. The list now keeps its height and may reach past the bottom of the window;
   the planner scrolls to it.
+- **Galaxy map**: the distance to what you pick is the real one; it was measured across the flat map, leaving out how
+  far above or below the galactic plane it is. Shinrarta Dezhra was drawn in the wrong place, and a second landmark for
+  Colonia, under its old name, is gone.
 
 ### Changed
 
