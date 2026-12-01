@@ -281,6 +281,20 @@ order, each step its own change:
      tabular figures, the badge over the time when the table is in its narrow layout (below 1,120 pt of table, or with
      a body's details beside it). The details go beside the table only from 1,080 pt of page (1,180 in Newest First);
      at 1,000 they ran past the window's edge.
+   * **Market**: done, rebuilt to the canvas (`Market.dc.html`) on every tab. Each search tab is a `filter_card` (Find
+     commodity keeps its one search field with the category-grouped list, Rare Goods one entry in it), a
+     `results_line`, and its results in table cards on hairlines (`widgets::table`, fixed columns sized to the window,
+     two-line name cells with copy buttons, right-aligned tabular figures, `freshness` dots) that end with the live
+     feed's line: a dot and a word (Live, Connecting, Feed off), what the database holds and what the dots mean; the
+     Station tab, whose markets fill the window, has that line along the page's bottom instead of the old status bar.
+     Station: a Markets card (search, sections under `role::LABEL` headings, rows with an icon tile and a freshness dot)
+     beside the markets as cards without borders (an icon tile, the name with its tags, which wrap under it in a narrow
+     tile; the best price among the open markets on a green capsule with a tick, prices otherwise neutral). Database &
+     feed: figure rows, `kv_list`s, the feed's message kinds as `charts::bars` and its newest messages as `FeedRow`s, the
+     Spansh import's progress as a `meter`. Price alerts: the new alert's fields in a `filter_card` (Measure it against
+     among them), the alerts in a table card with a switch and a delete button per row. Services and Mining hotspots
+     follow the search tabs; a picked market's card holds the price history (`charts::line`, with its table). Market
+     was the last user of `settings_bar`, which is gone.
    * **Main merged in** on 1 December 2026 (0.8.2: the update banner, DirectX 12, the mixed-DPI fix): the update
      banner is a `banner` above the page header; Fleet › Plan a loadout's module list keeps its 340-pt height wherever
      the slot is (GitHub issue #30: a `ScrollArea` needs `min_scrolled_height` as well as `max_height` inside a scrolling
