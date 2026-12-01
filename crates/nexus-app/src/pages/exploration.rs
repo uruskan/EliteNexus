@@ -6,7 +6,7 @@ use crate::widgets::{self, Figure, Tone, GAP, Steps, badge, empty, footnote, sho
 use egui::{Align, Color32, Layout, RichText, Sense, Ui, Vec2};
 use egui_extras::Column;
 use egui_phosphor::regular as icon;
-use nexus_model::exploration::{interesting, Body, BodyKind, DataStatus, FssSignal, Interest, SystemScan};
+use nexus_model::exploration::{interesting, Body, BodyKind, DataStatus, FssSignal, Interest, ScanActivity, ScanActivityKind, SystemScan};
 use nexus_model::GameState;
 use nexus_spansh::RichesRouteRequest;
 use std::collections::BTreeMap;
@@ -85,6 +85,52 @@ impl Default for FindBodies {
     }
 }
 
+/// Which bodies Current system's Newest First shows, by whether they're mapped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum MappingFilter {
+    #[default]
+    All,
+    Unmapped,
+    Mapped,
+}
+
+/// The order of Current system's bodies: as the system map has them, or the latest scan or mapping first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum BodyOrder {
+    #[default]
+    SystemMap,
+    NewestFirst,
+}
+
+/// Newest First's filters; 0 is no limit.
+#[derive(Default, PartialEq)]
+struct RecentFilters {
+    mapping: MappingFilter,
+    body_type: Option<String>,
+    min_value: f64,
+    min_mapped_value: f64,
+    max_distance: f64,
+    max_gravity: f64,
+    max_temperature: f64,
+}
+
+impl RecentFilters {
+    fn matches(&self, body: &Body) -> bool {
+        let mapping_matches = match self.mapping {
+            MappingFilter::All => true,
+            MappingFilter::Unmapped => body.kind == BodyKind::Planet && !body.mapped,
+            MappingFilter::Mapped => body.mapped,
+        };
+        mapping_matches
+            && self.body_type.as_ref().is_none_or(|kind| type_label(body) == *kind)
+            && body.value.current as f64 >= self.min_value
+            && (self.min_mapped_value == 0.0 || (body.kind == BodyKind::Planet && body.value.mapped as f64 >= self.min_mapped_value))
+            && (self.max_distance == 0.0 || (body.has_scan && body.distance_ls <= self.max_distance))
+            && (self.max_gravity == 0.0 || body.gravity_g().is_some_and(|g| g <= self.max_gravity))
+            && (self.max_temperature == 0.0 || body.temperature_k.is_some_and(|t| t <= self.max_temperature))
+    }
+}
+
 #[derive(Default)]
 pub struct ExplorationUi {
     pub tab: Tab,
@@ -93,6 +139,8 @@ pub struct ExplorationUi {
     pub system: Option<u64>,
     pub history: HistoryFilter,
     pub find: FindBodies,
+    body_order: BodyOrder,
+    recent_filters: RecentFilters,
     /// A body was just picked: in a narrow window its details (above the table) scroll into view.
     reveal: bool,
     /// Pick the system's most valuable body on the first frame (screenshot runs: `--tab body`).
@@ -100,8 +148,9 @@ pub struct ExplorationUi {
 }
 
 impl ExplorationUi {
-    /// Opens on a tab by name (`find`, `history`, `unsold`, `codex`; `body`: the current system with its most valuable
-    /// body's details open); `autorun` starts the Find search on the first frame (screenshot runs).
+    /// Opens on a tab by name (`find`, `history`, `unsold`, `codex`; `recent`: the current system in Newest First
+    /// order; `body`: the current system with its most valuable body's details open); `autorun` starts the Find search
+    /// on the first frame (screenshot runs).
     pub fn new(tab: Option<&str>, autorun: bool) -> Self {
         let open = match tab {
             Some("find") => Tab::Find,
@@ -110,7 +159,8 @@ impl ExplorationUi {
             Some("codex") => Tab::Codex,
             _ => Tab::Current,
         };
-        let mut ui = ExplorationUi { tab: open, pick_best: tab == Some("body"), ..Default::default() };
+        let body_order = if tab == Some("recent") { BodyOrder::NewestFirst } else { BodyOrder::SystemMap };
+        let mut ui = ExplorationUi { tab: open, pick_best: tab == Some("body"), body_order, ..Default::default() };
         ui.find.autorun = autorun && open == Tab::Find;
         ui
     }
@@ -783,7 +833,22 @@ fn system_view(ui: &mut Ui, gs: &GameState, sys: &SystemScan, st: &mut Explorati
     go(st, to);
     ui.add_space(GAP);
 
-    let selected = st.selected_body.and_then(|id| sys.bodies.get(&id));
+    // Newest First's filters in a card above the bodies (the order switch is on the Bodies panel); the cards above
+    // count every body.
+    let recent = st.body_order == BodyOrder::NewestFirst;
+    if recent {
+        let all = bodies.len();
+        recent_filters(ui, &mut st.recent_filters, &bodies);
+        bodies.retain(|b| st.recent_filters.matches(b));
+        // The latest scan or mapping first (journal order within a second); bodies never scanned last, in map order.
+        bodies.sort_by_cached_key(|b| (std::cmp::Reverse(b.recent_scan.map(ScanActivity::order_key)), b.recent_scan.is_none().then(|| tree_key(b))));
+        ui.add_space(space::S12);
+        let shown = if bodies.len() == all { count(all, "body", "bodies") } else { format!("{} of {all} bodies", group(bodies.len())) };
+        widgets::results_line(ui, "Each body by its latest scan or mapping, from this visit and earlier ones; mapping a body brings it back to the top.", &shown);
+        ui.add_space(GAP);
+    }
+
+    let selected = st.selected_body.and_then(|id| sys.bodies.get(&id)).filter(|b| !recent || bodies.iter().any(|row| row.id == b.id));
     match selected {
         // Wide windows: the table with the body's details beside it, kept in view as the page scrolls past the
         // table (never below its end); narrow: details first, scrolled into view when a body is picked.
@@ -951,13 +1016,61 @@ fn worth_card(ui: &mut Ui, sys: &SystemScan, bodies: &[&Body]) {
     });
 }
 
+/// Which bodies Newest First shows: a [`widgets::filter_card`] as History and Find valuable bodies have. `bodies` are
+/// every body of the system, for the Type list.
+fn recent_filters(ui: &mut Ui, f: &mut RecentFilters, bodies: &[&Body]) {
+    widgets::filter_card(ui, |c| {
+        c.field("Show", "", |ui| {
+            widgets::segmented(ui, &mut f.mapping, &[(MappingFilter::All, "All bodies"), (MappingFilter::Unmapped, "Unmapped planets"), (MappingFilter::Mapped, "Mapped")]);
+        });
+        c.field("Type", "What the body is, as the table names it", |ui| {
+            let kinds: std::collections::BTreeSet<String> = bodies.iter().map(|b| type_label(b)).collect();
+            let shown = f.body_type.clone().unwrap_or_else(|| "All types".to_string());
+            widgets::select(ui, "recent-body-type", &shown, 200.0, |ui| {
+                ui.selectable_value(&mut f.body_type, None, "All types");
+                for kind in kinds {
+                    ui.selectable_value(&mut f.body_type, Some(kind.clone()), kind);
+                }
+            });
+        });
+        c.field("Value at least", "What it's worth as scanned; Any for no limit", |ui| widgets::limit_field(ui, &mut f.min_value, 1e9, Steps::By(10_000.0), 0, " Cr"));
+        c.field("If mapped at least", "Planets only: what it pays once mapped; Any for no limit", |ui| widgets::limit_field(ui, &mut f.min_mapped_value, 1e9, Steps::By(100_000.0), 0, " Cr"));
+        c.field("Distance up to", "From the arrival star; Any for no limit", |ui| widgets::limit_field(ui, &mut f.max_distance, 1e6, Steps::By(100.0), 0, " ls"));
+        c.field("Gravity up to", "Any for no limit", |ui| widgets::limit_field(ui, &mut f.max_gravity, 100.0, Steps::By(0.1), 2, " g"));
+        c.field("Temperature up to", "Any for no limit", |ui| widgets::limit_field(ui, &mut f.max_temperature, 100_000.0, Steps::By(10.0), 0, " K"));
+        if *f != RecentFilters::default() {
+            c.action(|ui| {
+                if widgets::ghost_button(ui, "Reset filters").clicked() {
+                    *f = RecentFilters::default();
+                }
+            });
+        }
+    });
+}
+
 /// The system's bodies in a table, with what its values mean under it.
 fn bodies_panel(ui: &mut Ui, sys: &SystemScan, bodies: &[&Body], st: &mut ExplorationUi, high_value: i64) {
-    widgets::panel(ui, "Bodies", "In system-map order, moons under their planet. Pick one to see everything known about it.", |_| {}, |ui| {
+    let note = match st.body_order {
+        BodyOrder::SystemMap => "In system-map order, moons under their planet. Pick one to see everything known about it.",
+        BodyOrder::NewestFirst => "The latest scan or mapping first, with what it was and when. Pick one to see everything known about it.",
+    };
+    // The order switch at the panel's right, as a chart's Chart / Table; the new order shows from the next frame.
+    let mut order = st.body_order;
+    widgets::panel(ui, "Bodies", note, |ui| {
+        widgets::segmented(ui, &mut order, &[(BodyOrder::SystemMap, "System Map"), (BodyOrder::NewestFirst, "Newest First")]);
+    }, |ui| {
+        if bodies.is_empty() {
+            empty(ui, icon::FUNNEL, "No matching bodies", "Change or reset the filters to see more bodies.");
+            return;
+        }
         body_table(ui, sys, bodies, st, high_value);
         ui.add_space(space::S12);
         footnote(ui, &format!("Values are estimated from your scans. Those worth at least {} (Settings › High-value body) are in bold.", short_credits(high_value)));
     });
+    if order != st.body_order {
+        st.body_order = order;
+        ui.ctx().request_repaint();
+    }
 }
 
 /// What kind of signal source a signal is, in the order the kinds are listed: the few notable ones first, the
@@ -1287,17 +1400,34 @@ const INDENT: f32 = 14.0;
 /// The bodies, one a row: name over kind, distance, value now and once mapped, gravity, temperature and what's notable,
 /// the row as tall as its tags need. A click picks a body; a second click puts it back.
 fn body_table(ui: &mut Ui, sys: &SystemScan, bodies: &[&Body], st: &mut ExplorationUi, high_value: i64) {
-    let wide = ui.available_width() >= BODIES_WIDE;
+    // Newest First adds a Last scan column after the body's name, and lists moons as the rest, without the tree.
+    let recent = st.body_order == BodyOrder::NewestFirst;
+    let lead = if recent { 1 } else { 0 };
+    let wide = ui.available_width() >= BODIES_WIDE + if recent { SCAN_W } else { 0.0 };
     let tags: Vec<Vec<(String, Color32, String)>> = bodies.iter().map(|b| body_tags(b, sys)).collect();
     let ctx = ui.ctx().clone();
-    widgets::table(ui, if wide { "exploration-bodies" } else { "exploration-bodies-narrow" }, |t| {
-        let mut t = t.vscroll(false).sense(Sense::click()).column(Column::exact(180.0).clip(true)).column(Column::exact(80.0)).column(Column::exact(92.0)).column(Column::exact(100.0));
+    let year = nexus_journal::Timestamp::now().to_local_string("%Y");
+    let id = match (wide, recent) {
+        (true, false) => "exploration-bodies",
+        (false, false) => "exploration-bodies-narrow",
+        (true, true) => "exploration-bodies-recent",
+        (false, true) => "exploration-bodies-recent-narrow",
+    };
+    widgets::table(ui, id, |t| {
+        let mut t = t.vscroll(false).sense(Sense::click()).column(Column::exact(180.0).clip(true));
+        if recent {
+            t = t.column(Column::exact(if wide { SCAN_W } else { SCAN_W_NARROW }));
+        }
+        t = t.column(Column::exact(80.0)).column(Column::exact(92.0)).column(Column::exact(100.0));
         if wide {
             t = t.column(Column::exact(68.0)).column(Column::exact(68.0));
         }
         t.column(widgets::flex_column(160.0))
             .header(HEAD, |mut h| {
                 h.col(|ui| th(ui, "Body"));
+                if recent {
+                    h.col(|ui| th(ui, "Last scan"));
+                }
                 h.col(|ui| widgets::right(ui, |ui| th(ui, "Distance")));
                 h.col(|ui| widgets::right(ui, |ui| th(ui, "Value")));
                 h.col(|ui| widgets::right(ui, |ui| th(ui, "If mapped")));
@@ -1311,7 +1441,7 @@ fn body_table(ui: &mut Ui, sys: &SystemScan, bodies: &[&Body], st: &mut Explorat
                 });
             })
             .body(|body| {
-                let notes = if wide { 6 } else { 4 };
+                let notes = if wide { 6 } else { 4 } + lead;
                 let width = body.widths().get(notes).copied().unwrap_or(160.0) - TAGS_LEAD;
                 let heights: Vec<f32> = tags.iter().map(|t| (widgets::badge_wrap_height(&ctx, t.iter().map(|(s, _, _)| s.as_str()), width) + 2.0 * space::S12).max(ROW)).collect();
                 body.heterogeneous_rows(heights.into_iter(), |mut row| {
@@ -1327,8 +1457,15 @@ fn body_table(ui: &mut Ui, sys: &SystemScan, bodies: &[&Body], st: &mut Explorat
                                 under = format!("{under} · {x}");
                             }
                         }
-                        body_cell(ui, sys, b, &under);
+                        body_cell(ui, sys, b, &under, !recent);
                     });
+                    if recent {
+                        row.col(|ui| {
+                            if let Some(scan) = b.recent_scan {
+                                scan_cell(ui, scan, &year, !wide);
+                            }
+                        });
+                    }
                     row.col(|ui| num(ui, NUM.text(format!("{} ls", widgets::grouped(b.distance_ls, 0)))));
                     row.col(|ui| num(ui, amount(b.value.current, high_value)));
                     row.col(|ui| {
@@ -1377,9 +1514,44 @@ fn amount(v: i64, high_value: i64) -> RichText {
     }
 }
 
-/// A body's name over what it is, a moon indented under its planet with an elbow before it.
-fn body_cell(ui: &mut Ui, sys: &SystemScan, b: &Body, under: &str) {
-    let d = depth(b).min(4);
+/// Width of Newest First's Last scan column: a badge and a day with its time; narrower, the badge over the time.
+const SCAN_W: f32 = 160.0;
+const SCAN_W_NARROW: f32 = 100.0;
+/// The date in the Last scan column.
+const WHEN: Role = role::SECONDARY.tabular();
+
+/// What the last scan of a body was, as a badge (green for a DSS mapping, neutral for a scan), and when: day and time
+/// this year, the day in another.
+fn scan_cell(ui: &mut Ui, scan: ScanActivity, year: &str, stacked: bool) {
+    let (text, what, color) = match scan.kind {
+        ScanActivityKind::Scan => ("FSS", "Full Spectrum Scanner scan", pal::TEXT),
+        ScanActivityKind::AutoScan => ("Auto", "Automatic scan: the body was close enough to scan itself", pal::TEXT),
+        ScanActivityKind::Basic => ("Basic", "Basic scan, from targeting the body", pal::DIM),
+        ScanActivityKind::Mapping => ("DSS", "Mapped with the Detailed Surface Scanner", pal::GOOD),
+    };
+    let when = if scan.time.to_local_string("%Y") == year { scan.time.to_local_string("%d %b %H:%M") } else { scan.time.to_local_string("%d %b %Y") };
+    let tip = format!("{what}, {}", scan.time.to_local_string("%A %-d %B %Y, %H:%M:%S"));
+    let add = |ui: &mut Ui| {
+        badge(ui, text, color).on_hover_text(&tip);
+        ui.label(WHEN.text(&when)).on_hover_text(&tip);
+    };
+    if stacked {
+        // A block as tall as its two lines, so the row's layout centres it, as it does a name over its kind.
+        let line = |r: Role| ui.ctx().fonts_mut(|f| f.row_height(&r.font()));
+        let h = line(role::LABEL.semibold()) + 2.0 * space::S4 + space::S4 + line(WHEN);
+        ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), h), Layout::top_down(Align::Min), |ui| {
+            ui.spacing_mut().item_spacing.y = space::S4;
+            add(ui);
+        });
+    } else {
+        ui.spacing_mut().item_spacing.x = space::S8;
+        add(ui);
+    }
+}
+
+/// A body's name over what it is; in the tree (`tree`), a moon indented under its planet with an elbow before it.
+fn body_cell(ui: &mut Ui, sys: &SystemScan, b: &Body, under: &str, tree: bool) {
+    let d = if tree { depth(b).min(4) } else { 0 };
     let mut name = egui::text::LayoutJob::default();
     if d > 0 {
         ui.add_space(d as f32 * INDENT);

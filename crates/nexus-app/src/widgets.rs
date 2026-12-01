@@ -2635,6 +2635,16 @@ pub fn text_field(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> Res
 /// slides it; it's kept within `range`, written with `decimals` places, its thousands grouped, and `suffix` after it
 /// (" ly"). The response is the value's and reports `changed()` whichever way it changed.
 pub fn number_field(ui: &mut Ui, value: &mut f64, range: std::ops::RangeInclusive<f64>, steps: Steps, decimals: usize, suffix: &str) -> Response {
+    number_field_impl(ui, value, range, steps, decimals, suffix, false)
+}
+
+/// A [`number_field`] for a limit that may be left off: 0 means no limit and reads "Any" (typing "any" sets it), up to
+/// `max`.
+pub fn limit_field(ui: &mut Ui, value: &mut f64, max: f64, steps: Steps, decimals: usize, suffix: &str) -> Response {
+    number_field_impl(ui, value, 0.0..=max, steps, decimals, suffix, true)
+}
+
+fn number_field_impl(ui: &mut Ui, value: &mut f64, range: std::ops::RangeInclusive<f64>, steps: Steps, decimals: usize, suffix: &str, any_at_zero: bool) -> Response {
     const PAD: f32 = NUMBER_FIELD_PAD;
     const BUTTON: f32 = NUMBER_FIELD_BUTTON;
     let (lo, hi) = (*range.start(), *range.end());
@@ -2676,9 +2686,9 @@ pub fn number_field(ui: &mut Ui, value: &mut f64, range: std::ops::RangeInclusiv
                 .range(range.clone())
                 .speed(speed)
                 .fixed_decimals(decimals)
-                .suffix(suffix)
-                .custom_formatter(move |v, _| grouped(v, decimals))
-                .custom_parser(move |s| parse_typed(s, suffix)),
+                .suffix(if any_at_zero { "" } else { suffix })
+                .custom_formatter(move |v, _| if any_at_zero { if v == 0.0 { "Any".to_owned() } else { format!("{}{suffix}", grouped(v, decimals)) } } else { grouped(v, decimals) })
+                .custom_parser(move |s| if any_at_zero && s.trim().eq_ignore_ascii_case("any") { Some(0.0) } else { parse_typed(s, suffix) }),
         )
     };
     let round = |v: f64| {
