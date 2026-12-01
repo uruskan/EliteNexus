@@ -4,8 +4,10 @@
 # -Page: a sidebar page (Dashboard, Exploration, Exobiology, Navigation, Market, ...), or Kit: the UI
 #        kit, every token and component of docs/DESIGN.md with sample data (-Tab colour, type,
 #        space, components, choosing, data, tables, messages, charts, patterns or filters).
-# -Tab:  market sections (abnormal, database, ...), galaxy (whole-galaxy map), find / history /
-#        unsold (Exploration), untouched / known (Exobiology > Find planets), where / where:Monazite /
+# -Tab:  market sections (abnormal, database, ...), galaxy (whole-galaxy map), recent / find /
+#        history / unsold / codex (Exploration; recent: Current system in Newest First order, recent-body with a body open too; body:
+#        Current system with its most valuable body's details open), untouched / known (Exobiology >
+#        Find planets), where / where:Monazite /
 #        where-route (Mining > Where to mine: near you, near you for that material, or along a route
 #        towards Colonia), clear-unsold (Exobiology > This system, the unsold list's Clear list
 #        asking to confirm). find, untouched, known and the where tabs start their search on the first
@@ -19,20 +21,27 @@
 #        slider on top of the theme. Set ELITE_NEXUS_GAME_DIR to show the page for a test copy of the
 #        game folder instead of the real one (AGENTS.md says how to fake the installed hook).
 #        With -Page Navigation: carrier, exact or neutron opens that planner; route-carrier opens
-#        the fleet carrier planner and presses Route my ship here on the first frame (give it
-#        -Delay 15-25 for Spansh).
+#        the fleet carrier planner and presses Route my ship here on the first frame;
+#        route-neutron plots a neutron route from where you are to the Witch Head Nebula, and
+#        plan-carrier plots your carrier's jumps there (give each -Delay 15-25 for Spansh).
 #        With -Page Fleet: buy opens Where to buy with the current ship's build, every row
 #        ticked (a second ship like it), and searches on the first frame (give it -Delay 15-25
 #        for Spansh); buy-one searches for one module (a 6A frame shift drive) the same way;
 #        buy-build opens A whole build with nothing loaded (the paste box and your ships);
 #        plan opens Plan a loadout with the current ship, plan-fsd with its frame shift
-#        drive's module list open and engineering planned for it (its materials show),
+#        drive's module list open, scrolled to the window's bottom, and engineering planned for
+#        it (its materials show),
 #        plan-new at its start (a hull, one of your ships, a saved or pasted build, and
 #        every hull), plan-hull with a new Python as a shipyard sells it; plan-defence,
 #        plan-weapons, plan-power, plan-travel and plan-compare open that panel for the
 #        current ship (Compare: beside the hull as a shipyard sells it; Weapons: against an
 #        Anaconda as sold).
-#        With -Page Statistics: career, activity, ships or all opens that tab.
+#        With -Page Statistics: career, activity, ships or all opens that tab; activity-7,
+#        activity-all and ships-all open it for that period, activity-table with its charts as
+#        tables.
+#        With -Page Logbook: journal, travel, docking or ledger opens that tab; journal-open opens
+#        Every event with the newest event's JSON showing, journal-search:Sol with a search of
+#        every line for those words run.
 #        On any page: support shows the support card of each start with its countdown running,
 #        support-close with the countdown over and Close showing (other shots never show it).
 #        On any page: update, update-blocked, update-download, update-ready, update-failed,

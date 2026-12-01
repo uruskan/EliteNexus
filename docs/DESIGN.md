@@ -160,7 +160,7 @@ sidebar) shows each one in each of its states with sample data.
 |---|---|---|
 | Card | `card`, `card_with`, `panel` | Title in `DIM`, no tint (`card_tinted` ignores its icon and tint until the pages stop passing them); a `panel` holds a chart or a table: a 15-pt title and a line saying what it shows |
 | Figure | `stat` | Value in `TEXT`, unit smaller in `DIM`; colour only on a change, with a sign and an arrow |
-| Stat tile | `StatTile` | Label, value, comparison with a named period, trend line in `GRAY` with the latest point in `ACCENT` |
+| Stat tile | `StatTile` | Label, value, comparison with a named period, trend line in `GRAY` with the latest point in `ACCENT`; `detail` adds a second line, `trend_at_bottom` sets the trends level along a row |
 | Key and value rows | `kv_list` (`kv` in a `Grid`) | Label `DIM` left, value `TEXT` right, hairline between rows |
 | Meter | `bar`, `neutral` | 4 to 6 pt; neutral (`TEXT` at 82%) until a threshold, then `WARN` or `BAD` with a word |
 | Segmented control | `segmented` | A few exclusive options; `FIELD` track, `CONTROL` for the selected segment |
@@ -169,9 +169,10 @@ sidebar) shows each one in each of its states with sample data.
 | Checkbox, chip toggle | `chip_toggle` | Options inside a form; accent when on |
 | Stepper | `stepper` | Fixed steps; never a slider that rescales the page while it's dragged |
 | Fields and search | `search_field`, `combobox_grouped` | Label above, help or error below; a search is one box with its results grouped under it |
+| Form fields | `text_field`, `number_field`, `whole_field`, `select`, `action_tall` (`FIELD_H`) | A form's row: fields 36 high, each under its label (`labelled`); numbers in a stepper box (type, drag or step); the action ending the row as tall as the fields |
 | Buttons | `primary_button`, `button`, `ghost_button`, `destructive_button`, `busy_button`, `icon_button` | One primary per view; destructive is red text with a red hairline; icon buttons have a tooltip |
 | Badge | `badge`, `badge_dot`, `badge_mono` | A state or a tag: tinted only when the colour means something |
-| Tags that wrap | `badge_wrap`, `badge_wrap_height` | Badges wrap onto more lines and the row grows with them, never cut off; a table row takes its height from `badge_wrap_height` (`Body::heterogeneous_rows`) |
+| Tags that wrap | `badge_wrap`, `badge_wrap_tips`, `badge_wrap_height` | Badges wrap onto more lines and the row grows with them, never cut off; a table row takes its height from `badge_wrap_height` (`Body::heterogeneous_rows`) |
 | Freshness | `freshness` | A dot and "18 h ago": `GOOD` under 1 h, `GRAY` to 12 h, `WARN` older |
 | System name | `system_name`, `copy_button`, `copy_icon` | Name with a visible copy button; "Copied" toast |
 | Table | `table`, `th`, `th_sort`, `td_num` | Hairlines instead of stripes; headers 12 pt `DIM` with the sort arrow; numbers right-aligned and tabular; a name over its system in a two-line cell |
@@ -182,10 +183,10 @@ sidebar) shows each one in each of its states with sample data.
 | Loading | `loading` | Keep the last results, dimmed, with a thin progress bar; never blank the page |
 | Source note | `footnote` | Info icon, where the data comes from and what it can't show |
 | Hero figure | `hero`, `Change` | The view's one big figure (40 pt, unit 18 `DIM`), the exact value and the change under it |
-| Figure row | `figure_row`, `Figure` | Two to four figures, 22 pt with the unit 13 `DIM` and the label under; a zero in `DIM` |
+| Figure row | `figure_row`, `Figure`, `key_figures` | Two to four figures, 22 pt with the unit 13 `DIM` and the label under; a zero in `DIM`; `key_figures` puts the labels over the figures with a colour key before each, heading the chart they key |
 | Facts | `facts` | Label over value in two columns |
 | Meter (card) | `meter`, `kv_line` | Label and amount over a 6-pt bar; neutral until a threshold, then red or yellow with the word ("Low · 3.1 / 16 t") |
-| Card rhythm | `BLOCK`, `block_gap`, `divider`, `hairline`, `card_bottom`, `card_footer` | 18 between blocks; what closes a card sits at its bottom, level with the cards beside it; a footer is a `DIM` note and a link |
+| Card rhythm | `BLOCK`, `block_gap`, `divider`, `hairline`, `card_bottom`, `card_footer`, `card_fill` | 18 between blocks; what closes a card sits at its bottom, level with the cards beside it; a footer is a `DIM` note and a link; `card_fill` is the height that reaches the row's bottom, for a chart that fills its card |
 | Link | `link` | Going to another page or tab: SemiBold accent, underlined on hover; an action is a button |
 | Callout | `callout` | A note inside a card about what its figures mean here, on `FIELD` with the tone's icon; news about the whole page is a banner |
 | Icon tile | `icon_tile` | An icon on `CARD_HI` leading a row: 28 in a table, 30 in a feed, 36 beside two lines |
@@ -210,8 +211,9 @@ sidebar) shows each one in each of its states with sample data.
 - **Every chart has a table view**, as a Chart/Table switch or a table beside it.
 - **Filters scope charts from above**, all of them at once.
 - Chart code lives in one module, `charts.rs`, so every chart follows these rules: `line` (an area for one series),
-  `columns`, `in_out`, `share_bar` and `share_list`, `heat_map`, with `legend`, `table_view` (the Chart/Table switch)
-  and `table`. They are drawn with the painter, as the sampling radar is: egui_plot's look would have needed
+  `columns`, `bars` (amounts by name, a row each: largest first for a ranking), `in_out` and `in_out_table` (headed like a table,
+  under figures carrying the keys), `share_bar` and `share_list`, `heat_map`, with `legend`, `table_view` (the
+  Chart/Table switch) and `table`. They are drawn with the painter, as the sampling radar is: egui_plot's look would have needed
   overriding nearly everywhere (its module comment says how), and the app no longer uses it. A gradient wash is a
   `Mesh` with per-vertex colours. `charts::kit` shows every form with sample data.
 
@@ -244,9 +246,9 @@ order, each step its own change:
    Bindings' and Combat's warning cards become banners; 14 tables built on `TableBuilder` directly, and the striped
    `Grid`s, move to `widgets::table`; numbers in table columns go right-aligned through `th`, `right` and `td_num`.
 3. **Charts.** Done. `charts.rs` draws every chart; Statistics, BGS & Powerplay, a market's price history and Fleet's
-   Firepower bar moved to it, each chart with its table, and egui_plot is gone. Left for step 4: Statistics ›
-   Activity's Money in and out is still two parts-of-a-whole lists (`charts::in_out` is ready for it), and the meters
-   (`widgets::bar`) are components, not charts. The kit page's Charts tab shows `charts::kit`.
+   Firepower bar moved to it, each chart with its table, and egui_plot is gone; step 4 added ranked bars
+   (`charts::bars`) and in and out as a table (`charts::in_out_table`, Statistics › Activity's Money in and out). The
+   meters (`widgets::bar`) are components, not charts. The kit page's Charts tab shows `charts::kit`.
 4. **Pages,** one area per change: each page rebuilt to the canvas's anatomy and patterns, not only recoloured (the
    page files had 88 uses of `pal::ACCENT`, 130 of `GOOD`, 111 of `BAD`, 80 of `FAINT`, many as text, and 15 raw
    `Color32::from_rgb`; each one becomes neutral, a meaning, or an action). In progress:
@@ -254,4 +256,33 @@ order, each step its own change:
      (`card_bottom`, `card_footer`, `link`, `icon_tile`, `hero`, `figure_row`, `facts`, `kv_line`, `meter`,
      `divider`, `callout`, `FeedRow`, `filter_card`, `results_line`, `NameCell`, `ratio_bar`, `status_dot`), each on
      the Kit's Patterns and Filters and results tabs.
+   * **Navigation and Galaxy map**: done, rebuilt to the canvas (`Navigation.dc.html`): planner cards, a form card with
+     36-pt fields (`widgets.rs` › Form fields: `text_field`, `number_field`, `whole_field`, `select`, `action_tall`),
+     the route card with its figure row, ribbon and waypoint table; the map's controls as the toolbar's, popover cards,
+     a legend, and marks in their meaning colours.
+   * **Fleet**: done (Ships, Plan a loadout, Where to buy): a ship list and a Ship card (`figure_row`, `facts`),
+     `widgets::choices` and a `filter_card` for Where to buy's search and Plan's pips, tables with two-line name cells
+     and right-aligned tabular figures, callouts for search outcomes, figure tiles with their change, meters neutral
+     until 90 %.
+   * **Statistics and Logbook**: done. Statistics › Activity rebuilt to the canvas (`Statistics.dc.html`): stat tiles
+     with trends, Balance filling its card (`card_fill`), Money in and out as `charts::in_out_table` under
+     `key_figures`, By day. Career, Ships and All statistics in its language (`charts::bars` for rankings, rank meters,
+     rows with hairlines, a sortable hairline table, a filter card). The Logbook: a filter card and a results line on
+     every tab, the Dashboard's `FeedRow`s by day, `widgets::table` throughout, an event's JSON in mono on a `FIELD`
+     well.
+   * **Exploration and Exobiology**: done. Filter cards and results lines on every search, hero figures and figure
+     rows, panels with tables on hairlines, tags that wrap (`badge_wrap`, `badge_wrap_tips`), a body's details beside
+     the table, copy buttons on every system name and in a body's details, warning banners for failed searches; the
+     long unsold list scrolls in its card (`capped_list`, GitHub discussion #21). Main's Current system order (unreleased
+     there, merged in 1 December 2026) is rebuilt here: a `filter_card` above the Bodies panel whose first field,
+     Order, is a `segmented` System Map / Newest First (first, so it stays put when Newest First's filters appear after
+     it: Show, Type as a `select`, limits as `limit_field`, a `number_field` with no upper bound that reads "Any" at 0),
+     a `results_line` under it, and a Last scan column of a `badge` (green only for a DSS mapping) and the time in
+     tabular figures, the badge over the time when the table is in its narrow layout (below 1,120 pt of table, or with
+     a body's details beside it). The details go beside the table only from 1,080 pt of page (1,180 in Newest First);
+     at 1,000 they ran past the window's edge.
+   * **Main merged in** on 1 December 2026 (0.8.2: the update banner, DirectX 12, the mixed-DPI fix): the update
+     banner is a `banner` above the page header; Fleet › Plan a loadout's module list keeps its 340-pt height wherever
+     the slot is (GitHub issue #30: a `ScrollArea` needs `min_scrolled_height` as well as `max_height` inside a scrolling
+     page, or it shrinks to what's left of the window).
 5. **Screenshots.** Retake those in the README, on the site and in the user guide.

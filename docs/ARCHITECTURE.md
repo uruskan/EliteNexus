@@ -26,7 +26,8 @@ Plan a loadout (`plan`: the current ship; `plan-fsd`: with its frame shift drive
 for it; `plan-new`: its start, with saved builds and every hull; `plan-hull`: a new Python; `plan-defence`,
 `plan-weapons`, `plan-power`, `plan-travel`, `plan-compare`: the current ship on that panel, Compare beside the hull
 as a shipyard sells it, Weapons against an Anaconda as sold), a Statistics tab (`career`, `activity`, `ships`, `all`), Navigation's
-planners (`carrier`, `exact`, `neutron`; `route-carrier` plots a route for the ship to the carrier on the first frame),
+planners (`carrier`, `exact`, `neutron`; on the first frame `route-carrier` plots a route for the ship to the carrier,
+`route-neutron` a neutron route to the Witch Head Nebula and `plan-carrier` the carrier's jumps there),
 HUD & cockpit's tabs (`glare`, `cockpit`) or a HUD colours preset to start from (`mocha`,
 `royalpurple`, …), `--demo` adds a sample Ask conversation, an alert banner and sample alerts in the alert history
 (`--tab bell` opens it), `--overlay <moment>` shows an overlay
