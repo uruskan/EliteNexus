@@ -28,7 +28,8 @@
 #        for Spansh); buy-one searches for one module (a 6A frame shift drive) the same way;
 #        buy-build opens A whole build with nothing loaded (the paste box and your ships);
 #        plan opens Plan a loadout with the current ship, plan-fsd with its frame shift
-#        drive's module list open and engineering planned for it (its materials show),
+#        drive's module list open, scrolled to the window's bottom, and engineering planned for
+#        it (its materials show),
 #        plan-new at its start (a hull, one of your ships, a saved or pasted build, and
 #        every hull), plan-hull with a new Python as a shipyard sells it; plan-defence,
 #        plan-weapons, plan-power, plan-travel and plan-compare open that panel for the

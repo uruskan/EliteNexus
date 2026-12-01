@@ -18,6 +18,10 @@ release time that section becomes the new version and the release workflow publi
   samples made the Unsold Vista Genomics data card so tall that the biological signals were several screens down, and
   a body with many genera had its genus and species chips cut off at the edge of the table. The list now scrolls
   inside its card, and the chips wrap onto more lines, each row as tall as they need.
+- **Fleet › Plan a loadout: the list of modules a slot opens was tiny** (reported by MightyHalfGinger in GitHub issue
+  #30): it took its height from the room left in the window, so a slot near the bottom, or any slot in a small window,
+  opened a list only a module or two tall. The list now keeps its height and may reach past the bottom of the window;
+  the planner scrolls to it.
 
 ### Changed
 
