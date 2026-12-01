@@ -142,7 +142,7 @@ UI pages ──► background jobs (jobs.rs) ──► galaxy read pool / Spansh
   having been there (genera = mapped, biology landmarks = sampled, footfall), with every exclusion counted in `Stats`
   so the page can say why planets were left out.
 * UI rule: simple surface, depth in view. Defaults come from the commander's state. A search shows every setting in a
-  `settings_bar` under it (a caption over each control, the limits in its tooltip), once, instead of behind a
+  `widgets::filter_card` above what it scopes (a label over each control, the limits in its tooltip), once, instead of behind a
   "› Options" click; older pages still use the `disclosure`. Say where data comes from and what it can't show.
 * Design system (`docs/DESIGN.md`: neutral charcoal, one accent): `theme.rs` holds the palette (`pal`, and the
   charts' colours in `pal::data`), the type scale (`size`, nothing below 12 pt), the tokens of `docs/DESIGN.md`
@@ -151,7 +151,7 @@ UI pages ──► background jobs (jobs.rs) ──► galaxy read pool / Spansh
   headers), `cards` (responsive grid with equal-height rows), `split`, `group` rows with switches (System Settings
   style), `tabs`/`segmented` (falls back to pills when too narrow), `choices` (option cards that say what each is
   for), `switch`/`toggle`, `stepper` (a − n + glass capsule), `number`/`whole` (a value to type or step through
-  round values), `settings_bar` (a search's settings in view), `chip_toggle` (a filter chip that switches on and off), `pill`, capsule `button`s, `search_field`, `badge`,
+  round values), `chip_toggle` (a filter chip that switches on and off), `pill`, capsule `button`s, `search_field`, `badge`,
   `autocomplete`/`combobox` (a search field with suggestions; `combobox_grouped` groups them under headings that can't
   be picked), `th` table headings, `table` (an `egui_extras` table with hairlines between rows; its `flex_column`, or two sharing
   equally, takes the room left). `charts.rs` draws every chart with the painter (lines and areas, columns, in and

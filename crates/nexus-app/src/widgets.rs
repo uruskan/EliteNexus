@@ -1955,84 +1955,6 @@ pub fn disclosure(ui: &mut Ui, open: &mut bool, label: &str) -> bool {
     *open
 }
 
-// ---------------------------------------------------------------------------------------------
-// Settings in view
-
-/// A search's settings, all in view where they're used, never behind an "Options" click (Apple's inline filter bar):
-/// a rounded bar of fields, each a small caption over its control, side by side with hairlines between them, wrapping
-/// onto more rows as the window narrows. Add the fields through the [`SettingsBar`].
-pub fn settings_bar<R>(ui: &mut Ui, add: impl FnOnce(&mut SettingsBar) -> R) -> R {
-    let id = ui.id().with(("settings-bar", ui.next_auto_id()));
-    Frame::new()
-        .fill(Color32::from_white_alpha(6))
-        .stroke(Stroke::new(1.0, Color32::from_white_alpha(10)))
-        .corner_radius(CornerRadius::same(12))
-        .inner_margin(Margin::symmetric(16, 12))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            // Rows start one control high and grow to their tallest field (as `horizontal_wrapped` does): a row as tall
-            // as all the space left would send the next row to the bottom of it.
-            let width = ui.available_width();
-            let first_row = Vec2::new(width, ui.spacing().interact_size.y);
-            ui.allocate_ui_with_layout(first_row, Layout::left_to_right(Align::Min).with_main_wrap(true), |ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(28.0, 14.0);
-                let mut bar = SettingsBar { ui, id, width, last: None };
-                add(&mut bar)
-            })
-            .inner
-        })
-        .inner
-}
-
-/// Builder for [`settings_bar`].
-pub struct SettingsBar<'a> {
-    pub ui: &'a mut Ui,
-    id: egui::Id,
-    /// The bar's inner width: what a field may take.
-    width: f32,
-    /// The field before, for the hairline between two fields on one row.
-    last: Option<Rect>,
-}
-
-impl SettingsBar<'_> {
-    /// One setting: `caption` over whatever `control` draws; `tip`, shown over the caption, says what it does and its
-    /// limits (empty for none). A field that won't fit on the row moves to the next one whole.
-    pub fn field<R>(&mut self, caption: &str, tip: &str, control: impl FnOnce(&mut Ui) -> R) -> R {
-        let key = self.id.with(caption);
-        let ui = &mut *self.ui;
-        // The field's width, from the frame before: a wrapping row places a child where the last one ended.
-        let width: Option<f32> = ui.data(|d| d.get_temp(key));
-        if self.last.is_some() && width.is_some_and(|w| w > ui.available_size_before_wrap().x) {
-            ui.end_row();
-        }
-        // Laid out with the bar's whole width, so a control takes its own size instead of squeezing into what's left
-        // of the row (a segmented control would turn into pills).
-        let room = Rect::from_min_size(ui.cursor().min, Vec2::new(self.width, f32::INFINITY));
-        let r = ui.scope_builder(egui::UiBuilder::new().max_rect(room).layout(Layout::top_down(Align::Min)), |ui| {
-            ui.spacing_mut().item_spacing.y = 5.0;
-            let c = ui.add(egui::Label::new(RichText::new(caption).size(size::FOOTNOTE).color(pal::DIM)).selectable(false));
-            if !tip.is_empty() {
-                c.on_hover_text(tip);
-            }
-            control(ui)
-        });
-        let rect = r.response.rect;
-        if width.is_none_or(|w| (w - rect.width()).abs() > 0.5) {
-            ui.data_mut(|d| d.insert_temp(key, rect.width()));
-            ui.ctx().request_repaint();
-        }
-        if let Some(prev) = self.last
-            && (prev.top() - rect.top()).abs() < 0.5
-            && prev.right() < rect.left()
-        {
-            let x = (prev.right() + rect.left()) / 2.0;
-            ui.painter().vline(x, rect.top() + 2.0..=rect.bottom().max(prev.bottom()) - 2.0, Stroke::new(1.0, Color32::from_white_alpha(16)));
-        }
-        self.last = Some(rect);
-        r.inner
-    }
-}
-
 /// How [`number`]'s − and + move its value.
 #[derive(Debug, Clone, Copy)]
 pub enum Steps<'a> {
@@ -3395,7 +3317,7 @@ pub fn filter_card<R>(ui: &mut Ui, add: impl FnOnce(&mut Filters) -> R) -> R {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             let width = ui.available_width();
-            // Rows start one control high and grow to their tallest field, as in `settings_bar`.
+            // Rows start one control high and grow to their tallest field (as `horizontal_wrapped` does).
             let first_row = Vec2::new(width, ui.spacing().interact_size.y);
             ui.allocate_ui_with_layout(first_row, Layout::left_to_right(Align::Min).with_main_wrap(true), |ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(28.0, space::S16);
