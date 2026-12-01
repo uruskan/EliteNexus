@@ -279,6 +279,8 @@ fn carrier_view(ui: &mut Ui, gs: &GameState, kind: CarrierKind, c: &Carrier, now
         );
         return action;
     }
+    // Finance's figure row holds three figures and has room for a fourth (how long the balance covers the upkeep); a
+    // panel of the carrier's cargo can pair with the jump history below, as a row of two.
     widgets::cards(ui, 2, 400.0, |col| {
         col.add(|ui| finance_card(ui, c));
         col.add(|ui| space_panel(ui, c));
@@ -307,10 +309,16 @@ fn carrier_card(ui: &mut Ui, gs: &GameState, kind: CarrierKind, c: &Carrier, act
             }
         },
         |ui| {
-            ui.add(Label::new(role::HEADING.text(&name)).wrap());
+            // Before carrier management names it, the name is what it is, which the card's title already says.
+            let named = name != kind.label();
+            if named {
+                ui.add(Label::new(role::HEADING.text(&name)).wrap());
+            }
             match &c.system {
                 Some(sys) => {
-                    ui.add_space(space::S4 - ui.spacing().item_spacing.y + 2.0);
+                    if named {
+                        ui.add_space(space::S4 - ui.spacing().item_spacing.y + 2.0);
+                    }
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = space::S8;
                         ui.label(role::PANEL_TITLE.with_color(pal::DIM).text(icon::MAP_PIN));
@@ -456,37 +464,36 @@ fn finance_card(ui: &mut Ui, c: &Carrier) {
                 Figure::new(&reserved, "Reserved").zero(f.reserve_balance == 0).tip(&reserved_tip),
             ],
         );
-        let mut rows: Vec<(&str, RichText)> = Vec::new();
         if let Some(p) = f.reserve_percent {
-            rows.push(("Reserve", RichText::new(format!("{p:.0}% of the balance"))));
-        }
-        if let Some(t) = tariffs(c) {
-            rows.push(("Tariffs", RichText::new(t)));
-        }
-        if !rows.is_empty() {
             widgets::block_gap(ui);
-            widgets::kv_list(ui, rows);
+            widgets::kv_list(ui, [("Reserve", RichText::new(format!("{p:.0}% of the balance")))]);
+        }
+        let rates = tariffs(c);
+        if !rates.is_empty() {
+            widgets::block_gap(ui);
+            ui.label(role::LABEL.text("Tariffs"));
+            ui.add_space(space::S8);
+            widgets::facts(ui, rates.iter().map(|(name, rate)| (*name, RichText::new(rate))));
         }
         widgets::block_gap(ui);
         widgets::card_bottom(ui, |ui| widgets::footnote(ui, "The journal doesn't record the carrier's upkeep: carrier management's finance screen shows it."));
     });
 }
 
-/// The tariffs set on the carrier's services, as carrier management reported them ("refuel 0% · repair 5%").
-fn tariffs(c: &Carrier) -> Option<String> {
+/// The tariffs set on the carrier's services, as carrier management reported them: ("Refuel", "0%").
+fn tariffs(c: &Carrier) -> Vec<(&'static str, String)> {
     let f = &c.finance;
-    let parts: Vec<String> = [
-        ("refuel", f.tax_rate_refuel),
-        ("repair", f.tax_rate_repair),
-        ("rearm", f.tax_rate_rearm),
-        ("outfitting", f.tax_rate_outfitting),
-        ("shipyard", f.tax_rate_shipyard),
-        ("pioneer supplies", f.tax_rate_pioneersupplies),
+    [
+        ("Refuel", f.tax_rate_refuel),
+        ("Repair", f.tax_rate_repair),
+        ("Rearm", f.tax_rate_rearm),
+        ("Outfitting", f.tax_rate_outfitting),
+        ("Shipyard", f.tax_rate_shipyard),
+        ("Pioneer supplies", f.tax_rate_pioneersupplies),
     ]
     .into_iter()
-    .filter_map(|(name, rate)| rate.map(|r| format!("{name} {r:.0}%")))
-    .collect();
-    (!parts.is_empty()).then(|| parts.join(" · "))
+    .filter_map(|(name, rate)| rate.map(|r| (name, format!("{r:.0}%"))))
+    .collect()
 }
 
 /// What the carrier's space holds, as parts of its capacity.
@@ -549,9 +556,15 @@ fn orders_panel(ui: &mut Ui, kind: CarrierKind, c: &Carrier) {
                         for o in c.trade_orders.values() {
                             body.row(ROW_H, |mut row| {
                                 row.col(|ui| {
-                                    ui.add(Label::new(role::BODY.text(&o.commodity)).truncate());
+                                    // The black market under the name, so the name keeps the column's width.
                                     if o.black_market {
-                                        widgets::badge(ui, "Black market", pal::TEXT);
+                                        ui.vertical(|ui| {
+                                            ui.spacing_mut().item_spacing.y = 2.0;
+                                            ui.add(Label::new(role::BODY.text(&o.commodity)).truncate());
+                                            ui.label(role::LABEL.text("Black market"));
+                                        });
+                                    } else {
+                                        ui.add(Label::new(role::BODY.text(&o.commodity)).truncate());
                                     }
                                 });
                                 let (order, amount) = match (o.purchase, o.sale) {
