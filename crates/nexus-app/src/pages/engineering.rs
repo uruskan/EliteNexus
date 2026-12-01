@@ -80,12 +80,15 @@ pub struct EngineeringUi {
     /// "Where to get it" on the materials you're short of: the blueprint's, and the shopping list's.
     pub get_blueprint: WhereToGet,
     pub get_list: WhereToGet,
+    /// Screenshot runs (`get`): open the shopping list's first short material's "where to get it" on the first frame.
+    open_short: bool,
 }
 
 impl EngineeringUi {
     /// `--tab` for screenshot runs: materials, engineers (`engineers:selene` with that engineer's whole way open), suits,
-    /// synthesis, merc (the planner on a Merc blueprint) or rolls (the planner on four hull reinforcement packages, the
-    /// rolls at each grade open).
+    /// synthesis, merc (the planner on a Merc blueprint), rolls (the planner on four hull reinforcement packages, the
+    /// rolls at each grade open) or get (where to get the shopping list's first short raw material, or else its first
+    /// short one).
     pub fn new(tab: Option<&str>) -> Self {
         if let Some(name) = tab.and_then(|t| t.strip_prefix("engineers:")) {
             let key = nexus_data::commodities::name_key(name);
@@ -105,6 +108,7 @@ impl EngineeringUi {
                 let blueprint = Some("HullReinforcement_HeavyDuty".into());
                 return EngineeringUi { module: "Hull Reinforcement Package".into(), blueprint, modules: 4, edit_rolls: true, ..Default::default() };
             }
+            Some("get") => return EngineeringUi { open_short: true, ..Default::default() },
             _ => Tab::Planner,
         };
         EngineeringUi { tab, ..Default::default() }
@@ -134,6 +138,7 @@ impl Default for EngineeringUi {
             reveal: false,
             get_blueprint: WhereToGet::default(),
             get_list: WhereToGet::default(),
+            open_short: false,
         }
     }
 }
@@ -742,6 +747,9 @@ fn shopping_list(ui: &mut Ui, gs: &GameState, st: &mut EngineeringUi, inv: &Hash
         ui.label(RichText::new("Nothing needed yet.").color(pal::DIM));
         return None;
     }
+    if std::mem::take(&mut st.open_short) {
+        open_first_short(&mut st.get_list, &need, inv);
+    }
     let goto = needs(ui, gs, inv, &need, coins, &mut st.show_list_have, &mut st.get_list, src);
     let plan = plan_shopping_with(&need, inv, &ShoppingOptions { cross_category: st.cross_category, ..Default::default() });
     if !plan.trades.is_empty() {
@@ -773,6 +781,16 @@ fn shopping_list(ui: &mut Ui, gs: &GameState, st: &mut EngineeringUi, inv: &Hash
         crate::widgets::toggle(ui, &mut st.cross_category, "Trade across categories (costs 6× more)");
     }
     goto
+}
+
+/// Opens "where to get it" on the first raw material of `need` you're short of, or else the first of anything (the
+/// `get` screenshot run).
+fn open_first_short(get: &mut WhereToGet, need: &[(String, u32)], inv: &HashMap<String, i64>) {
+    let short = |s: &&(String, u32)| *inv.get(&s.0.to_ascii_lowercase()).unwrap_or(&0) < i64::from(s.1);
+    let raw = |s: &&(String, u32)| nexus_data::materials::material(&s.0).is_some_and(|m| m.kind == MaterialKind::Raw);
+    if let Some((symbol, _)) = need.iter().filter(short).find(raw).or_else(|| need.iter().find(short)) {
+        get.open(symbol);
+    }
 }
 
 /// Merc Coins at the last login: the journal's Statistics event is the only place the game writes them.
