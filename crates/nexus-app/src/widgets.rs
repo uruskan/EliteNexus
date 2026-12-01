@@ -267,6 +267,35 @@ pub fn split(ui: &mut Ui, left_frac: f32, min_width: f32, left: impl FnOnce(&mut
     ui.advance_cursor_after_rect(Rect::from_min_max(origin, Pos2::new(origin.x + avail, bottom)));
 }
 
+/// The width from which [`beside`] puts its two blocks side by side.
+pub const BESIDE_FROM: f32 = 980.0;
+
+/// Inside a wide card, a summary (a heading, figures, a meter) at the left and the table it sums up beside it, 32 apart:
+/// the summary a third of the width, 320 to 420, the table the rest, each in a rect of its own so the table takes exactly
+/// the width that's left. Below [`BESIDE_FROM`] the table goes under the summary, [`BLOCK`] apart.
+pub fn beside(ui: &mut Ui, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut Ui)) {
+    let avail = ui.available_width();
+    if avail < BESIDE_FROM {
+        left(ui);
+        block_gap(ui);
+        right(ui);
+        return;
+    }
+    let left_w = (avail * 0.34).clamp(320.0, 420.0);
+    let origin = ui.cursor().min;
+    let key = ui.id().with(("beside", ui.next_auto_id()));
+    let pane = |x: f32, w: f32, salt: u8| {
+        egui::UiBuilder::new().id_salt(key.with(salt)).max_rect(Rect::from_min_size(Pos2::new(x, origin.y), Vec2::new(w, f32::INFINITY))).layout(Layout::top_down(Align::Min))
+    };
+    let mut a = ui.new_child(pane(origin.x, left_w, 0));
+    left(&mut a);
+    let right_x = origin.x + left_w + space::S32;
+    let mut b = ui.new_child(pane(right_x, origin.x + avail - right_x, 1));
+    right(&mut b);
+    let bottom = a.min_rect().bottom().max(b.min_rect().bottom());
+    ui.advance_cursor_after_rect(Rect::from_min_max(origin, Pos2::new(origin.x + avail, bottom)));
+}
+
 // ---------------------------------------------------------------------------------------------
 // Grouped lists (System Settings style): rows in one rounded box, separated by hairlines.
 
