@@ -273,5 +273,13 @@ order, each step its own change:
    * **Exploration and Exobiology**: done. Filter cards and results lines on every search, hero figures and figure
      rows, panels with tables on hairlines, tags that wrap (`badge_wrap`, `badge_wrap_tips`), a body's details beside
      the table, copy buttons on every system name and in a body's details, warning banners for failed searches; the
-     long unsold list scrolls in its card (`capped_list`, GitHub discussion #21).
+     long unsold list scrolls in its card (`capped_list`, GitHub discussion #21). Main's Current system order (unreleased
+     there, merged in 1 December 2026) is rebuilt here: System Map / Newest First as a `segmented` switch at the Bodies
+     panel's right, as a chart's Chart / Table; in Newest First a `filter_card` (Show, Type as a `select`, limits as
+     `limit_field`, a `number_field` that reads "Any" at 0) with a `results_line`, and a Last scan column of a `badge`
+     (green only for a DSS mapping) and the time in tabular figures, stacked under 1,000 px.
+   * **Main merged in** on 1 December 2026 (0.8.2: the update banner, DirectX 12, the mixed-DPI fix): the update
+     banner is a `banner` above the page header; Fleet › Plan a loadout's module list keeps its 340-pt height wherever
+     the slot is (GitHub issue #30: a `ScrollArea` needs `min_scrolled_height` as well as `max_height` inside a scrolling
+     page, or it shrinks to what's left of the window).
 5. **Screenshots.** Retake those in the README, on the site and in the user guide.
