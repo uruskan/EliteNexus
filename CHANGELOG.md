@@ -6,17 +6,21 @@ release time that section becomes the new version and the release workflow publi
 ## Unreleased
 
 ### Added
-- **Updates** (asked for by many of you): Elite Nexus now tells you when a new version is out. A minute after it
-  starts and every 12 hours, it asks GitHub which version is the newest, a download that sends nothing about you
-  (Settings › About › **Check for updates** switches it off, **Check now** asks once). A banner above every page says
-  what's out, with **What's new** from the changelog. On Windows and Linux, **Update** downloads it, checks it against
-  the release's signed manifest, and puts it in place when you close Elite Nexus, so nothing stops while you play, or
-  at once with **Restart now**. Your settings and data stay as they are, and the next start says what's new. A copy
-  that can't replace itself (on a Mac, in a folder it can't write to such as Program Files, run from inside the zip)
-  says why and offers the release page. This is the first version that knows about updates: earlier ones have to be
-  updated by hand this once.
+- **Exploration › Current system** can show bodies in system-map order or newest activity first. Automatic, basic,
+  FSS and DSS activity has badges and dates in Newest First, where mapping moves the same body back to the top.
+
+### Fixed
+
+- **The window grew and closed when moved between screens** (Windows 11): dragged between monitors set to different
+  display scales, the window could get bigger with every move until Elite Nexus closed. It now takes the size and
+  place Windows suggests. Older Windows versions keep the old behaviour.
+- **Exobiology › This system with many samples** (reported by WadRail in GitHub discussion #21): a long list of unsold
+  samples made the Unsold Vista Genomics data card so tall that the biological signals were several screens down, and
+  a body with many genera had its genus and species chips cut off at the edge of the table. The list now scrolls
+  inside its card, and the chips wrap onto more lines, each row as tall as they need.
 
 ### Changed
+
 - **A quieter, clearer look** (the first part of the redesign, docs/DESIGN.md): card titles are small and grey
   instead of coloured with an icon, so what a card holds reads first; figures set their unit smaller and grey
   (`19.6 ly`, `35.5 M Cr`); meters are slim, with an amount beside them instead of inside; badges are small rounded
@@ -102,12 +106,37 @@ release time that section becomes the new version and the release workflow publi
 - **Monospaced text** (the HUD colour matrix you paste in, a Logbook event's JSON, the likelihoods of a body's
   predicted species on Exploration) is set in Hack, the font that comes with Elite Nexus, on Windows too. It was
   Cascadia Mono or Consolas from Windows, so it looked different there than on Linux and macOS.
+- **The licence says what a changed version may call itself.** Elite Nexus stays free software under the GPL,
+  version 3 or later: anyone may run, change and share it. From this version on, two terms the GPL's section 7 allows
+  come with it (`LICENSE-ADDITIONAL-TERMS.md`): a changed version must say that it is one and must not be presented
+  as Elite Nexus or as its official successor, and the licence gives no trademark rights to the name or the icon.
+  `NAME-POLICY.md` says how the name may be used: unchanged copies keep it, a fork takes a name and an icon of its
+  own.
+
+## [0.8.2] - 2026-11-25
+
+Elite Nexus now says when a new version is out and installs it with a click, and sold exobiology data no longer stays
+on the unsold list. On Windows it draws with DirectX 12 now, and starts again by itself if the graphics card resets.
+The other fixes are mostly for games that run in a language other than English.
+
+### Added
+- **Updates** (asked for by Alvarrune on the Frontier Forums, and by many of you): Elite Nexus now tells you when a new version is out. A minute after it
+  starts and every 12 hours, it asks GitHub which version is the newest, a download that sends nothing about you
+  (Settings › About › **Check for updates** switches it off, **Check now** asks once). A banner above every page says
+  what's out, with **What's new** from the changelog. On Windows and Linux, **Update** downloads it, checks it against
+  the release's signed manifest, and puts it in place when you close Elite Nexus, so nothing stops while you play, or
+  at once with **Restart now**. Your settings and data stay as they are, and the next start says what's new. A copy
+  that can't replace itself (on a Mac, in a folder it can't write to such as Program Files, run from inside the zip)
+  says why and offers the release page. This is the first version that knows about updates: earlier ones have to be
+  updated by hand this once.
 
 ### Fixed
-- **Exobiology › This system with many samples** (reported by WadRail in GitHub discussion #21): a long list of unsold
-  samples made the Unsold Vista Genomics data card so tall that the biological signals were several screens down, and
-  a body with many genera had its genus and species chips cut off at the edge of the table. The list now scrolls
-  inside its card, and the chips wrap onto more lines, each row as tall as they need.
+- **Crashes after the graphics card resets** (reported by yqol in GitHub issue #22): when Windows or the graphics
+  driver reset the card (after sleep, a driver update, or the card stopping under load), Elite Nexus closed with
+  "Failed to create staging buffer" in crash.log. The window can't draw on a reset card, a limit of the UI library it's
+  built with, but on Windows it now draws with DirectX 12 where the computer has it, where this hasn't been reported,
+  instead of Vulkan. If the card is lost anyway, Elite Nexus starts again by itself and says why (at most once a
+  minute), and nexus.log names the graphics card and driver it draws with.
 - **Exobiology › Unsold Vista Genomics data** (found while looking into GitHub issue #20): samples you had sold could
   stay on the list, and in the estimated payout, when the sale named a species differently from the scan (the names
   are in the game's language). A sale now takes each sample off by the species' codex id, which is the same in every
@@ -120,6 +149,9 @@ release time that section becomes the new version and the release workflow publi
   once Vista Genomics has nothing left to sell. It changes only this list in Elite Nexus, nothing in the game or its
   journals, and the list stays cleared when Elite Nexus starts again; samples you analyse afterwards are listed as
   usual. The activity feed now says such a sale came without its samples, instead of "Sold exobiology data: 0 Cr".
+- **Exobiology › Unsold Vista Genomics data** on a long trip (reported by nEo-1664 in GitHub issue #24): the list grew
+  with every sample and pushed the rest of the page further and further down. From about eight samples on it now scrolls
+  inside its card, newest first, so the biological signals under it stay where they are.
 - **Exobiology › Sampling** in a game that names species in another language: a sample's value (and with it the
   estimated payout) and its colony range are now found by the species' codex id. Before, they were looked up by the
   English name, so another language left the value at 0 and the sampling radar without its colony-range circle.
@@ -174,9 +206,6 @@ release time that section becomes the new version and the release workflow publi
   after that deadline too). When the game lists a completed mission with no deadline at login, it now shows no expiry;
   Progress still says "Complete — hand in". Some missions, such as on-foot ones, keep their deadline after you complete
   the objective; the game lists that at login, and the page shows it.
-- **Galaxy map**: the distance to what you pick is the real one; it was measured across the flat map, leaving out how
-  far above or below the galactic plane it is. Shinrarta Dezhra was drawn in the wrong place, and a second landmark for
-  Colonia, under its old name, is gone.
 
 ## [0.8.1] - 2026-11-11
 
