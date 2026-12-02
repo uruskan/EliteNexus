@@ -409,7 +409,7 @@ fn claims_panel(ui: &mut Ui, gs: &GameState) {
                     for c in claims {
                         body.row(ROW_H, |mut row| {
                             row.col(|ui| {
-                                widgets::system_name(ui, &c.system, role::BODY);
+                                system_cell(ui, &c.system);
                             });
                             row.col(|ui| {
                                 let (dot, word) = if c.released {
@@ -428,6 +428,20 @@ fn claims_panel(ui: &mut Ui, gs: &GameState) {
                     }
                 });
         });
+    });
+}
+
+/// A system in a table cell: its name, cut short with "…" if the column is too narrow, and an icon-only copy button
+/// after it that always stays in view.
+fn system_cell(ui: &mut Ui, system: &str) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = space::S4;
+        let room = (ui.available_width() - 28.0).max(24.0);
+        ui.scope(|ui| {
+            ui.set_max_width(room);
+            ui.add(Label::new(role::BODY.text(system)).truncate());
+        });
+        widgets::copy_icon(ui, system);
     });
 }
 

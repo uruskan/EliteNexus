@@ -280,11 +280,11 @@ fn active_panel(ui: &mut Ui, gs: &GameState) {
                                 let (system, place) = destination(m);
                                 match (system, place) {
                                     (Some(sys), Some(p)) => two_lines(ui, |ui| {
-                                        widgets::system_name(ui, sys, role::BODY);
+                                        system_cell(ui, sys);
                                         ui.add(Label::new(role::LABEL.text(p)).truncate());
                                     }),
                                     (Some(sys), None) => {
-                                        widgets::system_name(ui, sys, role::BODY);
+                                        system_cell(ui, sys);
                                     }
                                     (None, Some(p)) => {
                                         ui.add(Label::new(role::BODY.text(p)).truncate());
@@ -339,11 +339,27 @@ fn progress_cell(ui: &mut Ui, m: &Mission) {
     }
 }
 
-/// A table cell's two lines, stacked 2 apart.
+/// A table cell's two lines, stacked 2 apart, the pair centred in the row: a block as tall as two lines is allocated
+/// first, which the cell's centred layout places in the middle (a `vertical` would start at the cell's top).
 fn two_lines(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
-    ui.vertical(|ui| {
+    let height = role::BODY.line + 2.0 + role::LABEL.line;
+    ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), height), egui::Layout::top_down(egui::Align::Min), |ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
         add(ui);
+    });
+}
+
+/// A system in a table cell: its name, cut short with "…" if the column is too narrow, and an icon-only copy button
+/// after it that always stays in view.
+fn system_cell(ui: &mut Ui, system: &str) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = space::S4;
+        let room = (ui.available_width() - 28.0).max(24.0);
+        ui.scope(|ui| {
+            ui.set_max_width(room);
+            ui.add(Label::new(role::BODY.text(system)).truncate());
+        });
+        widgets::copy_icon(ui, system);
     });
 }
 
