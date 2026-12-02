@@ -70,7 +70,7 @@ pub fn setup_bar(ui: &mut Ui, setup: &mut Setup, f: &Figures, panel: Panel) -> b
         if panel == Panel::Overview {
             bar.field("Discount", "Stations in some systems sell ships and modules for less than their list price: the hull's and modules' prices, and the rebuy, are worked out at this discount.", |ui| {
                 let mut pct = (setup.discount * 100.0).round();
-                if widgets::number(ui, &mut pct, 0.0..=50.0, widgets::Steps::Through(&[0.0, 5.0, 10.0, 15.0, 20.0, 25.0, 30.0]), 0, " %").changed() {
+                if widgets::number_field(ui, &mut pct, 0.0..=50.0, widgets::Steps::Through(&[0.0, 5.0, 10.0, 15.0, 20.0, 25.0, 30.0]), 0, " %").changed() {
                     setup.discount = (pct / 100.0).clamp(0.0, 0.5);
                     changed = true;
                 }
@@ -79,7 +79,7 @@ pub fn setup_bar(ui: &mut Ui, setup: &mut Setup, f: &Figures, panel: Panel) -> b
         if carried && f.cargo > 0.0 {
             bar.field("Cargo carried", "Tonnes in the hold: the jump range and speed below are for this much", |ui| {
                 let mut c = setup.cargo.min(f.cargo);
-                if widgets::number(ui, &mut c, 0.0..=f.cargo, widgets::Steps::By((f.cargo / 4.0).max(1.0).round()), 0, " t").changed() {
+                if widgets::number_field(ui, &mut c, 0.0..=f.cargo, widgets::Steps::By((f.cargo / 4.0).max(1.0).round()), 0, " t").changed() {
                     setup.cargo = c;
                     changed = true;
                 }
@@ -88,7 +88,7 @@ pub fn setup_bar(ui: &mut Ui, setup: &mut Setup, f: &Figures, panel: Panel) -> b
         if carried && f.fuel > 0.0 {
             bar.field("Fuel", "Tonnes in the tanks: the jump range and speed below are for this much", |ui| {
                 let mut fuel = setup.fuel.unwrap_or(f.fuel).min(f.fuel);
-                if widgets::number(ui, &mut fuel, 0.0..=f.fuel, widgets::Steps::By((f.fuel / 4.0).max(1.0).round()), 0, " t").changed() {
+                if widgets::number_field(ui, &mut fuel, 0.0..=f.fuel, widgets::Steps::By((f.fuel / 4.0).max(1.0).round()), 0, " t").changed() {
                     setup.fuel = if (fuel - f.fuel).abs() < 1e-9 { None } else { Some(fuel) };
                     changed = true;
                 }
@@ -715,7 +715,7 @@ pub fn power(ui: &mut Ui, plan: &Plan, f: &Figures) -> Option<PowerEdit> {
             t.vscroll(false)
                 .column(widgets::flex_column(120.0))
                 .column(Column::exact(60.0))
-                .column(Column::exact(116.0))
+                .column(Column::exact(136.0))
                 .column(Column::exact(58.0))
                 .header(HEAD_H, |mut h| {
                     h.col(|ui| widgets::th(ui, "Module"));

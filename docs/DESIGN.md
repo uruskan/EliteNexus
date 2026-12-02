@@ -149,7 +149,7 @@ Inter, bundled, in its static weights. The canvas's 550 is Medium and its 650 is
 3. **Filters:** one card above everything they scope, each control with its label above it; the result count and time
    under it. A filter never sits inside one chart's card.
 4. **Content:** cards in a responsive row (`widgets::cards`), 16 apart; one hero figure per view at most.
-5. **Notes:** sources and caveats at the end, in `DIM` with an info icon.
+5. **Notes:** sources and caveats inside the card they explain, at its end, as an `explain` row (closed until clicked); a one-line credit or source as a `footnote` in that card. Nothing lies loose under the last card.
 
 ## Components
 
@@ -167,9 +167,9 @@ sidebar) shows each one in each of its states with sample data.
 | Section tabs | `tabs` | Underline style, wrapping onto a second row when they don't fit; `segmented` keeps the pill |
 | Switch | `switch`, `toggle` | Settings that act at once; `GOOD` when on |
 | Checkbox, chip toggle | `chip_toggle` | Options inside a form; accent when on |
-| Colour choices | `colour_choices` | Options that are colours (a HUD theme): tiles on `FIELD` with a dot in the colour and the name, the picked one ringed in the accent |
+| Colour choices | `colour_choices` | Options that are colours (a HUD theme): compact chips on `FIELD`, a dot in the colour and the name, as wide as the name and wrapping whole, the picked one ringed in the accent |
 | Monospaced well | `mono_well` | Monospaced text, or fields of it (a matrix's numbers, a pasted theme), on a `FIELD` well inside a card |
-| Stepper | `stepper` | Fixed steps; never a slider that rescales the page while it's dragged |
+| Stepper | `number_field`, `whole_field`, `limit_field`, `stepper` | One shape for every number you type or step: the 36-pt form field with − and + inside its box (`stepper` is a `whole_field` stepping by 1); never a slider that rescales the page while it's dragged, never a capsule. A button in a row of them is `action_tall` (`search_action` for a search, `busy_tall` while it runs) |
 | Fields and search | `search_field`, `combobox_grouped` | Label above, help or error below; a search is one box with its results grouped under it |
 | Form fields | `text_field`, `number_field`, `whole_field`, `select`, `action_tall` (`FIELD_H`) | A form's row: fields 36 high, each under its label (`labelled`); numbers in a stepper box (type, drag or step); the action ending the row as tall as the fields |
 | Buttons | `primary_button`, `button`, `ghost_button`, `destructive_button`, `busy_button`, `icon_button` | One primary per view; destructive is red text with a red hairline; icon buttons have a tooltip |
@@ -178,15 +178,18 @@ sidebar) shows each one in each of its states with sample data.
 | Freshness | `freshness` | A dot and "18 h ago": `GOOD` under 1 h, `GRAY` to 12 h, `WARN` older |
 | System name | `system_name`, `copy_button`, `copy_icon` | Name with a visible copy button; "Copied" toast |
 | Table | `table`, `th`, `th_sort`, `td_num` | Hairlines instead of stripes; headers 12 pt `DIM` with the sort arrow; numbers right-aligned and tabular; a name over its system in a two-line cell |
+| Page that scrolls | `page_scroll`, `GUTTER` | A page that scrolls itself keeps a 12-pt gutter at its right, always, that its content never enters: the scroll bar never covers a card's edge, a selected row's ring or a table's last figures, and the layout doesn't move as the bar comes and goes. A table or list scrolling inside a card gets room beside its bar from the theme |
 | Long list in a card | `capped_list` | Capped in height, scrolling inside with its scroll bar showing, so the cards beside it keep their height; a short list takes only the room it needs |
 | Banner | `banner`, `banner_with` (`Tone`) | Info, warning or danger: what happened, what it means, what to do, in one paragraph; buttons at the right |
 | Toast, tooltip | `toast`, `on_hover_ui` | Short; a toast says something happened (at the bottom, clear of the alerts); a tooltip explains a column or a control |
 | Empty state | `empty`, `empty_with` | Icon in a circle, a title, one line saying how to fill it, an optional action |
 | Loading | `loading` | Keep the last results, dimmed, with a thin progress bar; never blank the page |
-| Source note | `footnote` | Info icon, where the data comes from and what it can't show |
+| Source note | `footnote` | Info icon, one short line inside a card: where its data comes from, a credit ("Body data © Spansh") |
+| Explanation | `explain`, `explain_with` | Anything longer about where a card's figures come from, what it can't show or how it works: an info icon and a short title ("Where these figures come from") at the end of the card it explains, closed until clicked and remembered, the whole text inside. Never loose under the last card, never a long paragraph on top of a card. What changes what to do right now is not an explanation: that stays a visible `callout` or `banner` |
 | Hero figure | `hero`, `Change` | The view's one big figure (40 pt, unit 18 `DIM`), the exact value and the change under it |
 | Figure row | `figure_row`, `Figure`, `key_figures` | Two to four figures, 22 pt with the unit 13 `DIM` and the label under; a zero in `DIM`; `key_figures` puts the labels over the figures with a colour key before each, heading the chart they key |
 | Facts | `facts` | Label over value in two columns |
+| Facts line | `facts_line`, `freshness_tag` | The line under a place's name (a station, a ship, a material): the system with its copy button first, each fact a neutral tag ("0.0 ly", "L pad", "1,684 ls"), how fresh as a freshness tag; each piece wraps whole, never dotted plain text that breaks at random |
 | Meter (card) | `meter`, `kv_line` | Label and amount over a 6-pt bar; neutral until a threshold, then red or yellow with the word ("Low · 3.1 / 16 t") |
 | Card rhythm | `BLOCK`, `block_gap`, `divider`, `hairline`, `card_bottom`, `card_footer`, `card_fill` | 18 between blocks; what closes a card sits at its bottom, level with the cards beside it; a footer is a `DIM` note and a link; `card_fill` is the height that reaches the row's bottom, for a chart that fills its card |
 | Summary beside a table | `beside`, `BESIDE_FROM` | In a wide card, its heading, figures and meter at the left (a third, 320 to 420 pt) and the table they sum up beside them, 32 apart; under 980 pt of card the table goes under the summary |
@@ -228,6 +231,8 @@ sidebar) shows each one in each of its states with sample data.
 - [ ] No text in `FAINT`; nothing below 12 pt; red and blue text use their text tones.
 - [ ] Names you might paste into the game have a copy button.
 - [ ] The data says where it comes from and how fresh it is; the empty and loading states are written.
+- [ ] No loose text under the cards: each note is in the card it explains (`explain`, or a one-line `footnote`).
+- [ ] The page scrolls through `widgets::page_scroll`: nothing reaches into the scroll bar's gutter (a card's right edge, a selected row's ring, a table's last column).
 - [ ] Checked at 1000 px and at 1600×1000 with `tools\dev\shot.ps1`.
 - [ ] `docs/USER_GUIDE.md` and `CHANGELOG.md` updated when behaviour changes.
 
@@ -287,9 +292,10 @@ order, each step its own change:
    * **Market**: done, rebuilt to the canvas (`Market.dc.html`) on every tab. Each search tab is a `filter_card` (Find
      commodity keeps its one search field with the category-grouped list, Rare Goods one entry in it), a
      `results_line`, and its results in table cards on hairlines (`widgets::table`, fixed columns sized to the window,
-     two-line name cells with copy buttons, right-aligned tabular figures, `freshness` dots) that end with the live
-     feed's line: a dot and a word (Live, Connecting, Feed off), what the database holds and what the dots mean; the
-     Station tab, whose markets fill the window, has that line along the page's bottom instead of the old status bar.
+     two-line name cells with copy buttons, right-aligned tabular figures, `freshness` dots) that end with their
+     notes as an `explain` row and, under a table with an Updated column, what its dots mean (the live feed's state is
+     the toolbar's and Database & feed's, not every table's); the Station tab, whose markets fill the window, has that
+     legend along the page's bottom.
      Station: a Markets card (search, sections under `role::LABEL` headings, rows with an icon tile and a freshness dot)
      beside the markets as cards without borders (an icon tile, the name with its tags, which wrap under it in a narrow
      tile; the best price among the open markets on a green capsule with a tick, prices otherwise neutral). Database &
@@ -374,7 +380,7 @@ order, each step its own change:
      and two in a narrow window (presets as a `kv_list` with a `figure_row`; conflicts and missing essentials each a
      figure, zeros in `DIM`, over a `capped_list`; devices as two-line rows), then a `filter_card` (search, a `select` of contexts, a `chip_toggle`, Reload and the
      reference card) over a `results_line` and a `widgets::table` whose action cell is the name over its category; the
-     page scrolls itself and the table keeps at least 320 pt. Its fallback warning is a `banner`.
+     page scrolls itself, the whole table with it (no scroll window of its own). Its fallback warning is a `banner`.
    * **Main merged in** on 1 December 2026 (0.8.2: the update banner, DirectX 12, the mixed-DPI fix): the update
      banner is a `banner` above the page header; Fleet › Plan a loadout's module list keeps its 340-pt height wherever
      the slot is (GitHub issue #30: a `ScrollArea` needs `min_scrolled_height` as well as `max_height` inside a scrolling

@@ -389,7 +389,7 @@ fn controls(ui: &mut Ui, st: &mut HudUi, themes: &mut Vec<HudTheme>, playing: bo
             tip: "Your theme. Right-click to delete it.",
             picked: st.base.approx_eq(&t.matrix) && st.adjust == Adjust::default(),
         }));
-        let responses = widgets::colour_choices(ui, &tiles, 150.0);
+        let responses = widgets::colour_choices(ui, &tiles, 0.0);
         let mut remove = None;
         for (i, r) in responses.into_iter().enumerate() {
             match i.checked_sub(presets::ALL.len()) {

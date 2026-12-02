@@ -90,8 +90,6 @@ fn active_list(dir: &PresetDirectory) -> String {
 /// The contexts the list can be narrowed to, in the select's order.
 const CONTEXTS: [Context; 13] = [Context::Ship, Context::Srv, Context::OnFoot, Context::Interface, Context::GalaxyMap, Context::Scanners, Context::Fighter, Context::Multicrew, Context::Camera, Context::HoloMe, Context::General, Context::Colonisation, Context::Store];
 
-/// The table of actions keeps at least this height; the page scrolls when the window has less room under the cards.
-const TABLE_MIN: f32 = 320.0;
 /// A row of the table: an action's name over its category.
 const ROW_H: f32 = 46.0;
 
@@ -102,15 +100,14 @@ pub fn show(ui: &mut Ui, st: &mut BindsUi, data_dir: &std::path::Path, game_dir:
     if st.loaded.is_none() || st.game_dir_seen != nexus_hud::install::game_dir() {
         st.load();
     }
-    // app.rs leaves this page to scroll itself: the summary at the top, the table under it as tall as the window allows.
-    let bottom = ui.max_rect().bottom();
-    egui::ScrollArea::vertical().id_salt("bindings-page").auto_shrink([false, false]).show(ui, |ui| {
-        changed = page(ui, st, data_dir, game_dir, bottom);
+    // app.rs leaves this page to scroll itself: the summary at the top, then every row of the table.
+    widgets::page_scroll(ui, "bindings-page", |ui| {
+        changed = page(ui, st, data_dir, game_dir);
     });
     changed
 }
 
-fn page(ui: &mut Ui, st: &mut BindsUi, data_dir: &std::path::Path, game_dir: &mut Option<PathBuf>, bottom: f32) -> bool {
+fn page(ui: &mut Ui, st: &mut BindsUi, data_dir: &std::path::Path, game_dir: &mut Option<PathBuf>) -> bool {
     let mut changed = false;
     let loaded = match &st.loaded {
         Some(Ok(l)) => l,
@@ -303,11 +300,9 @@ fn page(ui: &mut Ui, st: &mut BindsUi, data_dir: &std::path::Path, game_dir: &mu
     widgets::card(ui, "", |ui| {
         let narrow = ui.available_width() < 900.0;
         let (ctx_w, key_w, axis_w) = if narrow { (96.0, 140.0, 130.0) } else { (120.0, 190.0, 190.0) };
-        let height = (bottom - ui.cursor().top() - space::CARD_PAD).max(TABLE_MIN);
+        // Every row, scrolled by the page itself rather than in a window of its own (only the rows in view are drawn).
         widgets::table(ui, if narrow { "bindings-narrow" } else { "bindings" }, |t| {
-            t.max_scroll_height(height)
-                .min_scrolled_height(height.min(TABLE_MIN))
-                .auto_shrink([false, true])
+            t.vscroll(false)
                 .column(Column::exact(ctx_w))
                 .column(widgets::flex_column(160.0))
                 .column(Column::exact(key_w))

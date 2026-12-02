@@ -275,7 +275,7 @@ fn plan_of(s: &Ship) -> Result<Plan, String> {
 
 pub fn show(ui: &mut Ui, gs: &GameState, st: &mut PlanUi) -> Option<PlanOut> {
     let Some(plan) = st.plan.clone() else {
-        egui::ScrollArea::vertical().id_salt("plan-start").auto_shrink([false, false]).show(ui, |ui| start(ui, gs, st));
+        widgets::page_scroll(ui, "plan-start", |ui| start(ui, gs, st));
         return None;
     };
     let Some(hull) = fitting::hull(&plan.hull) else {
@@ -286,7 +286,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut PlanUi) -> Option<PlanOut> {
     let reference = st.reference(hull);
     let before = reference.as_ref().and_then(|r| fitting::figures_with(r, &st.setup));
     let mut out = None;
-    egui::ScrollArea::vertical().id_salt("plan").auto_shrink([false, false]).show(ui, |ui| {
+    widgets::page_scroll(ui, "plan", |ui| {
         out = header(ui, gs, st, hull, &plan, &figures);
         // A build saved over: what Compare and the weapons' target show of it is read again.
         if let Some(name) = st.just_saved.take() {
@@ -1113,7 +1113,7 @@ fn goal_picker(ui: &mut Ui, gs: &GameState, item: &str, goal: Option<&Goal>, don
         ui.add_space(space::S8);
         ui.label(role::SECONDARY.text("Rolled")).on_hover_text("How far through the grade's range its rolls get: 100 % is a full roll, the most the grade gives");
         let mut pct = (g.roll * 100.0).round();
-        if widgets::number(ui, &mut pct, 0.0..=100.0, widgets::Steps::Through(&[0.0, 25.0, 50.0, 75.0, 100.0]), 0, " %").changed() {
+        if widgets::number_field(ui, &mut pct, 0.0..=100.0, widgets::Steps::Through(&[0.0, 25.0, 50.0, 75.0, 100.0]), 0, " %").changed() {
             edit = Some(Some(Goal { roll: (pct / 100.0).clamp(0.0, 1.0), exact: Vec::new(), ..g.clone() }));
         }
     });
@@ -1220,7 +1220,7 @@ fn exact_figures(ui: &mut Ui, item: &str, g: &Goal) -> Option<Goal> {
             // A value typed reads first: its name in `TEXT`, with the button that takes it back beside it.
             ui.label(if typed { role::SECONDARY.with_color(pal::TEXT).semibold().text(*name) } else { role::SECONDARY.text(*name) });
             let mut shown = v * scale;
-            if widgets::number(ui, &mut shown, -1e9..=1e9, widgets::Steps::By(10f64.powi(-(*decimals as i32))), *decimals, unit).changed() && shown.is_finite() {
+            if widgets::number_field(ui, &mut shown, -1e9..=1e9, widgets::Steps::By(10f64.powi(-(*decimals as i32))), *decimals, unit).changed() && shown.is_finite() {
                 let mut exact: Vec<(String, f64)> = g.exact.iter().filter(|(x, _)| x != k).cloned().collect();
                 exact.push((k.clone(), shown / scale));
                 out = Some(Goal { exact, ..g.clone() });

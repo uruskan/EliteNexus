@@ -104,14 +104,13 @@ pub fn show(ui: &mut Ui, gs: &GameState, market: &MarketService, st: &mut Coloni
         ui.add_space(GAP);
     }
 
-    widgets::footnote(
-        ui,
-        "The game records a depot's progress only while you're docked there, so every figure is from your last visit. The journal \
-         doesn't say whose project a depot is: Elite Nexus counts it as yours when your journals show you claimed its system or \
-         delivered to it.",
-    );
     *prefs != before
 }
+
+/// Where a depot card's figures come from, at the card's end.
+const DEPOT_SOURCES: &str = "The game records a depot's progress only while you're docked there, so every figure is from your last visit. The journal \
+     doesn't say whose project a depot is: Elite Nexus counts it as yours when your journals show you claimed its system or \
+     delivered to it.";
 
 /// A heading over a group of cards: its title in `role::PANEL_TITLE` and a `DIM` line under it.
 fn heading(ui: &mut Ui, title: &str, note: &str) {
@@ -177,6 +176,8 @@ fn depot_card(ui: &mut Ui, gs: &GameState, d: &Depot, inv: Involvement, now: Tim
             widgets::divider(ui);
             suppliers_section(ui, gs, d, market, st);
         }
+        widgets::block_gap(ui);
+        widgets::explain(ui, "colonisation-depot-sources", "Where these figures come from", DEPOT_SOURCES);
     });
     hide
 }

@@ -76,9 +76,19 @@ fn card_impl<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     framed(ui, card_frame(), add)
 }
 
-/// A card in `frame`: inside [`cards`], the first card of each column stretches to the row's tallest card.
+/// A card in `frame`: inside [`cards`], a cell's card stretches to the row's tallest card. A cell with several cards
+/// stacked in it stretches only its last, so the others take their content's height and follow each other directly.
 fn framed<R>(ui: &mut Ui, frame: Frame, add: impl FnOnce(&mut Ui) -> R) -> R {
-    let fill = ui.ctx().data_mut(|d| d.remove_temp::<f32>(ui.id().with(ROW_FILL)));
+    let key = ui.id().with(ROW_FILL);
+    let top = ui.cursor().top();
+    let cell = ui.ctx().data_mut(|d| {
+        let mut cell = d.get_temp::<CellFill>(key)?;
+        cell.seen += 1;
+        d.insert_temp(key, cell);
+        Some(cell)
+    });
+    // The row's bottom, as a height from this card's top: only for the cell's last card (as the last frame counted them).
+    let fill = cell.filter(|c| c.seen == c.cards).map(|c| (c.bottom - top).max(0.0));
     let (inner, natural) = frame
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -102,8 +112,9 @@ fn framed<R>(ui: &mut Ui, frame: Frame, add: impl FnOnce(&mut Ui) -> R) -> R {
             .inner
         })
         .inner;
-    if fill.is_some() {
-        ui.ctx().data_mut(|d| d.insert_temp(ui.id().with(ROW_NATURAL), natural));
+    if let (Some(c), Some(_)) = (cell, fill) {
+        // The cell's own height: the cards above this one, and this one's content.
+        ui.ctx().data_mut(|d| d.insert_temp(ui.id().with(ROW_NATURAL), top - c.top + natural));
     }
     inner
 }
@@ -111,6 +122,16 @@ fn framed<R>(ui: &mut Ui, frame: Frame, add: impl FnOnce(&mut Ui) -> R) -> R {
 const ROW_FILL: &str = "card-row-fill";
 const ROW_NATURAL: &str = "card-row-natural";
 const CARD_BOTTOM: &str = "card-bottom";
+
+/// What a cell of [`cards`] tells the cards in it: where it starts, where the row ends (its tallest card's bottom, from
+/// the frame before), how many cards it held last frame (the last of them stretches), and how many have been drawn.
+#[derive(Clone, Copy, Debug, Default)]
+struct CellFill {
+    top: f32,
+    bottom: f32,
+    cards: usize,
+    seen: usize,
+}
 
 /// What [`card_bottom`] needs from the card it's in: where the card's content ends when the card is as tall as its row
 /// (none outside a row of [`cards`], or before the row is measured), and the space it added to get there.
@@ -151,6 +172,31 @@ pub fn capped_list<R>(ui: &mut Ui, id: impl egui::AsIdSalt, max_height: f32, add
     .inner
 }
 
+/// The strip at a page's right edge that its scroll bar moves in and its content never enters.
+pub const GUTTER: f32 = space::S12;
+
+/// A page that scrolls: its content `GUTTER` narrower than the page, always, so the scroll bar never covers a card's
+/// edge, a selected row's ring or a table's last figures, and the width doesn't change (and the layout doesn't jump)
+/// as the bar comes and goes. Every page that scrolls itself uses this; `id` keeps its scroll position apart.
+pub fn page_scroll<R>(ui: &mut Ui, id: impl egui::AsIdSalt, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let inner_bar = ui.spacing().scroll.floating_allocated_width;
+    ui.scope(|ui| {
+        // The gutter is kept by hand, whether the bar shows or not.
+        ui.spacing_mut().scroll.floating_allocated_width = 0.0;
+        egui::ScrollArea::vertical()
+            .id_salt(id)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().scroll.floating_allocated_width = inner_bar;
+                let w = (ui.available_width() - GUTTER).max(0.0);
+                ui.set_max_width(w);
+                add(ui)
+            })
+            .inner
+    })
+    .inner
+}
+
 /// Builder for [`cards`].
 pub struct Cards<'a> {
     ui: &'a mut Ui,
@@ -180,12 +226,21 @@ impl Cards<'_> {
         let mut child = self.ui.new_child(egui::UiBuilder::new().id_salt(self.key.with(self.index)).max_rect(rect).layout(Layout::top_down(Align::Min)));
         let target = self.targets.get(row).copied().unwrap_or(0.0);
         let id = child.id();
-        child.ctx().data_mut(|d| d.insert_temp(id.with(ROW_FILL), target));
+        let count_key = id.with("card-cell-count");
+        let cards = child.ctx().data(|d| d.get_temp::<usize>(count_key)).unwrap_or(1).max(1);
+        child.ctx().data_mut(|d| d.insert_temp(id.with(ROW_FILL), CellFill { top: self.y, bottom: self.y + target, cards, seen: 0 }));
         add(&mut child);
-        let natural = child.ctx().data_mut(|d| {
-            d.remove_temp::<f32>(id.with(ROW_FILL));
-            d.remove_temp::<f32>(id.with(ROW_NATURAL))
+        let (natural, recount) = child.ctx().data_mut(|d| {
+            let seen = d.remove_temp::<CellFill>(id.with(ROW_FILL)).map_or(1, |c| c.seen.max(1));
+            // The next frame stretches the last card the cell holds now.
+            if seen != cards {
+                d.insert_temp(count_key, seen);
+            }
+            (d.remove_temp::<f32>(id.with(ROW_NATURAL)), seen != cards)
         });
+        if recount {
+            child.ctx().request_repaint();
+        }
         self.row_natural = self.row_natural.max(natural.unwrap_or(0.0));
         self.row_h = self.row_h.max(child.min_rect().height());
         self.index += 1;
@@ -418,6 +473,60 @@ pub fn footnote(ui: &mut Ui, text: &str) {
         ui.add(egui::Label::new(CAPTION.text(egui_phosphor::regular::INFO)).selectable(false));
         ui.add(egui::Label::new(CAPTION.paragraph(text)).wrap());
     });
+}
+
+/// An explanation inside the card it explains (where its figures come from, what it can't show, how it works): a row
+/// with an info icon, a short `title` ("Where these figures come from") and a caret, closed by default; a click opens
+/// the full `text` under it (paragraphs split at blank lines), and the app remembers it open or closed (`key`, unique
+/// to this explanation, keeps that across starts). Nothing that changes what to do right now goes here: that is a
+/// [`callout`] or a [`banner`].
+pub fn explain(ui: &mut Ui, key: &str, title: &str, text: &str) {
+    explain_with(ui, key, title, |ui| {
+        for para in text.split("\n\n").filter(|p| !p.trim().is_empty()) {
+            ui.add(egui::Label::new(role::SECONDARY.paragraph(para.trim())).wrap());
+        }
+    });
+}
+
+/// [`explain`] with content of its own when open (several notes, a list).
+pub fn explain_with(ui: &mut Ui, key: &str, title: &str, add: impl FnOnce(&mut Ui)) {
+    use egui_phosphor::regular as icon;
+    let id = egui::Id::new(("explain", key));
+    let mut open = ui.data_mut(|d| *d.get_persisted_mut_or(id, false));
+    let caret = if open { icon::CARET_UP } else { icon::CARET_DOWN };
+    let galley = ui.painter().layout_no_wrap(title.to_owned(), role::SECONDARY.semibold().font(), pal::DIM);
+    let lead = 16.0 + space::S8;
+    let size = Vec2::new(lead + galley.size().x + space::S8 + 12.0, galley.size().y.max(20.0) + 4.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    resp.widget_info(|| WidgetInfo::selected(WidgetType::CollapsingHeader, true, open, title));
+    if resp.clicked() {
+        open = !open;
+        ui.data_mut(|d| d.insert_persisted(id, open));
+    }
+    if ui.is_rect_visible(rect) {
+        let ink = if resp.hovered() { pal::TEXT } else { pal::DIM };
+        let p = ui.painter();
+        let y = rect.center().y;
+        p.text(Pos2::new(rect.left() + 8.0, y), Align2::CENTER_CENTER, icon::INFO, FontId::proportional(15.0), ink);
+        p.galley(Pos2::new(rect.left() + lead, y - galley.size().y / 2.0), galley.clone(), ink);
+        p.text(Pos2::new(rect.left() + lead + galley.size().x + space::S8 + 6.0, y), Align2::CENTER_CENTER, caret, FontId::proportional(12.0), ink);
+        if resp.has_focus() {
+            p.rect_stroke(rect.expand(2.0), corner::CHIP, Stroke::new(2.0, pal::ACCENT), egui::StrokeKind::Outside);
+        }
+    }
+    if open {
+        ui.add_space(space::S4);
+        // Under the title, in from the icon; at most a comfortable reading width.
+        ui.horizontal_top(|ui| {
+            ui.add_space(lead);
+            ui.vertical(|ui| {
+                ui.set_max_width((ui.available_width()).min(820.0));
+                ui.spacing_mut().item_spacing.y = space::S8;
+                add(ui);
+            });
+        });
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -727,18 +836,57 @@ pub fn kv_list<'a>(ui: &mut Ui, rows: impl IntoIterator<Item = (&'a str, RichTex
 /// How fresh something is (a price, a scan): a dot and its age, "41 min ago", in `DIM`. The dot is `GOOD` under an hour
 /// old, `GRAY` up to 12 hours, `WARN` when older. `age_secs` is its age in seconds.
 pub fn freshness(ui: &mut Ui, age_secs: i64) -> Response {
-    let dot = if age_secs < 3600 {
-        pal::GOOD
-    } else if age_secs <= 43_200 {
-        pal::GRAY
-    } else {
-        pal::WARN
-    };
+    let dot = freshness_colour(age_secs);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 7.0;
         let (r, _) = ui.allocate_exact_size(Vec2::new(7.0, role::SECONDARY.line), Sense::hover());
         ui.painter().circle_filled(r.center(), 3.5, dot);
         ui.label(role::SECONDARY.text(age_text(age_secs)))
+    })
+    .inner
+}
+
+/// [`freshness`]'s dot for an age: `GOOD` under an hour, `GRAY` up to 12 hours, `WARN` older.
+fn freshness_colour(age_secs: i64) -> Color32 {
+    if age_secs < 3600 {
+        pal::GOOD
+    } else if age_secs <= 43_200 {
+        pal::GRAY
+    } else {
+        pal::WARN
+    }
+}
+
+/// [`freshness`] as a tag, for a line of tags ([`facts_line`]): a neutral badge with the dot and the age.
+pub fn freshness_tag(ui: &mut Ui, age_secs: i64) -> Response {
+    badge_dot(ui, &age_text(age_secs), freshness_colour(age_secs))
+}
+
+/// The facts under a place's name (a station, a carrier, a ship): its system with a copy button first, then each fact
+/// as a neutral tag ("0.0 ly", "L pad", "1,684 ls"), then how fresh with [`freshness_tag`]; `more` adds tags of its own
+/// after them. Each piece wraps whole onto the next line when the width runs out, never breaking inside, so a narrow
+/// card shows the same line in two rows rather than cut at random. Returns the freshness tag's response.
+pub fn facts_line(ui: &mut Ui, system: Option<&str>, facts: &[String], age_secs: Option<i64>, more: impl FnOnce(&mut Ui)) -> Option<Response> {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::splat(TAG_GAP);
+        ui.spacing_mut().interact_size.y = 0.0;
+        if let Some(system) = system.filter(|s| !s.is_empty()) {
+            // The name and its button as one piece, so they wrap together.
+            let text = ui.painter().layout_no_wrap(system.to_owned(), role::SECONDARY.font(), pal::DIM).size().x;
+            let size = Vec2::new((text.ceil() + 2.0 + 26.0).min(ui.max_rect().width()), 26.0);
+            // From the right, so a name too long for the line is cut short and its button stays.
+            ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                copy_icon(ui, system);
+                ui.add(egui::Label::new(role::SECONDARY.text(system)).truncate());
+            });
+        }
+        for f in facts {
+            badge(ui, f, pal::TEXT);
+        }
+        let fresh = age_secs.map(|a| freshness_tag(ui, a));
+        more(ui);
+        fresh
     })
     .inner
 }
@@ -1207,8 +1355,23 @@ impl<'a> Body<'a> {
     /// Rows of their own heights, one per row in order (rows of wrapped badges: [`badge_wrap_height`]); only those in
     /// view are drawn.
     pub fn heterogeneous_rows(self, heights: impl Iterator<Item = f32>, mut add: impl FnMut(Row<'_, '_>)) {
-        let line = self.line;
-        self.inner.heterogeneous_rows(heights, |r| add(Row::new(r, line.clone())));
+        let Body { mut inner, line } = self;
+        let heights: Vec<f32> = heights.collect();
+        // egui_extras skips the rows above the view and allocates their height, but once every row has scrolled above
+        // it allocates none: the table, and the card around it, shrink to the heading, and everything under them on
+        // the page jumps up while you scroll (Engineering › Synthesis). Then the rows' room is taken as one empty row.
+        let ui = inner.ui_mut();
+        let gap = ui.spacing().item_spacing.y;
+        let above = ui.clip_rect().top() - ui.max_rect().top();
+        let total: f32 = heights.iter().map(|h| h + gap).sum();
+        if !heights.is_empty() && total < above {
+            // One empty cell: a row with none takes no height.
+            inner.row((total - gap).max(0.0), |mut r| {
+                r.col(|_| {});
+            });
+            return;
+        }
+        inner.heterogeneous_rows(heights.into_iter(), |r| add(Row::new(r, line.clone())));
     }
     /// The columns' widths as laid out this frame, for sizing rows before they're drawn.
     pub fn widths(&self) -> &[f32] {
@@ -1734,52 +1897,10 @@ pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
     .inner
 }
 
-/// A − n + stepper on a glass capsule (macOS 26). Returns true when the value changed.
+/// A count stepped one at a time (rolls, a grade): a [`whole_field`] stepping by 1, the one stepper of the kit. Returns
+/// true when the value changed.
 pub fn stepper(ui: &mut Ui, value: &mut u32, range: std::ops::RangeInclusive<u32>) -> bool {
-    const H: f32 = 28.0;
-    const SIDE: f32 = 30.0;
-    let (lo, hi) = (*range.start(), *range.end());
-    let before = *value;
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(SIDE * 2.0 + 34.0, H), Sense::hover());
-    let minus = Rect::from_min_size(rect.min, Vec2::new(SIDE, H));
-    let plus = Rect::from_min_size(Pos2::new(rect.right() - SIDE, rect.top()), Vec2::new(SIDE, H));
-    let m = ui.interact(minus, resp.id.with("minus"), Sense::click());
-    let p = ui.interact(plus, resp.id.with("plus"), Sense::click());
-    if m.clicked() && *value > lo {
-        *value -= 1;
-    }
-    if p.clicked() && *value < hi {
-        *value += 1;
-    }
-    *value = (*value).clamp(lo, hi);
-    if ui.is_rect_visible(rect) {
-        let painter = ui.painter();
-        control_glass(painter, rect);
-        let r = CornerRadius::same((H / 2.0) as u8);
-        for (half, sense, enabled, glyph) in [(minus, &m, *value > lo, egui_phosphor::regular::MINUS), (plus, &p, *value < hi, egui_phosphor::regular::PLUS)] {
-            if enabled && sense.hovered() {
-                let wash = if sense.is_pointer_button_down_on() { 30 } else { 14 };
-                painter.with_clip_rect(half).rect_filled(rect, r, Color32::from_white_alpha(wash));
-            }
-            painter.text(half.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(size::CALLOUT), if enabled { pal::TEXT } else { pal::FAINT });
-        }
-        for x in [minus.right(), plus.left()] {
-            painter.vline(x, rect.y_range().shrink(7.0), Stroke::new(1.0, Color32::from_white_alpha(22)));
-        }
-        painter.text(rect.center(), Align2::CENTER_CENTER, value.to_string(), display(size::CALLOUT), pal::TEXT);
-    }
-    *value != before
-}
-
-/// The glass of a control (macOS 26): a light translucent fill, a hairline rim that brightens along
-/// the top edge, and a small contact shadow.
-fn control_glass(p: &egui::Painter, rect: Rect) {
-    let r = CornerRadius::same((rect.height() / 2.0).min(255.0) as u8);
-    p.add(Shadow { offset: [0, 1], blur: 4, spread: 0, color: Color32::from_black_alpha(70) }.as_shape(rect, r));
-    p.rect_filled(rect, r, Color32::from_white_alpha(16));
-    p.rect_stroke(rect, r, Stroke::new(1.0, Color32::from_white_alpha(14)), egui::StrokeKind::Inside);
-    let top = Rect::from_min_max(rect.min, Pos2::new(rect.max.x, rect.center().y));
-    p.with_clip_rect(top).rect_stroke(rect, r, Stroke::new(1.0, Color32::from_white_alpha(34)), egui::StrokeKind::Inside);
+    whole_field(ui, value, range, Steps::By(1.0), "").changed()
 }
 
 fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
@@ -1866,8 +1987,29 @@ pub fn action(ui: &mut Ui, text: &str, kind: Action, look: Option<Look>) -> Resp
 
 /// A button that waits on something (a route being plotted): a spinner and what it's doing, not clickable.
 pub fn busy_button(ui: &mut Ui, text: &str) -> Response {
+    busy_sized(ui, text, CONTROL_H)
+}
+
+/// [`busy_button`] as tall as a form's fields ([`FIELD_H`]): what an [`action_tall`] shows while it runs.
+pub fn busy_tall(ui: &mut Ui, text: &str) -> Response {
+    busy_sized(ui, text, FIELD_H)
+}
+
+/// The search at the end of a [`filter_card`] row of form fields: [`action_tall`] in the primary look, with a
+/// magnifying glass before `text`, or [`busy_tall`] saying `busy_text` while it runs. True when clicked.
+pub fn search_action(ui: &mut Ui, text: &str, busy: Option<&str>) -> bool {
+    match busy {
+        Some(b) => {
+            busy_tall(ui, b);
+            false
+        }
+        None => action_tall(ui, &format!("{} {text}", egui_phosphor::regular::MAGNIFYING_GLASS), Action::Primary).clicked(),
+    }
+}
+
+fn busy_sized(ui: &mut Ui, text: &str, height: f32) -> Response {
     let galley = ui.painter().layout_no_wrap(text.to_owned(), BUTTON_LABEL.font(), pal::DIM);
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + 2.0 * 14.0 + 14.0 + space::S8, CONTROL_H), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + 2.0 * 14.0 + 14.0 + space::S8, height), Sense::hover());
     resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, false, text));
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
@@ -1978,7 +2120,7 @@ pub fn disclosure(ui: &mut Ui, open: &mut bool, label: &str) -> bool {
     *open
 }
 
-/// How [`number`]'s − and + move its value.
+/// How [`number_field`]'s − and + move its value.
 #[derive(Debug, Clone, Copy)]
 pub enum Steps<'a> {
     /// To the next multiple of this (1 ly, 5 %).
@@ -2001,108 +2143,16 @@ impl Steps<'_> {
     }
 }
 
-/// A number to type or step (macOS 26's stepper and its field in one glass capsule): − and + move it by `steps`, a
-/// click on the value types a new one (read by [`parse_typed`]: "50k" is 50,000), a drag across it slides it. Kept
-/// within `range`, written with `decimals` places, its thousands grouped, and `suffix` after it (" ly"). The response
-/// is the value's and reports `changed()` whichever way it changed.
+/// The old name of [`number_field`], kept so callers still build: it draws the same 36-pt field. Use [`number_field`].
+#[allow(dead_code)]
 pub fn number(ui: &mut Ui, value: &mut f64, range: std::ops::RangeInclusive<f64>, steps: Steps, decimals: usize, suffix: &str) -> Response {
-    const H: f32 = 28.0;
-    let (lo, hi) = (*range.start(), *range.end());
-    let before = *value;
-    // Room for the widest value, so the capsule keeps its size as the value changes.
-    let widest = [lo, hi].map(|v| ui.painter().layout_no_wrap(format!("{}{suffix}", grouped(v, decimals)), FontId::proportional(size::CALLOUT), pal::TEXT).size().x);
-    let mid = widest[0].max(widest[1]) + 18.0;
-    // The glass goes under the controls, so its place is kept before they're drawn.
-    let under = ui.painter().add(egui::Shape::Noop);
-    // − value +, left to right even in a right-to-left row (a grouped list's trailing control), which would turn it round.
-    let row = ui.allocate_ui_with_layout(Vec2::new(28.0 * 2.0 + mid, H), Layout::left_to_right(Align::Center), |ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        let minus = step_half(ui, egui_phosphor::regular::MINUS, *value > lo, true);
-        let mut resp = ui
-            .scope(|ui| {
-                let s = ui.style_mut();
-                s.spacing.interact_size = Vec2::new(mid, H);
-                s.spacing.button_padding = Vec2::new(8.0, 0.0);
-                let w = &mut s.visuals.widgets;
-                for v in [&mut w.inactive, &mut w.hovered, &mut w.active] {
-                    v.bg_stroke = Stroke::NONE;
-                    v.expansion = 0.0;
-                    v.corner_radius = CornerRadius::same(6);
-                }
-                w.inactive.weak_bg_fill = Color32::TRANSPARENT;
-                w.hovered.weak_bg_fill = Color32::from_white_alpha(10);
-                w.active.weak_bg_fill = Color32::from_white_alpha(18);
-                let speed = match steps {
-                    Steps::By(d) => d / 4.0,
-                    Steps::Through(_) => (hi - lo) / 600.0,
-                };
-                ui.add(
-                    egui::DragValue::new(&mut *value)
-                        .range(range.clone())
-                        .speed(speed)
-                        .fixed_decimals(decimals)
-                        .suffix(suffix)
-                        .custom_formatter(move |v, _| grouped(v, decimals))
-                        .custom_parser(move |s| parse_typed(s, suffix)),
-                )
-            })
-            .inner;
-        let plus = step_half(ui, egui_phosphor::regular::PLUS, *value < hi, false);
-        let round = |v: f64| {
-            let k = 10f64.powi(decimals as i32);
-            ((v * k).round() / k).clamp(lo, hi)
-        };
-        if minus.clicked() {
-            *value = round(steps.step(*value, false, lo, hi));
-        }
-        if plus.clicked() {
-            *value = round(steps.step(*value, true, lo, hi));
-        }
-        if *value != before {
-            resp.mark_changed();
-        }
-        (resp, minus.rect.right(), plus.rect.left())
-    });
-    let (resp, left, right) = row.inner;
-    let rect = row.response.rect;
-    let r = CornerRadius::same((rect.height() / 2.0).min(255.0) as u8);
-    ui.painter().set(
-        under,
-        egui::Shape::Vec(vec![
-            Shadow { offset: [0, 1], blur: 4, spread: 0, color: Color32::from_black_alpha(70) }.as_shape(rect, r).into(),
-            egui::Shape::rect_filled(rect, r, Color32::from_white_alpha(16)),
-        ]),
-    );
-    let p = ui.painter();
-    p.rect_stroke(rect, r, Stroke::new(1.0, Color32::from_white_alpha(14)), egui::StrokeKind::Inside);
-    let top = Rect::from_min_max(rect.min, Pos2::new(rect.max.x, rect.center().y));
-    p.with_clip_rect(top).rect_stroke(rect, r, Stroke::new(1.0, Color32::from_white_alpha(34)), egui::StrokeKind::Inside);
-    for x in [left, right] {
-        p.vline(x, rect.y_range().shrink(7.0), Stroke::new(1.0, Color32::from_white_alpha(22)));
-    }
-    resp
+    number_field(ui, value, range, steps, decimals, suffix)
 }
 
-/// A [`number`] of whole units (stops, light years, percent).
+/// The old name of [`whole_field`], kept so callers still build: it draws the same 36-pt field. Use [`whole_field`].
+#[allow(dead_code)]
 pub fn whole(ui: &mut Ui, value: &mut u32, range: std::ops::RangeInclusive<u32>, steps: Steps, suffix: &str) -> Response {
-    let mut v = f64::from(*value);
-    let resp = number(ui, &mut v, f64::from(*range.start())..=f64::from(*range.end()), steps, 0, suffix);
-    *value = (v.round().max(0.0) as u32).clamp(*range.start(), *range.end());
-    resp
-}
-
-/// The − or + end of a [`number`] capsule.
-fn step_half(ui: &mut Ui, glyph: &str, enabled: bool, left: bool) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(28.0), if enabled { Sense::click() } else { Sense::hover() });
-    if ui.is_rect_visible(rect) {
-        let p = ui.painter();
-        if enabled && resp.hovered() {
-            let round = if left { CornerRadius { nw: 14, sw: 14, ne: 0, se: 0 } } else { CornerRadius { nw: 0, sw: 0, ne: 14, se: 14 } };
-            p.rect_filled(rect, round, Color32::from_white_alpha(if resp.is_pointer_button_down_on() { 30 } else { 14 }));
-        }
-        p.text(rect.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(size::CALLOUT), if enabled { pal::TEXT } else { pal::FAINT });
-    }
-    resp
+    whole_field(ui, value, range, steps, suffix)
 }
 
 /// `v` with `decimals` places and its thousands grouped: 50,000 or 19.6.
@@ -2238,26 +2288,34 @@ pub struct ColourChoice<'a> {
     pub picked: bool,
 }
 
-/// Options that are colours (a HUD theme): tiles on `FIELD` with a hairline, each a dot in its colour and its name,
-/// equal tiles side by side, each at least `min_width` wide, 8 apart, wrapping onto more rows as the window narrows; the
-/// one picked is ringed in the accent colour, as [`choices`] rings its card. Returns each tile's response, in the
+/// Options that are colours (a HUD theme): compact chips on `FIELD` with a hairline, each a dot in its colour and its
+/// name, as wide as the name (at least `min_width`), 6 apart, wrapping whole onto more lines as the width runs out; the
+/// one picked is ringed in the accent colour, as [`choices`] rings its card. Returns each chip's response, in the
 /// options' order, for its click and its context menu.
 pub fn colour_choices(ui: &mut Ui, options: &[ColourChoice<'_>], min_width: f32) -> Vec<Response> {
-    const H: f32 = FIELD_H + 4.0;
+    const H: f32 = CONTROL_H + 4.0;
     const PAD: f32 = space::S12;
     const DOT: f32 = 6.0;
-    let gap = space::S8;
+    let gap = TAG_GAP;
     let base = ui.id().with(("colour-choices", ui.next_auto_id()));
     let avail = ui.available_width();
-    let cols = (((avail + gap) / (min_width + gap)).floor() as usize).clamp(1, options.len().max(1));
-    let w = (avail - gap * (cols as f32 - 1.0)) / cols as f32;
+    let left = PAD + 2.0 * DOT + space::S8;
+    // Measured in the picked chip's SemiBold, so a chip keeps its width as the pick moves.
+    let widths: Vec<f32> = options
+        .iter()
+        .map(|o| (left + ui.painter().layout_no_wrap(o.title.to_owned(), role::BODY.semibold().font(), pal::TEXT).size().x + PAD).max(min_width).min(avail))
+        .collect();
+    let lines = wrap_lines(&widths, avail, gap);
     let mut out = Vec::with_capacity(options.len());
-    let rows = options.len().div_ceil(cols);
-    for (row, cells) in options.chunks(cols).enumerate() {
+    let rows = lines.len();
+    for (row, line) in lines.into_iter().enumerate() {
         let (band, _) = ui.allocate_exact_size(Vec2::new(avail, H), Sense::hover());
-        for (j, o) in cells.iter().enumerate() {
-            let i = row * cols + j;
-            let rect = Rect::from_min_size(Pos2::new(band.left() + j as f32 * (w + gap), band.top()), Vec2::new(w, H));
+        let mut x = band.left();
+        for i in line {
+            let o = &options[i];
+            let w = widths[i];
+            let rect = Rect::from_min_size(Pos2::new(x, band.top()), Vec2::new(w, H));
+            x += w + gap;
             let resp = ui.interact(rect, base.with(i), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
             resp.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, o.picked, o.title));
             if ui.is_rect_visible(rect) {
@@ -2276,7 +2334,6 @@ pub fn colour_choices(ui: &mut Ui, options: &[ColourChoice<'_>], min_width: f32)
                 // A dark colour still shows its edge on the well.
                 p.circle_stroke(dot, DOT, Stroke::new(1.0, pal::CARD_HI));
                 let font = if o.picked { role::BODY.semibold().font() } else { BUTTON_LABEL.font() };
-                let left = PAD + 2.0 * DOT + space::S8;
                 let name = truncated(p, o.title, font, pal::TEXT, (w - left - PAD).max(0.0));
                 p.galley(Pos2::new(rect.left() + left, rect.center().y - name.size().y / 2.0), name, pal::TEXT);
             }
@@ -3970,6 +4027,44 @@ pub mod island {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// How tall a page is that holds a table of rows of their own heights and 1,000 points under it, scrolled down by
+    /// `offset`, after a few frames.
+    fn page_height(offset: f32) -> f32 {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut height = 0.0;
+        for _ in 0..4 {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 400.0))), ..Default::default() };
+            let mut frame = ctx.run_ui(input, |ui| {
+                let out = egui::ScrollArea::vertical().vertical_scroll_offset(offset).show(ui, |ui| {
+                    table(ui, "rows", |t| {
+                        t.vscroll(false).column(egui_extras::Column::remainder()).body(|body| {
+                            body.heterogeneous_rows([40.0, 60.0, 80.0, 50.0].into_iter(), |mut row| {
+                                row.col(|ui| {
+                                    ui.label("row");
+                                });
+                            });
+                        });
+                    });
+                    ui.add_space(1000.0);
+                });
+                height = out.content_size.y;
+            });
+            // Nothing is painted here: the font atlas egui would upload is dropped.
+            frame.textures_delta.clear();
+        }
+        height
+    }
+
+    #[test]
+    fn a_table_scrolled_out_of_view_above_keeps_its_height() {
+        // Engineering › Synthesis: once all of a table's rows were above the view, egui_extras gave them no room, the
+        // page got shorter and everything under the table jumped up.
+        let top = page_height(0.0);
+        assert!((page_height(150.0) - top).abs() < 0.5);
+        assert!((page_height(600.0) - top).abs() < 0.5, "{} vs {top}", page_height(600.0));
+    }
 
     #[test]
     fn a_heading_sorts_reverses_and_lets_go() {

@@ -181,22 +181,22 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut ExplorationUi, high_value: i64
         Tab::Current => {
             let addr = st.system.or(gs.exploration.current);
             // The whole tab scrolls (the bodies table draws only the rows in view), each system from its top.
-            egui::ScrollArea::vertical().id_salt(("current-system", addr)).auto_shrink([false, false]).show(ui, |ui| match addr.and_then(|a| gs.exploration.systems.get(&a)) {
+            widgets::page_scroll(ui, ("current-system", addr), |ui| match addr.and_then(|a| gs.exploration.systems.get(&a)) {
                 Some(sys) => system_view(ui, gs, sys, st, high_value),
                 None => nothing_scanned(ui, gs, None, st),
             });
         }
         Tab::Find => {
-            egui::ScrollArea::vertical().id_salt("find-bodies").auto_shrink([false, false]).show(ui, |ui| follow = find_bodies(ui, gs, &mut st.find, spansh, rt));
+            widgets::page_scroll(ui, "find-bodies", |ui| follow = find_bodies(ui, gs, &mut st.find, spansh, rt));
         }
         Tab::Unsold => {
-            egui::ScrollArea::vertical().id_salt("exploration-unsold").auto_shrink([false, false]).show(ui, |ui| unsold_view(ui, gs, st));
+            widgets::page_scroll(ui, "exploration-unsold", |ui| unsold_view(ui, gs, st));
         }
         Tab::History => {
-            egui::ScrollArea::vertical().id_salt("exploration-history").auto_shrink([false, false]).show(ui, |ui| history(ui, gs, st));
+            widgets::page_scroll(ui, "exploration-history", |ui| history(ui, gs, st));
         }
         Tab::Codex => {
-            egui::ScrollArea::vertical().id_salt("exploration-codex-tab").auto_shrink([false, false]).show(ui, |ui| codex(ui, gs, st));
+            widgets::page_scroll(ui, "exploration-codex-tab", |ui| codex(ui, gs, st));
         }
     }
     follow
@@ -433,41 +433,35 @@ fn find_bodies(ui: &mut Ui, gs: &GameState, f: &mut FindBodies, spansh: &nexus_s
     let ship = gs.fleet.current().map(|s| s.type_name.clone()).filter(|n| !n.is_empty()).map_or_else(|| "your ship".to_string(), |n| format!("your {n}"));
     widgets::filter_card(ui, |c| {
         c.field("From", "Where the tour starts: empty for where you are now.", |ui| {
-            ui.add(egui::TextEdit::singleline(&mut f.from).hint_text(format!("From {}", gs.location.system)).desired_width(200.0).margin(egui::Margin::symmetric(10, 6)));
+            widgets::text_field(ui, &mut f.from, &format!("From {}", gs.location.system), 220.0);
         });
         c.field("Bodies", "Which bodies the tour looks for", |ui| {
             widgets::segmented(ui, &mut f.kind, &[(BodyFilter::All, "All valuable"), (BodyFilter::EarthLike, "Earth-likes"), (BodyFilter::Ammonia, "Ammonia worlds"), (BodyFilter::RockyHmc, "Rocky & metal-rich")]);
         });
         c.field("Within", "How far from the start Spansh looks, up to 1,000 ly. When it finds nothing (it skips populated systems), the search widens by itself.", |ui| {
-            widgets::whole(ui, &mut f.radius, limits::RADIUS_LY, Steps::Through(&RADII), " ly");
+            widgets::whole_field(ui, &mut f.radius, limits::RADIUS_LY, Steps::Through(&RADII), " ly");
         });
         c.field("Stops", "Systems in the tour: Spansh plans up to 2,000.", |ui| {
-            widgets::whole(ui, &mut f.systems, limits::SYSTEMS, Steps::Through(&STOPS), "");
+            widgets::whole_field(ui, &mut f.systems, limits::SYSTEMS, Steps::Through(&STOPS), "");
         });
         c.field("Jump range", &format!("Follows {ship}'s range until you change it. Spansh plans with 10 to 100 ly."), |ui| {
-            widgets::number(ui, &mut f.range, limits::RANGE_LY, Steps::By(1.0), 1, " ly");
+            widgets::number_field(ui, &mut f.range, limits::RANGE_LY, Steps::By(1.0), 1, " ly");
         });
         if f.kind == BodyFilter::All {
             c.field("Bodies worth at least", "Bodies worth less than this are left out of the tour.", |ui| {
                 let mut m = f.min_value as f64 / 1e6;
-                if widgets::number(ui, &mut m, 0.0..=50.0, Steps::Through(&WORTH), 2, " M Cr").changed() {
+                if widgets::number_field(ui, &mut m, 0.0..=50.0, Steps::Through(&WORTH), 2, " M Cr").changed() {
                     f.min_value = (m * 1e6).round() as u64;
                 }
             });
         }
         c.field("Furthest from the star", "Bodies further out take long to reach in supercruise.", |ui| {
-            widgets::whole(ui, &mut f.max_ls, 100..=1_000_000, Steps::Through(&FURTHEST), " ls");
+            widgets::whole_field(ui, &mut f.max_ls, 100..=1_000_000, Steps::Through(&FURTHEST), " ls");
         });
         c.field("Values", "What a body is worth to you: once mapped with the Detailed Surface Scanner, or from the FSS scan alone (quicker, but it pays much less).", |ui| {
             widgets::segmented(ui, &mut f.mapping, &[(true, "If I map them"), (false, "Scan only")]);
         });
-        c.action(|ui| {
-            if busy {
-                widgets::busy_button(ui, "Searching…");
-            } else {
-                search |= widgets::primary_button(ui, &format!("{} Search", icon::MAGNIFYING_GLASS)).clicked();
-            }
-        });
+        c.action(|ui| search |= widgets::search_action(ui, "Search", busy.then_some("Searching…")));
     });
     if search && !busy {
         let from = match f.from.trim() {

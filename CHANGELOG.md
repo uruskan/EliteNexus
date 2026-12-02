@@ -25,9 +25,23 @@ release time that section becomes the new version and the release workflow publi
 - **Galaxy map**: the distance to what you pick is the real one; it was measured across the flat map, leaving out how
   far above or below the galactic plane it is. Shinrarta Dezhra was drawn in the wrong place, and a second landmark for
   Colonia, under its old name, is gone.
+- **Cards ran under the scroll bar**: on a page that scrolls, the bar sat on top of the cards' right edge. Pages now
+  keep a gutter for it.
+- **Scrolling past a tall table jumped** (Engineering › Synthesis, Suits & weapons): once a table with rows of
+  different heights had scrolled out of view above, it lost its height for a frame, and the page leapt. It now keeps
+  it.
+- **Bindings' table scrolled in a small window of its own**: the page now scrolls it, so the whole window shows rows.
 
 ### Changed
 
+- **Explanations fold into their cards**: where a card's figures come from, what it can't show and how it works now
+  sit at the end of that card as a line with an info icon and a short title ("Where these figures come from"); a click
+  opens the whole text, and the app remembers what you opened. Nothing was cut. Warnings that change what to do now
+  stay in view. On Mining › Where to mine, Statistics, Colonisation, Combat, Fleet › Where to buy and Market.
+- **Market's tables end more quietly**: the live feed's line ("Live · 12 msgs/min …") is gone from every table; the
+  feed's state stays in the toolbar and on Database & feed. A table with an Updated column ends with what its dots
+  mean, small. Database & feed's cards are as tall as their content, and its latest messages scroll in a box of their
+  own, so the page no longer jumps as messages arrive.
 - **A quieter, clearer look** (the first part of the redesign, docs/DESIGN.md): card titles are small and grey
   instead of coloured with an icon, so what a card holds reads first; figures set their unit smaller and grey
   (`19.6 ly`, `35.5 M Cr`); meters are slim, with an amount beside them instead of inside; badges are small rounded

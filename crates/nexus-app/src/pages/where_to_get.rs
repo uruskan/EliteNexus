@@ -379,14 +379,14 @@ fn head(ui: &mut Ui, wanted: &Wanted) -> bool {
     let what = match wanted {
         Wanted::Material(m) => {
             let family = match m.raw_category() {
-                Some(c) => format!("category {c}"),
+                Some(c) => format!("Category {c}"),
                 None => format!("{} family", m.category),
             };
-            format!("{} material · grade {} · {family}", m.kind.label(), m.grade)
+            vec![format!("{} material", m.kind.label()), format!("Grade {}", m.grade), family]
         }
-        Wanted::Commodity(c) if !c.category.is_empty() => format!("Commodity · {}", c.category),
-        Wanted::Commodity(_) => "Commodity".into(),
-        Wanted::Other(_) => String::new(),
+        Wanted::Commodity(c) if !c.category.is_empty() => vec!["Commodity".into(), c.category.clone()],
+        Wanted::Commodity(_) => vec!["Commodity".into()],
+        Wanted::Other(_) => Vec::new(),
     };
     ui.horizontal(|ui| {
         ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
@@ -396,7 +396,7 @@ fn head(ui: &mut Ui, wanted: &Wanted) -> bool {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     ui.add(egui::Label::new(role::BODY.semibold().text(format!("Where to get {}", wanted.name()))).wrap());
                     if !what.is_empty() {
-                        ui.add(egui::Label::new(role::SECONDARY.text(what)).wrap());
+                        widgets::facts_line(ui, None, &what, None, |_| {});
                     }
                 });
             });

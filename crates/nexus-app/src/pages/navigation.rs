@@ -462,7 +462,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut NavUi, auto_copy: &mut bool, c
     follow_switch(&mut st.overcharge, &mut st.auto_overcharge, overcharges(gs.fleet.current()));
     let mut changed = false;
     // The whole page scrolls (the route table draws only the rows in view).
-    egui::ScrollArea::vertical().id_salt("navigation").auto_shrink([false, false]).show(ui, |ui| {
+    widgets::page_scroll(ui, "navigation", |ui| {
         changed = page(ui, gs, st, auto_copy, carrier, spansh, db, rt);
     });
     changed
@@ -680,7 +680,7 @@ fn plot_width(ui: &Ui) -> f32 {
 fn plot_button(ui: &mut Ui, busy: bool, width: f32) -> bool {
     unlabelled_at(ui, width, |ui| {
         if busy {
-            widgets::busy_button(ui, "Plotting…");
+            widgets::busy_tall(ui, "Plotting…");
             false
         } else {
             widgets::action_tall(ui, "Plot route", widgets::Action::Primary).clicked()

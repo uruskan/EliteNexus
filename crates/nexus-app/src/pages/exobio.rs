@@ -240,14 +240,12 @@ fn bonus_hunt(ui: &mut Ui, gs: &GameState, st: &mut ExobioUi, spansh: &nexus_spa
     widgets::filter_card(ui, |f| {
         f.field("Species", "Species worth 10 M Cr or more, the most valuable first, with what each pays the first to log it", |ui| {
             if let Some(cur) = cur {
-                egui::ComboBox::from_id_salt("untouched-species")
-                    .width(300.0)
-                    .selected_text(format!("{} · {} first logged", cur.name, short_credits(nexus_data::bio_predict::payout(cur.value, true))))
-                    .show_ui(ui, |ui| {
-                        for (i, s) in targets.iter().enumerate() {
-                            ui.selectable_value(&mut st.target, i, format!("{} · {} ({} first logged)", s.name, short_credits(s.value), short_credits(nexus_data::bio_predict::payout(s.value, true))));
-                        }
-                    });
+                let picked = format!("{} · {} first logged", cur.name, short_credits(nexus_data::bio_predict::payout(cur.value, true)));
+                widgets::select(ui, "untouched-species", &picked, 300.0, |ui| {
+                    for (i, s) in targets.iter().enumerate() {
+                        ui.selectable_value(&mut st.target, i, format!("{} · {} ({} first logged)", s.name, short_credits(s.value), short_credits(nexus_data::bio_predict::payout(s.value, true))));
+                    }
+                });
             }
         });
         f.field(
@@ -259,10 +257,10 @@ fn bonus_hunt(ui: &mut Ui, gs: &GameState, st: &mut ExobioUi, spansh: &nexus_spa
         );
         f.action(|ui| {
             if busy {
-                widgets::busy_button(ui, "Searching…");
+                widgets::busy_tall(ui, "Searching…");
             } else {
                 search = ui
-                    .add_enabled_ui(origin.is_some(), |ui| widgets::primary_button(ui, &format!("{} Search", icon::MAGNIFYING_GLASS)))
+                    .add_enabled_ui(origin.is_some(), |ui| widgets::action_tall(ui, &format!("{} Search", icon::MAGNIFYING_GLASS), widgets::Action::Primary))
                     .inner
                     .on_disabled_hover_text("Where you are isn't known yet: the game says when you log in and after every jump.")
                     .clicked();
@@ -568,24 +566,18 @@ fn known_species(ui: &mut Ui, gs: &GameState, st: &mut ExobioUi, spansh: &nexus_
     let mut search = false;
     widgets::filter_card(ui, |f| {
         f.field("Within", "Spansh searches up to 1,000 ly around you.", |ui| {
-            widgets::whole(ui, &mut k.radius, limits::RADIUS_LY, widgets::Steps::Through(&RADII), " ly");
+            widgets::whole_field(ui, &mut k.radius, limits::RADIUS_LY, widgets::Steps::Through(&RADII), " ly");
         });
         f.field("Stops", "Spansh plans up to 2,000 systems.", |ui| {
-            widgets::whole(ui, &mut k.systems, limits::SYSTEMS, widgets::Steps::Through(&STOPS), "");
+            widgets::whole_field(ui, &mut k.systems, limits::SYSTEMS, widgets::Steps::Through(&STOPS), "");
         });
         f.field("Planets worth at least", "", |ui| {
             let mut m = k.min_value as f64 / 1e6;
-            if widgets::number(ui, &mut m, 0.0..=200.0, widgets::Steps::Through(&WORTH), 1, " M Cr").changed() {
+            if widgets::number_field(ui, &mut m, 0.0..=200.0, widgets::Steps::Through(&WORTH), 1, " M Cr").changed() {
                 k.min_value = (m * 1e6).round() as u64;
             }
         });
-        f.action(|ui| {
-            if busy {
-                widgets::busy_button(ui, "Searching…");
-            } else {
-                search = widgets::primary_button(ui, &format!("{} Search", icon::MAGNIFYING_GLASS)).clicked();
-            }
-        });
+        f.action(|ui| search = widgets::search_action(ui, "Search", busy.then_some("Searching…")));
     });
     if (search || std::mem::take(&mut st.autorun)) && !busy {
         let req = nexus_spansh::ExobiologyRouteRequest::new(gs.location.system.clone(), tours::jump_range(gs)).radius(k.radius).max_results(k.systems).min_value(k.min_value);

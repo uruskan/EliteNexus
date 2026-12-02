@@ -561,11 +561,18 @@ fn career_activities(ui: &mut Ui, gs: &GameState, c: &Career) {
     list.push(a);
 
     let (shown, quiet): (Vec<Activity>, Vec<Activity>) = list.into_iter().partition(Activity::any);
-    widgets::masonry(ui, 3, 290.0, &shown, |ui, a| activity_card(ui, gs, a));
+    // What has nothing yet, above the cards rather than loose under them.
     if !quiet.is_empty() {
         let names: Vec<&str> = quiet.iter().map(|a| a.title).collect();
-        footnote(ui, &format!("Nothing counted yet for {}.", names.join(", ")));
+        quiet_line(ui, &format!("Nothing counted yet for {}.", names.join(", ")));
     }
+    widgets::masonry(ui, 3, 290.0, &shown, |ui, a| activity_card(ui, gs, a));
+}
+
+/// What a grid of cards leaves out (nothing counted for it), in a `DIM` line above the cards.
+fn quiet_line(ui: &mut Ui, text: &str) {
+    ui.add(egui::Label::new(role::SECONDARY.paragraph(text)).wrap());
+    ui.add_space(space::S8);
 }
 
 /// An activity's card: its headline figure with what it is under it, the rank that goes with it as a meter, its figures
@@ -871,15 +878,6 @@ fn activity_tab(ui: &mut Ui, gs: &GameState) {
             period_tile(ui, "Balance", &short_credits(gs.cmdr.credits), change, "", &b.ends);
         });
     });
-    next_block(ui);
-    cards(ui, 2, 360.0, |cs| {
-        cs.add(|ui| balance_panel(ui, &b));
-        cs.add(|ui| money_panel(ui, gs, &p, &span));
-    });
-    next_block(ui);
-    by_day(ui, gs, &p);
-    section(ui, "What you did");
-    period_activities(ui, gs, &p, &span);
     let coverage = match first {
         Some(f) => format!("From your journals: Elite Nexus has read them back to {}.", f.to_local_string("%-d %b %Y")),
         None => "From your journals, as Elite Nexus reads them.".into(),
@@ -889,7 +887,16 @@ fn activity_tab(ui: &mut Ui, gs: &GameState) {
         (_, Some(_)) => format!(" The tiles compare with the {days} days just before."),
         (_, None) => format!(" The tiles have nothing to compare with: your journals don't cover the {days} days before."),
     };
-    footnote(ui, &format!("{coverage}{compare}"));
+    let sources = format!("{coverage}{compare}");
+    next_block(ui);
+    cards(ui, 2, 360.0, |cs| {
+        cs.add(|ui| balance_panel(ui, &b, &sources));
+        cs.add(|ui| money_panel(ui, gs, &p, &span));
+    });
+    next_block(ui);
+    by_day(ui, gs, &p);
+    section(ui, "What you did");
+    period_activities(ui, gs, &p, &span);
 }
 
 /// A tile of the Activity tab: its figure, how it compares with the period before (or a note), a line on what it's made
@@ -944,7 +951,8 @@ fn balance(steps: &[(i64, i64)], start: i64, now: i64) -> Balance {
 
 /// The Balance panel: the balance over the period as a step line, filling its card down to the bottom of the row
 /// beside Money in and out, or as a table of the end of each day.
-fn balance_panel(ui: &mut Ui, b: &Balance) {
+/// `sources`: where the tab's figures come from, at the card's end as an explanation.
+fn balance_panel(ui: &mut Ui, b: &Balance, sources: &str) {
     // A log scale shows the hundreds of millions next to the billions; remembered between runs.
     let log_id = egui::Id::new("stats-credits-log");
     // Both the title row (the switches) and the chart read them: Cells let the switches change them first.
@@ -966,38 +974,45 @@ fn balance_panel(ui: &mut Ui, b: &Balance) {
             }
         },
         |ui| {
-            if b.line[0].points.len() < 2 {
-                ui.add(egui::Label::new(role::SECONDARY.paragraph("Your journals hold no balance for this period.")).wrap());
-                return;
-            }
-            // As tall as the canvas draws it, or taller to reach the bottom of the row (a long list of money in and
-            // out beside it); past 520 points a taller line shows no more.
-            let height = widgets::card_fill(ui, 286.0, 0.0, 520.0);
-            let at = |i: usize| charts::value_at(&b.line[0].points, b.snaps[i]);
-            if table.get() {
-                // Newest first, each day with its change on the day before (the first day's on the balance the period
-                // began with).
-                let n = b.days.len();
-                let row = |r: usize| {
-                    let i = n - 1 - r;
-                    let v = at(i).unwrap_or_default();
-                    let before = if i == 0 { Some(b.opening) } else { at(i - 1) };
-                    let change = before.map_or(String::new(), |p| format!("{}{}", if v > p { "+" } else { "" }, compact_credits((v - p).round() as i64)));
-                    vec![LocalDays::label(b.days[i], "%d %b %Y"), group_digits(v.round() as i64), change]
-                };
-                charts::table(ui, "stats-balance", &["Day", "Balance, Cr", "Change, Cr"], n, &row, height);
-                return;
-            }
-            let label = |i: usize| LocalDays::label(b.days[i], "%d %b");
-            let tip = |i: usize, v: &[Option<f64>]| {
-                let when = if i + 1 == b.days.len() { "now" } else { "end of day" };
-                (format!("{}, {when}", LocalDays::label(b.days[i], "%d %b %Y")), v.iter().map(|v| v.map_or(String::new(), |v| format!("{} Cr", group_digits(v.round() as i64)))).collect())
-            };
-            let money = |v: f64| compact_credits(v.round() as i64);
-            let y = credit_axis(b.lo, b.hi, log.get(), &money);
-            charts::line(ui, "stats-balance", &charts::Line { series: &b.line, x: b.x, snaps: &b.snaps, label: &label, tip: &tip, y, height, pinned: None });
+            balance_body(ui, b, &log, &table);
+            widgets::block_gap(ui);
+            widgets::explain(ui, "stats-activity-sources", "Where these figures come from", sources);
         },
     );
+}
+
+/// The Balance panel's line or table.
+fn balance_body(ui: &mut Ui, b: &Balance, log: &std::cell::Cell<bool>, table: &std::cell::Cell<bool>) {
+    if b.line[0].points.len() < 2 {
+        ui.add(egui::Label::new(role::SECONDARY.paragraph("Your journals hold no balance for this period.")).wrap());
+        return;
+    }
+    // As tall as the canvas draws it, or taller to reach the bottom of the row (a long list of money in and
+    // out beside it); past 520 points a taller line shows no more. The explanation under it keeps its room.
+    let height = widgets::card_fill(ui, 286.0, widgets::BLOCK + 24.0, 520.0);
+    let at = |i: usize| charts::value_at(&b.line[0].points, b.snaps[i]);
+    if table.get() {
+        // Newest first, each day with its change on the day before (the first day's on the balance the period
+        // began with).
+        let n = b.days.len();
+        let row = |r: usize| {
+            let i = n - 1 - r;
+            let v = at(i).unwrap_or_default();
+            let before = if i == 0 { Some(b.opening) } else { at(i - 1) };
+            let change = before.map_or(String::new(), |p| format!("{}{}", if v > p { "+" } else { "" }, compact_credits((v - p).round() as i64)));
+            vec![LocalDays::label(b.days[i], "%d %b %Y"), group_digits(v.round() as i64), change]
+        };
+        charts::table(ui, "stats-balance", &["Day", "Balance, Cr", "Change, Cr"], n, &row, height);
+        return;
+    }
+    let label = |i: usize| LocalDays::label(b.days[i], "%d %b");
+    let tip = |i: usize, v: &[Option<f64>]| {
+        let when = if i + 1 == b.days.len() { "now" } else { "end of day" };
+        (format!("{}, {when}", LocalDays::label(b.days[i], "%d %b %Y")), v.iter().map(|v| v.map_or(String::new(), |v| format!("{} Cr", group_digits(v.round() as i64)))).collect())
+    };
+    let money = |v: f64| compact_credits(v.round() as i64);
+    let y = credit_axis(b.lo, b.hi, log.get(), &money);
+    charts::line(ui, "stats-balance", &charts::Line { series: &b.line, x: b.x, snaps: &b.snaps, label: &label, tip: &tip, y, height, pinned: None });
 }
 
 /// What a category is called on the money-in side and on the money-out side.
@@ -1119,8 +1134,10 @@ fn money_panel(ui: &mut Ui, gs: &GameState, p: &Period, span: &str) {
             ui.add(egui::Label::new(role::SECONDARY.paragraph(format!("{what} isn't counted: it stays yours."))).wrap());
         }
         widgets::card_bottom(ui, |ui| {
-            footnote(
+            widgets::explain(
                 ui,
+                "stats-money-counted",
+                "How money is counted",
                 "Trade counts by its profit: what a sale fetched over what the cargo cost. Cargo bought and not sold in the period (delivered to a construction or a mission, lost, or still aboard) counts as spent, at cost. From your journal: a mission a wingmate shared and handed in isn't here (the game writes no journal line for it), but its credits are in your balance.",
             );
         });
@@ -1375,11 +1392,11 @@ fn period_activities(ui: &mut Ui, gs: &GameState, p: &Period, span: &str) {
         widgets::empty(ui, icon::CALENDAR_BLANK, &format!("Nothing in {span}"), &why);
         return;
     }
-    widgets::masonry(ui, 3, 290.0, &shown, |ui, a| activity_card(ui, gs, a));
     if !quiet.is_empty() {
         let names: Vec<String> = quiet.iter().map(|a| a.title.to_lowercase()).collect();
-        footnote(ui, &format!("No {} in {span}. Ranks and career totals are on the Career tab.", names.join(", ")));
+        quiet_line(ui, &format!("No {} in {span}. Ranks and career totals are on the Career tab.", names.join(", ")));
     }
+    widgets::masonry(ui, 3, 290.0, &shown, |ui, a| activity_card(ui, gs, a));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1456,7 +1473,16 @@ fn ships_tab(ui: &mut Ui, gs: &GameState) {
     let picked: Option<Option<u64>> = ui.data(|d| d.get_temp::<Option<u64>>(sel_id));
     let selected = picked.filter(|p| rows.iter().any(|r| r.s.ship == *p)).unwrap_or(rows[0].s.ship);
     let mut clicked = None;
-    widgets::panel(ui, "Ship by ship", "Click a heading to sort, a row for the ship in full", |_| {}, |ui| clicked = ships_table(ui, &rows, selected));
+    let coverage = match gs.history.first() {
+        Some(f) => format!("From your journals, back to {}.", f.to_local_string("%-d %b %Y")),
+        None => "From your journals, as Elite Nexus reads them.".into(),
+    };
+    let counted = format!("{coverage} Time counts for the ship you were in, and what you did on foot beside it (sampling on its planet, selling where it's docked) counts for it too. Taxis, dropships, crewing for others, kills on foot and walks elsewhere have a row of their own.\n\nA sale's profit counts for the ship that sold the cargo, and a bounty or a combat bond for the ship that made the kill, when it was made (a voucher can still be lost before it's handed in). Data, mission rewards and the rest count for the ship you were paid with, wherever the work was done. Time counts while it was the ship you were in, docked or flying.");
+    widgets::panel(ui, "Ship by ship", "Click a heading to sort, a row for the ship in full", |_| {}, |ui| {
+        clicked = ships_table(ui, &rows, selected);
+        widgets::block_gap(ui);
+        widgets::explain(ui, "stats-ships-counted", "How each ship's figures are counted", &counted);
+    });
     if let Some(c) = clicked {
         ui.data_mut(|d| d.insert_temp(sel_id, c));
     }
@@ -1464,15 +1490,6 @@ fn ships_tab(ui: &mut Ui, gs: &GameState) {
     if let Some(r) = rows.iter().find(|r| r.s.ship == clicked.unwrap_or(selected)) {
         ship_detail(ui, gs, r);
     }
-    let coverage = match gs.history.first() {
-        Some(f) => format!("From your journals, back to {}.", f.to_local_string("%-d %b %Y")),
-        None => "From your journals, as Elite Nexus reads them.".into(),
-    };
-    footnote(ui, &format!("{coverage} Time counts for the ship you were in, and what you did on foot beside it (sampling on its planet, selling where it's docked) counts for it too. Taxis, dropships, crewing for others, kills on foot and walks elsewhere have a row of their own."));
-    footnote(
-        ui,
-        "A sale's profit counts for the ship that sold the cargo, and a bounty or a combat bond for the ship that made the kill, when it was made (a voucher can still be lost before it's handed in). Data, mission rewards and the rest count for the ship you were paid with, wherever the work was done. Time counts while it was the ship you were in, docked or flying.",
-    );
 }
 
 /// A ship's name over its type and ident in a table's first cell, with a tag when it's gone from the fleet.
@@ -1723,6 +1740,11 @@ fn all_tab(ui: &mut Ui, gs: &GameState) {
         "Every figure the game keeps about your career{}, in plain words. The game updates them only at login, so today's play shows from your next one.",
         if when.is_empty() { String::new() } else { format!(", as it wrote them at your last login ({when})") }
     );
+    let mut what = what;
+    if !quiet.is_empty() {
+        let lead = if needle.is_empty() { "All at zero" } else { "Matching, but all at zero" };
+        what.push_str(&format!(" {lead}: {}. Show zeros lists them.", quiet.join(", ")));
+    }
     let shown: usize = groups.iter().map(|(_, f, zero)| if zeros { f.len() } else { f.len() - zero }).sum();
     ui.add_space(space::S12 - ui.spacing().item_spacing.y);
     widgets::results_line(ui, &what, &plural(shown, "figure", "figures"));
@@ -1748,10 +1770,6 @@ fn all_tab(ui: &mut Ui, gs: &GameState) {
             }
         });
     });
-    if !quiet.is_empty() {
-        let what = if needle.is_empty() { "All at zero" } else { "Matching, but all at zero" };
-        footnote(ui, &format!("{what}: {}. Show zeros lists them.", quiet.join(", ")));
-    }
 }
 
 // ---------------------------------------------------------------------------------------------

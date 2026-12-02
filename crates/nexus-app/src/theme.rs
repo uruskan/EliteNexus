@@ -408,7 +408,9 @@ pub fn install(ctx: &egui::Context) {
         sp.text_edit_width = 240.0;
         sp.scroll = egui::style::ScrollStyle::floating();
         sp.scroll.bar_width = 7.0;
-        sp.scroll.floating_allocated_width = 0.0;
+        // A table or a list that scrolls inside a card keeps room beside its bar while the bar shows, so the bar never
+        // covers its last column (a page keeps a fixed gutter instead: `widgets::page_scroll`).
+        sp.scroll.floating_allocated_width = sp.scroll.bar_width + 4.0;
 
         let v = &mut style.visuals;
         *v = egui::Visuals::dark();
