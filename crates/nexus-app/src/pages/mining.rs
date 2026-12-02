@@ -1,13 +1,18 @@
 //! Mining: the live session and earlier ones. For Rhino surface mining, the planetary mining locations worked (with
 //! the number to pick in the game's navigation panel to go back) and a radar of the deposits around you; and on its
 //! own tab, where to mine next (where_to_mine.rs).
+//!
+//! Laid out as the redesign's pages are (docs/DESIGN.md): the live session as a card with its summary beside what came
+//! out, the radar in a panel with its legend and the deposits in a hairline table, the sites and earlier sessions as
+//! panels with tables, tags that wrap and copy buttons on every system.
 
 use crate::pages::galaxy_map::MapAction;
 use crate::pages::navigation::PlannedRoute;
 use crate::pages::where_to_mine::{self, WhereUi};
-use crate::theme::{display, pal, size};
-use crate::widgets::{self, GAP, badge, card, card_tinted, duration, empty, footnote, th};
-use egui::{Align, Align2, Grid, Layout, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
+use crate::theme::{Role, Weight, pal, role, space};
+use crate::widgets::{self, Figure, GAP, duration, footnote, th};
+use egui::{Align, Align2, Color32, Layout, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
+use egui_extras::Column;
 use egui_phosphor::regular as icon;
 use nexus_journal::Timestamp;
 use nexus_model::context::Vehicle;
@@ -202,11 +207,11 @@ pub struct MiningUi {
 }
 
 impl MiningUi {
-    /// `where` (or `where-route`, or `where:Monazite`) opens Where to mine; `autorun` starts its search on the first frame
-    /// (screenshots).
+    /// `where` (or `where-route`, `where:Monazite`, `where-idle`) opens Where to mine; `autorun` starts its search on the
+    /// first frame (screenshots), except `where-idle`'s.
     pub fn new(tab: Option<&str>, autorun: bool) -> Self {
         let find = WhereUi::new(tab, autorun);
-        let tab = if tab.is_some_and(|t| matches!(t, "where" | "where-route") || t.starts_with("where:")) { Tab::Where } else { Tab::Sites };
+        let tab = if tab.is_some_and(|t| matches!(t, "where" | "where-route" | "where-idle") || t.starts_with("where:")) { Tab::Where } else { Tab::Sites };
         MiningUi { tab, find }
     }
 }
@@ -239,89 +244,279 @@ pub fn show(
     }
 }
 
+/// [`GAP`] between two cards, whatever the item spacing.
+fn card_gap(ui: &mut Ui) {
+    ui.add_space(GAP - ui.spacing().item_spacing.y);
+}
+
+/// A table's heading row; a row with a two-line name cell ([`widgets::NameCell`]) needs 58, one of single lines 44.
+const HEAD: f32 = 44.0;
+const ROW: f32 = 58.0;
+const ROW_LINE: f32 = 44.0;
+/// A name in a table: 14 pt Medium.
+const NAME: Role = Role { weight: Weight::Medium, ..role::BODY };
+/// A figure in a table: 14 pt SemiBold, tabular.
+const VALUE: Role = role::BODY.semibold().tabular();
+/// A plain number in a table.
+const NUM: Role = role::BODY.tabular();
+/// What a column's second line says: 13 pt `DIM`, tabular.
+const UNDER: Role = role::SECONDARY.tabular();
+/// Room before a column of tags that follows a column of figures.
+const TAGS_LEAD: f32 = space::S16;
+
 /// The live session, the surface radar, the sites the Rhino worked and earlier sessions.
 fn sessions_and_sites(ui: &mut Ui, gs: &GameState, prefs: &mut MiningPrefs) -> (bool, Option<MapAction>) {
     let mut changed = false;
     let mut action = None;
     match &gs.mining.session {
-        Some(s) => session(ui, gs, s, true),
-        None => empty(
-            ui,
-            icon::DIAMONDS_FOUR,
-            "Not mining right now",
-            "Fire a prospector limpet, or refine with the Rhino on a planet, and a live session starts: tonnes/hour, prospect quality, motherlodes.",
-        ),
+        Some(s) => live_session(ui, gs, s),
+        None => widgets::card(ui, "", |ui| {
+            widgets::empty(
+                ui,
+                icon::DIAMONDS_FOUR,
+                "Not mining right now",
+                "Fire a prospector limpet, or refine with the Rhino on a planet, and a live session starts: tonnes/hour, prospect quality, motherlodes.",
+            );
+        }),
     }
     if let Some(v) = radar_view(gs, prefs) {
-        ui.add_space(10.0);
-        changed |= card_tinted(ui, icon::CROSSHAIR, "Surface radar", pal::ACCENT, |ui| surface_radar(ui, &v, prefs));
+        card_gap(ui);
+        widgets::panel(ui, "Surface radar", "Up is the way you're facing; turn until your heading shows the bearing.", |_| {}, |ui| changed |= surface_radar(ui, &v, prefs));
     } else if in_rhino(gs) {
         // Before the first deposit: how to place the rigs.
-        ui.add_space(10.0);
-        card_tinted(ui, icon::CROSSHAIR, "Placing rigs", pal::ACCENT, |ui| rig_guide(ui, false));
+        card_gap(ui);
+        widgets::panel(ui, "Placing rigs", "", |_| {}, |ui| rig_guide(ui, false));
     }
     if !gs.mining.sites.is_empty() {
-        ui.add_space(10.0);
-        ui.label(RichText::new("SURFACE MINING SITES").font(display(14.0)).color(pal::ACCENT));
+        card_gap(ui);
         changed |= sites(ui, gs, prefs, &mut action);
     }
     if !gs.mining.history.is_empty() {
-        ui.add_space(10.0);
-        ui.label(RichText::new("PREVIOUS SESSIONS").font(display(14.0)).color(pal::ACCENT));
-        for s in gs.mining.history.iter().rev().take(10) {
-            session(ui, gs, s, false);
-            ui.add_space(6.0);
-        }
+        card_gap(ui);
+        previous_sessions(ui, gs);
     }
     (changed, action)
 }
 
-fn session(ui: &mut Ui, gs: &GameState, s: &MiningSession, live: bool) {
-    let title = format!("{}{}", if live { "Live session — " } else { "" }, s.body.clone().unwrap_or_else(|| s.system.clone()));
-    card(ui, &title, |ui| {
-        // Rhino runs: where exactly, as the game's navigation panel names it.
-        for site in s.sites.iter().filter_map(|k| gs.mining.sites.get(k)) {
-            let r = ui.label(RichText::new(format!("{} {} · {}", icon::MAP_PIN, site.system, site_title(site))).color(pal::ACCENT_SOFT));
-            if site.key.location.is_none() {
-                r.on_hover_text(NOT_NAMED);
+/// The live session: where it is and what it made at the left, what came out of it beside (under, in a narrow window).
+fn live_session(ui: &mut Ui, gs: &GameState, s: &MiningSession) {
+    widgets::card(ui, "", |ui| widgets::beside(ui, |ui| session_summary(ui, gs, s), |ui| materials(ui, s)));
+}
+
+/// A session's summary: where (the body, its system with a copy button, the mining locations the Rhino worked as tags),
+/// the tonnes refined as the view's figure, then the rate, how long, and what the prospectors found.
+fn session_summary(ui: &mut Ui, gs: &GameState, s: &MiningSession) {
+    ui.label(role::CARD_TITLE.text("Live session"));
+    // The body, its system under it with a copy button; the system alone when the session named no body.
+    let place = session_place(s);
+    if !place.is_empty() {
+        if place == s.system {
+            widgets::system_name(ui, &s.system, role::HEADING);
+        } else {
+            ui.label(role::HEADING.text(place));
+            if !s.system.is_empty() {
+                widgets::system_name(ui, &s.system, role::SECONDARY);
             }
         }
-        ui.horizontal(|ui| {
-            crate::widgets::stat(ui, "refined", format!("{} t", s.total_refined()), pal::ACCENT);
-            ui.add_space(16.0);
-            crate::widgets::stat(ui, "per hour", format!("{:.1} t", s.tons_per_hour()), pal::GOOD);
-            ui.add_space(16.0);
-            crate::widgets::stat(ui, "duration", duration(s.duration_secs()), pal::TEXT);
-            ui.add_space(16.0);
-            crate::widgets::stat(ui, "prospected", s.prospected.to_string(), pal::TEXT);
-            ui.add_space(16.0);
-            let (h, m, l) = s.content_counts();
-            crate::widgets::stat(ui, "high / med / low", format!("{h} / {m} / {l}"), pal::CYAN);
-        });
-        ui.add_space(4.0);
-        crate::widgets::split(ui, 0.5, 260.0, |ui| {
-            Grid::new(("refined", s.start.0)).max_col_width(ui.available_width()).num_columns(2).striped(true).show(ui, |ui| {
-                for (name, n) in &s.refined {
-                    ui.label(name);
-                    ui.label(RichText::new(format!("{n} t")).color(pal::ACCENT_SOFT));
-                    ui.end_row();
+    }
+    // Rhino runs: where exactly, as the game's navigation panel names it.
+    let worked: Vec<&SurfaceSite> = s.sites.iter().filter_map(|k| gs.mining.sites.get(k)).collect();
+    if !worked.is_empty() {
+        let titles: Vec<String> = worked.iter().map(|x| site_title(x)).collect();
+        ui.add_space(space::S4);
+        widgets::badge_wrap_tips(ui, worked.iter().zip(&titles).map(|(x, t)| (t.as_str(), pal::TEXT, if x.key.location.is_none() { NOT_NAMED } else { "" })));
+    }
+    widgets::block_gap(ui);
+    widgets::hero(ui, &format!("{} t", s.total_refined()), "refined", None);
+    widgets::block_gap(ui);
+    let per_hour = format!("{:.1} t", s.tons_per_hour());
+    let took = duration(s.duration_secs());
+    let prospected = s.prospected.to_string();
+    let (h, m, l) = s.content_counts();
+    let quality = format!("{h} / {m} / {l}");
+    let none = s.prospected == 0;
+    widgets::figure_row(
+        ui,
+        &[
+            Figure::new(&per_hour, "Per hour").zero(s.total_refined() == 0),
+            Figure::new(&took, "Duration"),
+            Figure::new(&prospected, "Prospected").zero(none),
+            Figure::new(&quality, "High / med / low").zero(none).tip("Asteroids the prospector limpets found of high, medium and low material content"),
+        ],
+    );
+    if !s.motherlodes.is_empty() {
+        let cores: Vec<String> = s.motherlodes.iter().map(|(m, n)| format!("{n}× {m} core")).collect();
+        widgets::block_gap(ui);
+        widgets::badge_wrap(ui, cores.iter().map(|c| (c.as_str(), pal::TEXT)));
+    }
+}
+
+/// What a session refined, by commodity (most first), and the richest prospect of each material: one row per material,
+/// those only prospected after (the six richest).
+fn material_rows(s: &MiningSession) -> Vec<(String, Option<u32>, Option<f64>)> {
+    let mut rows: Vec<(String, Option<u32>, Option<f64>)> = s.refined.iter().map(|(n, t)| (n.clone(), Some(*t), s.best_proportion.get(n).copied())).collect();
+    rows.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let mut best: Vec<(&String, &f64)> = s.best_proportion.iter().filter(|(n, _)| !s.refined.contains_key(*n)).collect();
+    best.sort_by(|a, b| b.1.total_cmp(a.1));
+    rows.extend(best.into_iter().take(6).map(|(n, p)| (n.clone(), None, Some(*p))));
+    rows
+}
+
+/// The live session's materials as a hairline table: refined tonnes and the best prospect of each.
+fn materials(ui: &mut Ui, s: &MiningSession) {
+    ui.label(role::CARD_TITLE.text("What came out"));
+    let rows = material_rows(s);
+    if rows.is_empty() {
+        ui.label(role::SECONDARY.text("Nothing refined or prospected yet."));
+        return;
+    }
+    let prospects = !s.best_proportion.is_empty();
+    widgets::table(ui, "mining-live-materials", |t| {
+        let t = t.vscroll(false).column(widgets::flex_column(160.0)).column(Column::exact(110.0));
+        let t = if prospects { t.column(Column::exact(130.0)) } else { t };
+        t.header(HEAD, |mut h| {
+            h.col(|ui| th(ui, "Material"));
+            h.col(|ui| widgets::right(ui, |ui| th(ui, "Refined")));
+            if prospects {
+                h.col(|ui| widgets::right(ui, |ui| th(ui, "Best prospect")));
+            }
+        })
+        .body(|body| {
+            body.rows(ROW_LINE, rows.len(), |mut row| {
+                let (name, tonnes, best) = &rows[row.index()];
+                row.col(|ui| {
+                    ui.add(egui::Label::new(NAME.text(name)).truncate());
+                });
+                row.col(|ui| {
+                    match tonnes {
+                        Some(t) => num(ui, VALUE.text(format!("{t} t"))),
+                        None => num(ui, NUM.with_color(pal::DIM).text("0 t")),
+                    };
+                });
+                if prospects {
+                    row.col(|ui| {
+                        match best {
+                            Some(p) => num(ui, NUM.text(format!("{p:.1}%"))),
+                            None => num(ui, NUM.with_color(pal::DIM).text("–")),
+                        };
+                    });
                 }
             });
-        }, |ui| {
-            if !s.motherlodes.is_empty() {
-                ui.horizontal_wrapped(|ui| {
-                    for (m, n) in &s.motherlodes {
-                        badge(ui, &format!("{n}× {m} core"), pal::GOLD);
-                    }
-                });
-            }
-            let mut best: Vec<_> = s.best_proportion.iter().collect();
-            best.sort_by(|a, b| b.1.total_cmp(a.1));
-            for (m, p) in best.iter().take(6) {
-                ui.label(RichText::new(format!("Best {m}: {p:.1}%")).color(pal::DIM));
-            }
         });
     });
+}
+
+/// Earlier sessions, newest first (the last ten): where, how long, what they made and found.
+fn previous_sessions(ui: &mut Ui, gs: &GameState) {
+    let list: Vec<&MiningSession> = gs.mining.history.iter().rev().take(10).collect();
+    widgets::panel(ui, "Previous sessions", "The last ten, newest first.", |_| {}, |ui| history_table(ui, gs, &list));
+}
+
+/// A session's tags: the mining locations the Rhino worked (with why one isn't named), what it refined, the motherlodes
+/// and the best prospect of each material (the six richest).
+fn session_tags(gs: &GameState, s: &MiningSession) -> Vec<(String, Color32, &'static str)> {
+    let mut tags: Vec<(String, Color32, &'static str)> = Vec::new();
+    for site in s.sites.iter().filter_map(|k| gs.mining.sites.get(k)) {
+        tags.push((site_title(site), pal::TEXT, if site.key.location.is_none() { NOT_NAMED } else { "" }));
+    }
+    let mut refined: Vec<(&String, &u32)> = s.refined.iter().collect();
+    refined.sort_by(|a, b| b.1.cmp(a.1));
+    tags.extend(refined.into_iter().map(|(n, t)| (format!("{n} {t} t"), pal::TEXT, "")));
+    tags.extend(s.motherlodes.iter().map(|(m, n)| (format!("{n}× {m} core"), pal::TEXT, "")));
+    let mut best: Vec<(&String, &f64)> = s.best_proportion.iter().collect();
+    best.sort_by(|a, b| b.1.total_cmp(a.1));
+    tags.extend(best.into_iter().take(6).map(|(m, p)| (format!("Best {m}: {p:.1}%"), pal::DIM, "")));
+    tags
+}
+
+fn history_table(ui: &mut Ui, gs: &GameState, list: &[&MiningSession]) {
+    let ctx = ui.ctx().clone();
+    let tags: Vec<Vec<(String, Color32, &str)>> = list.iter().map(|s| session_tags(gs, s)).collect();
+    widgets::table(ui, "mining-history", |t| {
+        t.vscroll(false)
+            .column(Column::exact(230.0).clip(true))
+            .column(Column::exact(100.0))
+            .column(Column::exact(110.0))
+            .column(Column::exact(100.0))
+            .column(widgets::flex_column(220.0))
+            .header(HEAD, |mut h| {
+                h.col(|ui| th(ui, "Where"));
+                h.col(|ui| widgets::right(ui, |ui| th(ui, "Duration")));
+                h.col(|ui| widgets::right(ui, |ui| th(ui, "Refined")));
+                h.col(|ui| widgets::right(ui, |ui| th(ui, "Prospected")));
+                h.col(|ui| {
+                    ui.add_space(TAGS_LEAD);
+                    th(ui, "What came out");
+                });
+            })
+            .body(|body| {
+                let width = body.widths().get(4).copied().unwrap_or(220.0) - TAGS_LEAD;
+                let heights: Vec<f32> = tags.iter().map(|t| (widgets::badge_wrap_height(&ctx, t.iter().map(|(t, ..)| t.as_str()), width) + 2.0 * space::S12).max(ROW)).collect();
+                body.heterogeneous_rows(heights.into_iter(), |mut row| {
+                    let i = row.index();
+                    let s = list[i];
+                    row.col(|ui| {
+                        let place = session_place(s);
+                        if place.is_empty() {
+                            widgets::NameCell::new(icon::DIAMONDS_FOUR, "Place not recorded").plain().show(ui);
+                        } else if place == s.system {
+                            // A system alone: its own copy button, beside its tile as a name cell would have it.
+                            ui.spacing_mut().item_spacing.x = 10.0;
+                            widgets::icon_tile(ui, icon::DIAMONDS_FOUR, 28.0, pal::TEXT);
+                            widgets::system_name(ui, place, NAME);
+                        } else if s.system.is_empty() {
+                            widgets::NameCell::new(icon::DIAMONDS_FOUR, place).plain().show(ui);
+                        } else {
+                            widgets::NameCell::new(icon::DIAMONDS_FOUR, place).plain().system(&s.system).show(ui);
+                        }
+                    });
+                    row.col(|ui| {
+                        num(ui, NUM.text(duration(s.duration_secs())));
+                    });
+                    row.col(|ui| {
+                        let total = s.total_refined();
+                        let top = if total == 0 { NUM.with_color(pal::DIM) } else { VALUE };
+                        stacked(ui, top.text(format!("{total} t")), Some(UNDER.text(format!("{:.1} t per hour", s.tons_per_hour()))), true);
+                    });
+                    row.col(|ui| {
+                        let (h, m, l) = s.content_counts();
+                        let top = if s.prospected == 0 { NUM.with_color(pal::DIM) } else { NUM };
+                        let under = (s.prospected > 0).then(|| UNDER.text(format!("{h} / {m} / {l}")));
+                        stacked(ui, top.text(s.prospected.to_string()), under, true).on_hover_text("Asteroids prospected, and of those how many were of high, medium and low material content");
+                    });
+                    row.col(|ui| {
+                        ui.add_space(TAGS_LEAD);
+                        widgets::badge_wrap_tips(ui, tags[i].iter().map(|(t, c, tip)| (t.as_str(), *c, *tip)));
+                    });
+                });
+            });
+    });
+}
+
+/// A figure against its cell's right edge, in its own role (`widgets::td_num` would set the body's).
+fn num(ui: &mut Ui, text: RichText) -> egui::Response {
+    widgets::right(ui, |ui| ui.label(text))
+}
+
+/// Where a session was: its body, else its system; empty when a limpet started it before the journal named a place.
+fn session_place(s: &MiningSession) -> &str {
+    s.body.as_deref().filter(|b| !b.is_empty()).unwrap_or(&s.system)
+}
+
+/// Two lines in a table cell, the second smaller in `DIM`; against the cell's right edge when `right` (a column of
+/// figures). Centred in the row like a single line.
+fn stacked(ui: &mut Ui, top: RichText, under: Option<RichText>, right: bool) -> egui::Response {
+    let h = 20.0 + if under.is_some() { 18.0 } else { 0.0 };
+    let align = if right { Align::Max } else { Align::Min };
+    ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), h), Layout::top_down(align), |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.spacing_mut().interact_size.y = 0.0;
+        ui.add(egui::Label::new(top).truncate());
+        if let Some(u) = under {
+            ui.add(egui::Label::new(u).truncate());
+        }
+    })
+    .response
 }
 
 const NOT_NAMED: &str = "The game names a mining location only when your ship touches down or lifts off within 50 km of one. This time it named none: the Rhino was dropped while the ship hovered with no mining location targeted (or before Elite Nexus was running), or the ship set down further from every location. Target the location, or touch down by it, before you deploy the Rhino and its number is recorded; if you know it, your note can keep it.";
@@ -336,7 +531,8 @@ fn site_title(site: &SurfaceSite) -> String {
     }
 }
 
-/// The planetary mining locations the Rhino worked, newest first. True when `prefs` changed.
+/// The planetary mining locations the Rhino worked, newest first, in a panel; with more than one commodity among them,
+/// a filter card above it to show only the locations that gave one. True when `prefs` changed.
 fn sites(ui: &mut Ui, gs: &GameState, prefs: &mut MiningPrefs, action: &mut Option<MapAction>) -> bool {
     let mut changed = false;
     let mut list: Vec<&SurfaceSite> = gs.mining.sites.values().collect();
@@ -345,30 +541,39 @@ fn sites(ui: &mut Ui, gs: &GameState, prefs: &mut MiningPrefs, action: &mut Opti
     commodities.sort_unstable();
     commodities.dedup();
     let filter = Some(prefs.commodity.as_str()).filter(|c| commodities.contains(c)).map(str::to_string);
-    card(ui, "", |ui| {
-        if commodities.len() > 1 {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-                if widgets::pill(ui, filter.is_none(), "All").clicked() {
-                    prefs.commodity.clear();
-                    changed = true;
-                }
-                for c in &commodities {
-                    if widgets::pill(ui, filter.as_deref() == Some(*c), c).clicked() {
-                        prefs.commodity = (*c).to_string();
+    if commodities.len() > 1 {
+        widgets::filter_card(ui, |f| {
+            f.field("Gave", "Only the locations that gave this commodity", |ui| {
+                widgets::select(ui, "mining-sites-commodity", filter.as_deref().unwrap_or("All"), 220.0, |ui| {
+                    if ui.selectable_label(filter.is_none(), "All").clicked() {
+                        prefs.commodity.clear();
                         changed = true;
                     }
-                }
+                    for c in &commodities {
+                        if ui.selectable_label(filter.as_deref() == Some(*c), *c).clicked() {
+                            prefs.commodity = (*c).to_string();
+                            changed = true;
+                        }
+                    }
+                });
             });
-            ui.add_space(8.0);
-        }
-        let shown = list.iter().filter(|s| filter.as_ref().is_none_or(|c| s.refined.contains_key(c)));
-        for (i, site) in shown.enumerate() {
-            if i > 0 {
-                ui.separator();
-            }
-            changed |= site_row(ui, gs, site, prefs, action);
-        }
+        });
+        ui.add_space(space::S12);
+    }
+    let shown: Vec<&SurfaceSite> = list.iter().copied().filter(|s| filter.as_ref().is_none_or(|c| s.refined.contains_key(c))).collect();
+    let what = match &filter {
+        Some(c) => format!("The planetary mining locations the Rhino refined {c} at, newest first."),
+        None => "Every planetary mining location the Rhino refined at, newest first.".to_string(),
+    };
+    let count = if shown.len() == 1 { "1 location".to_string() } else { format!("{} locations", shown.len()) };
+    if commodities.len() > 1 {
+        widgets::results_line(ui, &what, &count);
+        ui.add_space(space::S12);
+    }
+    let note = if commodities.len() > 1 { "What the refinery made at each, by-products included, and a note of your own.".to_string() } else { what };
+    widgets::panel(ui, "Surface mining sites", &note, |_| {}, |ui| {
+        changed |= sites_table(ui, gs, &shown, prefs, action);
+        widgets::block_gap(ui);
         footnote(
             ui,
             "To go back: jump to the system, target the body, then pick the Planetary Mining Location with that number in the navigation panel. \
@@ -379,49 +584,83 @@ fn sites(ui: &mut Ui, gs: &GameState, prefs: &mut MiningPrefs, action: &mut Opti
     changed
 }
 
-/// One mining location: where, what came out, the commander's note. True when the note changed.
-fn site_row(ui: &mut Ui, gs: &GameState, site: &SurfaceSite, prefs: &mut MiningPrefs, action: &mut Option<MapAction>) -> bool {
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(icon::MAP_PIN).color(pal::ACCENT));
-        let title = ui.label(RichText::new(site_title(site)).font(display(size::HEADLINE)).color(pal::TEXT));
-        if site.key.location.is_none() {
-            title.on_hover_text(NOT_NAMED);
-        }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if widgets::icon_button(ui, icon::PATH, "Plot a route there").clicked() {
-                *action = Some(MapAction::PlotTo(site.system.clone()));
-            }
-            if widgets::icon_button(ui, icon::COPY, "Copy the system name").clicked() {
-                ui.ctx().copy_text(site.system.clone());
-            }
-        });
+/// The sites as a table: the location with its system (copy), what came out as tags with the commander's note under
+/// them, how many of the body's locations were worked, the last visit, and a route there. True when a note changed.
+fn sites_table(ui: &mut Ui, gs: &GameState, list: &[&SurfaceSite], prefs: &mut MiningPrefs, action: &mut Option<MapAction>) -> bool {
+    const NOTE_GAP: f32 = space::S8;
+    let mut changed = false;
+    let ctx = ui.ctx().clone();
+    let tags: Vec<Vec<String>> = list.iter().map(|s| s.by_tonnes().iter().map(|(c, t)| format!("{c} {t} t")).collect()).collect();
+    widgets::table(ui, "mining-sites", |t| {
+        t.vscroll(false)
+            .column(Column::exact(250.0).clip(true))
+            .column(widgets::flex_column(240.0))
+            .column(Column::exact(128.0))
+            .column(Column::exact(100.0))
+            .column(Column::exact(32.0))
+            .header(HEAD, |mut h| {
+                h.col(|ui| th(ui, "Location"));
+                h.col(|ui| th(ui, "What came out, and your note"));
+                h.col(|ui| widgets::right(ui, |ui| th(ui, "Worked on the body")));
+                h.col(|ui| widgets::right(ui, |ui| th(ui, "Last visit")));
+                h.col(|_| {});
+            })
+            .body(|body| {
+                let width = body.widths().get(1).copied().unwrap_or(240.0);
+                let heights: Vec<f32> =
+                    tags.iter().map(|t| (widgets::badge_wrap_height(&ctx, t.iter().map(String::as_str), width) + NOTE_GAP + widgets::FIELD_H + 2.0 * space::S12).max(ROW)).collect();
+                body.heterogeneous_rows(heights.into_iter(), |mut row| {
+                    let i = row.index();
+                    let site = list[i];
+                    row.col(|ui| {
+                        let title = site_title(site);
+                        let r = widgets::NameCell::new(icon::MAP_PIN, &title).plain().system(&site.system).show(ui);
+                        if site.key.location.is_none() {
+                            r.on_hover_text(NOT_NAMED);
+                        }
+                    });
+                    row.col(|ui| {
+                        let h = widgets::badge_wrap_height(ui.ctx(), tags[i].iter().map(String::as_str), width) + NOTE_GAP + widgets::FIELD_H;
+                        ui.allocate_ui_with_layout(Vec2::new(width, h), Layout::top_down(Align::Min), |ui| {
+                            ui.spacing_mut().item_spacing.y = NOTE_GAP;
+                            widgets::badge_wrap(ui, tags[i].iter().map(|t| (t.as_str(), pal::TEXT)));
+                            let mut text = prefs.note(site.key).to_string();
+                            // Its own id, so a note keeps its place and focus whichever row it's in.
+                            let id = egui::Id::new(("mining-note", site.key));
+                            let edited = ui.scope_builder(egui::UiBuilder::new().id(id), |ui| widgets::text_field(ui, &mut text, "Note: rigs that fit, density, worked out…", width.min(460.0)).changed()).inner;
+                            if edited {
+                                prefs.set_note(site.key, text);
+                                changed = true;
+                            }
+                        });
+                    });
+                    row.col(|ui| {
+                        if let Some((total, worked)) = worked_of(gs, site) {
+                            num(ui, NUM.text(format!("{worked} of {total}"))).on_hover_text(format!(
+                                "{}. From your FSS or DSS scan of the body. \"At least\" when the game didn't name a location you worked here: it may be one of those it named.",
+                                locations_line(gs, site).unwrap_or_default()
+                            ));
+                        }
+                    });
+                    row.col(|ui| {
+                        let visits = if site.visits == 1 { "1 visit".to_string() } else { format!("{} visits", site.visits) };
+                        stacked(ui, NUM.text(widgets::ago(site.last)), Some(UNDER.text(visits)), true);
+                    });
+                    row.col(|ui| {
+                        if widgets::icon_button(ui, icon::PATH, "Plot a route there").clicked() {
+                            *action = Some(MapAction::PlotTo(site.system.clone()));
+                        }
+                    });
+                });
+            });
     });
-    let visits = if site.visits == 1 { "1 visit".to_string() } else { format!("{} visits", site.visits) };
-    ui.label(RichText::new(format!("{} · {visits} · last {}", site.system, widgets::ago(site.last))).size(size::CAPTION).color(pal::DIM));
-    ui.horizontal_wrapped(|ui| {
-        for (c, t) in site.by_tonnes() {
-            badge(ui, &format!("{c} {t} t"), pal::ACCENT_SOFT);
-        }
-    });
-    if let Some(line) = locations_line(gs, site) {
-        ui.label(RichText::new(line).size(size::CAPTION).color(pal::DIM))
-            .on_hover_text("From your FSS or DSS scan of the body. \"At least\" when the game didn't name a location you worked here: it may be one of those it named.");
-    }
-    let mut text = prefs.note(site.key).to_string();
-    let edit = egui::TextEdit::singleline(&mut text)
-        .hint_text("Note: rigs that fit, density, worked out…")
-        .desired_width(ui.available_width().min(460.0))
-        .id(egui::Id::new(("mining-note", site.key)));
-    if ui.add(edit).changed() {
-        prefs.set_note(site.key, text);
-        return true;
-    }
-    false
+    changed
 }
 
-/// "13 mining locations on this body; you've worked 2", from the commander's own scans of it. A location the game
-/// didn't name may be one of the named ones, so with one the count is "at least".
-fn locations_line(gs: &GameState, site: &SurfaceSite) -> Option<String> {
+/// How many mining locations the commander's own scans found on a site's body, and how many of them they've worked
+/// ("2", "at least 1"). A location the game didn't name may be one of the named ones, so with one the count is "at
+/// least". None without a count.
+fn worked_of(gs: &GameState, site: &SurfaceSite) -> Option<(u32, String)> {
     let total = gs.exploration.systems.get(&site.key.system_address)?.bodies.get(&site.key.body_id)?.mining_locations;
     if total == 0 {
         return None;
@@ -429,6 +668,12 @@ fn locations_line(gs: &GameState, site: &SurfaceSite) -> Option<String> {
     let on_body = gs.mining.sites.keys().filter(|k| k.system_address == site.key.system_address && k.body_id == site.key.body_id);
     let (named, unnamed) = on_body.fold((0, false), |(n, u), k| if k.location.is_some() { (n + 1, u) } else { (n, true) });
     let worked = if unnamed { format!("at least {}", named.max(1)) } else { named.to_string() };
+    Some((total, worked))
+}
+
+/// "13 mining locations on this body; you've worked 2", from the commander's own scans of it.
+fn locations_line(gs: &GameState, site: &SurfaceSite) -> Option<String> {
+    let (total, worked) = worked_of(gs, site)?;
     Some(format!("{total} mining location{} on this body; you've worked {worked}", if total == 1 { "" } else { "s" }))
 }
 
@@ -583,52 +828,161 @@ impl RadarScale {
     }
 }
 
-/// The radar, the minimap and how to place rigs, with the distances and bearings under them and a note on each deposit
-/// (Mining page). True when a note changed.
+/// The marks' colours on the radar and the minimap (docs/DESIGN.md › Colour): you in the accent (orange is for you), a
+/// deposit and the ground the Rhino refined on in the map's first data colour, your ship neutral (as the Galaxy map's
+/// ships), where it landed a `DIM` ring.
+const DEPOSIT: Color32 = pal::data::SERIES[0];
+const SHIP_FILL: Color32 = pal::CONTROL;
+
+/// The radar with its legend, the minimap and how to place rigs, side by side as the width allows; then the marks
+/// nearest first with their distances, bearings and the note on each deposit (Mining page). True when a note changed.
 pub fn surface_radar(ui: &mut Ui, v: &RadarView, prefs: &mut MiningPrefs) -> bool {
     const RADAR: f32 = 320.0;
-    const MAP: f32 = 250.0;
-    const GUIDE: f32 = 290.0;
+    const MAP: f32 = 260.0;
+    const GUIDE: f32 = 300.0;
+    let gap = space::S32;
     let scale = RadarScale::of(v);
-    let map = |ui: &mut Ui| {
-        ui.set_width(MAP);
+    let radar_block = |ui: &mut Ui| {
+        ui.set_width(RADAR.min(ui.available_width()));
+        radar(ui, v, RADAR);
+        ui.add_space(space::S12 - ui.spacing().item_spacing.y);
+        legend(ui, v, scale);
+    };
+    let map_block = |ui: &mut Ui| {
+        ui.set_width(MAP.min(ui.available_width()));
         minimap(ui, v, scale, MAP);
-        ui.label(RichText::new("North up · a ring is the ground the Rhino refined on").size(size::CAPTION).color(pal::DIM));
+        ui.add_space(space::S12 - ui.spacing().item_spacing.y);
+        ui.add(egui::Label::new(role::SECONDARY.paragraph("North up · a ring is the ground the Rhino refined on")).wrap());
     };
     let avail = ui.available_width();
-    if avail >= RADAR + MAP + GUIDE + 2.0 * GAP {
+    if avail >= RADAR + MAP + GUIDE + 2.0 * gap {
         ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = GAP;
-            ui.vertical(|ui| radar(ui, v, RADAR));
-            ui.vertical(map);
-            ui.vertical(|ui| rig_guide(ui, true));
+            ui.spacing_mut().item_spacing.x = gap;
+            ui.vertical(radar_block);
+            ui.vertical(map_block);
+            // The rest of the width, so the rigs' figures stand on one line.
+            ui.vertical(|ui| {
+                ui.set_width(ui.available_width().max(GUIDE));
+                rig_guide(ui, true);
+            });
         });
-    } else if avail >= RADAR + MAP + GAP {
+    } else if avail >= RADAR + MAP + gap {
         ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = GAP;
-            ui.vertical(|ui| radar(ui, v, RADAR));
-            ui.vertical(map);
+            ui.spacing_mut().item_spacing.x = gap;
+            ui.vertical(radar_block);
+            ui.vertical(map_block);
         });
-        ui.add_space(8.0);
+        widgets::divider(ui);
         rig_guide(ui, true);
     } else {
-        radar(ui, v, RADAR);
-        ui.add_space(8.0);
-        ui.vertical(map);
-        ui.add_space(8.0);
+        ui.vertical(radar_block);
+        widgets::block_gap(ui);
+        ui.vertical(map_block);
+        widgets::divider(ui);
         rig_guide(ui, true);
     }
-    ui.add_space(6.0);
+    widgets::divider(ui);
     let changed = radar_list(ui, v, 8, prefs);
+    widgets::block_gap(ui);
     footnote(
         ui,
-        "Up is the way you're facing; turn until your heading shows the bearing. The radar is scaled to what's near you: anything further \
-         out waits on the rim, in its direction, with its distance. Deposits are where the Rhino refined while Elite Nexus was running \
-         (the journal records no positions), numbered on each body in the order they were found; numbers and notes are kept between runs. \
-         Rigs aren't in the journal either: a deposit's ring is the ground the Rhino refined on there, so your rigs most likely stood within \
-         it, and the deposit may reach further.",
+        "The radar is scaled to what's near you: anything further out waits on the rim, in its direction, with its distance. Deposits are where \
+         the Rhino refined while Elite Nexus was running (the journal records no positions), numbered on each body in the order they were found; \
+         numbers and notes are kept between runs. Rigs aren't in the journal either: a deposit's ring is the ground the Rhino refined on there, so \
+         your rigs most likely stood within it, and the deposit may reach further.",
     );
     changed
+}
+
+/// What the radar's marks are, those it shows: each its swatch and its words, 12 pt `DIM`, wrapping.
+fn legend(ui: &mut Ui, v: &RadarView, scale: RadarScale) {
+    let has = |k: MarkKind| v.marks.iter().any(|m| m.kind == k);
+    let rings = v.marks.iter().any(|m| !scale.beyond(m.dist_m) && m.outline.is_some());
+    let mut items: Vec<(Swatch, &str)> = vec![(Swatch::You, "You, the way you face")];
+    if has(MarkKind::Deposit) {
+        items.push((Swatch::Deposit, "Deposit and its number"));
+    }
+    if rings {
+        items.push((Swatch::Ring, "Ground the Rhino refined on"));
+    }
+    if has(MarkKind::Ship) {
+        items.push((Swatch::Ship, "Your ship"));
+    }
+    if has(MarkKind::Landing) {
+        items.push((Swatch::Landing, "Where your ship landed"));
+    }
+    const SWATCH: f32 = 14.0;
+    const ACROSS: f32 = space::S16;
+    const DOWN: f32 = 6.0;
+    let look = role::LABEL.with_color(pal::DIM);
+    let line = look.line;
+    let avail = ui.available_width();
+    let laid: Vec<_> = items
+        .iter()
+        .map(|(s, text)| {
+            let g = ui.painter().layout_no_wrap((*text).to_owned(), look.font(), look.color);
+            let w = SWATCH + 6.0 + g.size().x;
+            (*s, g, w)
+        })
+        .collect();
+    let mut at = Vec::with_capacity(laid.len());
+    let (mut x, mut y) = (0.0_f32, 0.0_f32);
+    for (_, _, w) in &laid {
+        if x > 0.0 && x + w > avail {
+            x = 0.0;
+            y += line + DOWN;
+        }
+        at.push(Vec2::new(x, y));
+        x += w + ACROSS;
+    }
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(avail, y + line), Sense::hover());
+    let p = ui.painter();
+    for ((s, g, _), off) in laid.into_iter().zip(at) {
+        let top = rect.min + off;
+        let c = Pos2::new(top.x + SWATCH / 2.0, top.y + line / 2.0);
+        swatch(p, c, s);
+        p.galley(Pos2::new(top.x + SWATCH + 6.0, c.y - g.size().y / 2.0), g, look.color);
+    }
+}
+
+/// A legend's mark.
+#[derive(Clone, Copy)]
+enum Swatch {
+    You,
+    Deposit,
+    Ring,
+    Ship,
+    Landing,
+}
+
+/// A mark as the radar draws it, small, centred on `c`.
+fn swatch(p: &egui::Painter, c: Pos2, s: Swatch) {
+    match s {
+        Swatch::You => {
+            p.add(egui::Shape::convex_polygon(vec![c + Vec2::new(0.0, -6.0), c + Vec2::new(4.5, 5.0), c + Vec2::new(-4.5, 5.0)], pal::ACCENT, Stroke::NONE));
+        }
+        Swatch::Deposit => diamond(p, c, 5.0, DEPOSIT),
+        Swatch::Ring => {
+            p.circle_filled(c, 6.0, DEPOSIT.gamma_multiply(0.12));
+            p.circle_stroke(c, 6.0, Stroke::new(1.0, DEPOSIT.gamma_multiply(0.6)));
+        }
+        Swatch::Ship => ship(p, c, 5.0, 1.0),
+        Swatch::Landing => {
+            p.circle_stroke(c, 4.5, Stroke::new(1.5, pal::DIM));
+        }
+    }
+}
+
+/// A deposit's mark: a diamond `r` from its middle to each point.
+fn diamond(p: &egui::Painter, c: Pos2, r: f32, fill: Color32) {
+    let w = r * 0.85;
+    p.add(egui::Shape::convex_polygon(vec![c + Vec2::new(0.0, -r), c + Vec2::new(w, 0.0), c + Vec2::new(0.0, r), c + Vec2::new(-w, 0.0)], fill, Stroke::NONE));
+}
+
+/// Your ship's mark: a neutral disc with a `TEXT` rim, faded by `fade` when it waits on the rim.
+fn ship(p: &egui::Painter, c: Pos2, r: f32, fade: f32) {
+    p.circle_filled(c, r, SHIP_FILL.gamma_multiply(fade));
+    p.circle_stroke(c, r, Stroke::new(1.2, pal::TEXT.gamma_multiply(fade)));
 }
 
 /// Driving the Rhino.
@@ -655,30 +1009,20 @@ fn patch_width(rigs: u32, spacing: f64) -> f64 {
     }
 }
 
-/// How far apart to place rigs, and how many fit a deposit of a given width, saying what that rests on.
+/// How far apart to place rigs, and how many fit a deposit of a given width (a figure each), saying what that rests on.
+/// `heading`: its own title, inside the radar's panel.
 fn rig_guide(ui: &mut Ui, heading: bool) {
     if heading {
-        ui.label(RichText::new("Placing rigs").font(display(size::HEADLINE)).color(pal::TEXT));
+        ui.label(role::CARD_TITLE.text("Placing rigs"));
     }
     let spacing = distance_text(RIG_SPACING_M);
-    ui.add(
-        egui::Label::new(RichText::new(format!("Rigs need about {spacing} between them, and commanders report up to {MAX_RIGS} working at once. A round deposit takes:")).color(pal::TEXT))
-            .wrap(),
-    );
-    ui.add_space(2.0);
-    Grid::new("rigs-fit").num_columns(MAX_RIGS as usize).spacing(Vec2::new(14.0, 4.0)).max_col_width(ui.available_width()).show(ui, |ui| {
-        th(ui, "Across");
-        for n in 2..=MAX_RIGS {
-            ui.label(RichText::new(distance_text(patch_width(n, RIG_SPACING_M).round())).color(pal::TEXT));
-        }
-        ui.end_row();
-        th(ui, "Rigs");
-        for n in 2..=MAX_RIGS {
-            ui.label(RichText::new(n.to_string()).font(display(size::BODY)).color(pal::ACCENT));
-        }
-        ui.end_row();
-    });
-    ui.add_space(2.0);
+    ui.add(egui::Label::new(role::BODY.paragraph(format!("Rigs need about {spacing} between them, and commanders report up to {MAX_RIGS} working at once. A round deposit takes:"))).wrap());
+    ui.add_space(space::S12 - ui.spacing().item_spacing.y);
+    let rigs: Vec<String> = (2..=MAX_RIGS).map(|n| format!("{n} rigs")).collect();
+    let across: Vec<String> = (2..=MAX_RIGS).map(|n| format!("{} across", distance_text(patch_width(n, RIG_SPACING_M).round()))).collect();
+    let figures: Vec<Figure> = rigs.iter().zip(&across).map(|(r, a)| Figure::new(r, a)).collect();
+    widgets::figure_row(ui, &figures);
+    widgets::block_gap(ui);
     footnote(
         ui,
         &format!("For six, one in the middle and five on a ring {spacing} out, evenly spaced. Deposits aren't round, so take the widths as a guide; a deposit's note keeps what really fitted."),
@@ -717,17 +1061,17 @@ fn minimap(ui: &mut Ui, v: &RadarView, scale: RadarScale, max_side: f32) {
     let side = ui.available_width().min(max_side);
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(side), Sense::hover());
     let p = ui.painter_at(rect);
-    p.rect_filled(rect, 10.0, pal::FIELD);
-    p.rect_stroke(rect, 10.0, Stroke::new(1.0, pal::SEPARATOR), egui::StrokeKind::Inside);
+    p.rect_filled(rect, crate::theme::corner::CALLOUT, pal::FIELD);
+    p.rect_stroke(rect, crate::theme::corner::CALLOUT, Stroke::new(1.0, pal::CARD_HI), egui::StrokeKind::Inside);
     let k = (side / 2.0 - 14.0) / half as f32;
     let at = |e: f64, n: f64| rect.center() + Vec2::new((e - mid.0) as f32, (mid.1 - n) as f32) * k;
     for o in near.iter().filter_map(|(m, _)| m.outline.as_ref()) {
         let c = at(o.east, o.north);
         let r = (o.radius as f32 * k).max(5.0);
-        p.circle_filled(c, r, pal::ACCENT.gamma_multiply(0.10));
-        p.circle_stroke(c, r, Stroke::new(1.0, pal::ACCENT.gamma_multiply(0.55)));
+        p.circle_filled(c, r, DEPOSIT.gamma_multiply(0.12));
+        p.circle_stroke(c, r, Stroke::new(1.0, DEPOSIT.gamma_multiply(0.6)));
         for &(e, n) in &o.places {
-            p.circle_filled(at(e, n), 2.2, pal::ACCENT_SOFT.gamma_multiply(0.8));
+            p.circle_filled(at(e, n), 2.2, DEPOSIT.gamma_multiply(0.8));
         }
     }
     let mut labels = Vec::new();
@@ -737,15 +1081,12 @@ fn minimap(ui: &mut Ui, v: &RadarView, scale: RadarScale, max_side: f32) {
         spots.push(Rect::from_center_size(sp, MAP_MARK_SIZE));
         match m.kind {
             MarkKind::Deposit => {
-                let diamond = [sp + Vec2::new(0.0, -6.0), sp + Vec2::new(5.0, 0.0), sp + Vec2::new(0.0, 6.0), sp + Vec2::new(-5.0, 0.0)];
-                p.add(egui::Shape::convex_polygon(diamond.to_vec(), pal::ACCENT, Stroke::NONE));
+                diamond(&p, sp, 6.0, DEPOSIT);
                 if let Some(num) = m.number {
-                    labels.push((sp, p.layout_no_wrap(num.to_string(), display(size::CAPTION), pal::ACCENT_SOFT)));
+                    labels.push((sp, p.layout_no_wrap(num.to_string(), role::LABEL.semibold().font(), pal::TEXT)));
                 }
             }
-            MarkKind::Ship => {
-                p.circle_filled(sp, 5.0, pal::CYAN);
-            }
+            MarkKind::Ship => ship(&p, sp, 5.0, 1.0),
             MarkKind::Landing => {
                 p.circle_stroke(sp, 4.5, Stroke::new(1.5, pal::DIM));
             }
@@ -755,8 +1096,8 @@ fn minimap(ui: &mut Ui, v: &RadarView, scale: RadarScale, max_side: f32) {
     let me = at(0.0, 0.0);
     let (s, c) = (v.heading.to_radians().sin() as f32, v.heading.to_radians().cos() as f32);
     let turn = |x: f32, y: f32| me + Vec2::new(x * c - y * s, x * s + y * c);
-    p.add(egui::Shape::convex_polygon(vec![turn(0.0, -9.0), turn(6.0, 7.0), turn(-6.0, 7.0)], pal::TEXT, Stroke::NONE));
-    let north = p.text(rect.right_top() + Vec2::new(-10.0, 8.0), Align2::RIGHT_TOP, "N ↑", display(size::CAPTION), pal::DIM);
+    p.add(egui::Shape::convex_polygon(vec![turn(0.0, -9.0), turn(6.0, 7.0), turn(-6.0, 7.0)], pal::ACCENT, Stroke::NONE));
+    let north = p.text(rect.right_top() + Vec2::new(-10.0, 8.0), Align2::RIGHT_TOP, "N ↑", role::LABEL.font(), pal::DIM);
     // A scale bar: the rig spacing when the map is zoomed in that far, else a round distance.
     let (len, text) = map_bar(f64::from(side) * 0.3 / f64::from(k));
     let a = rect.left_bottom() + Vec2::new(12.0, -12.0);
@@ -765,7 +1106,7 @@ fn minimap(ui: &mut Ui, v: &RadarView, scale: RadarScale, max_side: f32) {
     p.line_segment([a, b], stroke);
     p.line_segment([a, a - Vec2::new(0.0, 5.0)], stroke);
     p.line_segment([b, b - Vec2::new(0.0, 5.0)], stroke);
-    let bar = p.text(a - Vec2::new(0.0, 8.0), Align2::LEFT_BOTTOM, text, egui::FontId::proportional(size::CAPTION), pal::DIM);
+    let bar = p.text(a - Vec2::new(0.0, 8.0), Align2::LEFT_BOTTOM, text, role::LABEL.tabular().font(), pal::DIM);
     let mut taken = vec![Rect::from_center_size(me, Vec2::new(18.0, 18.0)), north, bar];
     taken.extend(spots);
     for (sp, galley) in labels {
@@ -793,12 +1134,12 @@ fn radar(ui: &mut Ui, v: &RadarView, max_side: f32) {
     let c = rect.center();
     let r_px = side / 2.0 - 8.0;
     p.circle_filled(c, r_px, pal::FIELD);
-    p.circle_stroke(c, r_px, Stroke::new(1.0, pal::SEPARATOR));
+    p.circle_stroke(c, r_px, Stroke::new(1.0, pal::CARD_HI));
     let scale = RadarScale::of(v);
     let step = ring_step(scale.reach_m);
     let mut ring = step;
     while ring < scale.reach_m {
-        p.circle_stroke(c, r_px * (ring / scale.reach_m) as f32, Stroke::new(1.0, pal::BORDER.gamma_multiply(0.6)));
+        p.circle_stroke(c, r_px * (ring / scale.reach_m) as f32, Stroke::new(1.0, pal::CARD_HI));
         ring += step;
     }
     // Screen position a share `r` of the radius out on a compass `bearing`, turned so the heading points up.
@@ -806,12 +1147,12 @@ fn radar(ui: &mut Ui, v: &RadarView, max_side: f32) {
         let a = (bearing - v.heading).to_radians();
         c + Vec2::new(a.sin() as f32, -a.cos() as f32) * (r as f32 * r_px)
     };
-    let north = p.text(at(0.92, 0.0), Align2::CENTER_CENTER, "N", display(size::CAPTION), pal::DIM);
+    let north = p.text(at(0.92, 0.0), Align2::CENTER_CENTER, "N", role::LABEL.semibold().font(), pal::DIM);
     let header = p.text(
         rect.left_top() + Vec2::new(6.0, 4.0),
         Align2::LEFT_TOP,
         format!("{} · rings every {}", distance_text(scale.reach_m), distance_text(step)),
-        egui::FontId::proportional(size::CAPTION),
+        role::LABEL.tabular().font(),
         pal::DIM,
     );
     // Each deposit's outline under the marks, turned with them.
@@ -822,8 +1163,8 @@ fn radar(ui: &mut Ui, v: &RadarView, max_side: f32) {
         let r = o.radius as f32 * k;
         if r >= 3.0 {
             let mid = c + Vec2::new(e * hc - n * hs, -(n * hc + e * hs)) * k;
-            p.circle_filled(mid, r, pal::ACCENT.gamma_multiply(0.10));
-            p.circle_stroke(mid, r, Stroke::new(1.0, pal::ACCENT.gamma_multiply(0.55)));
+            p.circle_filled(mid, r, DEPOSIT.gamma_multiply(0.12));
+            p.circle_stroke(mid, r, Stroke::new(1.0, DEPOSIT.gamma_multiply(0.6)));
         }
     }
     // Labels go on after every mark, nearest first, so none hides a mark or another label, and each stays inside.
@@ -836,13 +1177,8 @@ fn radar(ui: &mut Ui, v: &RadarView, max_side: f32) {
         let sp = at(if beyond { 1.0 } else { scale.at(m.dist_m) }, m.bearing);
         let fade = if beyond { 0.6 } else { 1.0 };
         match m.kind {
-            MarkKind::Deposit => {
-                let diamond = [sp + Vec2::new(0.0, -7.0), sp + Vec2::new(6.0, 0.0), sp + Vec2::new(0.0, 7.0), sp + Vec2::new(-6.0, 0.0)];
-                p.add(egui::Shape::convex_polygon(diamond.to_vec(), pal::ACCENT.gamma_multiply(fade), Stroke::NONE));
-            }
-            MarkKind::Ship => {
-                p.circle_filled(sp, 6.0, pal::CYAN.gamma_multiply(fade));
-            }
+            MarkKind::Deposit => diamond(&p, sp, 7.0, DEPOSIT.gamma_multiply(fade)),
+            MarkKind::Ship => ship(&p, sp, 6.0, fade),
             MarkKind::Landing => {
                 p.circle_stroke(sp, 5.0, Stroke::new(1.5, pal::DIM));
             }
@@ -850,7 +1186,7 @@ fn radar(ui: &mut Ui, v: &RadarView, max_side: f32) {
         labels.push((sp, mark_label(&p, m, beyond)));
     }
     let me = [c + Vec2::new(0.0, -9.0), c + Vec2::new(6.0, 7.0), c + Vec2::new(-6.0, 7.0)];
-    p.add(egui::Shape::convex_polygon(me.to_vec(), pal::TEXT, Stroke::NONE));
+    p.add(egui::Shape::convex_polygon(me.to_vec(), pal::ACCENT, Stroke::NONE));
     let inside = rect.shrink(2.0);
     // A label keeps off your arrow, the N, the scale and every mark, not just the labels placed before it.
     let mut taken = vec![Rect::from_center_size(c, Vec2::new(14.0, 18.0)), north, header];
@@ -870,13 +1206,12 @@ const MAP_MARK_SIZE: Vec2 = Vec2::new(12.0, 14.0);
 /// A mark's label on the radar: a deposit's number, what the mark is, and the distance of one waiting on the rim.
 fn mark_label(p: &egui::Painter, m: &Mark, beyond: bool) -> std::sync::Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::default();
-    let part = |color| egui::TextFormat { font_id: display(size::CAPTION), color, ..Default::default() };
     if let Some(n) = m.number {
-        job.append(&format!("{n} "), 0.0, part(pal::ACCENT_SOFT));
+        job.append(&format!("{n} "), 0.0, role::LABEL.semibold().with_color(pal::TEXT).format());
     }
-    job.append(&m.tag, 0.0, part(pal::TEXT));
+    job.append(&m.tag, 0.0, role::LABEL.with_color(pal::TEXT).format());
     if beyond {
-        job.append(&format!(" · {}", distance_text(m.dist_m)), 0.0, part(pal::DIM));
+        job.append(&format!(" · {}", distance_text(m.dist_m)), 0.0, role::LABEL.tabular().with_color(pal::DIM).format());
     }
     p.layout_job(job)
 }
@@ -903,42 +1238,69 @@ fn place_label(at: Pos2, size: Vec2, bounds: Rect, gap: f32, taken: &mut Vec<Rec
     pos
 }
 
-/// Nearest first, at most `rows`: what each mark is, how far, and the compass bearing to drive or fly; a deposit also
-/// its number and the commander's note on it. True when a note changed.
+/// Nearest first, at most `rows`, as a hairline table: a deposit's number, what each mark is, how far, and the compass
+/// bearing to drive or fly; a deposit also the commander's note on it. True when a note changed.
 fn radar_list(ui: &mut Ui, v: &RadarView, rows: usize, prefs: &mut MiningPrefs) -> bool {
     let mut changed = false;
     let mut marks: Vec<&Mark> = v.marks.iter().collect();
     marks.sort_by(|a, b| a.dist_m.total_cmp(&b.dist_m));
-    Grid::new("radar-list").num_columns(4).spacing(Vec2::new(10.0, 4.0)).max_col_width(ui.available_width()).show(ui, |ui| {
-        for m in marks.iter().take(rows) {
-            let (glyph, col) = match m.kind {
-                MarkKind::Deposit => (icon::DIAMOND, pal::ACCENT),
-                MarkKind::Ship => (icon::ROCKET, pal::CYAN),
-                MarkKind::Landing => (icon::MAP_PIN, pal::DIM),
-            };
-            let bearing = (m.bearing.round() as i64).rem_euclid(360);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(glyph).color(col));
-                if let Some(n) = m.number {
-                    ui.label(RichText::new(n.to_string()).font(display(size::BODY)).color(pal::TEXT));
+    marks.truncate(rows);
+    let any_deposit = marks.iter().any(|m| m.deposit.is_some());
+    widgets::table(ui, "mining-radar-marks", |t| {
+        let t = t.vscroll(false).column(Column::exact(36.0)).column(widgets::flex_column(220.0)).column(Column::exact(96.0)).column(Column::exact(84.0));
+        let t = if any_deposit { t.column(Column::exact(280.0 + TAGS_LEAD)) } else { t };
+        t.header(HEAD, |mut h| {
+            h.col(|ui| widgets::right(ui, |ui| th(ui, "#")));
+            h.col(|ui| th(ui, "Mark"));
+            h.col(|ui| widgets::right(ui, |ui| th(ui, "Distance")));
+            h.col(|ui| widgets::right(ui, |ui| th(ui, "Bearing")));
+            if any_deposit {
+                h.col(|ui| {
+                    ui.add_space(TAGS_LEAD);
+                    th(ui, "Note");
+                });
+            }
+        })
+        .body(|body| {
+            body.rows(ROW_LINE + 8.0, marks.len(), |mut row| {
+                let m = marks[row.index()];
+                let (glyph, ink) = match m.kind {
+                    MarkKind::Deposit => (icon::DIAMOND, DEPOSIT),
+                    MarkKind::Ship => (icon::ROCKET, pal::TEXT),
+                    MarkKind::Landing => (icon::MAP_PIN, pal::DIM),
+                };
+                row.col(|ui| {
+                    if let Some(n) = m.number {
+                        num(ui, VALUE.text(n.to_string()));
+                    }
+                });
+                row.col(|ui| {
+                    ui.spacing_mut().item_spacing.x = space::S8 + 2.0;
+                    widgets::icon_tile(ui, glyph, 28.0, ink);
+                    ui.add(egui::Label::new(NAME.text(&m.label)).truncate());
+                });
+                row.col(|ui| {
+                    num(ui, NUM.text(distance_text(m.dist_m)));
+                });
+                row.col(|ui| {
+                    let bearing = (m.bearing.round() as i64).rem_euclid(360);
+                    num(ui, NUM.text(format!("{bearing:03}°")));
+                });
+                if any_deposit {
+                    row.col(|ui| {
+                        if let Some(i) = m.deposit
+                            && let Some(d) = prefs.deposits.get_mut(i)
+                        {
+                            // Its own id: the rows reorder, nearest first, as you move.
+                            ui.add_space(TAGS_LEAD);
+                            let w = ui.available_width();
+                            let id = egui::Id::new(("deposit-note", i));
+                            changed |= ui.scope_builder(egui::UiBuilder::new().id(id), |ui| widgets::text_field(ui, &mut d.note, "Note: rigs that fit, density…", w).changed()).inner;
+                        }
+                    });
                 }
             });
-            ui.label(RichText::new(&m.label).color(pal::TEXT));
-            ui.label(RichText::new(format!("{} · bearing {bearing:03}°", distance_text(m.dist_m))).color(pal::DIM));
-            match m.deposit.and_then(|i| prefs.deposits.get_mut(i).map(|d| (i, d))) {
-                Some((i, d)) => {
-                    let edit = egui::TextEdit::singleline(&mut d.note)
-                        .hint_text("Note: rigs that fit, density…")
-                        .desired_width(ui.available_width().clamp(140.0, 260.0))
-                        .id(egui::Id::new(("deposit-note", i)));
-                    changed |= ui.add(edit).changed();
-                }
-                None => {
-                    ui.label("");
-                }
-            }
-            ui.end_row();
-        }
+        });
     });
     changed
 }

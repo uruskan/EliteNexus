@@ -119,8 +119,8 @@ a layout changes.
   (`engineers:selene`: with that engineer's whole way open, any part of a name without spaces), `suits`, `synthesis`,
   `merc`, `rolls`, `list`, `get` (Engineering; `rolls`: four hull reinforcement packages with the rolls at each grade
   open; `list`: two sample plans shown in place of an empty wishlist, never saved, for the shopping list;
-  `get`: four hull reinforcement packages with Where to get open on a material they're short of), `where`, `where:Monazite`, `where-route` (Mining > Where to mine: near
-  you, near you for that material, or along a route towards Colonia), `career`, `activity`, `ships`, `all` (Statistics;
+  `get`: four hull reinforcement packages with Where to get open on a material they're short of), `where`, `where:Monazite`, `where-route`, `where-idle` (Mining > Where to mine: near
+  you, near you for that material, along a route towards Colonia, or near you before Search), `career`, `activity`, `ships`, `all` (Statistics;
   `activity-7`, `activity-all`, `ships-all`: that period; `activity-table`: Activity's charts as tables), `journal`,
   `journal-open`, `journal-search:Sol`, `travel`, `docking`, `ledger` (Logbook: that tab; `journal-open`: Every event
   with the newest event's JSON open; `journal-search:Sol`: with a search of every line for those words, run on the
@@ -130,7 +130,7 @@ a layout changes.
   banner's states, a next version made up, the notes from CHANGELOG.md; with `-Page Settings`, About's Updates row too), `glare`, `cockpit` or a preset name such as `mocha` (Hud: that tab, or HUD colours starting from that
   theme; add `,options` to open the protection's options, or `,hue:120` to set the Colour slider to 120° on top of
   the theme; nothing is written). `find`, `untouched`, `known`, `buy`,
-  `buy-one`, the `where` tabs, `route-carrier`, `route-neutron` and `plan-carrier` start their search on the first frame: add
+  `buy-one`, the `where` tabs but `where-idle`, `route-carrier`, `route-neutron` and `plan-carrier` start their search on the first frame: add
   `-Delay 15` to `-Delay 25` for Spansh to answer. `routes` (Market › Trade routes) and `hotspots` (Market › Mining
   hotspots) search the local database on the first frame too, `station` (Market › Station) opens four markets side by
   side: your system's, then the nearest, `browse` opens Market › Find commodity with its search field's whole list
