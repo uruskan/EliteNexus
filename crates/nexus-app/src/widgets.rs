@@ -2165,26 +2165,34 @@ pub struct ColourChoice<'a> {
     pub picked: bool,
 }
 
-/// Options that are colours (a HUD theme): tiles on `FIELD` with a hairline, each a dot in its colour and its name,
-/// equal tiles side by side, each at least `min_width` wide, 8 apart, wrapping onto more rows as the window narrows; the
-/// one picked is ringed in the accent colour, as [`choices`] rings its card. Returns each tile's response, in the
+/// Options that are colours (a HUD theme): compact chips on `FIELD` with a hairline, each a dot in its colour and its
+/// name, as wide as the name (at least `min_width`), 6 apart, wrapping whole onto more lines as the width runs out; the
+/// one picked is ringed in the accent colour, as [`choices`] rings its card. Returns each chip's response, in the
 /// options' order, for its click and its context menu.
 pub fn colour_choices(ui: &mut Ui, options: &[ColourChoice<'_>], min_width: f32) -> Vec<Response> {
-    const H: f32 = FIELD_H + 4.0;
+    const H: f32 = CONTROL_H + 4.0;
     const PAD: f32 = space::S12;
     const DOT: f32 = 6.0;
-    let gap = space::S8;
+    let gap = TAG_GAP;
     let base = ui.id().with(("colour-choices", ui.next_auto_id()));
     let avail = ui.available_width();
-    let cols = (((avail + gap) / (min_width + gap)).floor() as usize).clamp(1, options.len().max(1));
-    let w = (avail - gap * (cols as f32 - 1.0)) / cols as f32;
+    let left = PAD + 2.0 * DOT + space::S8;
+    // Measured in the picked chip's SemiBold, so a chip keeps its width as the pick moves.
+    let widths: Vec<f32> = options
+        .iter()
+        .map(|o| (left + ui.painter().layout_no_wrap(o.title.to_owned(), role::BODY.semibold().font(), pal::TEXT).size().x + PAD).max(min_width).min(avail))
+        .collect();
+    let lines = wrap_lines(&widths, avail, gap);
     let mut out = Vec::with_capacity(options.len());
-    let rows = options.len().div_ceil(cols);
-    for (row, cells) in options.chunks(cols).enumerate() {
+    let rows = lines.len();
+    for (row, line) in lines.into_iter().enumerate() {
         let (band, _) = ui.allocate_exact_size(Vec2::new(avail, H), Sense::hover());
-        for (j, o) in cells.iter().enumerate() {
-            let i = row * cols + j;
-            let rect = Rect::from_min_size(Pos2::new(band.left() + j as f32 * (w + gap), band.top()), Vec2::new(w, H));
+        let mut x = band.left();
+        for i in line {
+            let o = &options[i];
+            let w = widths[i];
+            let rect = Rect::from_min_size(Pos2::new(x, band.top()), Vec2::new(w, H));
+            x += w + gap;
             let resp = ui.interact(rect, base.with(i), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
             resp.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, o.picked, o.title));
             if ui.is_rect_visible(rect) {
@@ -2203,7 +2211,6 @@ pub fn colour_choices(ui: &mut Ui, options: &[ColourChoice<'_>], min_width: f32)
                 // A dark colour still shows its edge on the well.
                 p.circle_stroke(dot, DOT, Stroke::new(1.0, pal::CARD_HI));
                 let font = if o.picked { role::BODY.semibold().font() } else { BUTTON_LABEL.font() };
-                let left = PAD + 2.0 * DOT + space::S8;
                 let name = truncated(p, o.title, font, pal::TEXT, (w - left - PAD).max(0.0));
                 p.galley(Pos2::new(rect.left() + left, rect.center().y - name.size().y / 2.0), name, pal::TEXT);
             }
