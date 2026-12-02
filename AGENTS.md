@@ -128,8 +128,9 @@ a layout changes.
   each start, which screenshot runs otherwise never show; its countdown running, or over with Close showing), `update`,
   `update-blocked`, `update-download`, `update-ready`, `update-failed`, `update-notes`, `updated` (any page: the update
   banner's states, a next version made up, the notes from CHANGELOG.md; with `-Page Settings`, About's Updates row too), `glare`, `cockpit` or a preset name such as `mocha` (Hud: that tab, or HUD colours starting from that
-  theme; add `,options` to open the protection's options, or `,hue:120` to set the Colour slider to 120° on top of
-  the theme; nothing is written). `find`, `untouched`, `known`, `buy`,
+  theme; add `,options` to open the protection's options, `,hue:120` to set the Colour slider to 120° on top of
+  the theme, `,matrix` for the nine numbers or `,share` for the pasted-theme box; `cockpit,install` and
+  `cockpit,remove` show what Install and Remove ask first; nothing is written). `find`, `untouched`, `known`, `buy`,
   `buy-one`, the `where` tabs, `route-carrier`, `route-neutron` and `plan-carrier` start their search on the first frame: add
   `-Delay 15` to `-Delay 25` for Spansh to answer. `routes` (Market › Trade routes) and `hotspots` (Market › Mining
   hotspots) search the local database on the first frame too, `station` (Market › Station) opens four markets side by

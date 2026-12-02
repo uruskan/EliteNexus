@@ -101,6 +101,16 @@ impl CockpitUi {
         }
     }
 
+    /// Screenshots (`--tab cockpit,install` or `cockpit,remove`): shows what Install or Remove asks before it acts.
+    /// Nothing is written: the questions only show.
+    pub(super) fn screenshot_confirm(&mut self, what: &str) {
+        match what {
+            "install" => self.confirm_install = true,
+            "remove" => self.confirm_remove = true,
+            _ => {}
+        }
+    }
+
     fn recording(&self) -> bool {
         matches!(&self.status, Some(Status::Installed { config }) if config.recording)
     }

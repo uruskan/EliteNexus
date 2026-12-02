@@ -115,8 +115,9 @@ impl HudUi {
 
     /// `tab` (screenshots): `glare` opens Glare and exposure, `cockpit` Cockpit lights; a preset name
     /// such as `mocha` or `royalpurple` starts the colours from that theme; `hue:<degrees>` (0 to 360)
-    /// sets the Colour slider on top of it; `options` opens the protection's options. Combine them with
-    /// commas: `empireblue,options`, `mocha,hue:120`. Nothing is written to the game.
+    /// sets the Colour slider on top of it; `options` opens the protection's options; `matrix` shows the nine numbers,
+    /// `share` opens "Use a theme someone shared"; `install` and `remove` (with `cockpit`) show what Install and Remove
+    /// ask first. Combine them with commas: `empireblue,options`, `mocha,hue:120`. Nothing is written to the game.
     pub fn new(tab: Option<&str>) -> Self {
         let mut st = HudUi::default();
         for t in tab.unwrap_or_default().split(',').map(str::trim).filter(|t| !t.is_empty()) {
@@ -130,6 +131,9 @@ impl HudUi {
                 "glare" => st.tab = Tab::Glare,
                 "cockpit" => st.tab = Tab::Cockpit,
                 "options" => st.protect_options = true,
+                "matrix" => st.mode = Mode::Matrix,
+                "share" => st.more = true,
+                "install" | "remove" => st.cockpit.screenshot_confirm(&lower),
                 _ => st.start_preset = Some(t.to_owned()),
             }
         }
@@ -938,6 +942,11 @@ mod tests {
         assert!(st.tab == Tab::Colours && st.protect_options && st.start_preset.as_deref() == Some("empireblue"));
         assert!(HudUi::new(Some("cockpit")).tab == Tab::Cockpit);
         assert!(HudUi::new(None).start_preset.is_none());
+        // Screenshot words are no theme's name.
+        let st = HudUi::new(Some("matrix,share"));
+        assert!(st.mode == Mode::Matrix && st.more && st.start_preset.is_none());
+        let st = HudUi::new(Some("cockpit,install"));
+        assert!(st.tab == Tab::Cockpit && st.start_preset.is_none());
     }
 
     #[test]
