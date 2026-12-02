@@ -310,6 +310,22 @@ order, each step its own change:
      two-line cells (title over faction, system with copy over station), time left in `WARN` under six hours and
      `BAD_TEXT` under one, each with an icon; the goods as rows on hairlines (they will link to Market); the history
      as a table with `status_dot` outcomes and the fine in `BAD_TEXT`.
+   * **Engineering and Where to get**: done. The Blueprint planner's form is a `filter_card` (module and blueprint
+     as `select`s, the grades `segmented`, Start at beside them rather than under Options, Modules a `whole_field`, the
+     experimental effect a `select`, Add to wishlist at the row's end) over a `results_line` with the plan and its
+     rolls; under it two panes, stacked when the page is narrower than two 470-pt panes: the blueprint (its effects at
+     the grade as green and red tags that wrap, the rolls as chips with their editor a table of steppers, What it needs
+     as a `figure_row` over a neutral meter and a hairline table with Where to get opened between its rows, who can do
+     the grade with `NameCell`s and `status_dot`s, the recipe at each grade as tags) and the plan (From your ship, the
+     wishlist, the shopping list with its trades, each a table). Materials: a filter card, a results line and a panel
+     per kind, every count beside a `ratio_bar` that stays neutral until 90 % of the cap and then turns yellow with
+     "Near cap" or "Full". Engineers: a figure row of where you stand, the engineers in a `widgets::table` with
+     `NameCell`s (a copy button on each system), each standing a `status_dot` over the step dots; one engineer's card
+     has the system's copy button, the rank as a `meter`, the steps between hairlines and what they work on as tags.
+     Suits & weapons and Synthesis: panels of recipe tables, each ingredient a tag with what you have against what it
+     takes, yellow when you're short. Where to get (opened from Engineering and Missions): a `FIELD` well with one table
+     of places (a name over its system with its copy button, what's there, the distance, how fresh), three columns in a
+     panel narrower than 500 pt; it searches stations with a pad your ship fits, as before.
    * **Main merged in** on 1 December 2026 (0.8.2: the update banner, DirectX 12, the mixed-DPI fix): the update
      banner is a `banner` above the page header; Fleet › Plan a loadout's module list keeps its 340-pt height wherever
      the slot is (GitHub issue #30: a `ScrollArea` needs `min_scrolled_height` as well as `max_height` inside a scrolling

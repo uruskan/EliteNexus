@@ -1124,6 +1124,10 @@ fn name_table(ui: &mut Ui) {
                             if let Some((t, c)) = tag {
                                 cell = cell.tag(t, c);
                             }
+                            // The last row's name opens nothing: plain, with no pointing hand or underline.
+                            if system == "Tionisla" {
+                                cell = cell.plain();
+                            }
                             if cell.show(ui).clicked() {
                                 clicked(ui, name);
                             }
