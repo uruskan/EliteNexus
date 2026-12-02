@@ -292,9 +292,10 @@ order, each step its own change:
    * **Market**: done, rebuilt to the canvas (`Market.dc.html`) on every tab. Each search tab is a `filter_card` (Find
      commodity keeps its one search field with the category-grouped list, Rare Goods one entry in it), a
      `results_line`, and its results in table cards on hairlines (`widgets::table`, fixed columns sized to the window,
-     two-line name cells with copy buttons, right-aligned tabular figures, `freshness` dots) that end with the live
-     feed's line: a dot and a word (Live, Connecting, Feed off), what the database holds and what the dots mean; the
-     Station tab, whose markets fill the window, has that line along the page's bottom instead of the old status bar.
+     two-line name cells with copy buttons, right-aligned tabular figures, `freshness` dots) that end with their
+     notes as an `explain` row and, under a table with an Updated column, what its dots mean (the live feed's state is
+     the toolbar's and Database & feed's, not every table's); the Station tab, whose markets fill the window, has that
+     legend along the page's bottom.
      Station: a Markets card (search, sections under `role::LABEL` headings, rows with an icon tile and a freshness dot)
      beside the markets as cards without borders (an icon tile, the name with its tags, which wrap under it in a narrow
      tile; the best price among the open markets on a green capsule with a tick, prices otherwise neutral). Database &

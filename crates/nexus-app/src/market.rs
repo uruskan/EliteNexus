@@ -182,23 +182,6 @@ impl MarketService {
     pub fn feed_snapshot(&self) -> Option<EddnStatsSnapshot> {
         self.eddn.as_ref().map(|h| h.stats().snapshot())
     }
-
-    /// The live feed's newest message in words ("Docking granted at Ray Gateway"), while the feed is on.
-    pub fn latest_headline(&self) -> Option<String> {
-        self.eddn.as_ref()?.stats().headlines(1).pop().map(|h| h.text)
-    }
-
-    pub fn db_summary(&mut self) -> Option<String> {
-        let s = self.db_stats()?;
-        Some(format!(
-            "{} stations · {} markets · {} prices · {} systems · {:.1} MB",
-            nexus_data::names::group_digits(s.stations as i64),
-            nexus_data::names::group_digits(s.stations_with_market as i64),
-            nexus_data::names::group_digits(s.market_rows as i64),
-            nexus_data::names::group_digits(s.systems as i64),
-            s.db_bytes as f64 / 1_048_576.0
-        ))
-    }
 }
 
 /// A thread that parses (event, json) pairs and hands them to the database writer.

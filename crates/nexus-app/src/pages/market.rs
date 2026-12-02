@@ -1098,41 +1098,15 @@ const FIGURE: Role = role::BODY.semibold().tabular();
 const NUM: Role = role::BODY.tabular();
 /// Numbers that qualify the row's figure: the galactic average, the demand.
 const NUM_DIM: Role = NUM.with_color(pal::DIM);
-/// The live feed's line at a table card's foot.
+/// The legend at a table card's foot.
 const FOOT: Role = Role { size: 12.0, line: 16.0, ..role::SECONDARY };
 /// What the dots of an Updated column mean, as `widgets::freshness` colours them.
 const FRESHNESS: [(Color32, &str); 3] = [(pal::GOOD, "Under 1 h"), (pal::GRAY, "1 to 12 h"), (pal::WARN, "Older: check before you fly")];
 
-/// The live feed and the database, as a table card's foot says them: read once a frame.
-#[derive(Default)]
-struct Feed {
-    /// The feed is on and connected (`Some(true)`) or connecting (`Some(false)`); `None` when it's switched off.
-    on: Option<bool>,
-    /// Its rate and counts, then what the database holds ("96 msgs/min · 2,310 received · … · 60.1 MB").
-    line: String,
-    /// The feed's newest message in words.
-    latest: Option<String>,
-}
-
-impl Feed {
-    fn read(svc: &mut MarketService) -> Feed {
-        let (on, mut line) = match svc.feed_summary() {
-            Some((connected, line)) => (Some(connected), line),
-            None => (None, "Turn on the live market feed in Accounts & sync for prices from all over the galaxy.".to_string()),
-        };
-        if let Some(s) = svc.db_summary() {
-            line = format!("{line} · {s}");
-        }
-        Feed { on, line, latest: svc.latest_headline() }
-    }
-}
-
-/// Space above the feed's line at a table card's foot, below it, and above the legend when it has a line of its own.
-const FOOT_TOP: f32 = 14.0;
-const FOOT_BOTTOM: f32 = 16.0;
-const FOOT_GAP: f32 = 10.0;
-/// Least room the feed's line keeps beside the legend; with less, the legend goes under it.
-const FOOT_LINE_MIN: f32 = 360.0;
+/// Space above the legend at a table card's foot and below it, and between its lines when it wraps.
+const FOOT_TOP: f32 = 12.0;
+const FOOT_BOTTOM: f32 = 14.0;
+const FOOT_GAP: f32 = 6.0;
 
 /// `text`'s width on one line in `look`.
 fn text_width(ui: &Ui, text: &str, look: Role) -> f32 {
@@ -1142,92 +1116,74 @@ fn text_width(ui: &Ui, text: &str, look: Role) -> f32 {
 /// `text` on one line in `look`, cut short with "…" past `width`.
 fn one_line(ui: &Ui, text: &str, look: Role, width: f32) -> std::sync::Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), look.font(), look.color);
-    job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(0.0));
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width);
     ui.painter().layout_job(job)
 }
 
-/// The legend of an Updated column's dots on one line: each dot 6 before its words, 14 between them.
-fn legend_width(ui: &Ui) -> f32 {
-    FRESHNESS.iter().map(|(_, t)| 7.0 + 6.0 + text_width(ui, t, FOOT)).sum::<f32>() + 14.0 * (FRESHNESS.len() - 1) as f32
+/// Each of the legend's entries: a dot, 6 before its words.
+fn legend_widths(ui: &Ui) -> Vec<f32> {
+    FRESHNESS.iter().map(|(_, t)| 7.0 + 6.0 + text_width(ui, t, FOOT)).collect()
 }
 
-/// Whether a foot `width` wide puts the legend on a line of its own.
-fn legend_below(ui: &Ui, width: f32, legend: bool) -> bool {
-    legend && width - legend_width(ui) - space::S24 < FOOT_LINE_MIN
+/// The legend's entries on lines `width` wide, each entry whole, 14 apart.
+fn legend_lines(ui: &Ui, width: f32) -> Vec<Vec<usize>> {
+    let widths = legend_widths(ui);
+    let mut lines: Vec<Vec<usize>> = Vec::new();
+    let mut x = 0.0;
+    for (i, w) in widths.iter().enumerate() {
+        match lines.last_mut() {
+            Some(line) if x + 14.0 + w <= width => {
+                line.push(i);
+                x += 14.0 + w;
+            }
+            _ => {
+                lines.push(vec![i]);
+                x = *w;
+            }
+        }
+    }
+    lines
 }
 
-fn foot_height(legend_below: bool) -> f32 {
-    FOOT_TOP + FOOT.line + FOOT_BOTTOM + if legend_below { FOOT_GAP + FOOT.line } else { 0.0 }
+/// The height of a table card's foot `width` wide: the legend's lines.
+fn foot_height(ui: &Ui, width: f32) -> f32 {
+    let n = legend_lines(ui, width).len().max(1) as f32;
+    FOOT_TOP + n * FOOT.line + (n - 1.0) * FOOT_GAP + FOOT_BOTTOM
 }
 
-/// A table card's foot (`Market.dc.html`): a hairline, then the live feed's state as a dot and a word ("Live",
-/// "Connecting", "Feed off") with its rate and what the database holds, and at the right what an Updated column's dots
-/// mean (`legend`), on a line of its own when there isn't room beside. A click on the feed's part opens Database & feed:
-/// true.
-fn feed_footer(ui: &mut Ui, feed: &Feed, legend: bool) -> bool {
+/// A table card's foot, for a table with an Updated column: a hairline, then what its dots mean, small, at the left.
+/// (The live feed's state is the toolbar's and Database & feed's, not every table's.)
+fn legend_footer(ui: &mut Ui) {
     let width = ui.available_width();
-    let below = legend_below(ui, width, legend);
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, foot_height(below)), egui::Sense::hover());
+    let lines = legend_lines(ui, width);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, foot_height(ui, width)), egui::Sense::hover());
     let p = ui.painter().clone();
     // As far out as the rows' hairlines, half a column gap past the cells.
     p.hline(egui::Rangef::new(rect.left() - COL_GAP / 2.0, rect.right() + COL_GAP / 2.0), rect.top(), egui::Stroke::new(1.0, pal::CARD_HI));
-    let first = egui::Rect::from_min_size(egui::pos2(rect.left(), rect.top() + FOOT_TOP), egui::vec2(width, FOOT.line));
-    let mut room = width;
-    if legend {
-        let w = legend_width(ui);
-        let line = if below { first.translate(egui::vec2(0.0, FOOT.line + FOOT_GAP)) } else { first };
-        let mut x = if below { line.left() } else { line.right() - w };
-        for (dot, words) in FRESHNESS {
-            p.circle_filled(egui::pos2(x + 3.5, line.center().y), 3.5, dot);
+    let mut y = rect.top() + FOOT_TOP + FOOT.line / 2.0;
+    for line in lines {
+        let mut x = rect.left();
+        for i in line {
+            let (dot, words) = FRESHNESS[i];
+            p.circle_filled(egui::pos2(x + 3.5, y), 3.5, dot);
             x += 7.0 + 6.0;
             let g = one_line(ui, words, FOOT, f32::INFINITY);
             let gw = g.size().x;
-            p.galley(egui::pos2(x, line.center().y - g.size().y / 2.0), g, pal::DIM);
+            p.galley(egui::pos2(x, y - g.size().y / 2.0), g, pal::DIM);
             x += gw + 14.0;
         }
-        if !below {
-            room = width - w - space::S24;
-        }
+        y += FOOT.line + FOOT_GAP;
     }
-    let (dot, word) = match feed.on {
-        Some(true) => (pal::GOOD, "Live"),
-        Some(false) => (pal::WARN, "Connecting"),
-        None => (pal::GRAY, "Feed off"),
-    };
-    let mid = first.center().y;
-    p.circle_filled(egui::pos2(first.left() + 3.5, mid), 3.5, dot);
-    let word = one_line(ui, word, FOOT.semibold().with_color(pal::TEXT), f32::INFINITY);
-    let mut x = first.left() + 7.0 + 6.0;
-    let word_w = word.size().x;
-    p.galley(egui::pos2(x, mid - word.size().y / 2.0), word, pal::TEXT);
-    x += word_w + space::S8;
-    let line = one_line(ui, &feed.line, FOOT, first.left() + room - x);
-    let cut = line.elided;
-    let end = x + line.size().x;
-    p.galley(egui::pos2(x, mid - line.size().y / 2.0), line, pal::DIM);
-    let mut tip = "The live market feed (EDDN): what commanders all over the galaxy report as they dock, and what Elite Nexus's database holds from it, your journal and the Spansh import. Click for Database & feed.".to_string();
-    if cut {
-        tip.push_str(&format!("\n\n{}", feed.line));
-    }
-    if let Some(h) = &feed.latest {
-        tip.push_str(&format!("\n\nNewest message: {h}"));
-    }
-    let hit = egui::Rect::from_min_max(egui::pos2(first.left(), first.top() - 4.0), egui::pos2(end, first.bottom() + 4.0));
-    let resp = ui.interact(hit, ui.id().with("market-feed-foot"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip);
-    if resp.hovered() {
-        p.hline(egui::Rangef::new(first.left() + 13.0, end), first.bottom(), egui::Stroke::new(1.0, pal::DIM));
-    }
-    resp.clicked()
 }
 
 /// A table card (`Market.dc.html`): the card around what `add` draws, 20 in at the sides and 6 at the top as the
 /// canvas's rows sit (a `widgets::table` with its rows [`ROW_H`] apart and no gap between them, or an empty state),
-/// ending with the live feed's line (`foot`: the feed, and whether to say what an Updated column's dots mean; see
-/// [`feed_footer`]) or, without one, 6 below the last row. The card takes `room` at most, and `add` gets the height
-/// the table's rows may scroll in; with no `room` (a window too short for a table that scrolls) the table shows all its
-/// rows and the page scrolls. Returns what `add` returns, and whether the feed's line was clicked.
-fn table_card<R>(ui: &mut Ui, room: Option<f32>, foot: Option<(&Feed, bool)>, add: impl FnOnce(&mut Ui, Option<f32>) -> R) -> (R, bool) {
-    let bottom = if foot.is_some() { 0 } else { 6 };
+/// ending with what an Updated column's dots mean (`legend`; see [`legend_footer`]) or, without one, 6 below the last
+/// row. The card takes `room` at most, and `add` gets the height the table's rows may scroll in; with no `room` (a
+/// window too short for a table that scrolls) the table shows all its rows and the page scrolls. Returns what `add`
+/// returns.
+fn table_card<R>(ui: &mut Ui, room: Option<f32>, legend: bool, add: impl FnOnce(&mut Ui, Option<f32>) -> R) -> R {
+    let bottom = if legend { 0 } else { 6 };
     egui::Frame::new()
         .fill(pal::CARD)
         .corner_radius(corner::CARD)
@@ -1235,15 +1191,32 @@ fn table_card<R>(ui: &mut Ui, room: Option<f32>, foot: Option<(&Feed, bool)>, ad
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing = egui::vec2(COL_GAP, 0.0);
-            let foot_h = foot.map_or(f32::from(bottom), |(_, legend)| foot_height(legend_below(ui, ui.available_width(), legend)));
+            let notes = ui.data_mut(|d| d.remove_temp::<(String, Vec<String>)>(egui::Id::new(PENDING_NOTES)));
+            // The notes' height, as tall as the frame before drew them (open or closed).
+            let notes_key = ui.id().with("table-card-notes");
+            let notes_h = if notes.is_some() { ui.data(|d| d.get_temp::<f32>(notes_key)).unwrap_or(40.0) } else { 0.0 };
+            let foot_h = if legend { foot_height(ui, ui.available_width()) } else { f32::from(bottom) } + notes_h;
             let rows = room.map(|room| (room - 6.0 - HEAD_H - foot_h).max(ROW_H));
             let r = add(ui, rows);
-            let clicked = foot.is_some_and(|(feed, legend)| feed_footer(ui, feed, legend));
-            (r, clicked)
+            if let Some((id, notes)) = notes {
+                let top = ui.cursor().top();
+                // Under the rows, set off by a hairline as the rows are, before the legend.
+                ui.add_space(space::S12);
+                notes_explain(ui, &id, &notes);
+                ui.add_space(space::S12);
+                let h = ui.cursor().top() - top;
+                if ui.data(|d| d.get_temp::<f32>(notes_key)).is_none_or(|old| (old - h).abs() > 0.5) {
+                    ui.data_mut(|d| d.insert_temp(notes_key, h));
+                    ui.ctx().request_repaint();
+                }
+            }
+            if legend {
+                legend_footer(ui);
+            }
+            r
         })
         .inner
 }
-
 /// A table that scrolls its rows in `rows` (see [`table_card`]), or shows them all when that's `None`.
 fn rows_scroll(t: crate::widgets::Table<'_>, rows: Option<f32>) -> crate::widgets::Table<'_> {
     t.vscroll(rows.is_some()).max_scroll_height(rows.unwrap_or(f32::INFINITY)).auto_shrink([false, true])
@@ -1277,36 +1250,50 @@ fn value_label(ui: &mut Ui, text: &str) {
     ui.add_sized(egui::vec2(text_width(ui, text, look) + 1.0, 32.0), egui::Label::new(look.text(text)));
 }
 
-/// A tab's cards (`add`) with its notes under them (docs/DESIGN.md › Page anatomy 5): [`BLOCK_GAP`] below, each a
-/// `widgets::footnote`, 860 wide at most. `add` gets the room left for its last card, down to the window's bottom
-/// (`height` from the body's top, `top`) less the notes, whose height is kept from the frame before; `None` when that's
-/// less than a table card with [`MIN_ROWS`] rows, and the page scrolls instead (see [`table_card`]). Call it where that
-/// card starts.
+/// A tab's cards (`add`) with its notes, which go into the first table card it draws (see [`table_card`]), at its end as
+/// an explanation closed by default ([`notes_explain`]); a tab that shows a message instead gets them in a card of their
+/// own under it. `add` gets the room left for its last card, down to the window's bottom (`height` from the body's
+/// top, `top`); `None` when that's less than a table card with [`MIN_ROWS`] rows, and the page scrolls instead. Call it
+/// where that card starts.
 fn with_notes<R>(ui: &mut Ui, height: f32, top: f32, id: &str, notes: &[String], add: impl FnOnce(&mut Ui, Option<f32>) -> R) -> R {
-    let key = egui::Id::new(("market-notes", id));
-    let notes_h: f32 = if notes.is_empty() { 0.0 } else { BLOCK_GAP + ui.data(|d| d.get_temp(key)).unwrap_or(0.0) };
-    let used = ui.cursor().top() - top;
-    let room = height - used - notes_h;
-    let least = 6.0 + HEAD_H + ROW_H * MIN_ROWS + foot_height(true);
-    let r = add(ui, (room >= least).then_some(room));
+    let pending = egui::Id::new(PENDING_NOTES);
     if !notes.is_empty() {
-        let top = ui.cursor().top();
-        ui.scope(|ui| {
-            ui.spacing_mut().item_spacing.y = space::S8;
-            ui.set_max_width(ui.available_width().min(860.0));
-            for n in notes {
-                crate::widgets::footnote(ui, n);
-            }
-        });
-        let h = ui.min_rect().bottom() - top;
-        if ui.data(|d| d.get_temp::<f32>(key)).is_none_or(|old| (old - h).abs() > 0.5) {
-            ui.data_mut(|d| d.insert_temp(key, h));
-            ui.ctx().request_repaint();
-        }
+        ui.data_mut(|d| d.insert_temp(pending, (id.to_string(), notes.to_vec())));
+    }
+    let used = ui.cursor().top() - top;
+    let room = height - used;
+    let least = 6.0 + HEAD_H + ROW_H * MIN_ROWS + foot_height(ui, ui.available_width());
+    let r = add(ui, (room >= least).then_some(room));
+    // No table card took them (the tab shows a message): in a card of their own.
+    if let Some((id, notes)) = ui.data_mut(|d| d.remove_temp::<(String, Vec<String>)>(pending)) {
+        crate::widgets::card(ui, "", |ui| notes_explain(ui, &id, &notes));
     }
     r
 }
 
+/// Where [`with_notes`] leaves a tab's notes for its table card.
+const PENDING_NOTES: &str = "market-pending-notes";
+
+/// A tab's notes as an explanation, closed until clicked: its title says what they explain.
+fn notes_explain(ui: &mut Ui, id: &str, notes: &[String]) {
+    let title = match id {
+        "commodity" => "Where these prices come from",
+        "abnormal" => "How unusual prices are found",
+        "plan" => "How the run is planned",
+        "trip" => "How the trip is planned",
+        "routes" => "How routes are found",
+        "services" => "Where these stations come from",
+        "hotspots" => "Where these hotspots come from",
+        "sell" => "What the pay means",
+        "alerts" => "How alerts fire",
+        _ => "About these results",
+    };
+    crate::widgets::explain_with(ui, &format!("market-{id}"), title, |ui| {
+        for n in notes {
+            ui.add(egui::Label::new(role::SECONDARY.paragraph(n)).wrap());
+        }
+    });
+}
 /// [`crate::widgets::results_count`] in seconds once a search takes one or more: "200 results in 24.2 s".
 fn took_text(n: usize, took: Option<std::time::Duration>) -> String {
     took_words(n, "result", "results", took)
@@ -1473,20 +1460,17 @@ pub fn show(ui: &mut Ui, gs: &GameState, svc: &mut MarketService, st: &mut Marke
         st.set_tab(t);
     }
     ui.add_space(BLOCK_GAP - ui.spacing().item_spacing.y);
-    let feed = Feed::read(svc);
-    // Tabs end their table cards with the feed's line; the Station tab, whose markets fill the window, has it along the
-    // page's bottom, as a table card's foot, and gets everything above it. Database & feed is the feed's own record.
+    // The Station tab, whose markets fill the window, has what its freshness dots mean along the page's bottom, as a table
+    // card's foot, and gets everything above it.
     let bar = st.tab == Tab::Docked;
     let full = ui.available_rect_before_wrap();
-    let bar_h = foot_height(legend_below(ui, full.width() - COL_GAP, true));
+    let bar_h = foot_height(ui, full.width() - COL_GAP);
     let bar_rect = egui::Rect::from_min_max(egui::pos2(full.left() + COL_GAP / 2.0, full.bottom() - bar_h), egui::pos2(full.right() - COL_GAP / 2.0, full.bottom()));
     let body_rect = if bar { egui::Rect::from_min_max(full.min, egui::pos2(full.right(), bar_rect.top())) } else { full };
     ui.advance_cursor_after_rect(full);
     if bar {
         let mut foot = ui.new_child(egui::UiBuilder::new().id_salt("market-feed-bar").max_rect(bar_rect).layout(egui::Layout::top_down(egui::Align::Min)));
-        if feed_footer(&mut foot, &feed, true) {
-            st.set_tab(Tab::Database);
-        }
+        legend_footer(&mut foot);
     }
     let mut body = ui.new_child(egui::UiBuilder::new().id_salt("market-body").max_rect(body_rect).layout(egui::Layout::top_down(egui::Align::Min)));
     // Nothing the tab draws runs over the bar.
@@ -1514,20 +1498,16 @@ pub fn show(ui: &mut Ui, gs: &GameState, svc: &mut MarketService, st: &mut Marke
                 nav = pins_panel(ui, gs, st);
             }
             match st.tab {
-                Tab::Commodity => nav = commodity_tab(ui, gs, &db, st, &feed, height, top).or(nav.take()),
-                Tab::Trip => nav = trip_tab(ui, gs, &db, st, known_markets, &feed, height, top).or(nav.take()),
-                Tab::Abnormal => nav = abnormal_tab(ui, gs, &db, st, &feed, height, top).or(nav.take()),
-                Tab::Plan => nav = plan_tab(ui, gs, &db, st, &feed, height, top).or(nav.take()),
-                Tab::Sell => nav = sell_tab(ui, gs, &db, st, &feed, height, top).or(nav.take()),
-                Tab::Routes => nav = routes_tab(ui, gs, &db, st, &feed, height, top).or(nav.take()),
-                Tab::Services => nav = services_tab(ui, gs, &db, st, known_stations, &feed, height, top).or(nav.take()),
-                Tab::Hotspots => nav = hotspots_tab(ui, gs, &db, st, &feed, height, top).or(nav.take()),
+                Tab::Commodity => nav = commodity_tab(ui, gs, &db, st, height, top).or(nav.take()),
+                Tab::Trip => nav = trip_tab(ui, gs, &db, st, known_markets, height, top).or(nav.take()),
+                Tab::Abnormal => nav = abnormal_tab(ui, gs, &db, st, height, top).or(nav.take()),
+                Tab::Plan => nav = plan_tab(ui, gs, &db, st, height, top).or(nav.take()),
+                Tab::Sell => nav = sell_tab(ui, gs, &db, st, height, top).or(nav.take()),
+                Tab::Routes => nav = routes_tab(ui, gs, &db, st, height, top).or(nav.take()),
+                Tab::Services => nav = services_tab(ui, gs, &db, st, known_stations, height, top).or(nav.take()),
+                Tab::Hotspots => nav = hotspots_tab(ui, gs, &db, st, height, top).or(nav.take()),
                 Tab::Alerts => {
-                    let (c, foot) = alerts_tab(ui, gs, svc, &db, st, watches, &feed, height, top);
-                    changed |= c;
-                    if foot {
-                        st.set_tab(Tab::Database);
-                    }
+                    changed |= alerts_tab(ui, gs, svc, &db, st, watches, height, top);
                 }
                 Tab::Database => database_tab(ui, svc, st, rt),
                 Tab::Docked => {}
@@ -1562,7 +1542,7 @@ const DETAIL_W: f32 = 380.0;
 /// or the latest prices in a table card, with a picked market's card beside the table (over it in a narrow window).
 /// `height`: the body's, and `top`: where it starts, for [`with_notes`].
 #[allow(clippy::too_many_arguments)]
-fn commodity_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, feed: &Feed, height: f32, top: f32) -> Option<Nav> {
+fn commodity_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, height: f32, top: f32) -> Option<Nav> {
     // Smart default: the landing pad the current ship needs (until the commander picks one).
     if st.prefs.pad_auto {
         st.prefs.min_pad = finder::ship_pad(gs);
@@ -1808,7 +1788,7 @@ fn commodity_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, 
         };
         (action, if empty { empty_side(ui, page, side, prefs, origin.is_some()) } else { None })
     };
-    let (mut row_action, mut relax, mut foot, mut pick_action) = (None, None, false, PickAction::None);
+    let (mut row_action, mut relax, mut pick_action) = (None, None, PickAction::None);
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = space::S8;
         widgets::loading(ui, busy, SEARCHING, "", |ui| {
@@ -1831,7 +1811,7 @@ fn commodity_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, 
                     };
                     let mut left = column(ui, at.x, table_w, "market-pick-table");
                     let mut right = column(ui, at.x + table_w + BLOCK_GAP, DETAIL_W, "market-pick-card");
-                    ((row_action, relax), foot) = table_card(&mut left, room, Some((feed, true)), |ui, rows| table(ui, rows));
+                    (row_action, relax) = table_card(&mut left, room, true, |ui, rows| table(ui, rows));
                     egui::ScrollArea::vertical().id_salt("market-pick").max_height(room.unwrap_or(f32::INFINITY)).auto_shrink([false, true]).show(&mut right, |ui| {
                         // Only as far as its first lines need: it starts level with the table.
                         pick_action = detail(ui, None);
@@ -1839,7 +1819,7 @@ fn commodity_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, 
                     let bottom = left.min_rect().bottom().max(right.min_rect().bottom());
                     ui.advance_cursor_after_rect(egui::Rect::from_min_max(at, egui::pos2(at.x + width, bottom)));
                 } else {
-                    ((row_action, relax), foot) = table_card(ui, room, Some((feed, true)), |ui, rows| table(ui, rows));
+                    (row_action, relax) = table_card(ui, room, true, |ui, rows| table(ui, rows));
                 }
             });
         });
@@ -1863,15 +1843,12 @@ fn commodity_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, 
         PickAction::Close => st.pick = None,
         PickAction::Open(id) => nav = Some(Nav::Station(id)),
     }
-    if foot {
-        st.set_tab(Tab::Database);
-    }
     nav
 }
 
 /// A card holding only an empty state, where a table card goes: before there's a table to show.
 fn message_card(ui: &mut Ui, icon: &str, title: &str, hint: &str) {
-    table_card(ui, None, None, |ui, _| table_empty(ui, icon, title, hint));
+    table_card(ui, None, false, |ui, _| table_empty(ui, icon, title, hint));
 }
 
 /// Scrolls a picked market's card into view the first frame it's drawn for a new pick: over the table in a narrow
@@ -2767,7 +2744,7 @@ const ABN_NINE: f32 = 1052.0;
 /// Abnormal prices (`Market.dc.html`): anything a station pays far above the galactic average, or sells far below it,
 /// across the whole database (or within a radius). The scan re-runs whenever a filter changes. `height`: the body's,
 /// for [`with_notes`].
-fn abnormal_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, feed: &Feed, height: f32, top: f32) -> Option<Nav> {
+fn abnormal_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, height: f32, top: f32) -> Option<Nav> {
     let origin = gs.location.star_pos;
     let cargo = gs.fleet.current().map(|s| i64::from(s.cargo_capacity.max(1))).unwrap_or(100);
     let p = &mut st.prefs;
@@ -2866,14 +2843,14 @@ fn abnormal_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, f
         note.push_str(&format!("Distances are from {}.", gs.location.system));
     }
     let notes: Vec<String> = (!note.is_empty()).then_some(note).into_iter().collect();
-    let (mut nav, mut pin, mut foot) = (None, None, false);
+    let (mut nav, mut pin) = (None, None);
     with_notes(ui, height, top, "abnormal", &notes, |ui, room| {
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = space::S8;
             let top = ui.cursor().top();
             widgets::loading(ui, busy, &scanning, "", |ui| {
                 let room = room.map(|r| r - (ui.cursor().top() - top));
-                let ((n, x), clicked) = table_card(ui, room, Some((feed, true)), |ui, rows| {
+                let (n, x) = table_card(ui, room, true, |ui, rows| {
                     let out = abnormal_table(ui, deals, sell, rows, p);
                     if !placed {
                         table_empty(ui, icon::MAP_PIN, "Position unknown", "Elite Nexus doesn't know where you are yet, so it can't search within a distance. Jump or relog once, or choose Whole galaxy.");
@@ -2882,15 +2859,12 @@ fn abnormal_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, f
                     }
                     out
                 });
-                (nav, pin, foot) = (n, x, clicked);
+                (nav, pin) = (n, x);
             });
         });
     });
     if let Some(x) = pin {
         st.prefs.toggle_pin(x);
-    }
-    if foot {
-        st.set_tab(Tab::Database);
     }
     nav
 }
@@ -3381,7 +3355,7 @@ const PLAN_TABLE: &str = "plan-stops";
 /// stops in a table card; what the planner picked itself at the end. Where to buy what the pinned buyers want, where to
 /// sell what the pinned sellers offer, what fits the hold and the credits, and the order to fly it in. `height` and
 /// `top`: the body's, for [`with_notes`].
-fn plan_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, feed: &Feed, height: f32, top: f32) -> Option<Nav> {
+fn plan_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, height: f32, top: f32) -> Option<Nav> {
     if st.prefs.pins.is_empty() {
         message_card(
             ui,
@@ -3494,7 +3468,7 @@ fn plan_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, feed:
         .then(|| format!("Picked by the planner (not pinned): {}. Prices and stock are the latest reports, and can change before you arrive.", found.join(", ")))
         .into_iter()
         .collect();
-    let (mut follow, mut copy, mut open, mut foot) = (false, None, None, false);
+    let (mut follow, mut copy, mut open) = (false, None, None);
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = space::S8;
         widgets::loading(ui, busy, "Planning again", "The run below is the one before", |ui| {
@@ -3535,7 +3509,7 @@ fn plan_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, feed:
                 });
             }
             with_notes(ui, height, top, "plan", &notes, |ui, room| {
-                (open, foot) = table_card(ui, room, Some((feed, true)), |ui, rows| {
+                open = table_card(ui, room, true, |ui, rows| {
                     let open = stops_table(ui, PLAN_TABLE, "What to do", &stops, rows);
                     if stops.is_empty() {
                         table_empty(ui, icon::PATH, "Nothing to fly", "No pinned order can be filled with what the database knows. The notes above say why; a wider search distance may help.");
@@ -3551,9 +3525,6 @@ fn plan_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, feed:
     if let Some(system) = copy {
         ui.ctx().copy_text(system.clone());
         widgets::toast(ui.ctx(), format!("Copied {system}"));
-    }
-    if foot {
-        st.set_tab(Tab::Database);
     }
     open.map(Nav::Station)
 }
@@ -3606,7 +3577,7 @@ const TRIP_TABLE: &str = "trip-stops";
 /// and Follow in a card; the stops, from where you are, in a table card; what the plan can't know at the end. `height`
 /// and `top`: the body's, for [`with_notes`].
 #[allow(clippy::too_many_arguments)]
-fn trip_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, markets: Option<u64>, feed: &Feed, height: f32, top: f32) -> Option<Nav> {
+fn trip_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, markets: Option<u64>, height: f32, top: f32) -> Option<Nav> {
     // The landing pad the current ship needs, until the commander picks one (as on Find commodity).
     if st.prefs.pad_auto {
         st.prefs.min_pad = finder::ship_pad(gs);
@@ -3783,7 +3754,7 @@ fn trip_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, marke
         })
         .collect();
     let notes = [trip_coverage(markets, trip.exact)];
-    let (mut follow, mut copy, mut open, mut foot) = (false, None, None, false);
+    let (mut follow, mut copy, mut open) = (false, None, None);
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = space::S8;
         widgets::loading(ui, !fresh || busy, "Planning again", "The trip below is the one before", |ui| {
@@ -3832,7 +3803,7 @@ fn trip_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, marke
                 });
             }
             with_notes(ui, height, top, "trip", &notes, |ui, room| {
-                (open, foot) = table_card(ui, room, Some((feed, true)), |ui, rows| {
+                open = table_card(ui, room, true, |ui, rows| {
                     let open = stops_table(ui, TRIP_TABLE, "What to buy", &stops, rows);
                     if stops.is_empty() {
                         table_empty(ui, icon::PATH, "No trip to fly", "No good on the list has a seller the trip can use; the notes above say why.");
@@ -3848,9 +3819,6 @@ fn trip_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, marke
     if let Some(system) = copy {
         ui.ctx().copy_text(system.clone());
         widgets::toast(ui.ctx(), format!("Copied {system}"));
-    }
-    if foot {
-        st.set_tab(Tab::Database);
     }
     open.map(Nav::Station)
 }
@@ -3951,7 +3919,7 @@ const ROUTES_TABLE: &str = "trade-routes";
 /// old prices may be, which markets, the cargo space and the credits in a card that ends with Find routes; what the
 /// routes are under it; the routes in a table card; what they can't know at the end. The search waits for Find routes:
 /// every market in the area is loaded. `height` and `top`: the body's, for [`with_notes`].
-fn routes_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, feed: &Feed, height: f32, top: f32) -> Option<Nav> {
+fn routes_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, height: f32, top: f32) -> Option<Nav> {
     // The landing pad the current ship needs, until the commander picks one (as on Find commodity).
     if st.prefs.pad_auto {
         st.prefs.min_pad = finder::ship_pad(gs);
@@ -4087,8 +4055,9 @@ fn routes_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, fee
                 "Find trade routes",
                 &format!("Set {what} and press Find routes. Every market in the area is loaded, so wide areas take a few seconds: this search waits for you."),
             );
-            for n in &notes {
-                widgets::footnote(ui, n);
+            if !notes.is_empty() {
+                ui.add_space(BLOCK_GAP - ui.spacing().item_spacing.y);
+                widgets::card(ui, "", |ui| notes_explain(ui, "routes", &notes));
             }
             return None;
         }
@@ -4106,8 +4075,9 @@ fn routes_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, fee
             None => "No profitable route in range with the prices Elite Nexus knows. A wider area, a longer hop or older prices may find some.".to_string(),
         };
         widgets::loading(ui, busy, "Finding routes again", "", |ui| message_card(ui, icon::ARROWS_LEFT_RIGHT, "No routes found", &text));
-        for n in &notes {
-            widgets::footnote(ui, n);
+        if !notes.is_empty() {
+            ui.add_space(BLOCK_GAP - ui.spacing().item_spacing.y);
+            widgets::card(ui, "", |ui| notes_explain(ui, "routes", &notes));
         }
         return None;
     }
@@ -4116,21 +4086,18 @@ fn routes_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, fee
         TradeQuery::default().limit
     ));
     let here = st.routes_from.is_some();
-    let (mut nav, mut pin, mut foot) = (None, None, false);
+    let (mut nav, mut pin) = (None, None);
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = space::S8;
         widgets::loading(ui, busy, "Finding routes again", "The routes below are from before", |ui| {
             ui.spacing_mut().item_spacing.y = BLOCK_GAP;
             with_notes(ui, height, top, "routes", &notes, |ui, room| {
-                ((nav, pin), foot) = table_card(ui, room, Some((feed, true)), |ui, rows| routes_table(ui, routes, here, &st.prefs, rows));
+                (nav, pin) = table_card(ui, room, true, |ui, rows| routes_table(ui, routes, here, &st.prefs, rows));
             });
         });
     });
     if let Some(r) = pin {
         pin_route(&mut st.prefs, &r);
-    }
-    if foot {
-        st.set_tab(Tab::Database);
     }
     nav
 }
@@ -4347,7 +4314,7 @@ fn services_reach(service: &str, known: Option<u64>, limit: usize) -> String {
 /// end. It searches by itself: when the tab opens, when a service or a filter is picked, and after every jump. `known`:
 /// how many stations the database knows. `height` and `top`: the body's, for [`with_notes`].
 #[allow(clippy::too_many_arguments)]
-fn services_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, known: Option<u64>, feed: &Feed, height: f32, top: f32) -> Option<Nav> {
+fn services_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, known: Option<u64>, height: f32, top: f32) -> Option<Nav> {
     // The landing pad the current ship needs, until the commander picks one (as on Find commodity).
     if st.prefs.pad_auto {
         st.prefs.min_pad = finder::ship_pad(gs);
@@ -4440,13 +4407,13 @@ fn services_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, k
     let notes = [services_reach(name, known, limit)];
     // A full page may have more behind it.
     let more_room = list.len() >= limit;
-    let (mut nav, mut more, mut foot) = (None, false, false);
+    let (mut nav, mut more) = (None, false);
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = space::S8;
         widgets::loading(ui, busy, "Searching again", "The stations below are from before", |ui| {
             ui.spacing_mut().item_spacing.y = BLOCK_GAP;
             with_notes(ui, height, top, "services", &notes, |ui, room| {
-                ((nav, more), foot) = table_card(ui, room, Some((feed, false)), |ui, rows| {
+                (nav, more) = table_card(ui, room, false, |ui, rows| {
                     let rows = rows.map(|r| (r - if more_room { MORE_H } else { 0.0 }).max(ROW_H));
                     let nav = services_table(ui, list, rows);
                     let mut more = false;
@@ -4462,9 +4429,6 @@ fn services_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, k
     });
     if more {
         st.services_limit += SERVICES_STEP;
-    }
-    if foot {
-        st.set_tab(Tab::Database);
     }
     nav
 }
@@ -4546,7 +4510,7 @@ const RINGS_SHOWN: f32 = 6.0;
 /// it sells best within twice that distance, each in a table card; where hotspots come from at the end. The search
 /// waits for Find hotspots (opened from a "where to get it" panel, it runs at once). `height` and `top`: the body's,
 /// for [`with_notes`].
-fn hotspots_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, feed: &Feed, height: f32, top: f32) -> Option<Nav> {
+fn hotspots_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, height: f32, top: f32) -> Option<Nav> {
     let mut find = std::mem::take(&mut st.autorun);
     {
         let p = &mut st.prefs;
@@ -4616,8 +4580,9 @@ fn hotspots_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, f
                 "Find mining hotspots",
                 "Pick a commodity and press Find hotspots: the rings with hotspots of it, nearest first, and where it sells best within twice that distance, with prices up to 72 h old.",
             );
-            for n in &notes {
-                widgets::footnote(ui, n);
+            if !notes.is_empty() {
+                ui.add_space(BLOCK_GAP - ui.spacing().item_spacing.y);
+                widgets::card(ui, "", |ui| notes_explain(ui, "hotspots", &notes));
             }
             return None;
         }
@@ -4630,13 +4595,13 @@ fn hotspots_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, f
     let count = if busy { String::new() } else { took_words(rings.len(), "ring", "rings", st.hotspots.took) };
     widgets::results_line(ui, &st.hotspots_what, &count);
     let signal = st.hotspots_for.as_str();
-    let (mut nav, mut foot) = (None, false);
+    let mut nav = None;
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = space::S8;
         widgets::loading(ui, busy, "Finding hotspots again", "The results below are from before", |ui| {
             ui.spacing_mut().item_spacing.y = BLOCK_GAP;
             with_notes(ui, height, top, "hotspots", &notes, |ui, _| {
-                table_card(ui, None, None, |ui, _| {
+                table_card(ui, None, false, |ui, _| {
                     panel_head(ui, "Rings", &format!("The rings with hotspots of {signal}, nearest first: several hotspots in one ring overlap, and yield more."));
                     if rings.is_empty() {
                         table_empty(
@@ -4649,7 +4614,7 @@ fn hotspots_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, f
                         rings_table(ui, rings, (rings.len() as f32 > RINGS_SHOWN).then_some(ROW_H * RINGS_SHOWN));
                     }
                 });
-                (nav, foot) = table_card(ui, None, Some((feed, true)), |ui, _| {
+                nav = table_card(ui, None, true, |ui, _| {
                     panel_head(ui, "Best places to sell nearby", &format!("Where {signal} sells best within twice that distance, with prices up to 72 h old."));
                     match &st.hotspot_prices.last {
                         Some(Ok(hits)) if !hits.is_empty() => match hits_table(ui, "hotspot-sell", hits, TradeMode::SellToStation, None, None, None, None) {
@@ -4672,9 +4637,6 @@ fn hotspots_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, f
             });
         });
     });
-    if foot {
-        st.set_tab(Tab::Database);
-    }
     nav
 }
 
@@ -5667,25 +5629,29 @@ fn database_tab(ui: &mut Ui, svc: &mut MarketService, st: &mut MarketUi, rt: &to
                         ],
                     );
                     widgets::card_footer(ui, &format!("{} market reports stored this session, {} older than what was already known.", digits(s.market_snapshots), digits(s.stale_markets)), "");
+                    widgets::block_gap(ui);
+                    sources_explain(ui);
                 }
-                None => empty(ui, icon::DATABASE, "No statistics yet", "They're counted a moment after the database opens."),
+                None => {
+                    empty(ui, icon::DATABASE, "No statistics yet", "They're counted a moment after the database opens.");
+                    sources_explain(ui);
+                }
             });
             ui.add_space(widgets::GAP);
             import_card(ui, svc, st, rt);
         });
         c.add(|ui| feed_card(ui, svc));
     });
-    ui.scope(|ui| {
-        ui.spacing_mut().item_spacing.y = space::S8;
-        ui.set_max_width(ui.available_width().min(860.0));
-        for line in [
-            "The live feed (EDDN): every commander running EDMC, EDDiscovery, EDDI or Elite Nexus publishes station data the moment they dock. It arrives here in real time, usually before Inara or Spansh have processed it.",
-            "Your own journal: every station you dock at and every market you open.",
-            "The Spansh import: a daily dump of every station, the baseline for the rest.",
-        ] {
-            widgets::footnote(ui, line);
-        }
-    });
+}
+
+/// Where the database's data comes from, closed until clicked, in the Local galaxy database card.
+fn sources_explain(ui: &mut Ui) {
+    widgets::explain(
+        ui,
+        "market-db-sources",
+        "Where the data comes from",
+        "The live feed (EDDN): every commander running EDMC, EDDiscovery, EDDI or Elite Nexus publishes station data the moment they dock. It arrives here in real time, usually before Inara or Spansh have processed it.\n\nYour own journal: every station you dock at and every market you open.\n\nThe Spansh import: a daily dump of every station, the baseline for the rest.",
+    );
 }
 
 /// The height of Database & feed's list of the newest messages: six rows.
@@ -5769,9 +5735,13 @@ fn feed_card(ui: &mut Ui, svc: &mut MarketService) {
 /// progress while it runs or how it ended.
 fn import_card(ui: &mut Ui, svc: &mut MarketService, st: &mut MarketUi, rt: &tokio::runtime::Handle) {
     widgets::panel(ui, "Import every station (Spansh)", "The live feed only sees the markets commanders visit while Elite Nexus runs: this fills in the rest.", |_| {}, |ui| {
-        ui.add(egui::Label::new(role::SECONDARY.paragraph(
+        // What the download is, before its button: closed, a line; open, the whole of it.
+        widgets::explain(
+            ui,
+            "market-import-what",
+            "What it downloads, and how long it takes",
             "Spansh's daily dump of every station (services, landing pads and the last known market of each), about 4.5 GB, is streamed straight into the database: nothing else is saved, and the database grows to roughly 1 GB. It takes from a few minutes to half an hour, depending on your connection. The live feed keeps running meanwhile, and newer prices from it are never overwritten.",
-        )).wrap());
+        );
         widgets::block_gap(ui);
         let running = svc.import().is_some_and(|j| j.running());
         ui.add_enabled_ui(!running, |ui| {
@@ -5865,7 +5835,7 @@ const SELL_ITEMS: &str = "sell-items";
 /// a card; what the view shows under it; the stations that pay the most for what they buy of the hold, then each
 /// commodity's best buyer, each in a table card; what the pay means at the end. Planned again whenever the hold or the
 /// system changes. `height` and `top`: the body's, for [`with_notes`].
-fn sell_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, feed: &Feed, height: f32, top: f32) -> Option<Nav> {
+fn sell_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, height: f32, top: f32) -> Option<Nav> {
     let hold = finder::sellable_hold(gs);
     if hold.is_empty() {
         message_card(ui, icon::PACKAGE, "Nothing to sell", "No sellable cargo in your hold (mission cargo, stolen goods and limpets are left out).");
@@ -5934,28 +5904,24 @@ fn sell_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, feed:
     let notes = [format!(
         "What a station pays is for the part of your hold it buys, as far as its demand goes, at its latest reported prices, which can change before you get there. Distances are from {here}."
     )];
-    let (mut nav, mut foot) = (None, false);
+    let mut nav = None;
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = space::S8;
         widgets::loading(ui, busy, "Planning again", "The lists below are from before", |ui| {
             ui.spacing_mut().item_spacing.y = BLOCK_GAP;
             with_notes(ui, height, top, "sell", &notes, |ui, _| {
-                let (stop, clicked) = table_card(ui, None, Some((feed, true)), |ui, rows| {
+                let stop = table_card(ui, None, true, |ui, rows| {
                     panel_head(ui, "Best single stop", "The stations that pay the most for what they buy of your hold, as far as their demand goes.");
                     sell_stops_table(ui, plan, goods, rows)
                 });
-                let (item, _) = table_card(ui, None, None, |ui, _| {
+                let item = table_card(ui, None, false, |ui, _| {
                     panel_head(ui, "Best buyer per commodity", "Where each commodity in your hold sells for the most; the price's tooltip has the next best.");
                     sell_items_table(ui, plan)
                 });
                 nav = stop.or(item);
-                foot = clicked;
             });
         });
     });
-    if foot {
-        st.set_tab(Tab::Database);
-    }
     nav
 }
 
@@ -6237,7 +6203,7 @@ const ALERTS_TABLE: &str = "price-alerts";
 /// switched on or off, or deleted); what the alerts can't see at the end. `height` and `top`: the body's, for
 /// [`with_notes`]. Returns whether the rules changed (settings to save) and whether the feed's line was clicked.
 #[allow(clippy::too_many_arguments)]
-fn alerts_tab(ui: &mut Ui, gs: &GameState, svc: &MarketService, db: &GalaxyDb, st: &mut MarketUi, watches: &mut Vec<PriceWatch>, feed: &Feed, height: f32, top: f32) -> (bool, bool) {
+fn alerts_tab(ui: &mut Ui, gs: &GameState, svc: &MarketService, db: &GalaxyDb, st: &mut MarketUi, watches: &mut Vec<PriceWatch>, height: f32, top: f32) -> bool {
     let mut changed = false;
     if st.commodities.is_empty() {
         st.commodities = db.commodities();
@@ -6328,9 +6294,8 @@ fn alerts_tab(ui: &mut Ui, gs: &GameState, svc: &MarketService, db: &GalaxyDb, s
         &count,
     );
     let notes = ["An alert fires at most once per station an hour, as a toast and, with voice on, spoken. Distances are from where you are when the report arrives.".to_string()];
-    let mut foot = false;
     with_notes(ui, height, top, "alerts", &notes, |ui, room| {
-        let ((), clicked) = table_card(ui, room, Some((feed, false)), |ui, rows| {
+        table_card(ui, room, false, |ui, rows| {
             if watches.is_empty() {
                 ui.add_space(space::S12);
                 table_empty(ui, icon::BELL_RINGING, "No alerts yet", "Example: Tritium, a station pays at least 60,000 Cr, within 50 ly. Set one up in the card above.");
@@ -6339,9 +6304,8 @@ fn alerts_tab(ui: &mut Ui, gs: &GameState, svc: &MarketService, db: &GalaxyDb, s
                 changed |= alerts_table(ui, svc, watches, rows);
             }
         });
-        foot = clicked;
     });
-    (changed, foot)
+    changed
 }
 
 /// The price alerts in a table: the commodity and which way it fires, the price, how far, the pad, the stock or demand

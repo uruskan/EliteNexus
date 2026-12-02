@@ -37,7 +37,11 @@ release time that section becomes the new version and the release workflow publi
 - **Explanations fold into their cards**: where a card's figures come from, what it can't show and how it works now
   sit at the end of that card as a line with an info icon and a short title ("Where these figures come from"); a click
   opens the whole text, and the app remembers what you opened. Nothing was cut. Warnings that change what to do now
-  stay in view. On Mining › Where to mine, Statistics, Colonisation, Combat and Fleet › Where to buy.
+  stay in view. On Mining › Where to mine, Statistics, Colonisation, Combat, Fleet › Where to buy and Market.
+- **Market's tables end more quietly**: the live feed's line ("Live · 12 msgs/min …") is gone from every table; the
+  feed's state stays in the toolbar and on Database & feed. A table with an Updated column ends with what its dots
+  mean, small. Database & feed's cards are as tall as their content, and its latest messages scroll in a box of their
+  own, so the page no longer jumps as messages arrive.
 - **A quieter, clearer look** (the first part of the redesign, docs/DESIGN.md): card titles are small and grey
   instead of coloured with an icon, so what a card holds reads first; figures set their unit smaller and grey
   (`19.6 ly`, `35.5 M Cr`); meters are slim, with an amount beside them instead of inside; badges are small rounded
