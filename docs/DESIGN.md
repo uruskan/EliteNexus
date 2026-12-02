@@ -326,6 +326,21 @@ order, each step its own change:
      takes, yellow when you're short. Where to get (opened from Engineering and Missions): a `FIELD` well with one table
      of places (a name over its system with its copy button, what's there, the distance, how fresh), three columns in a
      panel narrower than 500 pt; it searches stations with a pad your ship fits, as before.
+   * **Combat and BGS & Powerplay**: done. Combat's warning card is gone: your legal state, a war where you are and an
+     anarchy are `banner`s (danger, or a warning). Fights near you: a Where you are card (`system_name` as the heading,
+     its government and the combat sites as `badge_wrap` tags) with the system's conflicts beside it through `beside`; a `filter_card`
+     (range and age as `segmented`, Elections a `switch`) over a `results_line`; the fights as one hairline table, each
+     row as tall as its sides (`heterogeneous_rows`, every cell from the row's top): the system with a copy button over
+     its government and security as tags, the kind over its state as a `status_dot`, the sides with neutral days-won
+     dots (the leader's in `TEXT`) and stakes, the distance in tabular figures, `freshness`, and Plot route as a
+     secondary button (an icon button, with the report's age among the tags, under 900 pt of table). How to fight
+     legally: the rule change as a warning banner, the topics as cards in a `masonry` with an `icon_tile` beside each
+     heading, the first conflict zone as four step cards. BGS & Powerplay: a `filter_card` (the period, the tick hour
+     as a `whole_field`) and a `results_line`; the Powerplay card's `hero` is the period's merits over a `figure_row` (none: a `zero` figure leads the row instead),
+     beside Merits by day as a `panel` with its Chart/Table switch (`charts::columns`, filling the row with
+     `card_fill`); each system a card with `system_name` and its merits as a badge, its factions a hairline table with
+     right-aligned tabular figures, `BAD_TEXT` only on harmful work, a `DIM` dash for none; too many kinds for the card
+     and each faction's work becomes tags that wrap. `pal::TEAL` lost its only user (Combat's Thargoid card).
    * **Main merged in** on 1 December 2026 (0.8.2: the update banner, DirectX 12, the mixed-DPI fix): the update
      banner is a `banner` above the page header; Fleet › Plan a loadout's module list keeps its 340-pt height wherever
      the slot is (GitHub issue #30: a `ScrollArea` needs `min_scrolled_height` as well as `max_height` inside a scrolling
