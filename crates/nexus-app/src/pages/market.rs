@@ -5724,7 +5724,7 @@ fn feed_card(ui: &mut Ui, svc: &mut MarketService) {
         widgets::figure_row(
             ui,
             &[
-                widgets::Figure::new(&digits(f.messages_per_minute as u64), "Messages a minute").zero(f.messages_per_minute == 0),
+                widgets::Figure::new(&digits(f.messages_per_minute), "Messages a minute").zero(f.messages_per_minute == 0),
                 widgets::Figure::new(&digits(f.total_messages), "Received").zero(f.total_messages == 0),
                 widgets::Figure::new(&digits(f.stored), "Stored").zero(f.stored == 0),
             ],
