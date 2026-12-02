@@ -1507,7 +1507,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, svc: &mut MarketService, st: &mut Marke
         // A tab's body: the pins on top, then its blocks 16 apart, scrolling as a whole when the window is too short for
         // it. Each tab gets the body's height, for the room its table card may take.
         let height = ui.available_height();
-        egui::ScrollArea::vertical().id_salt(("market-body", st.tab as usize)).auto_shrink([false, false]).show(ui, |ui| {
+        widgets::page_scroll(ui, ("market-body", st.tab as usize), |ui| {
             ui.spacing_mut().item_spacing.y = BLOCK_GAP;
             let top = ui.min_rect().top();
             if pins {
@@ -5274,8 +5274,8 @@ fn market_tiles(ui: &mut Ui, gs: &GameState, st: &mut MarketUi) -> Option<Nav> {
     let mut sort = TableSort::load(ui, "db-market");
     let mut acted: Option<(u64, TileAction)> = None;
     // Too many rows for the height: the tiles keep a usable height and the area scrolls.
-    egui::ScrollArea::vertical().id_salt("station-tiles-scroll").auto_shrink([false, false]).show(ui, |ui| {
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(area.width(), content_h), egui::Sense::hover());
+    widgets::page_scroll(ui, "station-tiles-scroll", |ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), content_h), egui::Sense::hover());
         for (i, id) in tiles.iter().enumerate() {
             let (r, c) = (i / cols, i % cols);
             let in_row = (n - r * cols).min(cols);

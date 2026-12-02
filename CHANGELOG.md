@@ -25,6 +25,8 @@ release time that section becomes the new version and the release workflow publi
 - **Galaxy map**: the distance to what you pick is the real one; it was measured across the flat map, leaving out how
   far above or below the galactic plane it is. Shinrarta Dezhra was drawn in the wrong place, and a second landmark for
   Colonia, under its old name, is gone.
+- **Cards ran under the scroll bar**: on a page that scrolls, the bar sat on top of the cards' right edge. Pages now
+  keep a gutter for it.
 
 ### Changed
 

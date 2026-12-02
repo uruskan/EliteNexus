@@ -275,7 +275,7 @@ fn plan_of(s: &Ship) -> Result<Plan, String> {
 
 pub fn show(ui: &mut Ui, gs: &GameState, st: &mut PlanUi) -> Option<PlanOut> {
     let Some(plan) = st.plan.clone() else {
-        egui::ScrollArea::vertical().id_salt("plan-start").auto_shrink([false, false]).show(ui, |ui| start(ui, gs, st));
+        widgets::page_scroll(ui, "plan-start", |ui| start(ui, gs, st));
         return None;
     };
     let Some(hull) = fitting::hull(&plan.hull) else {
@@ -286,7 +286,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut PlanUi) -> Option<PlanOut> {
     let reference = st.reference(hull);
     let before = reference.as_ref().and_then(|r| fitting::figures_with(r, &st.setup));
     let mut out = None;
-    egui::ScrollArea::vertical().id_salt("plan").auto_shrink([false, false]).show(ui, |ui| {
+    widgets::page_scroll(ui, "plan", |ui| {
         out = header(ui, gs, st, hull, &plan, &figures);
         // A build saved over: what Compare and the weapons' target show of it is read again.
         if let Some(name) = st.just_saved.take() {

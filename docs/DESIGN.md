@@ -178,6 +178,7 @@ sidebar) shows each one in each of its states with sample data.
 | Freshness | `freshness` | A dot and "18 h ago": `GOOD` under 1 h, `GRAY` to 12 h, `WARN` older |
 | System name | `system_name`, `copy_button`, `copy_icon` | Name with a visible copy button; "Copied" toast |
 | Table | `table`, `th`, `th_sort`, `td_num` | Hairlines instead of stripes; headers 12 pt `DIM` with the sort arrow; numbers right-aligned and tabular; a name over its system in a two-line cell |
+| Page that scrolls | `page_scroll`, `GUTTER` | A page that scrolls itself keeps a 12-pt gutter at its right, always, that its content never enters: the scroll bar never covers a card's edge, a selected row's ring or a table's last figures, and the layout doesn't move as the bar comes and goes. A table or list scrolling inside a card gets room beside its bar from the theme |
 | Long list in a card | `capped_list` | Capped in height, scrolling inside with its scroll bar showing, so the cards beside it keep their height; a short list takes only the room it needs |
 | Banner | `banner`, `banner_with` (`Tone`) | Info, warning or danger: what happened, what it means, what to do, in one paragraph; buttons at the right |
 | Toast, tooltip | `toast`, `on_hover_ui` | Short; a toast says something happened (at the bottom, clear of the alerts); a tooltip explains a column or a control |
@@ -228,6 +229,7 @@ sidebar) shows each one in each of its states with sample data.
 - [ ] No text in `FAINT`; nothing below 12 pt; red and blue text use their text tones.
 - [ ] Names you might paste into the game have a copy button.
 - [ ] The data says where it comes from and how fresh it is; the empty and loading states are written.
+- [ ] The page scrolls through `widgets::page_scroll`: nothing reaches into the scroll bar's gutter (a card's right edge, a selected row's ring, a table's last column).
 - [ ] Checked at 1000 px and at 1600×1000 with `tools\dev\shot.ps1`.
 - [ ] `docs/USER_GUIDE.md` and `CHANGELOG.md` updated when behaviour changes.
 

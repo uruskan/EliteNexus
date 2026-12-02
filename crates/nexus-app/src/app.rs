@@ -750,7 +750,7 @@ impl NexusApp {
         if self.page == Page::Kit {
             // Sample data only: the kit needs no commander, nor journals read.
             self.page_header(ui, Page::Kit.label(), page_about(Page::Kit));
-            egui::ScrollArea::vertical().id_salt(("page", Page::Kit as u8)).auto_shrink([false, false]).show(ui, |ui| pages::kit::show(ui, &mut self.kit));
+            widgets::page_scroll(ui, ("page", Page::Kit as u8), |ui| pages::kit::show(ui, &mut self.kit));
             return;
         }
         let status = self.core.status.read().clone();
@@ -955,7 +955,7 @@ impl NexusApp {
             Page::Kit => {}
         };
         if scroll {
-            egui::ScrollArea::vertical().id_salt(("page", page as u8)).auto_shrink([false, false]).show(ui, |ui| body(ui));
+            widgets::page_scroll(ui, ("page", page as u8), |ui| body(ui));
         } else {
             body(ui);
         }
@@ -1055,7 +1055,7 @@ impl NexusApp {
             live: self.overrides.journal_dir.is_none() && self.shot.is_none(),
         };
         // Scrolls: with the settings banner above it, a short window would otherwise cut off the folder's buttons.
-        egui::ScrollArea::vertical().id_salt(("page", Page::Settings as u8, settings_page)).auto_shrink([false, false]).show(ui, |ui| {
+        widgets::page_scroll(ui, ("page", Page::Settings as u8, settings_page), |ui| {
             if settings_page {
                 pages::settings::show(ui, &mut cx);
             } else {

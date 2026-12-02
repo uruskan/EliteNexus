@@ -104,7 +104,7 @@ pub fn show(ui: &mut Ui, st: &mut BindsUi, data_dir: &std::path::Path, game_dir:
     }
     // app.rs leaves this page to scroll itself: the summary at the top, the table under it as tall as the window allows.
     let bottom = ui.max_rect().bottom();
-    egui::ScrollArea::vertical().id_salt("bindings-page").auto_shrink([false, false]).show(ui, |ui| {
+    widgets::page_scroll(ui, "bindings-page", |ui| {
         changed = page(ui, st, data_dir, game_dir, bottom);
     });
     changed

@@ -181,22 +181,22 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut ExplorationUi, high_value: i64
         Tab::Current => {
             let addr = st.system.or(gs.exploration.current);
             // The whole tab scrolls (the bodies table draws only the rows in view), each system from its top.
-            egui::ScrollArea::vertical().id_salt(("current-system", addr)).auto_shrink([false, false]).show(ui, |ui| match addr.and_then(|a| gs.exploration.systems.get(&a)) {
+            widgets::page_scroll(ui, ("current-system", addr), |ui| match addr.and_then(|a| gs.exploration.systems.get(&a)) {
                 Some(sys) => system_view(ui, gs, sys, st, high_value),
                 None => nothing_scanned(ui, gs, None, st),
             });
         }
         Tab::Find => {
-            egui::ScrollArea::vertical().id_salt("find-bodies").auto_shrink([false, false]).show(ui, |ui| follow = find_bodies(ui, gs, &mut st.find, spansh, rt));
+            widgets::page_scroll(ui, "find-bodies", |ui| follow = find_bodies(ui, gs, &mut st.find, spansh, rt));
         }
         Tab::Unsold => {
-            egui::ScrollArea::vertical().id_salt("exploration-unsold").auto_shrink([false, false]).show(ui, |ui| unsold_view(ui, gs, st));
+            widgets::page_scroll(ui, "exploration-unsold", |ui| unsold_view(ui, gs, st));
         }
         Tab::History => {
-            egui::ScrollArea::vertical().id_salt("exploration-history").auto_shrink([false, false]).show(ui, |ui| history(ui, gs, st));
+            widgets::page_scroll(ui, "exploration-history", |ui| history(ui, gs, st));
         }
         Tab::Codex => {
-            egui::ScrollArea::vertical().id_salt("exploration-codex-tab").auto_shrink([false, false]).show(ui, |ui| codex(ui, gs, st));
+            widgets::page_scroll(ui, "exploration-codex-tab", |ui| codex(ui, gs, st));
         }
     }
     follow

@@ -314,7 +314,7 @@ fn ships_tab(ui: &mut Ui, gs: &GameState, st: &mut FleetUi) -> Option<u64> {
     };
     if ui.available_width() < SHIPS_SIDE_BY_SIDE {
         // The list, a few ships high, above the selected one; the tab scrolls as a whole.
-        egui::ScrollArea::vertical().id_salt("ships").auto_shrink([false, false]).show(ui, |ui| {
+        widgets::page_scroll(ui, "ships", |ui| {
             ship_list(ui, gs, &ships, selected, &mut st.selected, None);
             ui.add_space(widgets::GAP - ui.spacing().item_spacing.y);
             detail(ui, &mut plan);
@@ -329,7 +329,7 @@ fn ships_tab(ui: &mut Ui, gs: &GameState, st: &mut FleetUi) -> Option<u64> {
         });
         ui.add_space(widgets::GAP - ui.spacing().item_spacing.x);
         ui.vertical(|ui| {
-            egui::ScrollArea::vertical().id_salt("ship-detail").auto_shrink([false, false]).show(ui, |ui| detail(ui, &mut plan));
+            widgets::page_scroll(ui, "ship-detail", |ui| detail(ui, &mut plan));
         });
     });
     plan
@@ -714,7 +714,7 @@ fn buy_tab(ui: &mut Ui, gs: &GameState, st: &mut BuyUi, spansh: &Spansh, rt: &to
         }
     }
     let mut action = None;
-    egui::ScrollArea::vertical().id_salt("buy").auto_shrink([false, false]).show(ui, |ui| {
+    widgets::page_scroll(ui, "buy", |ui| {
         // What to look for, each way saying what it does.
         let modes = [
             widgets::Choice { value: Mode::One, icon: icon::MAGNIFYING_GLASS, title: "A ship or module", detail: "The nearest stations that sell one ship or module: type it and pick it from the list." },

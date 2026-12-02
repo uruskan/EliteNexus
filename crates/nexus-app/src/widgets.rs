@@ -151,6 +151,31 @@ pub fn capped_list<R>(ui: &mut Ui, id: impl egui::AsIdSalt, max_height: f32, add
     .inner
 }
 
+/// The strip at a page's right edge that its scroll bar moves in and its content never enters.
+pub const GUTTER: f32 = space::S12;
+
+/// A page that scrolls: its content `GUTTER` narrower than the page, always, so the scroll bar never covers a card's
+/// edge, a selected row's ring or a table's last figures, and the width doesn't change (and the layout doesn't jump)
+/// as the bar comes and goes. Every page that scrolls itself uses this; `id` keeps its scroll position apart.
+pub fn page_scroll<R>(ui: &mut Ui, id: impl egui::AsIdSalt, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let inner_bar = ui.spacing().scroll.floating_allocated_width;
+    ui.scope(|ui| {
+        // The gutter is kept by hand, whether the bar shows or not.
+        ui.spacing_mut().scroll.floating_allocated_width = 0.0;
+        egui::ScrollArea::vertical()
+            .id_salt(id)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().scroll.floating_allocated_width = inner_bar;
+                let w = (ui.available_width() - GUTTER).max(0.0);
+                ui.set_max_width(w);
+                add(ui)
+            })
+            .inner
+    })
+    .inner
+}
+
 /// Builder for [`cards`].
 pub struct Cards<'a> {
     ui: &'a mut Ui,
