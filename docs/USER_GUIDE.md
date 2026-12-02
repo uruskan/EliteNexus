@@ -205,8 +205,11 @@ Choose the minimum priority in Settings:
 ## Data & privacy
 
 Everything lives in `nexus-data\` next to the executable (settings, galaxy database, saved builds, logs). Nothing is
-uploaded unless you enable it in Accounts & sync; when you do, only live game data is sent (never your history,
-credits or cargo), following each service's published rules. Checking for a new version is a download from GitHub
+uploaded unless you enable it in Accounts & sync; when you do, only what happens while Elite Nexus runs is sent,
+never your history, following each service's published rules. What each service gets differs: EDDN gets game data
+only (no credits, cargo or name), EDSM gets your journal's events with cargo and materials, and Inara, being your
+commander's profile, gets credits, cargo, materials, ships and ranks too. Accounts & sync lists it per service
+under **Sends** and **Never sends**. Checking for a new version is a download from GitHub
 that sends nothing about you (see [Updates](#updates)).
 
 On Linux, when the folder next to the program can't be written to, data goes to `~/.local/share/EliteNexus` (or
