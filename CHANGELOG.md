@@ -27,6 +27,9 @@ release time that section becomes the new version and the release workflow publi
   Colonia, under its old name, is gone.
 - **Cards ran under the scroll bar**: on a page that scrolls, the bar sat on top of the cards' right edge. Pages now
   keep a gutter for it.
+- **Scrolling past a tall table jumped** (Engineering › Synthesis, Suits & weapons): once a table with rows of
+  different heights had scrolled out of view above, it lost its height for a frame, and the page leapt. It now keeps
+  it.
 
 ### Changed
 

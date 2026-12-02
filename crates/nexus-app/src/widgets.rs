@@ -1232,8 +1232,23 @@ impl<'a> Body<'a> {
     /// Rows of their own heights, one per row in order (rows of wrapped badges: [`badge_wrap_height`]); only those in
     /// view are drawn.
     pub fn heterogeneous_rows(self, heights: impl Iterator<Item = f32>, mut add: impl FnMut(Row<'_, '_>)) {
-        let line = self.line;
-        self.inner.heterogeneous_rows(heights, |r| add(Row::new(r, line.clone())));
+        let Body { mut inner, line } = self;
+        let heights: Vec<f32> = heights.collect();
+        // egui_extras skips the rows above the view and allocates their height, but once every row has scrolled above
+        // it allocates none: the table, and the card around it, shrink to the heading, and everything under them on
+        // the page jumps up while you scroll (Engineering › Synthesis). Then the rows' room is taken as one empty row.
+        let ui = inner.ui_mut();
+        let gap = ui.spacing().item_spacing.y;
+        let above = ui.clip_rect().top() - ui.max_rect().top();
+        let total: f32 = heights.iter().map(|h| h + gap).sum();
+        if !heights.is_empty() && total < above {
+            // One empty cell: a row with none takes no height.
+            inner.row((total - gap).max(0.0), |mut r| {
+                r.col(|_| {});
+            });
+            return;
+        }
+        inner.heterogeneous_rows(heights.into_iter(), |r| add(Row::new(r, line.clone())));
     }
     /// The columns' widths as laid out this frame, for sizing rows before they're drawn.
     pub fn widths(&self) -> &[f32] {
@@ -3882,6 +3897,44 @@ pub mod island {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// How tall a page is that holds a table of rows of their own heights and 1,000 points under it, scrolled down by
+    /// `offset`, after a few frames.
+    fn page_height(offset: f32) -> f32 {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut height = 0.0;
+        for _ in 0..4 {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 400.0))), ..Default::default() };
+            let mut frame = ctx.run_ui(input, |ui| {
+                let out = egui::ScrollArea::vertical().vertical_scroll_offset(offset).show(ui, |ui| {
+                    table(ui, "rows", |t| {
+                        t.vscroll(false).column(egui_extras::Column::remainder()).body(|body| {
+                            body.heterogeneous_rows([40.0, 60.0, 80.0, 50.0].into_iter(), |mut row| {
+                                row.col(|ui| {
+                                    ui.label("row");
+                                });
+                            });
+                        });
+                    });
+                    ui.add_space(1000.0);
+                });
+                height = out.content_size.y;
+            });
+            // Nothing is painted here: the font atlas egui would upload is dropped.
+            frame.textures_delta.clear();
+        }
+        height
+    }
+
+    #[test]
+    fn a_table_scrolled_out_of_view_above_keeps_its_height() {
+        // Engineering › Synthesis: once all of a table's rows were above the view, egui_extras gave them no room, the
+        // page got shorter and everything under the table jumped up.
+        let top = page_height(0.0);
+        assert!((page_height(150.0) - top).abs() < 0.5);
+        assert!((page_height(600.0) - top).abs() < 0.5, "{} vs {top}", page_height(600.0));
+    }
 
     #[test]
     fn a_heading_sorts_reverses_and_lets_go() {
