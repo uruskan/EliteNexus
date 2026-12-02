@@ -165,7 +165,6 @@ const ICON_FILL: &str = "phosphor-fill";
 /// Type scale (points), after Apple's text styles, sized for reading at arm's length on a desktop
 /// monitor. Nothing in the app is smaller than `CAPTION`.
 pub mod size {
-    pub const TITLE: f32 = 24.0;
     pub const TITLE3: f32 = 19.0;
     pub const HEADLINE: f32 = 15.5;
     pub const BODY: f32 = 14.5;
