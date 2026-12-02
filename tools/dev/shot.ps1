@@ -35,6 +35,12 @@
 #        plan-weapons, plan-power, plan-travel and plan-compare open that panel for the
 #        current ship (Compare: beside the hull as a shipyard sells it; Weapons: against an
 #        Anaconda as sold).
+#        With -Page Engineering: materials, engineers, engineers:selene (that engineer's whole
+#        way open; any part of a name without spaces), suits, synthesis, merc (the planner on a
+#        Merc Coins blueprint), rolls (four hull reinforcement packages, the rolls at each grade
+#        open), list (two sample plans put in an empty wishlist for that run, so the
+#        shopping list and its trades show), or get (four hull reinforcement packages, with Where to get open on the first raw
+#        material they're short of, scrolled to it; give it -Delay 15-25 for Spansh).
 #        With -Page Statistics: career, activity, ships or all opens that tab; activity-7,
 #        activity-all and ships-all open it for that period, activity-table with its charts as
 #        tables.

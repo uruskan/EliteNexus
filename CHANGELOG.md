@@ -110,6 +110,18 @@ release time that section becomes the new version and the release workflow publi
   what to show above the list. **Codex**: each entry over its system, New marked; a click opens the system with the
   body. Every system name has a copy button, and so has a body's in its details; values worth the high-value amount
   are bold instead of gold.
+- **Engineering is redesigned.** The **Blueprint planner**'s choices sit in one card above everything they scope
+  (module, blueprint, the grade to reach and to start at, modules, experimental effect, Add to wishlist), with a line
+  saying the plan and its rolls; under it the blueprint, its effects at that grade as green and red tags, and **What
+  it needs**: what you hold and what you're short of as figures over a meter, then a table of each material with what
+  you have, need and lack; **Where to get it** opens right under its row. Who can do the grade and what a roll takes at
+  each grade are in view under it, no longer a click away. Beside it: upgrades from your ship, the wishlist and the
+  shopping list, each a table. **Materials** lists each kind in a table, every count beside a small meter that stays
+  grey until 90 % of what you can hold and then turns yellow with "Near cap" or "Full". **Engineers** opens with how
+  many are unlocked, invited and known, then a table with a copy button on each system; one engineer's card shows your
+  rank as a meter. **Suits & weapons** and **Synthesis** show what each recipe takes as tags, what you have against
+  what it needs, the ones you're short of in yellow. **Where to get it** (Engineering and Missions) is one table of
+  places, each with its system's copy button, distance and how fresh the report is.
 - **Monospaced text** (the HUD colour matrix you paste in, a Logbook event's JSON, the likelihoods of a body's
   predicted species on Exploration) is set in Hack, the font that comes with Elite Nexus, on Windows too. It was
   Cascadia Mono or Consolas from Windows, so it looked different there than on Linux and macOS.
