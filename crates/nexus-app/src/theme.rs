@@ -46,6 +46,8 @@ pub mod pal {
     // Apple system colours (dark appearance).
     pub const BLUE: Color32 = Color32::from_rgb(10, 132, 255);
     pub const CYAN: Color32 = Color32::from_rgb(100, 210, 255);
+    // Kept with the palette, though no page uses it now (data colour 3 is its darker step).
+    #[allow(dead_code)]
     pub const TEAL: Color32 = Color32::from_rgb(64, 200, 224);
     pub const MINT: Color32 = Color32::from_rgb(102, 212, 207);
     pub const GOOD: Color32 = Color32::from_rgb(48, 209, 88);
