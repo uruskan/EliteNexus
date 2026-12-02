@@ -644,24 +644,29 @@ fn here(ui: &mut Ui, gs: &GameState) {
         ui.add_space(space::S8);
     }
     widgets::card(ui, "Where you are", |ui| {
+        // Five or six facts: one line that wraps whole pieces, not one fact per row.
         let summary = |ui: &mut Ui| {
-            widgets::system_name(ui, &loc.system, role::HEADING);
-            if !info.government.is_empty() {
-                ui.add_space(space::S4);
-                widgets::badge_wrap(ui, [(info.government.as_str(), pal::DIM)]);
-                ui.add_space(space::S4);
-            }
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(space::S8, space::S8);
+                widgets::system_name(ui, &loc.system, role::HEADING);
+                if !info.government.is_empty() {
+                    widgets::badge(ui, &info.government, pal::DIM);
+                }
+                if !signals.is_empty() {
+                    // Set apart from the system's own facts by a wider gap.
+                    ui.add_space(space::S8);
+                    ui.label(role::LABEL.text("Seen in your scans here"));
+                    for s in &signals {
+                        widgets::badge(ui, s, pal::TEXT);
+                    }
+                }
+            });
             if !conflicts.is_empty() {
+                ui.add_space(space::S4);
                 ui.label(role::SECONDARY.text(format!("Conflicts as of your arrival, {}", widgets::ago(info.updated))));
             }
-            if !signals.is_empty() {
-                widgets::block_gap(ui);
-                ui.label(role::LABEL.text("Seen in your scans here"));
-                ui.add_space(space::S4);
-                widgets::badge_wrap(ui, signals.iter().map(|s| (s.as_str(), pal::TEXT)));
-            }
             if !conflicts.is_empty() && !fighting && !coming {
-                widgets::block_gap(ui);
+                ui.add_space(space::S8);
                 ui.add(Label::new(role::SECONDARY.paragraph("No fighting here now.")).wrap());
             }
         };
