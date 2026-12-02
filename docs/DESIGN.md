@@ -188,6 +188,7 @@ sidebar) shows each one in each of its states with sample data.
 | Hero figure | `hero`, `Change` | The view's one big figure (40 pt, unit 18 `DIM`), the exact value and the change under it |
 | Figure row | `figure_row`, `Figure`, `key_figures` | Two to four figures, 22 pt with the unit 13 `DIM` and the label under; a zero in `DIM`; `key_figures` puts the labels over the figures with a colour key before each, heading the chart they key |
 | Facts | `facts` | Label over value in two columns |
+| Facts line | `facts_line`, `freshness_tag` | The line under a place's name (a station, a ship, a material): the system with its copy button first, each fact a neutral tag ("0.0 ly", "L pad", "1,684 ls"), how fresh as a freshness tag; each piece wraps whole, never dotted plain text that breaks at random |
 | Meter (card) | `meter`, `kv_line` | Label and amount over a 6-pt bar; neutral until a threshold, then red or yellow with the word ("Low · 3.1 / 16 t") |
 | Card rhythm | `BLOCK`, `block_gap`, `divider`, `hairline`, `card_bottom`, `card_footer`, `card_fill` | 18 between blocks; what closes a card sits at its bottom, level with the cards beside it; a footer is a `DIM` note and a link; `card_fill` is the height that reaches the row's bottom, for a chart that fills its card |
 | Summary beside a table | `beside`, `BESIDE_FROM` | In a wide card, its heading, figures and meter at the left (a third, 320 to 420 pt) and the table they sum up beside them, 32 apart; under 980 pt of card the table goes under the summary |

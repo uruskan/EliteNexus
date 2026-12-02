@@ -752,18 +752,57 @@ pub fn kv_list<'a>(ui: &mut Ui, rows: impl IntoIterator<Item = (&'a str, RichTex
 /// How fresh something is (a price, a scan): a dot and its age, "41 min ago", in `DIM`. The dot is `GOOD` under an hour
 /// old, `GRAY` up to 12 hours, `WARN` when older. `age_secs` is its age in seconds.
 pub fn freshness(ui: &mut Ui, age_secs: i64) -> Response {
-    let dot = if age_secs < 3600 {
-        pal::GOOD
-    } else if age_secs <= 43_200 {
-        pal::GRAY
-    } else {
-        pal::WARN
-    };
+    let dot = freshness_colour(age_secs);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 7.0;
         let (r, _) = ui.allocate_exact_size(Vec2::new(7.0, role::SECONDARY.line), Sense::hover());
         ui.painter().circle_filled(r.center(), 3.5, dot);
         ui.label(role::SECONDARY.text(age_text(age_secs)))
+    })
+    .inner
+}
+
+/// [`freshness`]'s dot for an age: `GOOD` under an hour, `GRAY` up to 12 hours, `WARN` older.
+fn freshness_colour(age_secs: i64) -> Color32 {
+    if age_secs < 3600 {
+        pal::GOOD
+    } else if age_secs <= 43_200 {
+        pal::GRAY
+    } else {
+        pal::WARN
+    }
+}
+
+/// [`freshness`] as a tag, for a line of tags ([`facts_line`]): a neutral badge with the dot and the age.
+pub fn freshness_tag(ui: &mut Ui, age_secs: i64) -> Response {
+    badge_dot(ui, &age_text(age_secs), freshness_colour(age_secs))
+}
+
+/// The facts under a place's name (a station, a carrier, a ship): its system with a copy button first, then each fact
+/// as a neutral tag ("0.0 ly", "L pad", "1,684 ls"), then how fresh with [`freshness_tag`]; `more` adds tags of its own
+/// after them. Each piece wraps whole onto the next line when the width runs out, never breaking inside, so a narrow
+/// card shows the same line in two rows rather than cut at random. Returns the freshness tag's response.
+pub fn facts_line(ui: &mut Ui, system: Option<&str>, facts: &[String], age_secs: Option<i64>, more: impl FnOnce(&mut Ui)) -> Option<Response> {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::splat(TAG_GAP);
+        ui.spacing_mut().interact_size.y = 0.0;
+        if let Some(system) = system.filter(|s| !s.is_empty()) {
+            // The name and its button as one piece, so they wrap together.
+            let text = ui.painter().layout_no_wrap(system.to_owned(), role::SECONDARY.font(), pal::DIM).size().x;
+            let size = Vec2::new((text.ceil() + 2.0 + 26.0).min(ui.max_rect().width()), 26.0);
+            // From the right, so a name too long for the line is cut short and its button stays.
+            ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                copy_icon(ui, system);
+                ui.add(egui::Label::new(role::SECONDARY.text(system)).truncate());
+            });
+        }
+        for f in facts {
+            badge(ui, f, pal::TEXT);
+        }
+        let fresh = age_secs.map(|a| freshness_tag(ui, a));
+        more(ui);
+        fresh
     })
     .inner
 }

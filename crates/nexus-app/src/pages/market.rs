@@ -5404,33 +5404,25 @@ fn tile_header(ui: &mut Ui, m: &StationMarket, cx: &TileCtx, action: &mut Option
                             widgets::badge(ui, "Docked", pal::ACCENT).on_hover_text("You're docked here");
                         }
                     });
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = egui::vec2(space::S8, 2.0);
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 2.0;
-                            ui.label(role::SECONDARY.text(&s.system));
-                            widgets::copy_icon(ui, &s.system);
-                        });
-                        let mut facts = Vec::new();
-                        if let (Some(o), Some(p)) = (cx.origin, s.pos) {
-                            facts.push(ly(((o[0] - p[0]).powi(2) + (o[1] - p[1]).powi(2) + (o[2] - p[2]).powi(2)).sqrt()));
-                        }
-                        if let Some(p) = s.max_pad {
-                            facts.push(format!("{p} pad"));
-                        }
-                        if let Some(ls) = s.dist_ls {
-                            facts.push(format!("{} ls", group(ls.round() as i64)));
-                        }
-                        if !facts.is_empty() {
-                            ui.label(role::SECONDARY.tabular().text(facts.join(" · ")));
-                        }
-                        if s.market_updated_unix > 0 {
-                            widgets::freshness(ui, age_secs(s.market_updated_unix)).on_hover_text("When this market was last reported");
-                        }
+                    let mut facts = Vec::new();
+                    if let (Some(o), Some(p)) = (cx.origin, s.pos) {
+                        facts.push(ly(((o[0] - p[0]).powi(2) + (o[1] - p[1]).powi(2) + (o[2] - p[2]).powi(2)).sqrt()));
+                    }
+                    if let Some(p) = s.max_pad {
+                        facts.push(format!("{p} pad"));
+                    }
+                    if let Some(ls) = s.dist_ls {
+                        facts.push(format!("{} ls", group(ls.round() as i64)));
+                    }
+                    let age = (s.market_updated_unix > 0).then(|| age_secs(s.market_updated_unix));
+                    let fresh = widgets::facts_line(ui, Some(&s.system), &facts, age, |ui| {
                         if !m.prohibited.is_empty() {
-                            ui.label(role::SECONDARY.text(format!("{} {} prohibited", icon::PROHIBIT, m.prohibited.len()))).on_hover_text(format!("Prohibited here: {}", m.prohibited.join(", ")));
+                            widgets::badge(ui, &format!("{} {} prohibited", icon::PROHIBIT, m.prohibited.len()), pal::TEXT).on_hover_text(format!("Prohibited here: {}", m.prohibited.join(", ")));
                         }
                     });
+                    if let Some(f) = fresh {
+                        f.on_hover_text("When this market was last reported");
+                    }
                 });
             });
         });

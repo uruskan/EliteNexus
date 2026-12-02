@@ -585,7 +585,7 @@ fn goods(ui: &mut Ui, gs: &GameState, st: &mut MissionsUi, src: &Sources) -> Opt
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         two_lines(ui, |ui| {
                             ui.add(Label::new(role::BODY.semibold().text(&w.name)).truncate());
-                            ui.add(Label::new(role::SECONDARY.text(w.missions.join(" · "))).wrap());
+                            widgets::badge_wrap(ui, w.missions.iter().map(|m| (&**m, pal::TEXT)));
                         });
                     });
                 });

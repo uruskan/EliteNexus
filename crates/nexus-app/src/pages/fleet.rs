@@ -428,6 +428,11 @@ fn ship_figures(ui: &mut Ui, s: &Ship) {
 /// What a ship is: its type when it has a name of its own, the pad it needs and its engineering ("Python · Medium pad ·
 /// 3 engineered modules"; `long`: "modules" said).
 fn kind_line(s: &Ship, long: bool) -> String {
+    kind_parts(s, long).join(" · ")
+}
+
+/// [`kind_line`]'s parts, each a tag of a facts line (`widgets::facts_line`).
+fn kind_parts(s: &Ship, long: bool) -> Vec<String> {
     let mut parts = Vec::new();
     if !s.name.trim().is_empty() {
         parts.push(s.type_name.clone());
@@ -442,7 +447,7 @@ fn kind_line(s: &Ship, long: bool) -> String {
         1 => parts.push(format!("1 engineered{}", if long { " module" } else { "" })),
         n => parts.push(format!("{n} engineered{modules}")),
     }
-    parts.join(" · ")
+    parts
 }
 
 /// Where a ship is, as a line after its icon, and its system to copy when there's one.
@@ -505,9 +510,9 @@ fn ship_detail(ui: &mut Ui, gs: &GameState, s: &Ship) -> bool {
             ui.scope(|ui| {
                 ui.spacing_mut().item_spacing.y = space::S4;
                 ui.add(Label::new(role::HEADING.text(if named { s.name.trim() } else { &s.type_name })).wrap());
-                let kind = kind_line(s, true);
+                let kind = kind_parts(s, true);
                 if !kind.is_empty() {
-                    ui.add(Label::new(role::SECONDARY.paragraph(kind)).wrap());
+                    widgets::facts_line(ui, None, &kind, None, |_| {});
                 }
                 let (place, system) = ship_where(gs, s);
                 ui.horizontal(|ui| {
