@@ -106,32 +106,46 @@ The window renders at -20000,-20000 (never visible, no taskbar button, so it nev
 saves `target\shots\<Out>.png` and exits; open the PNG to look at it. Check a narrow (1000 px) and a wide size when
 a layout changes.
 
-* `-Page`: a sidebar page (`Dashboard`, `Exploration`, `Exobiology`, `Navigation`, `Market`, `Settings`, ...).
-* `-Tab`: `abnormal`, `database`, ... (Market), `galaxy` (whole-galaxy map), `recent` (Exploration › Current system, Newest First), `find`, `history`, `unsold`
-  (Exploration), `carrier`, `exact`, `neutron`, `route-carrier` (Navigation: that planner; `route-carrier` plots a
-  route for your ship to your carrier on the first frame), `untouched`, `known` (Exobiology > Find planets), `clear-unsold` (Exobiology > This system, with the unsold list's Clear list asking to confirm), `buy` (Fleet > Where to buy, from the current
-  ship's build with every row ticked, as for a second ship like it; `buy-build`: nothing loaded), `buy-one` (Fleet > Where to buy, one module: a 6A frame shift drive), `plan`, `plan-fsd`, `plan-new`, `plan-hull` (Fleet > Plan a loadout with the current ship; `plan-fsd` opens its frame shift drive's list, with engineering planned for it; `plan-new`: its start, with saved builds and every hull; `plan-hull`: a new Python; `plan-defence`, `plan-weapons`, `plan-power`, `plan-travel`, `plan-compare`: the current ship on that panel, Compare beside the hull as a shipyard sells it, Weapons against an Anaconda as sold), `materials`, `engineers`
+* `-Page`: a sidebar page (`Dashboard`, `Exploration`, `Exobiology`, `Navigation`, `Market`, `Settings`, ...), or
+  `Kit`: the UI kit, not in the sidebar, showing every token, type role, component and state of `docs/DESIGN.md` with
+  sample data, one screenful per tab at 1600x1000 (`-Tab colour`, `type`, `space`, `components`, `choosing`, `data`,
+  `tables`, `messages`, `charts`, `patterns`, `filters`). It needs no journals. Check it after any change to `theme.rs` or `widgets.rs`, at
+  100 % and 125 %.
+* `-Tab`: `abnormal`, `database`, ... (Market), `galaxy` (whole-galaxy map), `recent`, `find`, `history`, `unsold`, `codex`,
+  `body` (Exploration; `recent`: Current system in Newest First order, `recent-body` with its most valuable body's details open too; `body`: Current system with its most valuable body's details open), `carrier`, `exact`, `neutron`, `route-carrier`, `route-neutron`, `plan-carrier` (Navigation: that
+  planner; on the first frame `route-carrier` plots a route for your ship to your carrier, `route-neutron` a neutron
+  route from where you are to the Witch Head Nebula, `plan-carrier` your carrier's jumps there), `untouched`, `known` (Exobiology > Find planets), `clear-unsold` (Exobiology > This system, with the unsold list's Clear list asking to confirm), `buy` (Fleet > Where to buy, from the current
+  ship's build with every row ticked, as for a second ship like it; `buy-build`: nothing loaded), `buy-one` (Fleet > Where to buy, one module: a 6A frame shift drive), `plan`, `plan-fsd`, `plan-new`, `plan-hull` (Fleet > Plan a loadout with the current ship; `plan-fsd` opens its frame shift drive's list, scrolled to the window's bottom, with engineering planned for it; `plan-new`: its start, with saved builds and every hull; `plan-hull`: a new Python; `plan-defence`, `plan-weapons`, `plan-power`, `plan-travel`, `plan-compare`: the current ship on that panel, Compare beside the hull as a shipyard sells it, Weapons against an Anaconda as sold), `materials`, `engineers`
   (`engineers:selene`: with that engineer's whole way open, any part of a name without spaces), `suits`, `synthesis`,
-  `merc`, `rolls` (Engineering; `rolls`: four hull reinforcement packages with the rolls at each grade open), `where`, `where:Monazite`, `where-route` (Mining > Where to mine: near
-  you, near you for that material, or along a route towards Colonia), `career`, `activity`, `ships`, `all` (Statistics), `support`, `support-close` (any page: the support card shown at
+  `merc`, `rolls`, `list`, `get` (Engineering; `rolls`: four hull reinforcement packages with the rolls at each grade
+  open; `list`: two sample plans shown in place of an empty wishlist, never saved, for the shopping list;
+  `get`: four hull reinforcement packages with Where to get open on a material they're short of), `where`, `where:Monazite`, `where-route`, `where-idle` (Mining > Where to mine: near
+  you, near you for that material, along a route towards Colonia, or near you before Search), `career`, `activity`, `ships`, `all` (Statistics;
+  `activity-7`, `activity-all`, `ships-all`: that period; `activity-table`: Activity's charts as tables), `journal`,
+  `journal-open`, `journal-search:Sol`, `travel`, `docking`, `ledger` (Logbook: that tab; `journal-open`: Every event
+  with the newest event's JSON open; `journal-search:Sol`: with a search of every line for those words, run on the
+  first frame), `sync` (Accounts & sync with every service on and sample states, from a copy never saved or
+  applied), `welcome` (any page: the first-run welcome sheet), `support`, `support-close` (any page: the support card shown at
   each start, which screenshot runs otherwise never show; its countdown running, or over with Close showing), `update`,
   `update-blocked`, `update-download`, `update-ready`, `update-failed`, `update-notes`, `updated` (any page: the update
   banner's states, a next version made up, the notes from CHANGELOG.md; with `-Page Settings`, About's Updates row too), `glare`, `cockpit` or a preset name such as `mocha` (Hud: that tab, or HUD colours starting from that
-  theme; add `,options` to open the protection's options, or `,hue:120` to set the Colour slider to 120° on top of
-  the theme; nothing is written). `find`, `untouched`, `known`, `buy`,
-  `buy-one`, the `where` tabs and `route-carrier` start their search on the first frame: add
-  `-Delay 15` to `-Delay 25` for Spansh to answer. `routes` (Market › Trade routes) searches the local database on the
-  first frame too, `station` (Market › Station) opens four markets side by side: your system's, then the nearest,
-  `browse` opens Market › Find commodity with its search field's whole list open, and `trip` opens Market › Shopping
-  trip, planned for the goods the settings hold (`market.trip`).
+  theme; add `,options` to open the protection's options, `,hue:120` to set the Colour slider to 120° on top of
+  the theme, `,matrix` for the nine numbers, `,share` for the pasted-theme box or `,bottom` for the page scrolled to its end; `cockpit,install` and
+  `cockpit,remove` show what Install and Remove ask first; nothing is written). `find`, `untouched`, `known`, `buy`,
+  `buy-one`, the `where` tabs but `where-idle`, `route-carrier`, `route-neutron` and `plan-carrier` start their search on the first frame: add
+  `-Delay 15` to `-Delay 25` for Spansh to answer. `routes` (Market › Trade routes) and `hotspots` (Market › Mining
+  hotspots) search the local database on the first frame too, `station` (Market › Station) opens four markets side by
+  side: your system's, then the nearest, `browse` opens Market › Find commodity with its search field's whole list
+  open, `pick` opens it with its first row picked (the market's card), and `trip` opens Market › Shopping trip,
+  planned for the goods the settings hold (`market.trip`).
 * HUD & cockpit with a game folder of your own making: set `ELITE_NEXUS_GAME_DIR` to a folder holding a dummy
   `EliteDangerous64.exe`; add a `d3dx.ini` starting `; Elite Nexus` with a `[Constants]` section (`x1 = 1` switches
   the HUD colour protection on) and an `EliteNexus-3Dmigoto.json` of `{"migoto_version":"1.4.9","files":[]}` for
   the installed state. For README shots, also point `LOCALAPPDATA` at a demo folder holding
   `Frontier Developments\Elite Dangerous\Options\Graphics\GraphicsConfigurationOverride.xml` (a theme, glare values):
   the tabs then show an applied state, and no real paths or capture leftovers. Delete the demo folders afterwards.
-* `-Demo` adds a sample Ask conversation, an alert banner and sample alerts in the alert history; `-Tab bell` with it
-  opens the history (the list under the toolbar's bell).
+* `-Demo` adds a sample Ask conversation, an alert banner, sample alerts in the alert history and ten minutes of the
+  toolbar's EDDN trend line; `-Tab bell` with it opens the history (the list under the toolbar's bell).
 * `-Overlay <moment>` shows an overlay moment compact and expanded, see-through, as its own window (see-through off) and in VR's panel (`jump`, `hyperspace`, `arrival`, `approach`, `sampling`, `close`, `mining`, `trade`, `docking`, `docked`, `carrier`, `two`, `alert`, `quiet`).
   The overlay's own window never opens in a screenshot run.
 

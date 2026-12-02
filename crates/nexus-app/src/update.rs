@@ -10,7 +10,7 @@
 use crate::jobs::Job;
 use crate::theme::{display, pal, size};
 use crate::widgets;
-use egui::{Align, CornerRadius, Frame, Layout, Margin, RichText, Ui, Vec2};
+use egui::{Align, CornerRadius, Frame, Layout, Margin, RichText, Ui};
 use egui_phosphor::regular as icon;
 use nexus_update::{archive, install, notes, Asset, Manifest, Version};
 use serde::{Deserialize, Serialize};
@@ -680,8 +680,9 @@ impl Updater {
     // -----------------------------------------------------------------------------------------
     // The sidebar and Settings
 
-    /// Under "Version" in the sidebar: a newer version, which opens its banner again. Nothing when there's none.
-    pub fn sidebar_line(&mut self, ui: &mut Ui, prefs: &UpdatePrefs) {
+    /// Under the app's name in the sidebar, `indent` in: a newer version, which opens its banner again. Nothing, and no
+    /// room taken, when there's none.
+    pub fn sidebar_line(&mut self, ui: &mut Ui, prefs: &UpdatePrefs, indent: f32) {
         let text = if let Some(v) = &self.ready {
             format!("{} {v} ready", icon::ARROW_CIRCLE_UP)
         } else if let Some(f) = self.offered(prefs) {
@@ -689,8 +690,11 @@ impl Updater {
         } else {
             return;
         };
-        let r = ui.add(egui::Label::new(RichText::new(text).size(size::CAPTION).color(pal::ACCENT)).sense(egui::Sense::click()));
-        if r.on_hover_text("Show the update banner").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+        let r = ui.horizontal(|ui| {
+            ui.add_space(indent);
+            ui.add(egui::Label::new(RichText::new(text).size(size::CAPTION).color(pal::ACCENT)).sense(egui::Sense::click()))
+        });
+        if r.inner.on_hover_text("Show the update banner").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             self.banner_closed = false;
         }
     }
@@ -727,7 +731,7 @@ impl Updater {
                 }
             } else {
                 let busy = self.check.is_some();
-                if ui.add_enabled(!busy, egui::Button::new(RichText::new(if busy { "Checking…" } else { "Check now" }).size(size::CALLOUT).color(pal::TEXT)).corner_radius(CornerRadius::same(255)).min_size(Vec2::new(0.0, 30.0))).clicked() {
+                if ui.add_enabled_ui(!busy, |ui| widgets::button(ui, if busy { "Checking…" } else { "Check now" })).inner.clicked() {
                     action = Some("check");
                 }
             }

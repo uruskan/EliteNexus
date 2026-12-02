@@ -7,6 +7,7 @@ mod ai_tools;
 mod alert_history;
 mod app;
 mod assistant;
+mod charts;
 mod core;
 #[cfg(target_os = "linux")]
 mod desktop_entry;
@@ -198,6 +199,7 @@ fn main() -> eframe::Result {
         pages::Page::GROUPS
             .iter()
             .flat_map(|(_, ps)| ps.iter())
+            .chain(pages::Page::HIDDEN)
             .find(|pg| pg.label().replace(' ', "").eq_ignore_ascii_case(&p.replace(' ', "")) || format!("{pg:?}").eq_ignore_ascii_case(&p))
             .copied()
     });

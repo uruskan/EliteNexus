@@ -14,9 +14,193 @@ release time that section becomes the new version and the release workflow publi
 - **The window grew and closed when moved between screens** (Windows 11): dragged between monitors set to different
   display scales, the window could get bigger with every move until Elite Nexus closed. It now takes the size and
   place Windows suggests. Older Windows versions keep the old behaviour.
+- **Exobiology › This system with many samples** (reported by WadRail in GitHub discussion #21): a long list of unsold
+  samples made the Unsold Vista Genomics data card so tall that the biological signals were several screens down, and
+  a body with many genera had its genus and species chips cut off at the edge of the table. The list now scrolls
+  inside its card, and the chips wrap onto more lines, each row as tall as they need.
+- **Fleet › Plan a loadout: the list of modules a slot opens was tiny** (reported by MightyHalfGinger in GitHub issue
+  #30): it took its height from the room left in the window, so a slot near the bottom, or any slot in a small window,
+  opened a list only a module or two tall. The list now keeps its height and may reach past the bottom of the window;
+  the planner scrolls to it.
+- **Galaxy map**: the distance to what you pick is the real one; it was measured across the flat map, leaving out how
+  far above or below the galactic plane it is. Shinrarta Dezhra was drawn in the wrong place, and a second landmark for
+  Colonia, under its old name, is gone.
+- **Cards ran under the scroll bar**: on a page that scrolls, the bar sat on top of the cards' right edge. Pages now
+  keep a gutter for it.
+- **Scrolling past a tall table jumped** (Engineering › Synthesis, Suits & weapons): once a table with rows of
+  different heights had scrolled out of view above, it lost its height for a frame, and the page leapt. It now keeps
+  it.
+- **Bindings' table scrolled in a small window of its own**: the page now scrolls it, so the whole window shows rows.
 
 ### Changed
 
+- **Explanations fold into their cards**: where a card's figures come from, what it can't show and how it works now
+  sit at the end of that card as a line with an info icon and a short title ("Where these figures come from"); a click
+  opens the whole text, and the app remembers what you opened. Nothing was cut. Warnings that change what to do now
+  stay in view. On Mining › Where to mine, Statistics, Colonisation, Combat, Fleet › Where to buy and Market.
+- **Market's tables end more quietly**: the live feed's line ("Live · 12 msgs/min …") is gone from every table; the
+  feed's state stays in the toolbar and on Database & feed. A table with an Updated column ends with what its dots
+  mean, small. Database & feed's cards are as tall as their content, and its latest messages scroll in a box of their
+  own, so the page no longer jumps as messages arrive.
+- **A quieter, clearer look** (the first part of the redesign, docs/DESIGN.md): card titles are small and grey
+  instead of coloured with an icon, so what a card holds reads first; figures set their unit smaller and grey
+  (`19.6 ly`, `35.5 M Cr`); meters are slim, with an amount beside them instead of inside; badges are small rounded
+  tiles, tinted only when the colour means something; buttons have rounded corners, a delete button says so in red,
+  and keyboard focus shows a ring. Cards sit a little further apart, and source notes start with an info icon.
+  A page's tabs are words with an orange line under the one you're on (in a narrow window they wrap onto a second
+  row instead of running off the edge); in a switch between views, the highlight slides to the one you pick. The
+  tables on Market and Fleet › Plan a loadout draw a hairline between rows instead of stripes, under small grey
+  headings, and outline the selected row. The notices at the top of the window (a settings file that couldn't be
+  read, an unclean exit, running from the zip, an old cockpit-light dimmer) are yellow banners: what happened and
+  what to do in one paragraph, their buttons at the right.
+- **The window's frame, redrawn**: the sidebar is a flat panel with grey group names, roomier rows that close up in
+  a short window before the list has to scroll, and at its foot your commander with **In game** or **Offline** and
+  the current system. The fuel gauge that was there has gone; your fuel is on the Dashboard's ship card. Every page
+  has a line under its title saying where you are or where its data comes from.
+  The toolbar is quieter: credits in white, the EDDN rate with a small line showing how it went over the last ten
+  minutes, uploads as **Sent n** with an amber dot when a service is paused or rejecting, and flat round buttons; the
+  bell shows an orange dot for alerts you haven't seen instead of a number (hover it for how many).
+- **Charts** (Statistics, BGS & Powerplay, a market's price history, Fleet › Plan a loadout's firepower) are drawn one
+  way: a quiet grid with round amounts up the side, thin lines and narrow columns with rounded tops in one blue (a
+  legend names each colour where there are more), the last point or the best day labelled. Hovering a chart, or
+  Tab and the arrow keys, snaps to a day and lists its figures. Each chart has a **Chart** / **Table** switch
+  (remembered) for its figures as a table: the balance at the end of each day with its change, every day's jumps,
+  light years, credits and time, merits a day, each recorded price change. A market's price history steps from one
+  reported price to the next and runs to the latest report, with whole credits up the side, where "12 k" on every
+  line hid the change; the damage types on the Firepower card keep a colour each.
+- **The Dashboard is redesigned.** Your balance is the one big figure, with its change this session under it; ranks
+  (with how far you are to the next one), your ship's figures and its fuel, hull and cargo, the system's facts and the
+  station's services are laid out in clear blocks, and each card ends with a link to where there's more
+  (Engineering, Fleet, Find valuable bodies, Open the logbook). The line under the title says where you are, your
+  carrier by its name. Activity shows the last 12 events with an icon each and a copy button beside every system
+  name; Logbook › Activity still has them all. Fuel and hull turn red and say **Low** under a quarter. The Commander
+  card no longer runs under the Ship card in windows about 1,300 px wide. Activity lines for docking and undocking now
+  say the system.
+- **Navigation is redesigned.** The planners are cards to pick from, and each planner's form is a card with labelled
+  fields. The route is a card of its own: its figures, a ribbon of its stops showing where you are (between
+  waypoints too, on a neutron route), and a table of waypoints with copy buttons and their state (done, you are here,
+  next). **Next** copies the next system and says "copied" while that is the last thing Elite Nexus copied. The line
+  under the title says where your route goes. The fleet carrier planner shows your carrier and the nearest carrier
+  administrations as two cards.
+- **Galaxy map**: its controls, its layers and the card of what you pick look like the rest of the app, and a legend
+  says what each mark is. Fleet carriers are indigo and squadron carriers gold (green and purple mean other things
+  now), and you are orange. Search finds your route's stops, carriers and ships too.
+- **Fleet is redesigned.** **Ships** lists your ships beside the one you pick: each with its ident, pad, engineered
+  modules, where it is, its value and jump range, the one you fly first and marked Active. The ship's card leads with
+  its jump range, value, rebuy and cargo, copies its system with a button, and lists its modules over their slots with
+  their engineering as chips. **Plan a loadout** puts the build's name, cost and actions in one card and its slots in
+  rows; the pips and discount sit in a card above the panels; each figure says how it changed with an arrow; power is
+  a meter that turns yellow past 90 % of what the power plant makes and red over it; the tables line their figures up
+  on the right, and a click anywhere on a hull's row in Every hull starts a plan from it. **Where to buy** starts from
+  two cards, A ship or module and A whole build; its settings sit in one card above the stations it finds, each with
+  its kind, state, system (with a copy button), distance, how fresh its data is and the price; two stops, items no
+  station sells and prices Spansh doesn't have are notes among the results. Copying a build says so.
+- **Statistics is redesigned.** **Activity** says which days its period covers; its four tiles compare each figure
+  with as long a stretch just before and show a trend; Balance fills its card; **Money in and out** is one chart,
+  money in to the right of a line and money out to the left, under In, Out and Net, and names every category (no more
+  "1 more"); By day names its best day. **Career** shows where your credits came from and went, each activity's rank
+  as a meter, who you carried most and rolls by grade as ranked bars, and records and milestones in three cards.
+  **Ships** is a sortable table with the numbers lined up, and a click anywhere on a row opens the ship (a click on its
+  words used to select them instead). **All statistics** has Find a statistic and Show zeros at the top, and says how
+  many figures show.
+- **The Logbook is redesigned.** Each tab has its filter at the top and a line saying what the list shows and how
+  many. **Activity** is the Dashboard's Activity in full, by day, each system with a copy button. **Every event** says
+  how long a search took and shows the event you open as JSON beside the list, with Copy JSON. **Travel** opens with
+  your jumps, distance, systems visited and the system farthest from Sol, each system with a copy button; **Docking**
+  shows each station over its system and what kind it is; the **Credits ledger** adds up what it lists, in and out.
+- **Exobiology is redesigned.** **This system**: the sample you're taking with its three steps, colony range, value
+  and a "Too close" meter on the surface, beside what your unsold samples should pay (two lines a sample, the
+  first-logged bonus marked); the biological signals as a table whose genera and species are tags: analysed, being
+  sampled, predicted. Species you sampled where no DSS map named the genus are listed now. **Find planets**: each
+  strategy explains itself; the search's settings sit in one card above the results, each under its label, with Sure
+  value's all in view; the bonus hunt's findings are a bar with a line per outcome, and the planets and routes are
+  tables with a copy button beside every system. A search that fails says so in a banner, and while a new one runs the
+  last results stay.
+- **Exploration is redesigned.** The line under the title says what you've explored and what's unsold. **Current
+  system**: cards for the system, its value and the bodies worth the most; the bodies as a table with tags (landable,
+  high gravity, biology, first discovery and more) that wrap; a body's details beside the table, staying in view as
+  you scroll; signal sources with a copy button on every name. **Find valuable bodies**: its settings in one card, the
+  tour as a table. **Unsold data**: what it's worth together and what you've sold, then the systems; **History**: pick
+  what to show above the list. **Codex**: each entry over its system, New marked; a click opens the system with the
+  body. Every system name has a copy button, and so has a body's in its details; values worth the high-value amount
+  are bold instead of gold.
+- **Fleet carrier, Colonisation and Missions are redesigned.** **Fleet carrier**: your carrier and your squadron's
+  are tabs; the Carrier card leads with its name, its system with a copy button, its tritium, cargo and jump range;
+  the jump countdown or cooldown is the Jump card's big figure; finance is a row of figures with the tariffs under it,
+  and market orders, services and the jump history are tables and an activity list. **Colonisation**: each depot is a
+  card with its progress as figures and a meter, and what it still needs as a table beside them (above it in a narrow
+  window), with how far along each good is; a depot out of date says why in a note; where to buy lists each good's
+  nearest seller over its system, with a copy button and how fresh the price is; your claims and the depots you hid
+  are cards of their own. **Missions**: a massacre stack shows the kills to go beside each issuing faction's share;
+  active missions are a table with each mission over its faction, the destination system with a copy button over its
+  station, and the time left in yellow under six hours and red under one, with an icon; the goods your missions ask
+  for are rows with their tonnes; the history is a table with each outcome as a dot and a word.
+- **Engineering is redesigned.** The **Blueprint planner**'s choices sit in one card above everything they scope
+  (module, blueprint, the grade to reach and to start at, modules, experimental effect, Add to wishlist), with a line
+  saying the plan and its rolls; under it the blueprint, its effects at that grade as green and red tags, and **What
+  it needs**: what you hold and what you're short of as figures over a meter, then a table of each material with what
+  you have, need and lack; **Where to get it** opens right under its row. Who can do the grade and what a roll takes at
+  each grade are in view under it, no longer a click away. Beside it: upgrades from your ship, the wishlist and the
+  shopping list, each a table. **Materials** lists each kind in a table, every count beside a small meter that stays
+  grey until 90 % of what you can hold and then turns yellow with "Near cap" or "Full". **Engineers** opens with how
+  many are unlocked, invited and known, then a table with a copy button on each system; one engineer's card shows your
+  rank as a meter. **Suits & weapons** and **Synthesis** show what each recipe takes as tags, what you have against
+  what it needs, the ones you're short of in yellow. **Where to get it** (Engineering and Missions) is one table of
+  places, each with its system's copy button, distance and how fresh the report is.
+- **Mining is redesigned.** **Sessions and sites**: the live session is a card with where you are (the body, its
+  system with a copy button, the mining locations the Rhino worked as tags), the tonnes refined as its big figure with
+  the rate, duration and prospects under it, and what came out as a table beside it with the richest prospect of each
+  material. The **surface radar** has a legend: you in orange, the deposits in blue with their numbers and the ground
+  the Rhino refined on, your ship and where it landed in grey; under it the marks are a table with their distance,
+  bearing and your note. **Placing rigs** shows how many rigs fit as figures. **Surface mining sites** is a table (the
+  location over its system with a copy button, what came out as tags with your note under them, how many of the body's
+  locations you've worked, the last visit, a route there), with **Gave** above it to show only the locations that gave
+  a commodity; **Previous sessions** is a table too. **Where to mine**: its filters sit in one card ending with Search
+  (the distance from the star, the distance from the line and the stops are no longer under Options; the last two are
+  fields you step or type, up to 1,000 ly and 2,000 stops), with how many it found and how long Spansh took under it;
+  the bodies and the stops are tables with a copy button on every system and a stop's bodies as tags; **In this
+  system** and **Your grounds** are tables under the results.
+- **Combat and BGS & Powerplay are redesigned.** **Combat › Fights near you**: being wanted, a war where you are and
+  an anarchy are red and yellow banners at the top; your system's card has its name with a copy button, the combat
+  sites your scans logged as tags, and its conflicts as a table beside them; the search choices are a card above the
+  list, with a line saying what it shows and how many it found; the fights are one table, each system with its copy
+  button and its government and security as tags, the conflict and its state as a dot and a word, the sides with
+  their days won and stakes, the distance, how fresh the report is and **Plot route**. **How to fight legally** opens
+  with the coming rule change as a banner; each topic is a card with its icon, and your first conflict zone is four
+  numbered steps side by side. **BGS & Powerplay**: the period and the tick hour are a card above the page, with a
+  line saying what's counted; the Powerplay card leads with the merits you earned in the period as its big figure,
+  your rank, all your merits and the time pledged under it, beside **Merits by day**; each system's card has a copy
+  button and its merits as a tag, its factions a table with the harmful work in red (in a narrow window, each
+  faction's work as tags beside its name).
+- **HUD & cockpit and Bindings are redesigned.** **HUD colours**: the preview has a card of its own beside the
+  controls in a wide window (above them in a narrow one), with what each standard colour becomes as a row of tags
+  under it and anything the colours put at risk as a yellow note; **In the game** names the theme in use in large type,
+  with Apply, Undo and "Not applied yet" under it; the themes to start from are tiles in their colour; Saturation and
+  Brightness are number fields with − and +; **Matrix**'s nine numbers and a theme you paste in are monospaced on a
+  dark well. **Glare and exposure**: the three presets are cards that say what each one does (it was only on hover);
+  what the game uses now is a row of tags. **Cockpit lights**: the calibration is a card of its own (when, for which
+  game, what it found), Light kept and Reach are number fields, Remove is a red button that still asks first, and a
+  key something else uses has a yellow note under it. EDHM or another mod in the game folder, a game folder that
+  wasn't found and the game running are banners at the top of the tab. **Bindings**: your presets, conflicts, missing
+  essentials and devices in four cards, each count over its list, then one card of filters over
+  the actions table, each action over its category; the page scrolls as a whole, and the warning that the bindings
+  shown aren't the ones the game uses is a yellow banner.
+- **Settings, Accounts & sync, the welcome and Ask are redesigned.** **Settings**: each section is a card in two
+  columns, every row a setting with a line saying what it does and its control at the right; folders and the voice go
+  across the card under their label, so a long path wraps instead of being cut off, and a folder's field has
+  **Browse…** beside it. The journal's figures head its card, with its state as a dot and a word. Speech rate, volume,
+  how long banners stay, the high-value threshold and the planet-view height are number fields with − and +, and what
+  happened (a voice test, a folder you entered, the last screenshot) is a note in the card. **Accounts & sync**: the
+  promise (off until you switch it on, keys kept on this PC, history never uploaded) is a banner at the top, and each
+  service is a card with its state as a tag (Off, Sharing, Syncing, Paused, Error) and what it sends and never sends as
+  tags; a key is a masked field with **Save** and **Remove**, and the last upload, a pause or an error is a note in the
+  card. Before a commander is loaded, the journal problem is a banner over the journal folder's card. The **welcome**
+  shows what your journals hold as figures. **Ask**: your questions are tinted bubbles at the right, the answers sit at
+  the left with the sources each used as quiet rows over them, and the question box stays at the bottom; setup is a
+  card with numbered steps and a masked key field.
+- **Monospaced text** (the HUD colour matrix you paste in, a Logbook event's JSON, the likelihoods of a body's
+  predicted species on Exploration) is set in Hack, the font that comes with Elite Nexus, on Windows too. It was
+  Cascadia Mono or Consolas from Windows, so it looked different there than on Linux and macOS.
 - **The licence says what a changed version may call itself.** Elite Nexus stays free software under the GPL,
   version 3 or later: anyone may run, change and share it. From this version on, two terms the GPL's section 7 allows
   come with it (`LICENSE-ADDITIONAL-TERMS.md`): a changed version must say that it is one and must not be presented

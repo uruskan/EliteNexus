@@ -1,14 +1,16 @@
-//! Settings, laid out like System Settings: grouped rows with the control on the right.
+//! Settings: each section a card (`widgets::settings_card`) of rows, the label and a line saying what it does at the
+//! left and the control at the right; a control too wide for that (a folder, a long voice name) goes under its label.
+//! The cards sit in columns (`widgets::masonry`), so none stretches to leave a hole.
 
 use crate::core::{CoreStatus, Phase};
 use crate::folders::{self, FolderField};
 use crate::jobs::Job;
 use crate::overlay::draw::Anchor;
 use crate::settings::Settings;
-use crate::theme::{pal, size};
+use crate::theme::{pal, role, space};
 use crate::tts::{EngineKind, VoiceInfo};
-use crate::widgets::{self, cards, footnote, group, section};
-use egui::{Color32, RichText, Ui};
+use crate::widgets::{self, Figure, Group, Steps, Tone, footnote};
+use egui::Ui;
 use egui_phosphor::regular as icon;
 use nexus_journal::paths::JournalFolderCheck;
 use std::path::PathBuf;
@@ -49,11 +51,11 @@ pub struct SettingsUi {
     journal: FolderField,
     /// A journal folder just entered, being looked at off the UI thread (a network folder can be slow).
     journal_check: Option<Job<(PathBuf, JournalFolderCheck)>>,
-    journal_msg: Option<(Color32, String)>,
+    journal_msg: Option<(Tone, String)>,
     game: FolderField,
     /// The game folders in use, and the folder chosen when they were looked for (it may change on another page).
     game_found: Option<(Option<PathBuf>, Vec<nexus_hud::install::GameInstall>)>,
-    game_msg: Option<(Color32, String)>,
+    game_msg: Option<(Tone, String)>,
     /// Where the PNG screenshots go.
     shots_folder: FolderField,
     /// The game's screenshot folder, and the journal folder it was found for.
@@ -63,13 +65,34 @@ pub struct SettingsUi {
     shown_pass: Option<u64>,
 }
 
-/// A slider with its value shown on the right, sized for a settings row.
-fn slider(ui: &mut Ui, value: &mut f32, range: std::ops::RangeInclusive<f32>, decimals: usize, suffix: &str) -> bool {
-    ui.add_sized([64.0, 20.0], egui::Label::new(RichText::new(format!("{:.*}{suffix}", decimals, *value)).color(pal::DIM)));
-    ui.add(egui::Slider::new(value, range).show_value(false)).changed()
+const UI_SCALES: [(f32, &str); 6] = [(0.9, "90 %"), (1.0, "100 %"), (1.1, "110 %"), (1.25, "125 %"), (1.5, "150 %"), (1.75, "175 %")];
+
+/// The page's cards.
+#[derive(Clone, Copy)]
+enum Section {
+    Journal,
+    Voice,
+    Display,
+    Overlay,
+    Exploration,
+    Game,
+    Screenshots,
+    Agents,
+    About,
 }
 
-const UI_SCALES: [(f32, &str); 6] = [(0.9, "90 %"), (1.0, "100 %"), (1.1, "110 %"), (1.25, "125 %"), (1.5, "150 %"), (1.75, "175 %")];
+/// Which cards go in which column, for two columns and one. Fixed, so a switch that opens rows in one card never moves
+/// the others to another column. Two at most: a third would wrap the rows' descriptions over four or five lines.
+fn columns(n: usize) -> Vec<Vec<Section>> {
+    use Section::*;
+    match n {
+        2 => vec![vec![Journal, Voice, Display, Exploration, About], vec![Game, Overlay, Screenshots, Agents]],
+        _ => vec![vec![Journal, Voice, Display, Exploration, Overlay, Game, Screenshots, Agents, About]],
+    }
+}
+
+/// A card is at least this wide: two columns from 776 pt of page.
+const CARD_MIN: f32 = 380.0;
 
 pub fn show(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
     // Opened just now: the voices are listed again, so one installed meanwhile is offered.
@@ -78,190 +101,288 @@ pub fn show(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
         cx.refresh_voices = true;
     }
     cx.ui.shown_pass = Some(pass);
-    cards(ui, 2, 420.0, |c| {
-        c.add(|ui| {
-            let s = &mut *cx.settings;
-            section(ui, "Voice and alerts");
-            group(ui, |g| {
-                cx.changed |= g.switch(&mut s.tts_enabled, "Speak alerts", "Text-to-speech for jumps, scans, missions and price alerts.");
-                g.row("Speak from priority", "", |ui| {
-                    egui::ComboBox::from_id_salt("ttsprio").selected_text(["Low", "Normal", "High", "Critical"][s.tts_min_priority.min(3) as usize]).show_ui(ui, |ui| {
-                        for (i, n) in ["Low", "Normal", "High", "Critical"].iter().enumerate() {
-                            cx.changed |= ui.selectable_value(&mut s.tts_min_priority, i as u8, *n).changed();
-                        }
-                    });
-                });
-                if cfg!(windows) {
-                    g.row("Speech engine", "SAPI also has the voices other programs install for it.", |ui| {
-                        egui::ComboBox::from_id_salt("ttsengine").selected_text(s.tts_engine.label()).show_ui(ui, |ui| {
-                            for e in EngineKind::ALL {
-                                if ui.selectable_value(&mut s.tts_engine, e, e.label()).changed() {
-                                    // The engines have different voices: start from the new one's default.
-                                    s.tts_voice.clear();
-                                    cx.changed = true;
-                                }
-                            }
-                        });
-                    });
-                    g.row("Voice", "", |ui| {
-                        // As wide as the voice's name, but no wider than the row leaves beside its title: a long SAPI
-                        // name ("Microsoft Zira Desktop - English (United States)") ends in "…" and shows whole on hover.
-                        let name = voice_name(&s.tts_voice, &cx.voices);
-                        let text_w = ui.painter().layout_no_wrap(name.clone(), egui::TextStyle::Button.resolve(ui.style()), pal::TEXT).size().x;
-                        let combo = egui::ComboBox::from_id_salt("ttsvoice").width((text_w + 40.0).min(ui.available_width())).truncate().selected_text(name.clone()).show_ui(ui, |ui| {
-                            cx.changed |= ui.selectable_value(&mut s.tts_voice, String::new(), "Default").changed();
-                            for v in &cx.voices {
-                                cx.changed |= ui.selectable_value(&mut s.tts_voice, v.id.clone(), &v.name).changed();
-                            }
-                        });
-                        // Opening the list reads the voices again: one installed a moment ago appears in it.
-                        if combo.response.clicked() {
-                            cx.refresh_voices = true;
-                        }
-                        combo.response.on_hover_text(name);
-                    });
-                }
-                g.row("Speech rate", "", |ui| cx.changed |= slider(ui, &mut s.tts_rate, 0.5..=2.0, 2, "×"));
-                g.row("Volume", "", |ui| {
-                    let mut pct = s.tts_volume * 100.0;
-                    if slider(ui, &mut pct, 0.0..=100.0, 0, " %") {
-                        s.tts_volume = pct / 100.0;
-                        cx.changed = true;
-                    }
-                });
-                g.row("Banners stay for", "", |ui| cx.changed |= slider(ui, &mut s.toast_seconds, 2.0..=30.0, 0, " s"));
-                g.content(|ui| {
-                    if widgets::button(ui, "Test voice").clicked() {
-                        cx.test_voice = true;
-                    }
-                    if let Some((color, text)) = voice_line(&cx.voice) {
-                        ui.add(egui::Label::new(RichText::new(text).size(size::FOOTNOTE).color(color)).wrap());
-                    }
-                    if cfg!(windows) && !s.tts_voice.is_empty() && !cx.voices.is_empty() && !cx.voices.iter().any(|v| v.id == s.tts_voice) {
-                        let text = format!("The chosen voice isn't installed for {}: the default voice speaks instead.", s.tts_engine.label());
-                        ui.add(egui::Label::new(RichText::new(text).size(size::FOOTNOTE).color(pal::WARN)).wrap());
-                    }
-                });
-            });
-            section(ui, "Exploration");
-            group(ui, |g| {
-                g.row("High-value body", "Bodies worth at least this much are highlighted and announced.", |ui| {
-                    let mut hv = s.high_value_threshold as f32 / 1e6;
-                    if slider(ui, &mut hv, 0.1..=10.0, 1, " M Cr") {
-                        s.high_value_threshold = (hv * 1e6) as i64;
-                        cx.changed = true;
-                    }
-                });
-                cx.changed |= g.switch(&mut s.auto_page, "Follow my flight", "Exploration while you fly a system, Exobiology near a planet with life, Navigation in the galaxy map or when a jump charges or the system is done. Only while you're on one of those pages.");
-                g.row("Planet view below", "Closer than this to a planet with biology left to analyse, Exobiology opens instead of Exploration, until you climb a tenth higher.", |ui| {
-                    cx.changed |= slider(ui, &mut s.auto_page_altitude_km, 10.0..=500.0, 0, " km");
-                });
-            });
-            section(ui, "Display");
-            group(ui, |g| {
-                // Fixed steps, not a slider: zooming while dragging rescales the slider under the
-                // pointer, which runs the value off to either end.
-                g.content(|ui| {
-                    ui.label(RichText::new("Text and controls size").color(pal::TEXT));
-                    let mut scale = s.ui_scale;
-                    if widgets::segmented(ui, &mut scale, &UI_SCALES) {
-                        s.ui_scale = scale;
-                        cx.changed = true;
-                    }
-                });
-            });
-            footnote(ui, "Ctrl + and Ctrl − also change the size; Ctrl 0 goes back to 100 %.");
-            overlay(ui, cx);
-        });
-        c.add(|ui| {
-            let st = cx.status;
-            section(ui, "Journal");
-            group(ui, |g| {
-                let phase = match &st.phase {
-                    Phase::Starting => "Starting".to_string(),
-                    Phase::Loading { done, total } => format!("Loading {done} of {total}"),
-                    Phase::Live => "Live".to_string(),
-                    Phase::Error(e) => format!("Error: {e}"),
-                };
-                g.value("State", phase);
-                g.row("Folder", "", |ui| {
-                    let folder = st.journal_dir.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "Not found".into());
-                    ui.add(egui::Label::new(RichText::new(folder.clone()).color(pal::DIM)).truncate()).on_hover_text(folder);
-                });
-                g.value("Journal files", format!("{} · {:.1} MB", st.files, st.bytes as f64 / 1e6));
-                g.value("History load time", format!("{:.0} ms", st.load_ms));
-                g.row("Following", "", |ui| {
-                    ui.add(egui::Label::new(RichText::new(st.current_file.clone().unwrap_or_default()).color(pal::DIM)).truncate());
-                });
-                g.value("Live events this run", st.live_events.to_string());
-                g.content(|ui| journal_setup(ui, cx));
-                if !st.errors.is_empty() {
-                    g.content(|ui| {
-                        for e in st.errors.iter().rev().take(5) {
-                            ui.add(egui::Label::new(RichText::new(e).size(size::FOOTNOTE).color(pal::BAD)).wrap());
-                        }
-                    });
+    // Clear of the page's scroll bar.
+    let avail = ui.available_width() - space::S12;
+    let gap = widgets::GAP;
+    let n = (((avail + gap) / (CARD_MIN + gap)).floor() as usize).clamp(1, 2);
+    let width = (avail - gap * (n as f32 - 1.0)) / n as f32;
+    let origin = ui.cursor().min;
+    let mut bottom = origin.y;
+    for (i, column) in columns(n).into_iter().enumerate() {
+        let rect = egui::Rect::from_min_size(egui::pos2(origin.x + i as f32 * (width + gap), origin.y), egui::vec2(width, f32::INFINITY));
+        let mut col = ui.new_child(egui::UiBuilder::new().id_salt(("settings-column", i)).max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
+        col.spacing_mut().item_spacing.y = gap;
+        for s in column {
+            match s {
+                Section::Journal => journal(&mut col, cx),
+                Section::Voice => voice(&mut col, cx),
+                Section::Display => display(&mut col, cx),
+                Section::Exploration => exploration(&mut col, cx),
+                Section::Overlay => overlay(&mut col, cx),
+                Section::Game => game_folder(&mut col, cx),
+                Section::Screenshots => screenshots(&mut col, cx),
+                Section::Agents => agents(&mut col, cx),
+                Section::About => about(&mut col, cx),
+            }
+        }
+        bottom = bottom.max(col.min_rect().bottom());
+    }
+    ui.advance_cursor_after_rect(egui::Rect::from_min_max(origin, egui::pos2(origin.x + avail, bottom)));
+}
+
+/// A note in a card's row: a callout in its tone.
+fn note(g: &mut Group, tone: Tone, text: &str) {
+    g.content(|ui| say(ui, tone, text));
+}
+
+/// A message as a callout: its first sentence leads, the rest follows in `DIM`.
+pub(crate) fn say(ui: &mut Ui, tone: Tone, text: &str) {
+    let (lead, rest) = match text.find(". ").or_else(|| text.find(": ")) {
+        Some(i) => (&text[..=i], text[i + 2..].trim_start()),
+        None => (text, ""),
+    };
+    widgets::callout(ui, tone, lead, rest, "");
+}
+
+/// Settings › Voice and alerts.
+fn voice(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
+    let s = &mut *cx.settings;
+    let mut changed = false;
+    let mut test = false;
+    let mut refresh = false;
+    widgets::settings_card(ui, "Voice and alerts", |_| {}, |g| {
+        changed |= g.switch(&mut s.tts_enabled, "Speak alerts", "Text-to-speech for jumps, scans, missions and price alerts.");
+        g.row("Speak from priority", "", |ui| {
+            const LEVELS: [&str; 4] = ["Low", "Normal", "High", "Critical"];
+            widgets::select(ui, "ttsprio", LEVELS[s.tts_min_priority.min(3) as usize], 120.0, |ui| {
+                for (i, n) in LEVELS.iter().enumerate() {
+                    changed |= ui.selectable_value(&mut s.tts_min_priority, i as u8, *n).changed();
                 }
             });
-            section(ui, "Game");
-            game_folder(ui, cx);
-            screenshots(ui, cx);
-            agents(ui, cx);
-            section(ui, "About");
-            group(ui, |g| {
-                g.value("Version", format!("Elite Nexus {}", env!("CARGO_PKG_VERSION")));
-                cx.changed |= cx.update.about_rows(g, &mut cx.settings.updates, cx.live);
-                g.row("Support Elite Nexus", "It's free, with no ads. If it helps you, GitHub Sponsors keeps it going.", |ui| {
-                    ui.hyperlink_to(format!("{} Sponsor {}", icon::HEART, icon::ARROW_SQUARE_OUT), SPONSOR_URL).on_hover_text(SPONSOR_URL);
-                });
-                g.row("Data folder", "Settings, the market database, nexus.log and, after a crash, crash.log.", |ui| {
-                    if widgets::button(ui, "Open").clicked() {
-                        folders::reveal(cx.data_dir);
-                    }
-                    let d = cx.data_dir.display().to_string();
-                    ui.add(egui::Label::new(RichText::new(d.clone()).color(pal::DIM)).truncate()).on_hover_text(d);
-                });
-                #[cfg(target_os = "linux")]
-                app_menu(g);
-            });
-            footnote(ui, "Elite Nexus is free software under the GNU GPL, version 3 or later, and comes with no warranty. A changed version must say that it is one and may not be presented as Elite Nexus (LICENSE-ADDITIONAL-TERMS.md). Source: github.com/uruskan/EliteNexus. Elite Dangerous is a trademark of Frontier Developments plc; Elite Nexus is an unofficial community tool.");
         });
+        if cfg!(windows) {
+            g.row("Speech engine", "SAPI also has the voices other programs install for it.", |ui| {
+                widgets::select(ui, "ttsengine", s.tts_engine.label(), 150.0, |ui| {
+                    for e in EngineKind::ALL {
+                        if ui.selectable_value(&mut s.tts_engine, e, e.label()).changed() {
+                            // The engines have different voices: start from the new one's default.
+                            s.tts_voice.clear();
+                            changed = true;
+                        }
+                    }
+                });
+            });
+            // Under its label, the card's width: a SAPI voice's name is long ("Microsoft Zira Desktop - English
+            // (United States)").
+            g.stacked("Voice", "", |ui| {
+                let name = voice_name(&s.tts_voice, &cx.voices);
+                let w = ui.available_width();
+                let open = widgets::select(ui, "ttsvoice", &name, w, |ui| {
+                    changed |= ui.selectable_value(&mut s.tts_voice, String::new(), "Default").changed();
+                    for v in &cx.voices {
+                        changed |= ui.selectable_value(&mut s.tts_voice, v.id.clone(), &v.name).changed();
+                    }
+                });
+                // Opening the list reads the voices again: one installed a moment ago appears in it.
+                let was = egui::Id::new("ttsvoice-open");
+                let before = ui.data(|d| d.get_temp::<bool>(was)).unwrap_or(false);
+                if open.is_some() && !before {
+                    refresh = true;
+                }
+                ui.data_mut(|d| d.insert_temp(was, open.is_some()));
+            });
+        }
+        g.row("Speech rate", "", |ui| {
+            let mut v = f64::from(s.tts_rate);
+            if widgets::number_field(ui, &mut v, 0.5..=2.0, Steps::By(0.1), 2, "×").changed() {
+                s.tts_rate = v as f32;
+                changed = true;
+            }
+        });
+        g.row("Volume", "", |ui| {
+            let mut pct = (s.tts_volume * 100.0).round() as u32;
+            if widgets::whole_field(ui, &mut pct, 0..=100, Steps::By(5.0), " %").changed() {
+                s.tts_volume = pct as f32 / 100.0;
+                changed = true;
+            }
+        });
+        g.row("Banners stay for", "", |ui| {
+            let mut secs = s.toast_seconds.round() as u32;
+            if widgets::whole_field(ui, &mut secs, 2..=30, Steps::By(1.0), " s").changed() {
+                s.toast_seconds = secs as f32;
+                changed = true;
+            }
+        });
+        g.content(|ui| {
+            ui.spacing_mut().item_spacing.y = space::S12;
+            if widgets::button(ui, &format!("{} Test voice", icon::SPEAKER_HIGH)).clicked() {
+                test = true;
+            }
+            if let Some((tone, text)) = voice_line(&cx.voice) {
+                say(ui, tone, &text);
+            }
+            if cfg!(windows) && !s.tts_voice.is_empty() && !cx.voices.is_empty() && !cx.voices.iter().any(|v| v.id == s.tts_voice) {
+                let text = format!("The chosen voice isn't installed for {}: the default voice speaks instead.", s.tts_engine.label());
+                say(ui, Tone::Warn, &text);
+            }
+        });
+    });
+    cx.changed |= changed;
+    cx.test_voice |= test;
+    cx.refresh_voices |= refresh;
+}
+
+/// Settings › Exploration.
+fn exploration(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
+    let s = &mut *cx.settings;
+    let mut changed = false;
+    widgets::settings_card(ui, "Exploration", |_| {}, |g| {
+        g.row("High-value body", "Bodies worth at least this much are highlighted and announced.", |ui| {
+            let mut hv = s.high_value_threshold as f64 / 1e6;
+            if widgets::number_field(ui, &mut hv, 0.1..=10.0, Steps::By(0.5), 1, " M Cr").changed() {
+                s.high_value_threshold = (hv * 1e6).round() as i64;
+                changed = true;
+            }
+        });
+        changed |= g.switch(&mut s.auto_page, "Follow my flight", "Exploration while you fly a system, Exobiology near a planet with life, Navigation in the galaxy map or when a jump charges or the system is done. Only while you're on one of those pages.");
+        g.row("Planet view below", "Closer than this to a planet with biology left to analyse, Exobiology opens instead of Exploration, until you climb a tenth higher.", |ui| {
+            let mut km = s.auto_page_altitude_km.round() as u32;
+            if widgets::whole_field(ui, &mut km, 10..=500, Steps::By(10.0), " km").changed() {
+                s.auto_page_altitude_km = km as f32;
+                changed = true;
+            }
+        });
+    });
+    cx.changed |= changed;
+}
+
+/// Settings › Display: the size of text and controls, in fixed steps.
+fn display(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
+    let s = &mut *cx.settings;
+    let mut changed = false;
+    widgets::settings_card(ui, "Display", |_| {}, |g| {
+        // Fixed steps, not a slider: zooming while dragging rescales the slider under the pointer, which runs the value
+        // off to either end.
+        g.stacked("Text and controls size", "Ctrl + and Ctrl − also change the size; Ctrl 0 goes back to 100 %.", |ui| {
+            let mut scale = s.ui_scale;
+            if widgets::segmented(ui, &mut scale, &UI_SCALES) {
+                s.ui_scale = scale;
+                changed = true;
+            }
+        });
+    });
+    cx.changed |= changed;
+}
+
+/// Settings › Journal: what's read, from where, and the folder to read from.
+fn journal(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
+    let st = cx.status;
+    let (dot, phase) = match &st.phase {
+        Phase::Starting => (pal::GRAY, "Starting".to_string()),
+        Phase::Loading { done, total } => (pal::BLUE, format!("Loading {done} of {total}")),
+        Phase::Live => (pal::GOOD, "Live".to_string()),
+        Phase::Error(_) => (pal::BAD, "Error".to_string()),
+    };
+    widgets::settings_card(
+        ui,
+        "Journal",
+        |ui| {
+            widgets::title_state(ui, dot, &phase);
+        },
+        |g| {
+            g.content(|ui| {
+                let files = st.files.to_string();
+                let size = format!("{:.1} MB", st.bytes as f64 / 1e6);
+                let load = format!("{:.0} ms", st.load_ms);
+                let live = st.live_events.to_string();
+                let figures = [
+                    Figure::new(&files, "Journal files").zero(st.files == 0),
+                    Figure::new(&size, "On disk").zero(st.bytes == 0),
+                    Figure::new(&load, "History load time"),
+                    Figure::new(&live, "Live events this run").zero(st.live_events == 0),
+                ];
+                // Four across when they fit, else two and two (never three over one).
+                if ui.available_width() >= 520.0 {
+                    widgets::figure_row(ui, &figures);
+                } else {
+                    ui.spacing_mut().item_spacing.y = space::S12;
+                    widgets::figure_row(ui, &figures[..2]);
+                    widgets::figure_row(ui, &figures[2..]);
+                }
+            });
+            if let Phase::Error(e) = &st.phase {
+                note(g, Tone::Danger, e);
+            }
+            let folder = st.journal_dir.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "Not found".into());
+            path_row(g, "Folder", &folder);
+            if let Some(file) = &st.current_file {
+                path_row(g, "Following", file);
+            }
+            g.stacked("Custom journal folder", "Empty: Elite Nexus finds the folder by itself.", |ui| journal_setup(ui, cx));
+            if !st.errors.is_empty() {
+                g.content(|ui| {
+                    ui.spacing_mut().item_spacing.y = space::S8;
+                    for e in st.errors.iter().rev().take(5) {
+                        say(ui, Tone::Danger, e);
+                    }
+                });
+            }
+        },
+    );
+}
+
+/// A row naming a folder or a file: its label over the path, which wraps rather than being cut short.
+fn path_row(g: &mut Group, title: &str, path: &str) {
+    g.content(|ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.label(role::BODY.text(title));
+        ui.add(egui::Label::new(role::SECONDARY.text(path)).wrap());
     });
 }
 
 /// Settings › AI agents: AI programs on this computer (MCP clients such as Claude Code) may use the tools Ask uses,
 /// read-only. Off until switched on.
 fn agents(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
-    section(ui, "AI agents");
     let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "EliteNexus".into());
     let state = agents_state(&cx.agents);
     let ai = &mut cx.settings.ai;
-    group(ui, |g| {
-        cx.changed |= g.switch(&mut ai.agents, "Let AI agents read Elite Nexus", "Claude Code, Claude Desktop and other MCP clients on this computer can use the tools Ask uses, to read only.");
+    let mut changed = false;
+    widgets::settings_card(ui, "AI agents", |_| {}, |g| {
+        changed |= g.switch(&mut ai.agents, "Let AI agents read Elite Nexus", "Claude Code, Claude Desktop and other MCP clients on this computer can use the tools Ask uses, to read only.");
         if ai.agents {
-            g.row("State", "", |ui| {
-                ui.add(egui::Label::new(RichText::new(&state.1).color(state.0)).wrap());
+            g.content(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.label(role::BODY.text("State"));
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = space::S8;
+                    let (r, _) = ui.allocate_exact_size(egui::vec2(7.0, role::SECONDARY.line), egui::Sense::hover());
+                    ui.painter().circle_filled(r.center(), 3.5, state.0);
+                    ui.add(egui::Label::new(role::SECONDARY.text(&state.1)).wrap());
+                });
             });
         }
         g.row("Claude Code", "Run this once in a terminal.", |ui| copy_button(ui, "mcp-claude-code", "Copy command", &claude_code_command(&exe)));
         g.row("Claude Desktop", "Add it under mcpServers in claude_desktop_config.json, then restart Claude Desktop.", |ui| copy_button(ui, "mcp-claude-desktop", "Copy entry", &claude_desktop_entry(&exe)));
+        g.content(|ui| {
+            footnote(
+                ui,
+                "The agent starts Elite Nexus' own program with --mcp, which hands each call to this window over a pipe on this computer, never the network. An agent reads what Ask reads: your commander, ships, cargo, materials, ranks, engineers, journal, the market database and Spansh. It changes nothing in the game or in Elite Nexus and plans no routes. One call at a time, at most 30 a minute (10 of them from Spansh or EDGalaxyData).",
+            );
+        });
     });
-    footnote(
-        ui,
-        "The agent starts Elite Nexus' own program with --mcp, which hands each call to this window over a pipe on this computer, never the network. An agent reads what Ask reads: your commander, ships, cargo, materials, ranks, engineers, journal, the market database and Spansh. It changes nothing in the game or in Elite Nexus and plans no routes. One call at a time, at most 30 a minute (10 of them from Spansh or EDGalaxyData).",
-    );
+    cx.changed |= changed;
 }
 
-/// The agents' state in a line, and its colour.
-fn agents_state(s: &crate::mcp::Status) -> (Color32, String) {
+/// The agents' state in a line, and its dot's colour.
+fn agents_state(s: &crate::mcp::Status) -> (egui::Color32, String) {
     if let Some(e) = &s.error {
         return (pal::BAD, e.clone());
     }
     if !s.started {
-        return (pal::DIM, "Not in a screenshot run: agents are answered only when Elite Nexus runs normally.".into());
+        return (pal::GRAY, "Not in a screenshot run: agents are answered only when Elite Nexus runs normally.".into());
     }
     if !s.listening {
-        return (pal::DIM, "Starting…".into());
+        return (pal::GRAY, "Starting…".into());
     }
     let calls = match s.last {
         Some((tool, at)) if s.answered > 0 => {
@@ -272,7 +393,7 @@ fn agents_state(s: &crate::mcp::Status) -> (Color32, String) {
         _ => "no calls yet this run".into(),
     };
     let refused = if s.refused > 0 { format!(", {} refused over the limits", s.refused) } else { String::new() };
-    (pal::GOOD, format!("Waiting for agents · {calls}{refused}"))
+    (pal::GOOD, format!("Waiting for agents: {calls}{refused}"))
 }
 
 /// Claude Code's command that adds Elite Nexus for every project of this user.
@@ -303,15 +424,13 @@ fn copy_button(ui: &mut Ui, id: &str, label: &str, text: &str) {
 
 /// Settings › Overlay: the island at the top of the game's screen.
 fn overlay(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
-    section(ui, "Overlay");
     let running = cx.overlay_see_through;
     let o = &mut cx.settings.overlay;
     let mut changed = false;
-    group(ui, |g| {
+    widgets::settings_card(ui, "Overlay", |_| {}, |g| {
         changed |= g.switch(&mut o.enabled, "Show the overlay", "A small black island at the top of the game's screen: it says what's going on in a word or two, opens up for the moments that need you and fades away when nothing does.");
         changed |= g.switch(&mut o.locked, "Locked", "Clicks go through to the game, which keeps the focus. Unlock it to drag it elsewhere; a click on it then opens its page here.");
-        g.content(|ui| {
-            ui.label(RichText::new("Where").color(pal::TEXT));
+        g.stacked("Where", "", |ui| {
             let mut anchor = o.anchor;
             if widgets::segmented(ui, &mut anchor, &[(Anchor::Left, "Top left"), (Anchor::Centre, "Top centre"), (Anchor::Right, "Top right")]) {
                 o.anchor = anchor;
@@ -323,8 +442,7 @@ fn overlay(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
                 changed = true;
             }
         });
-        g.content(|ui| {
-            ui.label(RichText::new("Size").color(pal::TEXT));
+        g.stacked("Size", "", |ui| {
             let mut scale = o.scale;
             if widgets::segmented(ui, &mut scale, &crate::overlay::window::SCALES) {
                 o.scale = scale;
@@ -341,34 +459,63 @@ fn overlay(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
         changed |= g.switch(&mut o.see_through, "See-through", &format!("Only the island is drawn, and the game shows all around it. {opaque} Applies after a restart."));
         // Found at start: some computers can't draw a see-through window at all.
         if let Some(why) = crate::overlay::window::NoSeeThrough::found().filter(|_| o.see_through) {
-            g.content(|ui| {
-                ui.add(egui::Label::new(RichText::new(why.words()).size(size::FOOTNOTE).color(pal::WARN)).wrap());
-            });
+            note(g, Tone::Warn, why.words());
         } else if o.see_through != running {
-            g.content(|ui| {
-                ui.add(egui::Label::new(RichText::new("Restart Elite Nexus for this to take effect.").size(size::FOOTNOTE).color(pal::WARN)).wrap());
-            });
+            note(g, Tone::Warn, "Restart Elite Nexus for this to take effect.");
         }
         changed |= g.switch(&mut o.vr, "VR mode", "An opaque panel of fixed size that never hides, with larger text, to mirror into a headset (the user guide says how).");
         changed |= g.switch(&mut o.xsoverlay, "Alerts in XSOverlay", "Important alerts also appear as XSOverlay notifications in your headset. They're sent only to XSOverlay on this computer (port 42069).");
+        g.content(|ui| footnote(ui, "The game hides every overlay in exclusive fullscreen: set Options › Graphics › Display to Borderless or Windowed."));
     });
     cx.changed |= changed;
-    footnote(ui, "The game hides every overlay in exclusive fullscreen: set Options › Graphics › Display to Borderless or Windowed.");
 }
 
-/// The last speech attempt in a line, when there is something to say about it.
-fn voice_line(status: &crate::tts::VoiceStatus) -> Option<(Color32, String)> {
+/// Settings › About: the version, updates, support, the data folder and the licence.
+fn about(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
+    let mut changed = false;
+    let data_dir = cx.data_dir;
+    widgets::settings_card(
+        ui,
+        "About",
+        |_| {},
+
+        |g| {
+            g.value("Version", format!("Elite Nexus {}", env!("CARGO_PKG_VERSION")));
+            changed |= cx.update.about_rows(g, &mut cx.settings.updates, cx.live);
+            g.row("Support Elite Nexus", "It's free, with no ads. If it helps you, GitHub Sponsors keeps it going.", |ui| {
+                if widgets::link(ui, &format!("{} Sponsor {}", icon::HEART, icon::ARROW_SQUARE_OUT)).on_hover_text(SPONSOR_URL).clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(SPONSOR_URL));
+                }
+            });
+            let d = data_dir.display().to_string();
+            g.row("Data folder", &format!("Settings, the market database, nexus.log and, after a crash, crash.log: {d}"), |ui| {
+                if widgets::button(ui, "Open").clicked() {
+                    folders::reveal(data_dir);
+                }
+            });
+            #[cfg(target_os = "linux")]
+            app_menu(g);
+            g.content(|ui| {
+                footnote(ui, "Elite Nexus is free software under the GNU GPL, version 3 or later, and comes with no warranty. A changed version must say that it is one and may not be presented as Elite Nexus (LICENSE-ADDITIONAL-TERMS.md). Source: github.com/uruskan/EliteNexus. Elite Dangerous is a trademark of Frontier Developments plc; Elite Nexus is an unofficial community tool.");
+            });
+        },
+    );
+    cx.changed |= changed;
+}
+
+/// The last speech attempt in a line, and how it reads, when there is something to say about it.
+fn voice_line(status: &crate::tts::VoiceStatus) -> Option<(Tone, String)> {
     use crate::tts::VoiceStatus;
     match status {
         VoiceStatus::Untried => None,
-        VoiceStatus::Spoke(engine) => Some((pal::DIM, format!("Speaking through {}. Nothing heard? Check the volume of the sound device it uses.", program_name(engine)))),
-        VoiceStatus::Missing if cfg!(target_os = "macos") => Some((pal::WARN, "Voice uses macOS's own say (/usr/bin/say), which isn't there.".into())),
+        VoiceStatus::Spoke(engine) => Some((Tone::Info, format!("Speaking through {}. Nothing heard? Check the volume of the sound device it uses.", program_name(engine)))),
+        VoiceStatus::Missing if cfg!(target_os = "macos") => Some((Tone::Warn, "Voice uses macOS's own say (/usr/bin/say), which isn't there.".into())),
         VoiceStatus::Missing => Some((
-            pal::WARN,
+            Tone::Warn,
             "Voice needs speech-dispatcher (spd-say) or espeak-ng, and neither is installed: install the speech-dispatcher package with its espeak-ng module, then restart Elite Nexus.".into(),
         )),
         VoiceStatus::Failed(engine, why) => Some((
-            pal::BAD,
+            Tone::Danger,
             if *engine == "spd-say" {
                 format!("spd-say couldn't speak: {why}. speech-dispatcher needs an output module too, for example speech-dispatcher-espeak-ng on Fedora and Nobara.")
             } else {
@@ -395,6 +542,26 @@ fn program_name(engine: &str) -> &str {
     std::path::Path::new(engine).file_name().and_then(|n| n.to_str()).unwrap_or(engine)
 }
 
+/// Before a commander is loaded (the journal folder can't be read, or holds no commander yet), every page but Settings
+/// shows this: the problem as a banner and, under it, the journal folder as a form card, so the folder can be set
+/// before any commander is loaded (a laptop reading another PC's journals has no Saved Games folder of its own).
+pub fn journal_problem(ui: &mut Ui, cx: &mut SettingsCtx<'_>, title: &str, hint: &str) {
+    ui.vertical_centered(|ui| {
+        ui.set_max_width(720.0);
+        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.add_space(space::S8);
+            let tone = if matches!(cx.status.phase, Phase::Error(_)) { Tone::Danger } else { Tone::Warn };
+            widgets::banner(ui, tone, title, hint);
+            ui.add_space(space::S16);
+            widgets::settings_card(ui, "Journal folder", |_| {}, |g| {
+                let folder = cx.status.journal_dir.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "None found".into());
+                path_row(g, "Reading", &folder);
+                g.stacked("Custom journal folder", "Empty: Elite Nexus finds the folder by itself.", |ui| journal_setup(ui, cx));
+            });
+        });
+    });
+}
+
 /// The journal folder setting with, on Linux and macOS, where Elite Nexus looks by itself. Also shown under a journal
 /// problem on every page, so the folder can be set before any commander is loaded.
 pub fn journal_setup(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
@@ -405,7 +572,7 @@ pub fn journal_setup(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
         } else {
             "Linux: Elite Nexus looks in the game's Proton prefix in every Steam library (steamapps/compatdata/359320/pfx/drive_c/users/steamuser/Saved Games/Frontier Developments/Elite Dangerous), then in Lutris's and Heroic's usual folders. For any other Wine prefix, enter its folder here: Bindings and HUD colours then use the Options folder in that same prefix."
         };
-        ui.add(egui::Label::new(RichText::new(hint).size(size::FOOTNOTE).color(pal::DIM)).wrap());
+        footnote(ui, hint);
     }
 }
 
@@ -413,19 +580,12 @@ pub fn journal_setup(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
 /// when it holds them.
 fn journal_folder(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
     let st = &mut *cx.ui;
-    ui.label(RichText::new("Custom journal folder").size(size::FOOTNOTE).color(pal::DIM));
     let current = cx.settings.journal_dir.clone();
-    let mut entered = st.journal.field(ui, "journal", &current, "Empty: found automatically");
-    ui.add_space(6.0);
-    ui.horizontal_wrapped(|ui| {
-        if let Some(dir) = st.journal.browse(ui, "Elite Dangerous's journal folder", &current) {
-            entered = Some(dir);
-        }
-        if widgets::button(ui, "Reload journals").on_hover_text("Reads every journal again, from the folder set here").clicked() {
-            cx.restart_core = true;
-            st.journal_msg = None;
-        }
-    });
+    let entered = st.journal.line(ui, "journal", &current, "Found automatically", "Elite Dangerous's journal folder");
+    if widgets::button(ui, &format!("{} Reload journals", icon::ARROW_CLOCKWISE)).on_hover_text("Reads every journal again, from the folder set here").clicked() {
+        cx.restart_core = true;
+        st.journal_msg = None;
+    }
     if let Some(dir) = entered {
         cx.settings.journal_dir = dir.clone();
         cx.changed = true;
@@ -435,7 +595,7 @@ fn journal_folder(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
             None => {
                 cx.restart_core = true;
                 st.journal_check = None;
-                st.journal_msg = Some((pal::GOOD, "Back to the folder Elite Nexus finds by itself.".into()));
+                st.journal_msg = Some((Tone::Info, "Back to the folder Elite Nexus finds by itself.".into()));
             }
             Some(dir) => st.journal_check = Some(Job::spawn(ui.ctx(), move || (dir.clone(), nexus_journal::paths::check_journal_folder(&dir)))),
         }
@@ -450,16 +610,16 @@ fn journal_folder(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
                     cx.restart_core = true;
                     let files = if files == 1 { "1 journal file".to_string() } else { format!("{files} journal files") };
                     if found == dir {
-                        (pal::GOOD, format!("Reading {files} from this folder."))
+                        (Tone::Info, format!("Reading {files} from this folder."))
                     } else {
                         let msg = format!("The journals are in {}, inside that folder: reading {files} from there.", found.display());
                         cx.settings.journal_dir = Some(found);
-                        (pal::GOOD, msg)
+                        (Tone::Info, msg)
                     }
                 }
-                JournalFolderCheck::Empty => (pal::WARN, format!("No journal files (Journal.….log) in this folder, so Elite Nexus keeps reading {reading} for now. The folder is saved: Reload journals, or the next start, switches to it.")),
+                JournalFolderCheck::Empty => (Tone::Warn, format!("No journal files (Journal.….log) in this folder, so Elite Nexus keeps reading {reading} for now. The folder is saved: Reload journals, or the next start, switches to it.")),
                 JournalFolderCheck::Unreadable(e) => (
-                    pal::BAD,
+                    Tone::Danger,
                     format!("Elite Nexus can't open this folder ({e}), so it keeps reading {reading} for now. The folder is saved: Reload journals, or the next start, tries it again. A folder on another computer needs that computer on and the folder shared."),
                 ),
             });
@@ -468,11 +628,11 @@ fn journal_folder(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
     if st.journal_check.is_some() {
         ui.horizontal(|ui| {
             ui.spinner();
-            ui.label(RichText::new("Looking for journals in that folder…").size(size::FOOTNOTE).color(pal::DIM));
+            ui.label(role::SECONDARY.text("Looking for journals in that folder…"));
         });
     }
-    if let Some((color, msg)) = &st.journal_msg {
-        ui.add(egui::Label::new(RichText::new(msg).size(size::FOOTNOTE).color(*color)).wrap());
+    if let Some((tone, msg)) = &st.journal_msg {
+        say(ui, *tone, msg);
     }
 }
 
@@ -486,38 +646,36 @@ fn game_folder(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
     let found = st.game_found.as_ref().map(|(_, f)| f.as_slice()).unwrap_or_default();
     let in_use = folders::game_folder_text(found);
     let mut entered = None;
-    group(ui, |g| {
-        g.row("Game folder", "", |ui| {
-            let text = in_use.clone().unwrap_or_else(|| "Not found".into());
-            ui.add(egui::Label::new(RichText::new(text.clone()).color(if in_use.is_some() { pal::DIM } else { pal::WARN })).truncate()).on_hover_text(text);
-        });
-        g.content(|ui| {
-            ui.label(RichText::new("Custom game folder").size(size::FOOTNOTE).color(pal::DIM));
+    let (dot, state) = if in_use.is_some() { (pal::GOOD, "Found") } else { (pal::WARN, "Not found") };
+    widgets::settings_card(
+        ui,
+        "Game",
+        |ui| {
+            widgets::title_state(ui, dot, state);
+        },
+        |g| {
+            path_row(g, "Game folder", in_use.as_deref().unwrap_or("Not found"));
             let current = cx.settings.game_dir.clone();
-            entered = st.game.field(ui, "game", &current, "Empty: found automatically");
-            ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
-                if let Some(dir) = st.game.browse(ui, "Elite Dangerous's folder", &current) {
-                    entered = Some(dir);
+            g.stacked("Custom game folder", "HUD & cockpit and the game's built-in control presets (Bindings) need it.", |ui| {
+                entered = st.game.line(ui, "game", &current, "Found automatically", "Elite Dangerous's folder");
+                if let Some((tone, msg)) = &st.game_msg {
+                    say(ui, *tone, msg);
+                } else if current.is_some() && in_use.is_none() {
+                    say(ui, Tone::Warn, "No EliteDangerous64.exe in that folder or under it.");
                 }
             });
-            if let Some((color, msg)) = &st.game_msg {
-                ui.add(egui::Label::new(RichText::new(msg).size(size::FOOTNOTE).color(*color)).wrap());
-            } else if current.is_some() && in_use.is_none() {
-                ui.add(egui::Label::new(RichText::new("No EliteDangerous64.exe in that folder or under it.").size(size::FOOTNOTE).color(pal::WARN)).wrap());
-            }
-        });
-    });
-    footnote(ui, &format!("HUD & cockpit and the game's built-in control presets (Bindings) need it. {}", folders::GAME_FOLDER_HINT));
+            g.content(|ui| footnote(ui, folders::GAME_FOLDER_HINT));
+        },
+    );
     if let Some(dir) = entered {
         folders::set_game_dir(&mut cx.settings.game_dir, dir);
         cx.changed = true;
         let found = nexus_hud::install::installs();
         st.game_msg = Some(match (folders::game_folder_text(&found), &cx.settings.game_dir) {
-            (Some(f), Some(_)) => (pal::GOOD, format!("Found the game: {f}.")),
-            (Some(f), None) => (pal::GOOD, format!("Back to the folder found automatically: {f}.")),
-            (None, Some(_)) => (pal::WARN, "No EliteDangerous64.exe in that folder or under it, so HUD & cockpit and Bindings have no game folder.".into()),
-            (None, None) => (pal::WARN, "Elite Nexus doesn't find the game by itself on this computer: choose its folder here.".into()),
+            (Some(f), Some(_)) => (Tone::Info, format!("Found the game: {f}.")),
+            (Some(f), None) => (Tone::Info, format!("Back to the folder found automatically: {f}.")),
+            (None, Some(_)) => (Tone::Warn, "No EliteDangerous64.exe in that folder or under it, so HUD & cockpit and Bindings have no game folder.".into()),
+            (None, None) => (Tone::Warn, "Elite Nexus doesn't find the game by itself on this computer: choose its folder here.".into()),
         });
         st.game_found = Some((cx.settings.game_dir.clone(), found));
     }
@@ -525,7 +683,6 @@ fn game_folder(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
 
 /// Settings › Screenshots: each new screenshot saved again as a PNG (screenshots.rs).
 fn screenshots(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
-    section(ui, "Screenshots");
     let st = &mut *cx.ui;
     let journal = cx.status.journal_dir.clone();
     if st.shots_dir.as_ref().is_none_or(|(j, _)| *j != journal) {
@@ -533,8 +690,9 @@ fn screenshots(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
     }
     let game_dir = st.shots_dir.as_ref().and_then(|(_, d)| d.clone());
     let p = &mut cx.settings.screenshots;
+    let last = &cx.last_screenshot;
     let mut changed = false;
-    group(ui, |g| {
+    widgets::settings_card(ui, "Screenshots", |_| {}, |g| {
         changed |= g.switch(
             &mut p.convert,
             "Save screenshots as PNG",
@@ -544,48 +702,43 @@ fn screenshots(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
             let bin = if cfg!(windows) { "the Recycle Bin" } else { "the Trash" };
             changed |= g.switch(&mut p.delete_bmp, "Delete the BMP afterwards", &format!("Once its PNG is saved. It's deleted for good, not moved to {bin}."));
         }
-        g.row("Game's screenshots", "", |ui| match &game_dir {
+        match &game_dir {
             Some(dir) => {
-                if widgets::button(ui, "Open").clicked() {
-                    st.shots_msg = if dir.is_dir() {
-                        folders::reveal(dir);
-                        None
-                    } else {
-                        Some("The game hasn't saved a screenshot there yet.".into())
-                    };
-                }
                 let d = dir.display().to_string();
-                ui.add(egui::Label::new(RichText::new(d.clone()).color(pal::DIM)).truncate()).on_hover_text(d);
-            }
-            None => {
-                ui.label(RichText::new("Not known").color(pal::WARN)).on_hover_text("The journal folder in use isn't inside a Windows user folder, so the game's Pictures folder can't be told from it.");
-            }
-        });
-        if let Some(msg) = &st.shots_msg {
-            g.content(|ui| ui.add(egui::Label::new(RichText::new(msg).size(size::FOOTNOTE).color(pal::DIM)).wrap()));
-        }
-        if p.convert {
-            g.content(|ui| {
-                ui.label(RichText::new("Save the PNGs in").size(size::FOOTNOTE).color(pal::DIM));
-                let mut entered = st.shots_folder.field(ui, "screenshots", &p.folder, "Empty: next to the game's BMPs");
-                ui.add_space(6.0);
-                ui.horizontal_wrapped(|ui| {
-                    if let Some(dir) = st.shots_folder.browse(ui, "Folder for the PNG screenshots", &p.folder) {
-                        entered = Some(dir);
+                g.row("Game's screenshots", &d, |ui| {
+                    if widgets::button(ui, "Open").clicked() {
+                        st.shots_msg = if dir.is_dir() {
+                            folders::reveal(dir);
+                            None
+                        } else {
+                            Some("The game hasn't saved a screenshot there yet.".into())
+                        };
                     }
                 });
-                if let Some(dir) = entered {
+            }
+            None => {
+                g.row("Game's screenshots", "The journal folder in use isn't inside a Windows user folder, so the game's Pictures folder can't be told from it.", |ui| {
+                    widgets::status_dot(ui, pal::WARN, "Not known");
+                });
+            }
+        }
+        if let Some(msg) = &st.shots_msg {
+            note(g, Tone::Info, msg);
+        }
+        if p.convert {
+            g.stacked("Save the PNGs in", "Empty: next to the game's BMPs.", |ui| {
+                if let Some(dir) = st.shots_folder.line(ui, "screenshots", &p.folder, "Next to the game's BMPs", "Folder for the PNG screenshots") {
                     p.folder = dir;
                     changed = true;
                 }
-                let (color, text) = match &cx.last_screenshot {
-                    None => (pal::DIM, "Take a screenshot in the game: it's saved as PNG within a few seconds.".to_string()),
-                    Some(crate::screenshots::Outcome::Working(bmp)) => (pal::DIM, format!("Saving {bmp} as PNG…")),
-                    Some(crate::screenshots::Outcome::Saved(_, text)) => (pal::GOOD, text.clone()),
-                    Some(crate::screenshots::Outcome::Failed(why)) => (pal::WARN, why.clone()),
+                let (tone, text) = match last {
+                    None => (Tone::Info, "Take a screenshot in the game: it's saved as PNG within a few seconds.".to_string()),
+                    Some(crate::screenshots::Outcome::Working(bmp)) => (Tone::Info, format!("Saving {bmp} as PNG…")),
+                    Some(crate::screenshots::Outcome::Saved(_, text)) => (Tone::Info, text.clone()),
+                    Some(crate::screenshots::Outcome::Failed(why)) => (Tone::Warn, why.clone()),
                 };
-                ui.add(egui::Label::new(RichText::new(text).size(size::FOOTNOTE).color(color)).wrap());
-                if let Some(crate::screenshots::Outcome::Saved(png, _)) = &cx.last_screenshot
+                say(ui, tone, &text);
+                if let Some(crate::screenshots::Outcome::Saved(png, _)) = last
                     && let Some(dir) = png.parent()
                     && widgets::button(ui, "Show the PNG's folder").clicked()
                 {
@@ -593,9 +746,9 @@ fn screenshots(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
                 }
             });
         }
+        g.content(|ui| footnote(ui, "Only screenshots taken while Elite Nexus is running are saved as PNG; the ones already in the folder stay as they are. A PNG is named like Sol (Earth) 2026-11-04 14-32-05.png."));
     });
     cx.changed |= changed;
-    footnote(ui, "Only screenshots taken while Elite Nexus is running are saved as PNG; the ones already in the folder stay as they are. A PNG is named like Sol (Earth) 2026-11-04 14-32-05.png.");
 }
 
 /// Linux: Elite Nexus in the desktop's app menu (desktop_entry.rs), written only on a click here.
@@ -640,6 +793,6 @@ fn app_menu(g: &mut widgets::Group) {
         });
     }
     if let Some(Some(msg)) = ctx.data(|d| d.get_temp::<Option<String>>(msg_id)) {
-        g.content(|ui| ui.add(egui::Label::new(RichText::new(msg).size(size::FOOTNOTE).color(pal::BAD)).wrap()));
+        note(g, Tone::Danger, &msg);
     }
 }

@@ -1,12 +1,12 @@
 //! Key bindings: active presets, conflicts, missing essentials, searchable action list, and a
 //! printable reference card (EDRefCard replacement).
 
-use crate::theme::{display, pal, size};
-use crate::widgets::{self, badge, card, empty};
+use crate::theme::{pal, role, space};
+use crate::widgets::{self, Tone, card, footnote};
 use egui::{RichText, Ui};
-use egui_extras::{Column, TableBuilder};
+use egui_extras::Column;
 use egui_phosphor::regular as icon;
-use nexus_binds::{analyze, find_presets, render_html, Bindings, BindsError, Context, Importance, PresetCategory, PresetDirectory, Report, Slot};
+use nexus_binds::{analyze, find_presets, render_html, Bindings, BindsError, Context, PresetCategory, PresetDirectory, Report, Slot};
 use std::path::PathBuf;
 
 /// Said wherever the page could look like it changed something.
@@ -87,6 +87,12 @@ fn active_list(dir: &PresetDirectory) -> String {
     PresetCategory::ALL.iter().map(|&c| format!("{} {}", c.label(), name(c))).collect::<Vec<_>>().join(", ")
 }
 
+/// The contexts the list can be narrowed to, in the select's order.
+const CONTEXTS: [Context; 13] = [Context::Ship, Context::Srv, Context::OnFoot, Context::Interface, Context::GalaxyMap, Context::Scanners, Context::Fighter, Context::Multicrew, Context::Camera, Context::HoloMe, Context::General, Context::Colonisation, Context::Store];
+
+/// A row of the table: an action's name over its category.
+const ROW_H: f32 = 46.0;
+
 /// Returns true when the game folder was chosen here (settings to save).
 pub fn show(ui: &mut Ui, st: &mut BindsUi, data_dir: &std::path::Path, game_dir: &mut Option<PathBuf>) -> bool {
     let mut changed = false;
@@ -94,33 +100,22 @@ pub fn show(ui: &mut Ui, st: &mut BindsUi, data_dir: &std::path::Path, game_dir:
     if st.loaded.is_none() || st.game_dir_seen != nexus_hud::install::game_dir() {
         st.load();
     }
-    ui.horizontal(|ui| {
-        if ui.button(format!("{} Reload", icon::ARROW_CLOCKWISE)).clicked() {
-            st.load();
-        }
-        if let Some(Ok(l)) = &st.loaded
-            && ui.button(format!("{} Printable reference card", icon::PRINTER)).on_hover_text("Writes an HTML card and opens it in your browser").clicked() {
-                let html = render_html(&l.bindings, &l.report);
-                let path = data_dir.join("bindings-refcard.html");
-                match std::fs::write(&path, html) {
-                    Ok(()) => {
-                        // file:///C:/... on Windows, file:///home/... on Linux (whose paths already start with /).
-                        let url = format!("file:///{}", path.display().to_string().replace('\\', "/").trim_start_matches('/'));
-                        ui.ctx().open_url(egui::OpenUrl::new_tab(url));
-                        st.last_export = Some(path.display().to_string());
-                    }
-                    Err(e) => st.last_export = Some(format!("Could not write card: {e}")),
-                }
-            }
-        if let Some(p) = &st.last_export {
-            ui.label(RichText::new(p).small().color(pal::DIM));
-        }
+    // app.rs leaves this page to scroll itself: the summary at the top, then every row of the table.
+    widgets::page_scroll(ui, "bindings-page", |ui| {
+        changed = page(ui, st, data_dir, game_dir);
     });
-    ui.add_space(6.0);
+    changed
+}
+
+fn page(ui: &mut Ui, st: &mut BindsUi, data_dir: &std::path::Path, game_dir: &mut Option<PathBuf>) -> bool {
+    let mut changed = false;
     let loaded = match &st.loaded {
         Some(Ok(l)) => l,
         Some(Err(e)) => {
-            empty(ui, icon::GAME_CONTROLLER, "Couldn't read your bindings", e);
+            if widgets::empty_with(ui, icon::GAME_CONTROLLER, "Couldn't read your bindings", e, Some(&format!("{} Reload", icon::ARROW_CLOCKWISE))) {
+                st.load();
+                return changed;
+            }
             if st.needs_game_folder {
                 let mut dir = game_dir.clone();
                 if crate::folders::choose_game_folder(ui, &mut st.picker, &mut dir) {
@@ -134,105 +129,155 @@ pub fn show(ui: &mut Ui, st: &mut BindsUi, data_dir: &std::path::Path, game_dir:
     };
     let r = &loaded.report;
     if let Some(f) = &loaded.fallback {
-        let mut dir = game_dir.clone();
-        let picked = widgets::card_tinted(ui, icon::WARNING, "These aren't the bindings your game uses", pal::WARN, |ui| {
-            let start = loaded.dir.start_preset_path.as_ref().and_then(|p| p.file_name()).map_or("its start file".into(), |n| n.to_string_lossy());
-            let text = format!("The game uses {} (from {start}). {}", active_list(&loaded.dir), f.why);
-            ui.add(egui::Label::new(RichText::new(text).color(pal::TEXT)).wrap());
-            let shown = format!("Shown instead: {}. The conflicts and missing essentials below are that preset's. {READ_ONLY}", f.shown);
-            ui.add(egui::Label::new(RichText::new(shown).size(size::FOOTNOTE).color(pal::DIM)).wrap());
-            st.needs_game_folder && crate::folders::choose_game_folder(ui, &mut st.picker, &mut dir)
-        });
-        if picked {
-            *game_dir = dir;
-            changed = true;
+        let start = loaded.dir.start_preset_path.as_ref().and_then(|p| p.file_name()).map_or("its start file".into(), |n| n.to_string_lossy());
+        let text = format!("The game uses {} (from {start}). {} Shown instead: {}. The conflicts and missing essentials below are that preset's. {READ_ONLY}", active_list(&loaded.dir), f.why, f.shown);
+        widgets::banner(ui, Tone::Warn, "These aren't the bindings your game uses.", &text);
+        if st.needs_game_folder {
+            let mut dir = game_dir.clone();
+            if crate::folders::choose_game_folder(ui, &mut st.picker, &mut dir) {
+                *game_dir = dir;
+                changed = true;
+            }
         }
-        ui.add_space(8.0);
+        ui.add_space(widgets::GAP);
     }
 
-    crate::widgets::cards(ui, 3, 280.0, |c| {
+    // Four cards in a row from a wide window on (two and two narrower), so the actions table starts in view.
+    let essentials = r.missing_essentials().count();
+    widgets::cards(ui, 4, 300.0, |c| {
         c.add(|ui| {
             card(ui, "Active presets", |ui| {
-            for cat in [PresetCategory::General, PresetCategory::Ship, PresetCategory::Srv, PresetCategory::OnFoot] {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(cat.label()).color(pal::DIM));
-                    ui.label(RichText::new(loaded.dir.active_name(cat).unwrap_or("?")).color(pal::TEXT));
+                let rows: Vec<(&str, RichText)> = [PresetCategory::General, PresetCategory::Ship, PresetCategory::Srv, PresetCategory::OnFoot]
+                    .into_iter()
+                    .map(|cat| (cat.label(), role::BODY.text(loaded.dir.active_name(cat).unwrap_or("?"))))
+                    .collect();
+                widgets::kv_list(ui, rows);
+                widgets::block_gap(ui);
+                widgets::figure_row(ui, &[widgets::Figure::new(&r.totals.bound_actions.to_string(), "Actions bound"), widgets::Figure::new(&r.totals.bindings.to_string(), "Bindings")]);
+                widgets::card_bottom(ui, |ui| {
+                    widgets::block_gap(ui);
+                    ui.scope(|ui| footnote(ui, READ_ONLY)).response.on_hover_text(loaded.dir.dir.display().to_string());
                 });
-            }
-            ui.label(RichText::new(format!("{} actions bound · {} bindings", r.totals.bound_actions, r.totals.bindings)).small().color(pal::DIM));
-            ui.add(egui::Label::new(RichText::new(READ_ONLY).size(size::FOOTNOTE).color(pal::DIM)).wrap()).on_hover_text(loaded.dir.dir.display().to_string());
-        });
-        });
-        c.add(|ui| {
-            card(ui, "Health", |ui| {
-            let essentials = r.missing_essentials().count();
-            ui.horizontal(|ui| {
-                crate::widgets::stat(ui, "conflicts", r.conflicts.len().to_string(), if r.conflicts.is_empty() { pal::GOOD } else { pal::BAD });
-                ui.add_space(14.0);
-                crate::widgets::stat(ui, "missing essentials", essentials.to_string(), if essentials == 0 { pal::GOOD } else { pal::WARN });
-                ui.add_space(14.0);
-                crate::widgets::stat(ui, "recommended", (r.missing.len() - essentials).to_string(), pal::DIM);
             });
         });
+        c.add(|ui| {
+            card(ui, "Conflicts", |ui| {
+                let n = r.conflicts.len().to_string();
+                widgets::figure_row(ui, &[widgets::Figure::new(&n, "Conflicts").color(if r.conflicts.is_empty() { pal::DIM } else { pal::BAD_TEXT })]);
+                widgets::block_gap(ui);
+                if r.conflicts.is_empty() {
+                    widgets::status_dot(ui, pal::GOOD, "None — nice.");
+                }
+                widgets::capped_list(ui, "bindings-conflicts", 180.0, |ui| {
+                    for (i, cf) in r.conflicts.iter().enumerate() {
+                        if i > 0 {
+                            ui.add_space(space::S8);
+                            widgets::hairline(ui);
+                            ui.add_space(space::S8);
+                        }
+                        ui.horizontal_top(|ui| {
+                            ui.spacing_mut().item_spacing.x = space::S12;
+                            widgets::badge(ui, &cf.input.display(), pal::BAD);
+                            let names: Vec<String> = cf.actions.iter().map(|a| format!("{} ({})", a.name, a.context.label())).collect();
+                            ui.vertical(|ui| widgets::badge_wrap(ui, names.iter().map(|n| (n.as_str(), pal::TEXT))));
+                        });
+                    }
+                });
+            });
+        });
+        c.add(|ui| {
+            card(ui, "Missing essentials", |ui| {
+                let missing = essentials.to_string();
+                let recommended = (r.missing.len() - essentials).to_string();
+                widgets::figure_row(
+                    ui,
+                    &[
+                        widgets::Figure::new(&missing, "Missing essentials").color(if essentials == 0 { pal::DIM } else { pal::WARN }),
+                        widgets::Figure::new(&recommended, "Recommended").zero(r.missing.len() == essentials),
+                    ],
+                );
+                widgets::block_gap(ui);
+                if essentials == 0 {
+                    widgets::status_dot(ui, pal::GOOD, "All essentials bound.");
+                }
+                widgets::capped_list(ui, "bindings-missing", 180.0, |ui| {
+                    for (i, m) in r.missing_essentials().enumerate() {
+                        if i > 0 {
+                            ui.add_space(space::S8);
+                            widgets::hairline(ui);
+                            ui.add_space(space::S8);
+                        }
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = space::S12;
+                            widgets::badge(ui, m.context.label(), pal::WARN);
+                            ui.add(egui::Label::new(role::BODY.text(m.label)).wrap());
+                        });
+                    }
+                });
+            });
         });
         c.add(|ui| {
             card(ui, "Devices", |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for d in &r.devices {
-                    let col = if d.conflicts > 0 { pal::WARN } else { pal::CYAN };
-                    badge(ui, &format!("{} · {} btn · {} axes", d.name, d.buttons, d.axes), col);
+                for (i, d) in r.devices.iter().enumerate() {
+                    if i > 0 {
+                        ui.add_space(space::S8);
+                        widgets::hairline(ui);
+                        ui.add_space(space::S8);
+                    }
+                    let mut v = format!("{} buttons, {} axes", d.buttons, d.axes);
+                    match d.conflicts {
+                        0 => {}
+                        1 => v.push_str(", 1 conflict"),
+                        n => v.push_str(&format!(", {n} conflicts")),
+                    }
+                    ui.scope(|ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.add(egui::Label::new(role::BODY.text(d.name.to_string())).wrap());
+                        ui.add(egui::Label::new(role::SECONDARY.with_color(if d.conflicts > 0 { pal::WARN } else { pal::DIM }).text(v)).wrap());
+                    });
                 }
             });
-        });
         });
     });
-    ui.add_space(8.0);
-    if !r.conflicts.is_empty() || r.missing.iter().any(|m| m.importance == Importance::Essential) {
-        crate::widgets::cards(ui, 2, 360.0, |c| {
-            c.add(|ui| {
-                card(ui, "Conflicts", |ui| {
-                if r.conflicts.is_empty() {
-                    ui.label(RichText::new("None — nice.").color(pal::GOOD));
-                }
-                for cf in &r.conflicts {
-                    ui.horizontal_wrapped(|ui| {
-                        badge(ui, &cf.input.display(), pal::BAD);
-                        ui.label(RichText::new(cf.actions.iter().map(|a| format!("{} ({})", a.name, a.context.label())).collect::<Vec<_>>().join("  ·  ")).color(pal::TEXT));
-                    });
-                }
-            });
-            });
-            c.add(|ui| {
-                card(ui, "Missing essentials", |ui| {
-                let mut any = false;
-                for m in r.missing_essentials() {
-                    any = true;
-                    ui.horizontal_wrapped(|ui| {
-                        badge(ui, m.context.label(), pal::WARN);
-                        ui.label(RichText::new(m.label).color(pal::TEXT));
-                    });
-                }
-                if !any {
-                    ui.label(RichText::new("All essentials bound.").color(pal::GOOD));
-                }
-            });
-            });
-        });
-        ui.add_space(8.0);
-    }
+    ui.add_space(widgets::GAP);
 
-    ui.horizontal(|ui| {
-        crate::widgets::search_field(ui, &mut st.filter, "Search actions or keys", 280.0);
-        egui::ComboBox::from_id_salt("bindctx")
-            .selected_text(st.context.map(|c| c.label()).unwrap_or("All contexts"))
-            .show_ui(ui, |ui| {
+    widgets::filter_card(ui, |f| {
+        f.field("Search", "", |ui| widgets::search_field(ui, &mut st.filter, "Search actions or keys", 280.0));
+        f.field("Context", "", |ui| {
+            widgets::select(ui, "bindctx", st.context.map(|c| c.label()).unwrap_or("All contexts"), 200.0, |ui| {
                 ui.selectable_value(&mut st.context, None, "All contexts");
-                for c in [Context::Ship, Context::Srv, Context::OnFoot, Context::Interface, Context::GalaxyMap, Context::Scanners, Context::Fighter, Context::Multicrew, Context::Camera, Context::HoloMe, Context::General, Context::Colonisation, Context::Store] {
+                for c in CONTEXTS {
                     ui.selectable_value(&mut st.context, Some(c), c.label());
                 }
             });
-        crate::widgets::toggle(ui, &mut st.only_problems, "Only conflicts");
+        });
+        f.field("Show", "", |ui| widgets::chip_toggle(ui, &mut st.only_problems, "Only conflicts"));
+        f.action(|ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = space::S8;
+                if widgets::icon_action(ui, icon::ARROW_CLOCKWISE, "Reload").clicked() {
+                    st.load();
+                }
+                if widgets::button(ui, &format!("{} Printable reference card", icon::PRINTER)).on_hover_text("Writes an HTML card and opens it in your browser").clicked()
+                    && let Some(Ok(l)) = &st.loaded {
+                        let html = render_html(&l.bindings, &l.report);
+                        let path = data_dir.join("bindings-refcard.html");
+                        match std::fs::write(&path, html) {
+                            Ok(()) => {
+                                // file:///C:/... on Windows, file:///home/... on Linux (whose paths already start with /).
+                                let url = format!("file:///{}", path.display().to_string().replace('\\', "/").trim_start_matches('/'));
+                                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                                st.last_export = Some(path.display().to_string());
+                            }
+                            Err(e) => st.last_export = Some(format!("Could not write card: {e}")),
+                        }
+                    }
+            });
+        });
     });
+    // Reload above may have read the bindings again: the rows come from what's there now.
+    let Some(Ok(loaded)) = &st.loaded else { return changed };
+    let r = &loaded.report;
     let f = st.filter.to_ascii_lowercase();
     let rows: Vec<_> = loaded
         .bindings
@@ -249,49 +294,59 @@ pub fn show(ui: &mut Ui, st: &mut BindsUi, data_dir: &std::path::Path, game_dir:
                 || a.inputs().any(|(_, inp)| inp.display().to_ascii_lowercase().contains(&f))
         })
         .collect();
-    TableBuilder::new(ui)
-        .striped(true)
-        .resizable(false)
-        .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-        .column(Column::initial(110.0))
-        .column(Column::initial(170.0))
-        .column(Column::initial(260.0))
-        .column(Column::initial(200.0))
-        .column(Column::initial(200.0))
-        .column(Column::remainder())
-        .header(30.0, |mut h| {
-            for t in ["Context", "Category", "Action", "Primary", "Secondary", "Axis"] {
-                h.col(|ui| {
-                    crate::widgets::th(ui, t);
-                });
-            }
-        })
-        .body(|body| {
-            body.rows(32.0, rows.len(), |mut row| {
-                let (a, info) = &rows[row.index()];
-                row.col(|ui| {
-                    ui.label(RichText::new(info.context.label()).color(pal::DIM));
-                });
-                row.col(|ui| {
-                    ui.label(RichText::new(info.category.label()).color(pal::DIM));
-                });
-                row.col(|ui| {
-                    ui.label(RichText::new(info.name.as_ref()).color(pal::TEXT));
-                });
-                for slot in [Slot::Primary, Slot::Secondary] {
-                    row.col(|ui| {
-                        if let Some(inp) = a.input(slot) {
-                            let bad = r.is_conflicted(&a.action, slot);
-                            ui.label(RichText::new(inp.display()).font(display(13.0)).color(if bad { pal::BAD } else { pal::ACCENT_SOFT }));
-                        }
-                    });
-                }
-                row.col(|ui| {
-                    if let Some(ax) = &a.axis {
-                        ui.label(RichText::new(format!("{}{}", ax.input.display(), if ax.inverted { " (inverted)" } else { "" })).color(pal::CYAN));
+    ui.add_space(space::S12);
+    widgets::results_line(ui, st.last_export.as_deref().unwrap_or(""), &widgets::results_count(rows.len(), None));
+    ui.add_space(space::S12);
+    widgets::card(ui, "", |ui| {
+        let narrow = ui.available_width() < 900.0;
+        let (ctx_w, key_w, axis_w) = if narrow { (96.0, 140.0, 130.0) } else { (120.0, 190.0, 190.0) };
+        // Every row, scrolled by the page itself rather than in a window of its own (only the rows in view are drawn).
+        widgets::table(ui, if narrow { "bindings-narrow" } else { "bindings" }, |t| {
+            t.vscroll(false)
+                .column(Column::exact(ctx_w))
+                .column(widgets::flex_column(160.0))
+                .column(Column::exact(key_w))
+                .column(Column::exact(key_w))
+                .column(Column::exact(axis_w))
+                .header(30.0, |mut h| {
+                    for t in ["Context", "Action", "Primary", "Secondary", "Axis"] {
+                        h.col(|ui| {
+                            widgets::th(ui, t);
+                        });
                     }
+                })
+                .body(|body| {
+                    body.rows(ROW_H, rows.len(), |mut row| {
+                        let (a, info) = &rows[row.index()];
+                        row.col(|ui| {
+                            ui.label(role::SECONDARY.text(info.context.label()));
+                        });
+                        row.col(|ui| {
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                ui.add(egui::Label::new(role::BODY.text(info.name.as_ref())).truncate());
+                                ui.add(egui::Label::new(role::SECONDARY.text(info.category.label())).truncate());
+                            });
+                        });
+                        for slot in [Slot::Primary, Slot::Secondary] {
+                            row.col(|ui| {
+                                if let Some(inp) = a.input(slot) {
+                                    if r.is_conflicted(&a.action, slot) {
+                                        ui.add(egui::Label::new(role::BODY.with_color(pal::BAD_TEXT).text(format!("{} {}", icon::WARNING_CIRCLE, inp.display()))).truncate());
+                                    } else {
+                                        ui.add(egui::Label::new(role::BODY.text(inp.display())).truncate());
+                                    }
+                                }
+                            });
+                        }
+                        row.col(|ui| {
+                            if let Some(ax) = &a.axis {
+                                ui.add(egui::Label::new(role::BODY.text(format!("{}{}", ax.input.display(), if ax.inverted { " (inverted)" } else { "" }))).truncate());
+                            }
+                        });
+                    });
                 });
-            });
         });
+    });
     changed
 }

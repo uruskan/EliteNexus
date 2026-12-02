@@ -26,7 +26,8 @@ Plan a loadout (`plan`: the current ship; `plan-fsd`: with its frame shift drive
 for it; `plan-new`: its start, with saved builds and every hull; `plan-hull`: a new Python; `plan-defence`,
 `plan-weapons`, `plan-power`, `plan-travel`, `plan-compare`: the current ship on that panel, Compare beside the hull
 as a shipyard sells it, Weapons against an Anaconda as sold), a Statistics tab (`career`, `activity`, `ships`, `all`), Navigation's
-planners (`carrier`, `exact`, `neutron`; `route-carrier` plots a route for the ship to the carrier on the first frame),
+planners (`carrier`, `exact`, `neutron`; on the first frame `route-carrier` plots a route for the ship to the carrier,
+`route-neutron` a neutron route to the Witch Head Nebula and `plan-carrier` the carrier's jumps there),
 HUD & cockpit's tabs (`glare`, `cockpit`) or a HUD colours preset to start from (`mocha`,
 `royalpurple`, …), `--demo` adds a sample Ask conversation, an alert banner and sample alerts in the alert history
 (`--tab bell` opens it), `--overlay <moment>` shows an overlay
@@ -141,17 +142,21 @@ UI pages ──► background jobs (jobs.rs) ──► galaxy read pool / Spansh
   having been there (genera = mapped, biology landmarks = sampled, footfall), with every exclusion counted in `Stats`
   so the page can say why planets were left out.
 * UI rule: simple surface, depth in view. Defaults come from the commander's state. A search shows every setting in a
-  `settings_bar` under it (a caption over each control, the limits in its tooltip), once, instead of behind a
+  `widgets::filter_card` above what it scopes (a label over each control, the limits in its tooltip), once, instead of behind a
   "› Options" click; older pages still use the `disclosure`. Say where data comes from and what it can't show.
-* Design system (macOS 26 dark, Liquid-Glass sidebar and toolbar): `theme.rs` holds the palette (`pal`), the type scale
-  (`size`, nothing below 12 pt) and the egui style; `widgets.rs` the components: `card`/`card_tinted` (Health-style
+* Design system (`docs/DESIGN.md`: neutral charcoal, one accent): `theme.rs` holds the palette (`pal`, and the
+  charts' colours in `pal::data`), the type scale (`size`, nothing below 12 pt), the tokens of `docs/DESIGN.md`
+  (type roles in `role`, with Inter's tabular figures for columns and axes; `space`; `corner`) and the egui style;
+  `widgets.rs` the components: `card` (Health-style
   headers), `cards` (responsive grid with equal-height rows), `split`, `group` rows with switches (System Settings
   style), `tabs`/`segmented` (falls back to pills when too narrow), `choices` (option cards that say what each is
   for), `switch`/`toggle`, `stepper` (a − n + glass capsule), `number`/`whole` (a value to type or step through
-  round values), `settings_bar` (a search's settings in view), `chip_toggle` (a filter chip that switches on and off), `pill`, capsule `button`s, `search_field`, `badge`,
+  round values), `chip_toggle` (a filter chip that switches on and off), `pill`, capsule `button`s, `search_field`, `badge`,
   `autocomplete`/`combobox` (a search field with suggestions; `combobox_grouped` groups them under headings that can't
-  be picked), `th` table headings, `table` (an `egui_extras` table with striped rows; its `flex_column`, or two sharing
-  equally, takes the room left). Pages use these instead of raw egui widgets so the look stays uniform
+  be picked), `th` table headings, `table` (an `egui_extras` table with hairlines between rows; its `flex_column`, or two sharing
+  equally, takes the room left). `charts.rs` draws every chart with the painter (lines and areas, columns, in and
+  out, parts of a whole, heat maps), each with a table view. Pages use these instead of raw egui widgets so the look
+  stays uniform
   and every layout adapts to the window width (the sidebar becomes an icon rail below 1180 px). Where the look is
   going (colour by meaning, neutral card titles, hairline tables, the chart rules) is `docs/DESIGN.md`; the components
   change to match it step by step.

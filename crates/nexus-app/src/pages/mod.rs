@@ -16,6 +16,7 @@ pub mod fleet;
 pub mod galaxy_map;
 pub mod glare;
 pub mod hud;
+pub mod kit;
 pub mod logbook;
 pub mod market;
 pub mod mining;
@@ -53,6 +54,8 @@ pub enum Page {
     Hud,
     Accounts,
     Settings,
+    /// The UI kit (`--page Kit`): every token and component of docs/DESIGN.md with sample data. Not in the sidebar.
+    Kit,
 }
 
 impl Page {
@@ -64,6 +67,8 @@ impl Page {
         ("Records", &[Page::Logbook, Page::Statistics]),
         ("System", &[Page::Bindings, Page::Hud, Page::Accounts, Page::Settings]),
     ];
+    /// Pages that only `--page` opens.
+    pub const HIDDEN: &'static [Page] = &[Page::Kit];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -88,6 +93,7 @@ impl Page {
             Page::Hud => "HUD & cockpit",
             Page::Accounts => "Accounts & sync",
             Page::Settings => "Settings",
+            Page::Kit => "UI kit",
         }
     }
 
@@ -114,6 +120,7 @@ impl Page {
             Page::Hud => icon::PALETTE,
             Page::Accounts => icon::PLUGS_CONNECTED,
             Page::Settings => icon::GEAR_SIX,
+            Page::Kit => icon::SWATCHES,
         }
     }
 }

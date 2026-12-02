@@ -1,36 +1,63 @@
 # Off-screen UI screenshot of a debug build: the window opens at -20000,-20000 with no taskbar
 # button, so it never appears over the game. Saves target\shots\<Out>.png and exits; never uploads.
 #   powershell -File tools\dev\shot.ps1 -Page Exobiology -Tab untouched -Out bonus -Size 1300x900 -Delay 20
-# -Page: a sidebar page (Dashboard, Exploration, Exobiology, Navigation, Market, ...).
-# -Tab:  market sections (abnormal, database, ...), galaxy (whole-galaxy map), recent (Exploration Current system,
-#        Newest First), find / history /
-#        unsold (Exploration), untouched / known (Exobiology > Find planets), where / where:Monazite /
+# -Page: a sidebar page (Dashboard, Exploration, Exobiology, Navigation, Market, ...), or Kit: the UI
+#        kit, every token and component of docs/DESIGN.md with sample data (-Tab colour, type,
+#        space, components, choosing, data, tables, messages, charts, patterns or filters).
+# -Tab:  market sections (abnormal, database, ...), galaxy (whole-galaxy map), recent / find /
+#        history / unsold / codex (Exploration; recent: Current system in Newest First order, recent-body with a body open too; body:
+#        Current system with its most valuable body's details open), untouched / known (Exobiology >
+#        Find planets), where / where:Monazite /
 #        where-route (Mining > Where to mine: near you, near you for that material, or along a route
-#        towards Colonia), clear-unsold (Exobiology > This system, the unsold list's Clear list
-#        asking to confirm). find, untouched, known and the where tabs start their search on the first
-#        frame, so give them -Delay 15-25 for Spansh. routes (Market > Trade routes) searches the
-#        local database on the first frame too, station (Market > Station) opens four markets
-#        side by side, and browse opens Find commodity with its search field's whole list open.
+#        towards Colonia; where-idle: near you before Search), clear-unsold (Exobiology > This system, the unsold list's Clear list
+#        asking to confirm). find, untouched, known and the where tabs (not where-idle) start their search on the first
+#        frame, so give them -Delay 15-25 for Spansh. routes (Market > Trade routes) and hotspots
+#        (Market > Mining hotspots) search the local database on the first frame too, station
+#        (Market > Station) opens four markets side by side, browse opens Find commodity with its
+#        search field's whole list open, and pick opens it with its first row picked.
 #        With -Page Hud: glare or cockpit (those tabs), or a preset name (mocha, royalpurple, ...)
 #        to start the HUD colours tab from; add ,options (empireblue,options) to open the
 #        protection's options, or ,hue:<degrees> (mocha,hue:120; 0 to 360) to set the Colour
-#        slider on top of the theme. Set ELITE_NEXUS_GAME_DIR to show the page for a test copy of the
+#        slider on top of the theme; ,matrix shows the nine numbers, ,share the pasted-theme box,
+#        ,bottom the page scrolled to its end;
+#        cockpit,install and cockpit,remove show what Install and Remove ask first (nothing is
+#        written). Set ELITE_NEXUS_GAME_DIR to show the page for a test copy of the
 #        game folder instead of the real one (AGENTS.md says how to fake the installed hook).
 #        With -Page Navigation: carrier, exact or neutron opens that planner; route-carrier opens
-#        the fleet carrier planner and presses Route my ship here on the first frame (give it
-#        -Delay 15-25 for Spansh).
+#        the fleet carrier planner and presses Route my ship here on the first frame;
+#        route-neutron plots a neutron route from where you are to the Witch Head Nebula, and
+#        plan-carrier plots your carrier's jumps there (give each -Delay 15-25 for Spansh).
 #        With -Page Fleet: buy opens Where to buy with the current ship's build, every row
 #        ticked (a second ship like it), and searches on the first frame (give it -Delay 15-25
 #        for Spansh); buy-one searches for one module (a 6A frame shift drive) the same way;
 #        buy-build opens A whole build with nothing loaded (the paste box and your ships);
 #        plan opens Plan a loadout with the current ship, plan-fsd with its frame shift
-#        drive's module list open and engineering planned for it (its materials show),
+#        drive's module list open, scrolled to the window's bottom, and engineering planned for
+#        it (its materials show),
 #        plan-new at its start (a hull, one of your ships, a saved or pasted build, and
 #        every hull), plan-hull with a new Python as a shipyard sells it; plan-defence,
 #        plan-weapons, plan-power, plan-travel and plan-compare open that panel for the
 #        current ship (Compare: beside the hull as a shipyard sells it; Weapons: against an
 #        Anaconda as sold).
-#        With -Page Statistics: career, activity, ships or all opens that tab.
+#        With -Page Engineering: materials, engineers, engineers:selene (that engineer's whole
+#        way open; any part of a name without spaces), suits, synthesis, merc (the planner on a
+#        Merc Coins blueprint), rolls (four hull reinforcement packages, the rolls at each grade
+#        open), list (two sample plans shown in place of an empty wishlist, never
+#        saved, so the shopping list and its trades show), or get (four hull reinforcement packages, with Where to get open on the first raw
+#        material they're short of, scrolled to it; give it -Delay 15-25 for Spansh).
+#        With -Page Statistics: career, activity, ships or all opens that tab; activity-7,
+#        activity-all and ships-all open it for that period, activity-table with its charts as
+#        tables.
+#        With -Page Logbook: journal, travel, docking or ledger opens that tab; journal-open opens
+#        Every event with the newest event's JSON showing, journal-search:Sol with a search of
+#        every line for those words run.
+#        With -Page Combat: guide opens How to fight legally, elections Fights near you with Elections
+#        switched on (give Fights near you -Delay 5: a journal's systems reach the galaxy database
+#        after the first query, so a fresh data folder needs a second run).
+#        With -Page Bgs: merits-table shows Merits by day as its table.
+#        With -Page Accounts: sync shows every service switched on with sample states (an upload
+#        accepted, one paused, an error, Inara's key confirmed), from a copy never saved or applied.
+#        On any page: welcome shows the first-run welcome sheet (a fresh data folder hasn't seen it).
 #        On any page: support shows the support card of each start with its countdown running,
 #        support-close with the countdown over and Close showing (other shots never show it).
 #        On any page: update, update-blocked, update-download, update-ready, update-failed,
@@ -39,8 +66,9 @@
 # -JournalDir: read a test journal folder instead of the real one (test runs never upload).
 # -Overlay: an overlay moment with sample content, compact and expanded (jump, hyperspace, arrival, approach,
 #        sampling, close, mining, trade, docking, docked, carrier, two, alert, quiet).
-# -Demo: a sample Ask conversation, an alert banner and sample alerts in the alert history; with
-#        -Tab bell the history (the list under the toolbar's bell) is open.
+# -Demo: a sample Ask conversation, an alert banner, sample alerts in the alert history and ten
+#        minutes of the toolbar's EDDN trend line; with -Tab bell the history (the list under the
+#        toolbar's bell) is open.
 # -Exe: another build (e.g. one from your own CARGO_TARGET_DIR). The data folder is the build's own
 #        (target\debug\nexus-data).
 param(

@@ -14,9 +14,9 @@ Each source's licence text and exact commit are kept next to the data in `data/*
 | EDRefCard by Richard Buckle | cross-check for binding action groupings/names (`crates/nexus-binds`) | MIT | Licence reproduced in `crates/nexus-binds/README.md`. |
 | Spansh, EDSM, Inara, EDDN, EDAstro | live services the app talks to (uploads opt-in) | their own terms | See `docs/research/` for each API's usage rules. The optional Spansh station import streams Spansh's public daily dump into the local database. |
 | EDDN JSON schemas + READMEs (EDCD/EDDN, `docs/research/eddn-schemas`) | validating every upload in tests | BSD-3-Clause | Test-only; not in the binary. Add EDDN's `LICENSE` file there before sharing the source. |
-| Inter by Rasmus Andersson (`data/fonts/inter`) | interface typeface, compiled into the exe | SIL Open Font License 1.1 | Licence text in `data/fonts/inter/LICENSE.txt`; ship it with binaries (the release zip includes this NOTICE). |
+| Inter by Rasmus Andersson (`data/fonts/inter`) | interface typeface, and copies with tabular figures (`*-tnum.ttf`), compiled into the exe | SIL Open Font License 1.1 | Licence text in `data/fonts/inter/LICENSE.txt`; ship it with binaries (the release zip includes this NOTICE). What was changed is in `data/fonts/inter/SOURCE.txt`. |
 | Phosphor Icons (egui-phosphor) | UI icons | MIT | |
-| egui's default fonts (epaint_default_fonts) | fallback glyphs and emoji | Ubuntu Font Licence 1.0 / SIL OFL 1.1 | Font data compiled into the exe; each font keeps its own licence. |
+| egui's default fonts (epaint_default_fonts) | Hack: the monospace font; Ubuntu Light, Noto Emoji, emoji-icon-font: fallback glyphs and emoji | Hack: MIT, with the Bitstream Vera Licence for the Bitstream Vera glyphs it builds on; Ubuntu Font Licence 1.0 / SIL OFL 1.1 / MIT | Font data compiled into the exe; each font keeps its own licence. |
 | SQLite (via rusqlite, bundled) | local galaxy/market database | public domain | |
 | zeromq (zmq.rs) | EDDN relay subscriber | MIT | |
 | reqwest / rustls / aws-lc-rs | HTTPS | MIT / Apache-2.0 / ISC | |
