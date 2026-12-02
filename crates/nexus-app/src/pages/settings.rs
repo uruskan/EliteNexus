@@ -351,6 +351,8 @@ fn agents(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
         changed |= g.switch(&mut ai.agents, "Let AI agents read Elite Nexus", "Claude Code, Claude Desktop and other MCP clients on this computer can use the tools Ask uses, to read only.");
         if ai.agents {
             g.content(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.label(role::BODY.text("State"));
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = space::S8;
                     let (r, _) = ui.allocate_exact_size(egui::vec2(7.0, role::SECONDARY.line), egui::Sense::hover());
