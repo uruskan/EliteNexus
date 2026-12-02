@@ -1,11 +1,11 @@
 //! Where to get a material or a commodity: the nearest material trader of its kind, the nearest markets that sell it,
 //! rings with hotspots for it, and, for a raw material, the planets near you richest in it. A button on a row opens a
-//! panel for it (Engineering's needs and shopping list, Missions' goods): a well with the landing pad to look for and
-//! one table of places, each row saying where it comes from and how fresh it is, then links to the Market page's full
-//! lists. Each answer says what it can't know.
+//! panel for it (Engineering's needs and shopping list, Missions' goods): a well with one table of places, each row
+//! saying where it comes from and how fresh it is, then links to the Market page's full lists. Each answer says what it
+//! can't know.
 
 use crate::jobs::Slot;
-use crate::theme::{Role, Weight, corner, pal, role, space};
+use crate::theme::{corner, pal, role, space};
 use crate::widgets;
 use egui::{Align, Color32, Frame, Layout, Margin, RichText, Ui, Vec2};
 use egui_extras::Column;
@@ -25,12 +25,8 @@ const TRADERS: usize = 2;
 const MARKETS: usize = 3;
 const RINGS: usize = 3;
 const PLANETS: u32 = 3;
-/// The landing pads to look for: any station, or one with a pad at least this big.
-const PADS: [(Option<char>, &str); 4] = [(None, "Any"), (Some('S'), "Small"), (Some('M'), "Medium"), (Some('L'), "Large")];
-/// A place's name in the table: 14 pt Medium, as `widgets::NameCell` has it.
-const NAME: Role = Role { weight: Weight::Medium, ..role::BODY };
 /// A row of the places table: a name over its system, with the system's copy button.
-const ROW_H: f32 = 54.0;
+const ROW_H: f32 = 58.0;
 
 /// What a panel asks the Market page to open.
 #[derive(Debug, Clone, PartialEq)]
@@ -103,15 +99,13 @@ struct Planets {
     matched: u64,
 }
 
-/// One list's "where to get it" panels: which one is open, the landing pad to look for, and the answers.
+/// One list's "where to get it" panels: which one is open, and its answers.
 #[derive(Default)]
 pub struct WhereToGet {
     /// The symbol whose panel is open.
     open: Option<String>,
-    /// What the answers were found for: the symbol, the system you were in (a jump looks again) and the landing pad.
-    key: Option<(String, u64, Option<char>)>,
-    /// The landing pad picked in the panel; until one is, your ship's.
-    pad: Option<Option<char>>,
+    /// What the answers were found for: the symbol and the system you were in (a jump looks again).
+    key: Option<(String, u64)>,
     local: Slot<Result<Local, String>>,
     planets: Slot<Result<Planets, String>>,
 }
@@ -158,34 +152,27 @@ impl WhereToGet {
                 quiet(ui, &format!("Elite Nexus has no record of where {name} comes from."));
                 return;
             }
-            let ship = crate::finder::ship_pad(gs);
-            let mut pad = self.pad.unwrap_or(ship);
-            if filters(ui, &gs.location.system, &mut pad, ship) {
-                self.pad = Some(pad);
-            }
-            let key = (symbol.to_string(), gs.location.system_address, pad);
+            // Stations with a pad your ship fits.
+            let pad = crate::finder::ship_pad(gs);
+            let key = (symbol.to_string(), gs.location.system_address);
             if self.key.as_ref() != Some(&key) {
-                // Only the pad changed: the planets stay, and the places found so far stay (dimmed) until the new ones come.
-                let fresh = self.key.as_ref().is_none_or(|k| k.0 != key.0 || k.1 != key.1);
                 self.key = Some(key);
-                self.search(ui.ctx(), src, &wanted, origin, pad, fresh);
+                self.search(ui.ctx(), src, &wanted, origin, pad);
             }
             let scope = scope(&wanted, pad);
             if !scope.is_empty() {
                 ui.add(egui::Label::new(role::SECONDARY.paragraph(scope)).wrap());
             }
-            goto = self.places(ui, &wanted, pad, ship);
+            goto = self.places(ui, &wanted, pad, pad);
         });
         goto
     }
 
-    /// Starts the searches for what's wanted, around `origin`: the market database's, and when `fresh` (another
-    /// material, or another system) Spansh's.
-    fn search(&mut self, ctx: &egui::Context, src: &Sources, wanted: &Wanted, origin: [f64; 3], pad: Option<char>, fresh: bool) {
-        if fresh {
-            self.local = Slot::default();
-            self.planets = Slot::default();
-        }
+    /// Starts the searches for what's wanted, around `origin`, at stations with a pad at least `pad` big: the market
+    /// database's and Spansh's.
+    fn search(&mut self, ctx: &egui::Context, src: &Sources, wanted: &Wanted, origin: [f64; 3], pad: Option<char>) {
+        self.local = Slot::default();
+        self.planets = Slot::default();
         if let Some(db) = src.db {
             let db = db.clone();
             let trader = match wanted {
@@ -226,8 +213,7 @@ impl WhereToGet {
                 });
             }
         }
-        if fresh
-            && let Wanted::Material(m) = wanted
+        if let Wanted::Material(m) = wanted
             && m.kind == MaterialKind::Raw
         {
             let spansh = src.spansh.clone();
@@ -421,40 +407,10 @@ fn head(ui: &mut Ui, wanted: &Wanted) -> bool {
     .inner
 }
 
-/// The search's settings, each under its label: where it looks from (with the system's copy button), and the landing
-/// pad to look for, your ship's until another is picked. True when the pad was changed.
-fn filters(ui: &mut Ui, here: &str, pad: &mut Option<char>, ship: Option<char>) -> bool {
-    let mut changed = false;
-    let width = ui.available_width();
-    ui.allocate_ui_with_layout(Vec2::new(width, 0.0), Layout::left_to_right(Align::Min).with_main_wrap(true), |ui| {
-        ui.spacing_mut().item_spacing = Vec2::new(28.0, space::S12);
-        field(ui, "Near", "Where it looks from: the system you're in", |ui| {
-            widgets::system_name(ui, here, role::BODY.semibold());
-        });
-        let tip = match ship {
-            Some(p) => format!("Stations with a landing pad this big or bigger. It starts at your ship's: {}.", pad_name(p).to_lowercase()),
-            None => "Stations with a landing pad this big or bigger.".to_string(),
-        };
-        field(ui, "Landing pad", &tip, |ui| changed = widgets::segmented(ui, pad, &PADS));
-    });
-    changed
-}
-
-/// A control under its label, the label saying on hover what it does.
-fn field(ui: &mut Ui, label: &str, tip: &str, add: impl FnOnce(&mut Ui)) {
-    ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = space::S8;
-        let r = ui.add(egui::Label::new(role::LABEL.text(label)).selectable(false));
-        if !tip.is_empty() {
-            r.on_hover_text(tip);
-        }
-        add(ui);
-    });
-}
-
-/// What the panel looks for, and how far, in a sentence: the limits it searches within.
+/// What the panel looks for, and how far, in a sentence: the limits it searches within (stations with a pad your ship
+/// fits, when it's known).
 fn scope(wanted: &Wanted, pad: Option<char>) -> String {
-    let with = pad.map(|p| format!(" with {}", pad_phrase(p))).unwrap_or_default();
+    let with = if pad.is_some() { " with a pad your ship fits" } else { "" };
     match wanted {
         Wanted::Material(m) if m.tradeable && m.kind == MaterialKind::Raw => {
             format!("The {TRADERS} nearest raw material traders{with}, and the {PLANETS} landable planets within {PLANETS_LY:.0} ly richest in it.")
@@ -617,17 +573,24 @@ fn table(ui: &mut Ui, rows: &[Place]) {
     let now = nexus_journal::Timestamp::now().0;
     // Two panels can be open at once (a blueprint's and the shopping list's): each table an id of its own.
     let id = format!("where-to-get-{}", ui.id().value());
+    if ui.available_width() < WIDE_TABLE {
+        narrow_table(ui, &format!("{id}-narrow"), rows, now);
+        return;
+    }
     widgets::table(ui, &id, |t| {
         t.vscroll(false)
             .column(widgets::flex_column(150.0))
             .column(widgets::flex_column(110.0))
             .column(Column::exact(64.0))
-            .column(Column::exact(118.0))
+            .column(Column::exact(130.0))
             .header(30.0, |mut h| {
                 h.col(|ui| widgets::th(ui, "Place"));
                 h.col(|ui| widgets::th(ui, "What's there"));
                 h.col(|ui| widgets::right(ui, |ui| widgets::th(ui, "Distance")));
-                h.col(|ui| widgets::th(ui, "From"));
+                h.col(|ui| {
+                    ui.add_space(space::S12);
+                    widgets::th(ui, "From");
+                });
             })
             .body(|body| {
                 body.rows(ROW_H, rows.len(), |mut row| {
@@ -641,7 +604,9 @@ fn table(ui: &mut Ui, rows: &[Place]) {
                         };
                     });
                     row.col(|ui| {
-                        ui.vertical(|ui| {
+                        // Set off from the distances before it.
+                        ui.add_space(space::S12);
+                        ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), role::BODY.line + 2.0 + role::SECONDARY.line), Layout::top_down(Align::Min), |ui| {
                             ui.spacing_mut().item_spacing.y = 2.0;
                             ui.add(egui::Label::new(role::BODY.text(p.from)).truncate());
                             match p.seen {
@@ -659,40 +624,63 @@ fn table(ui: &mut Ui, rows: &[Place]) {
     });
 }
 
-/// A place's cell: its kind as an icon on a tile, its name (a carrier's docking tag after it) over its system with a
-/// copy button. Not a link: there's nowhere to open it.
-fn place_cell(ui: &mut Ui, p: &Place) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 10.0;
-        widgets::icon_tile(ui, p.icon, 28.0, pal::TEXT);
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(space::S8, 0.0);
-            let room = ui.available_width();
-            ui.horizontal(|ui| {
-                let tag_w = p.tag.as_ref().map_or(0.0, |(t, ..)| widgets::badge_size(ui, t).x + space::S8);
-                ui.scope(|ui| {
-                    ui.set_max_width((room - tag_w).max(40.0));
-                    ui.add(egui::Label::new(NAME.text(&p.name)).truncate());
+/// The narrowest the places table fits with its From column: below it, [`narrow_table`].
+const WIDE_TABLE: f32 = 500.0;
+
+/// The places table in a narrow panel (beside another card, or in a 1,000-pt window): the place, what's there, and the
+/// distance over how fresh it is; the notes under the table say where each kind of row comes from.
+fn narrow_table(ui: &mut Ui, id: &str, rows: &[Place], now: i64) {
+    widgets::table(ui, id, |t| {
+        t.vscroll(false)
+            .column(widgets::flex_column(130.0))
+            .column(widgets::flex_column(90.0))
+            .column(Column::exact(84.0))
+            .header(30.0, |mut h| {
+                h.col(|ui| widgets::th(ui, "Place"));
+                h.col(|ui| widgets::th(ui, "What's there"));
+                h.col(|ui| widgets::right(ui, |ui| widgets::th(ui, "Distance")));
+            })
+            .body(|body| {
+                body.rows(ROW_H, rows.len(), |mut row| {
+                    let Some(p) = rows.get(row.index()) else { return };
+                    row.col(|ui| place_cell(ui, p));
+                    row.col(|ui| two_lines(ui, role::BODY.tabular().text(&p.what), &p.detail));
+                    row.col(|ui| {
+                        ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), role::BODY.line + 2.0 + role::SECONDARY.line), Layout::top_down(Align::Max), |ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            match p.distance {
+                                Some(d) => ui.label(role::BODY.tabular().text(format!("{} ly", nexus_data::names::group_digits(d.round() as i64)))),
+                                None => ui.label(role::BODY.with_color(pal::DIM).text("—")),
+                            };
+                            match p.seen {
+                                Some(t) => widgets::freshness(ui, now - t).on_hover_text(format!("{}: when Elite Nexus's database last heard of it", p.from)),
+                                None => ui.label(role::SECONDARY.text(p.from)).on_hover_text("Shared scans"),
+                            };
+                        });
+                    });
                 });
-                if let Some((t, c, tip)) = &p.tag {
-                    widgets::badge(ui, t, *c).on_hover_text(tip.as_str());
-                }
             });
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                ui.scope(|ui| {
-                    ui.set_max_width((room - 28.0).max(40.0));
-                    ui.add(egui::Label::new(role::SECONDARY.text(&p.system)).truncate());
-                });
-                widgets::copy_icon(ui, &p.system);
-            });
-        });
     });
 }
 
-/// A cell's two lines: the value, and a detail under it in `DIM`.
+/// A place's cell, as `widgets::NameCell` draws one: its kind as an icon on a tile, its name (a carrier's docking tag
+/// after it, its meaning on hover over the name) over its system with a copy button. Not a link: there's nowhere to open
+/// it.
+fn place_cell(ui: &mut Ui, p: &Place) {
+    let mut cell = widgets::NameCell::new(p.icon, &p.name).system(&p.system);
+    if let Some((t, c, _)) = &p.tag {
+        cell = cell.tag(t, *c);
+    }
+    let name = cell.show(ui);
+    if let Some((_, _, tip)) = &p.tag {
+        name.on_hover_text(tip.as_str());
+    }
+}
+/// A cell's two lines: the value, and a detail under it in `DIM`; centred in its row, as the place's cell is (a plain
+/// `vertical` would sit at the top).
 fn two_lines(ui: &mut Ui, first: RichText, second: &str) {
-    ui.vertical(|ui| {
+    let height = role::BODY.line + if second.is_empty() { 0.0 } else { 2.0 + role::SECONDARY.line };
+    ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), height), Layout::top_down(Align::Min), |ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
         ui.add(egui::Label::new(first).truncate());
         if !second.is_empty() {
@@ -783,7 +771,7 @@ mod tests {
         assert_eq!(no_market("Gold", Some('L'), Some('L')), "No market Elite Nexus knows sold Gold in the last 72 hours (with a pad your ship fits).");
         assert_eq!(no_market("Gold", None, Some('L')), "No market Elite Nexus knows sold Gold in the last 72 hours.");
         let po = Wanted::of("polonium");
-        assert_eq!(scope(&po, Some('M')), "The 2 nearest raw material traders with a medium or large pad, and the 3 landable planets within 100 ly richest in it.");
+        assert_eq!(scope(&po, Some('M')), "The 2 nearest raw material traders with a pad your ship fits, and the 3 landable planets within 100 ly richest in it.");
         assert_eq!(scope(&Wanted::of("guardian_sentinel_wreckagecomponents"), None), "");
         assert!(scope(&Wanted::of("gold"), None).starts_with("The 3 nearest markets that sold it in the last 72 hours, and"));
     }
