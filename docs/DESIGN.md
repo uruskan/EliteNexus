@@ -167,6 +167,8 @@ sidebar) shows each one in each of its states with sample data.
 | Section tabs | `tabs` | Underline style, wrapping onto a second row when they don't fit; `segmented` keeps the pill |
 | Switch | `switch`, `toggle` | Settings that act at once; `GOOD` when on |
 | Checkbox, chip toggle | `chip_toggle` | Options inside a form; accent when on |
+| Colour choices | `colour_choices` | Options that are colours (a HUD theme): tiles on `FIELD` with a dot in the colour and the name, the picked one ringed in the accent |
+| Monospaced well | `mono_well` | Monospaced text, or fields of it (a matrix's numbers, a pasted theme), on a `FIELD` well inside a card |
 | Stepper | `stepper` | Fixed steps; never a slider that rescales the page while it's dragged |
 | Fields and search | `search_field`, `combobox_grouped` | Label above, help or error below; a search is one box with its results grouped under it |
 | Form fields | `text_field`, `number_field`, `whole_field`, `select`, `action_tall` (`FIELD_H`) | A form's row: fields 36 high, each under its label (`labelled`); numbers in a stepper box (type, drag or step); the action ending the row as tall as the fields |
@@ -326,6 +328,23 @@ order, each step its own change:
      takes, yellow when you're short. Where to get (opened from Engineering and Missions): a `FIELD` well with one table
      of places (a name over its system with its copy button, what's there, the distance, how fresh), three columns in a
      panel narrower than 500 pt; it searches stations with a pad your ship fits, as before.
+   * **HUD & cockpit and Bindings**: done. Each HUD & cockpit tab is two panes from 816 pt of page (`hud::PANE`, 400
+     each, as before), stacked below that. HUD colours: the preview in a card of its own (Your colours / Standard at
+     its right) over the key of standard colours as capsules, the palette's worries as warning `callout`s and its
+     source note; In the game with the theme as
+     a heading, Apply, Undo and a "Not applied yet" `badge`, the reload as the card's `icon_button`, and the hostile-red
+     protection under a `divider` (a `callout` with a `link` to Cockpit lights when it can't run); the themes as
+     `colour_choices` (new: tiles with a colour dot, a response each for its click and its context menu); Saturation and
+     Brightness as `number_field`s under labels; the matrix and the pasted theme in a `mono_well` (new: `FIELD`, with
+     its numbers and text field boxless and in `role::MONO`). Glare and exposure: the presets as `choices`, the values
+     as `group` rows with a `number_field` and a switch, what the game uses as tags (`badge_wrap`). Cockpit lights: the
+     dimmer, the calibration (`facts`; while it records, its steps and a figure) and the keys as cards, the repairs and
+     clashes as `callout`s, Remove a `destructive_button`. A file the game can't read, EDHM or another 3Dmigoto mod, no
+     game folder and the game running are `banner`s; explanations are points on hairlines. Bindings: four summary cards, two
+     and two in a narrow window (presets as a `kv_list` with a `figure_row`; conflicts and missing essentials each a
+     figure, zeros in `DIM`, over a `capped_list`; devices as two-line rows), then a `filter_card` (search, a `select` of contexts, a `chip_toggle`, Reload and the
+     reference card) over a `results_line` and a `widgets::table` whose action cell is the name over its category; the
+     page scrolls itself and the table keeps at least 320 pt. Its fallback warning is a `banner`.
    * **Main merged in** on 1 December 2026 (0.8.2: the update banner, DirectX 12, the mixed-DPI fix): the update
      banner is a `banner` above the page header; Fleet › Plan a loadout's module list keeps its 340-pt height wherever
      the slot is (GitHub issue #30: a `ScrollArea` needs `min_scrolled_height` as well as `max_height` inside a scrolling

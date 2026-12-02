@@ -133,6 +133,19 @@ release time that section becomes the new version and the release workflow publi
   rank as a meter. **Suits & weapons** and **Synthesis** show what each recipe takes as tags, what you have against
   what it needs, the ones you're short of in yellow. **Where to get it** (Engineering and Missions) is one table of
   places, each with its system's copy button, distance and how fresh the report is.
+- **HUD & cockpit and Bindings are redesigned.** **HUD colours**: the preview has a card of its own beside the
+  controls in a wide window (above them in a narrow one), with what each standard colour becomes as a row of tags
+  under it and anything the colours put at risk as a yellow note; **In the game** names the theme in use in large type,
+  with Apply, Undo and "Not applied yet" under it; the themes to start from are tiles in their colour; Saturation and
+  Brightness are number fields with − and +; **Matrix**'s nine numbers and a theme you paste in are monospaced on a
+  dark well. **Glare and exposure**: the three presets are cards that say what each one does (it was only on hover);
+  what the game uses now is a row of tags. **Cockpit lights**: the calibration is a card of its own (when, for which
+  game, what it found), Light kept and Reach are number fields, Remove is a red button that still asks first, and a
+  key something else uses has a yellow note under it. EDHM or another mod in the game folder, a game folder that
+  wasn't found and the game running are banners at the top of the tab. **Bindings**: your presets, conflicts, missing
+  essentials and devices in four cards, each count over its list, then one card of filters over
+  the actions table, each action over its category; the page scrolls as a whole, and the warning that the bindings
+  shown aren't the ones the game uses is a yellow banner.
 - **Monospaced text** (the HUD colour matrix you paste in, a Logbook event's JSON, the likelihoods of a body's
   predicted species on Exploration) is set in Hack, the font that comes with Elite Nexus, on Windows too. It was
   Cascadia Mono or Consolas from Windows, so it looked different there than on Linux and macOS.
