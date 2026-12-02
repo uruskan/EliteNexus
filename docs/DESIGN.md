@@ -158,7 +158,7 @@ sidebar) shows each one in each of its states with sample data.
 
 | Component | Function | Rule |
 |---|---|---|
-| Card | `card`, `card_with`, `panel` | Title in `DIM`, no tint (`card_tinted` ignores its icon and tint until the pages stop passing them); a `panel` holds a chart or a table: a 15-pt title and a line saying what it shows |
+| Card | `card`, `card_with`, `panel` | Title in `DIM`, no tint; a `panel` holds a chart or a table: a 15-pt title and a line saying what it shows |
 | Figure | `stat` | Value in `TEXT`, unit smaller in `DIM`; colour only on a change, with a sign and an arrow |
 | Stat tile | `StatTile` | Label, value, comparison with a named period, trend line in `GRAY` with the latest point in `ACCENT`; `detail` adds a second line, `trend_at_bottom` sets the trends level along a row |
 | Key and value rows | `kv_list` (`kv` in a `Grid`) | Label `DIM` left, value `TEXT` right, hairline between rows |

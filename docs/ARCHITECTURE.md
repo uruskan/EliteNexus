@@ -147,7 +147,7 @@ UI pages ──► background jobs (jobs.rs) ──► galaxy read pool / Spansh
 * Design system (`docs/DESIGN.md`: neutral charcoal, one accent): `theme.rs` holds the palette (`pal`, and the
   charts' colours in `pal::data`), the type scale (`size`, nothing below 12 pt), the tokens of `docs/DESIGN.md`
   (type roles in `role`, with Inter's tabular figures for columns and axes; `space`; `corner`) and the egui style;
-  `widgets.rs` the components: `card`/`card_tinted` (Health-style
+  `widgets.rs` the components: `card` (Health-style
   headers), `cards` (responsive grid with equal-height rows), `split`, `group` rows with switches (System Settings
   style), `tabs`/`segmented` (falls back to pills when too narrow), `choices` (option cards that say what each is
   for), `switch`/`toggle`, `stepper` (a − n + glass capsule), `number`/`whole` (a value to type or step through
