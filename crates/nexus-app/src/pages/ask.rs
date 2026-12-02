@@ -261,7 +261,8 @@ fn chat(ui: &mut Ui, svc: &mut AssistantService, st: &mut AskUi) -> AskAction {
     ui.add_space(space::S8);
     ScrollArea::vertical()
         .id_salt("ask-chat")
-        .max_height((ui.available_height() - INPUT_H - space::S12).max(120.0))
+        // The question box, the space above it and the item spacing on either side of that space stay clear.
+        .max_height((ui.available_height() - INPUT_H - space::S12 - 2.0 * ui.spacing().item_spacing.y).max(120.0))
         .auto_shrink([false, false])
         .stick_to_bottom(true)
         .show(ui, |ui| {
