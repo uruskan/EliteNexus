@@ -82,6 +82,7 @@ pub struct KitUi {
     range: f64,
     efficiency: u32,
     pad_pick: usize,
+    theme: usize,
 }
 
 /// The landing pads the form fields' select offers.
@@ -111,6 +112,7 @@ impl KitUi {
             range: 19.6,
             efficiency: 60,
             pad_pick: 2,
+            theme: 1,
         }
     }
 }
@@ -544,6 +546,20 @@ fn choosing(ui: &mut Ui, st: &mut KitUi) {
                 if let Some(v) = widgets::choices(ui, st.planner, &options, 180.0) {
                     st.planner = v;
                 }
+                ui.add_space(space::S12);
+                label(ui, "Colour choices");
+                let names = ["Standard", "Ocean", "Teal", "Rose"];
+                let tiles: Vec<widgets::ColourChoice> = names.iter().zip(pal::data::SERIES).enumerate().map(|(i, (n, c))| widgets::ColourChoice { colour: c, title: n, tip: "A theme: its colour and its name", picked: i == st.theme }).collect();
+                for (i, r) in widgets::colour_choices(ui, &tiles, 140.0).into_iter().enumerate() {
+                    if r.clicked() {
+                        st.theme = i;
+                    }
+                }
+                ui.add_space(space::S12);
+                label(ui, "Monospaced well");
+                widgets::mono_well(ui, |ui| {
+                    ui.label("<MatrixRed> 1, 0, 0 </MatrixRed>");
+                });
             });
         });
     });
