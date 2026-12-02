@@ -304,13 +304,7 @@ fn journal(ui: &mut Ui, st: &mut LogbookUi, index: &Arc<RwLock<JournalIndex>>) {
                 go |= resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             },
         );
-        f.action(|ui| {
-            if st.search_hits.busy() {
-                widgets::busy_button(ui, "Searching");
-            } else if widgets::primary_button(ui, "Search").clicked() {
-                go = true;
-            }
-        });
+        f.action(|ui| go |= widgets::search_action(ui, "Search", st.search_hits.busy().then_some("Searching")));
     });
     if go && !st.search_hits.busy() {
         st.selected = None;

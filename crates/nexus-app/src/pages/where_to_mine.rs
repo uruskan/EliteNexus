@@ -233,12 +233,7 @@ fn arrival_field(f: &mut widgets::Filters, st: &mut WhereUi) {
 /// The filter card's Search, at the end of its row: true when pressed. Greyed out until the search can run.
 fn search_action(f: &mut widgets::Filters, busy: bool, ready: bool) -> bool {
     f.action(|ui| {
-        if busy {
-            widgets::busy_button(ui, "Searching…");
-            false
-        } else {
-            ui.add_enabled_ui(ready, |ui| widgets::primary_button(ui, &format!("{} Search", icon::MAGNIFYING_GLASS))).inner.clicked()
-        }
+        ui.add_enabled_ui(ready || busy, |ui| widgets::search_action(ui, "Search", busy.then_some("Searching…"))).inner
     })
 }
 

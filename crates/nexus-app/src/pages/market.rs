@@ -4024,7 +4024,7 @@ fn routes_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, fee
                 });
             });
             f.field("Credits", "Each route buys what these credits pay for, up to the cargo space.", |ui| value_label(ui, &short_credits(gs.cmdr.credits)));
-            f.action(|ui| find |= widgets::primary_button(ui, "Find routes").clicked());
+            f.action(|ui| find |= widgets::search_action(ui, "Find routes", None));
         });
     }
     // The other kind's routes would read as this kind's.
@@ -4568,7 +4568,7 @@ fn hotspots_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, f
             f.field("Within", "Every ring Elite Nexus knows, up to the whole galaxy.", |ui| {
                 widgets::number_field(ui, &mut p.max_dist, 1.0..=MAX_SEARCH_LY, Steps::Through(LY), 0, " ly");
             });
-            f.action(|ui| find |= widgets::primary_button(ui, "Find hotspots").clicked());
+            f.action(|ui| find |= widgets::search_action(ui, "Find hotspots", None));
         });
     }
     let Some(origin) = gs.location.star_pos else {
@@ -6303,7 +6303,7 @@ fn alerts_tab(ui: &mut Ui, gs: &GameState, svc: &MarketService, db: &GalaxyDb, s
                 f.field("Measure it against", "Click one to make it the alert's price.", |ui| set = alert_reference_buttons(ui, w, r));
             }
             f.action(|ui| {
-                add = ui.add_enabled_ui(known, |ui| widgets::primary_button(ui, &format!("{} Add alert", icon::BELL_RINGING))).inner.clicked();
+                add = ui.add_enabled_ui(known, |ui| widgets::action_tall(ui, &format!("{} Add alert", icon::BELL_RINGING), widgets::Action::Primary)).inner.clicked();
             });
         });
     }

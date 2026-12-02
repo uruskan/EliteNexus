@@ -523,7 +523,7 @@ fn choosing(ui: &mut Ui, st: &mut KitUi) {
                     st.stats_tab = t;
                 }
                 ui.add_space(space::S16);
-                label(ui, "Fixed steps");
+                label(ui, "Stepper: the one number field, here stepping a count by 1 (number_field, whole_field)");
                 widgets::stepper(ui, &mut st.steps, 1..=5);
             });
         });
@@ -1091,9 +1091,9 @@ fn filters(ui: &mut Ui, st: &mut KitUi) {
         f.field("Commodity", "", |ui| widgets::search_field(ui, &mut st.commodity, "Find a commodity", 220.0));
         f.field("Landing pad", "The smallest pad your ship fits", |ui| widgets::segmented(ui, &mut st.pad, &[(0, "Small"), (1, "Medium"), (2, "Large")]));
         f.field("Prices no older than", "", |ui| widgets::segmented(ui, &mut st.age, &[(0, "1 day"), (1, "1 week"), (2, "Any age")]));
-        f.field("Within", "Searches the local database: the whole galaxy if you like", |ui| widgets::whole(ui, &mut st.radius, 10..=1000, widgets::Steps::By(10.0), " ly"));
+        f.field("Within", "Searches the local database: the whole galaxy if you like", |ui| widgets::whole_field(ui, &mut st.radius, 10..=1000, widgets::Steps::By(10.0), " ly"));
         f.action(|ui| {
-            if widgets::primary_button(ui, "Search").clicked() {
+            if widgets::search_action(ui, "Search", None) {
                 widgets::toast(ui.ctx(), "Would search");
             }
         });
@@ -1106,7 +1106,7 @@ fn filters(ui: &mut Ui, st: &mut KitUi) {
     ui.add_space(space::S16);
     label(ui, "A control under its label, outside a filter card");
     ui.add_space(space::S4);
-    widgets::labelled(ui, "Jump range", |ui| widgets::whole(ui, &mut st.jump, 10..=100, widgets::Steps::By(1.0), " ly"));
+    widgets::labelled(ui, "Jump range", |ui| widgets::whole_field(ui, &mut st.jump, 10..=100, widgets::Steps::By(1.0), " ly"));
 }
 
 /// Stations as Market's tables show them.

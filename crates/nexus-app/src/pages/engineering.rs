@@ -593,7 +593,7 @@ fn rolls_editor(ui: &mut Ui, gs: &GameState, st: &mut EngineeringUi, prefs: &mut
         widgets::table(ui, "eng-rolls", |t| {
             t.vscroll(false)
                 .column(Column::exact(64.0))
-                .column(Column::exact(100.0))
+                .column(Column::exact(124.0))
                 .column(widgets::flex_column(120.0))
                 .header(HEAD_H, |mut h| {
                     h.col(|ui| widgets::th(ui, "Grade"));

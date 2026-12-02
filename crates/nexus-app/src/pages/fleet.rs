@@ -1057,10 +1057,10 @@ const WHEN_BUILDS_ARE_RECORDED: &str = "The game writes a ship's modules to its 
 /// and what it's doing while it searches. True when clicked.
 fn find_button(ui: &mut Ui, busy: bool, ready: bool, why: &str) -> bool {
     if busy {
-        widgets::busy_button(ui, "Searching…");
+        widgets::busy_tall(ui, "Searching…");
         return false;
     }
-    ui.add_enabled_ui(ready, |ui| widgets::primary_button(ui, "Find stations")).inner.on_disabled_hover_text(why).clicked()
+    ui.add_enabled_ui(ready, |ui| widgets::action_tall(ui, "Find stations", widgets::Action::Primary)).inner.on_disabled_hover_text(why).clicked()
 }
 
 /// What a picked or typed name is: the suggestion of that name (each is offered once), else a lookup by name.

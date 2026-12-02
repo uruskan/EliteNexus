@@ -680,7 +680,7 @@ fn plot_width(ui: &Ui) -> f32 {
 fn plot_button(ui: &mut Ui, busy: bool, width: f32) -> bool {
     unlabelled_at(ui, width, |ui| {
         if busy {
-            widgets::busy_button(ui, "Plotting…");
+            widgets::busy_tall(ui, "Plotting…");
             false
         } else {
             widgets::action_tall(ui, "Plot route", widgets::Action::Primary).clicked()

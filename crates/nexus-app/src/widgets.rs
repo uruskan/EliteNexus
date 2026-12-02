@@ -1734,52 +1734,10 @@ pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
     .inner
 }
 
-/// A − n + stepper on a glass capsule (macOS 26). Returns true when the value changed.
+/// A count stepped one at a time (rolls, a grade): a [`whole_field`] stepping by 1, the one stepper of the kit. Returns
+/// true when the value changed.
 pub fn stepper(ui: &mut Ui, value: &mut u32, range: std::ops::RangeInclusive<u32>) -> bool {
-    const H: f32 = 28.0;
-    const SIDE: f32 = 30.0;
-    let (lo, hi) = (*range.start(), *range.end());
-    let before = *value;
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(SIDE * 2.0 + 34.0, H), Sense::hover());
-    let minus = Rect::from_min_size(rect.min, Vec2::new(SIDE, H));
-    let plus = Rect::from_min_size(Pos2::new(rect.right() - SIDE, rect.top()), Vec2::new(SIDE, H));
-    let m = ui.interact(minus, resp.id.with("minus"), Sense::click());
-    let p = ui.interact(plus, resp.id.with("plus"), Sense::click());
-    if m.clicked() && *value > lo {
-        *value -= 1;
-    }
-    if p.clicked() && *value < hi {
-        *value += 1;
-    }
-    *value = (*value).clamp(lo, hi);
-    if ui.is_rect_visible(rect) {
-        let painter = ui.painter();
-        control_glass(painter, rect);
-        let r = CornerRadius::same((H / 2.0) as u8);
-        for (half, sense, enabled, glyph) in [(minus, &m, *value > lo, egui_phosphor::regular::MINUS), (plus, &p, *value < hi, egui_phosphor::regular::PLUS)] {
-            if enabled && sense.hovered() {
-                let wash = if sense.is_pointer_button_down_on() { 30 } else { 14 };
-                painter.with_clip_rect(half).rect_filled(rect, r, Color32::from_white_alpha(wash));
-            }
-            painter.text(half.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(size::CALLOUT), if enabled { pal::TEXT } else { pal::FAINT });
-        }
-        for x in [minus.right(), plus.left()] {
-            painter.vline(x, rect.y_range().shrink(7.0), Stroke::new(1.0, Color32::from_white_alpha(22)));
-        }
-        painter.text(rect.center(), Align2::CENTER_CENTER, value.to_string(), display(size::CALLOUT), pal::TEXT);
-    }
-    *value != before
-}
-
-/// The glass of a control (macOS 26): a light translucent fill, a hairline rim that brightens along
-/// the top edge, and a small contact shadow.
-fn control_glass(p: &egui::Painter, rect: Rect) {
-    let r = CornerRadius::same((rect.height() / 2.0).min(255.0) as u8);
-    p.add(Shadow { offset: [0, 1], blur: 4, spread: 0, color: Color32::from_black_alpha(70) }.as_shape(rect, r));
-    p.rect_filled(rect, r, Color32::from_white_alpha(16));
-    p.rect_stroke(rect, r, Stroke::new(1.0, Color32::from_white_alpha(14)), egui::StrokeKind::Inside);
-    let top = Rect::from_min_max(rect.min, Pos2::new(rect.max.x, rect.center().y));
-    p.with_clip_rect(top).rect_stroke(rect, r, Stroke::new(1.0, Color32::from_white_alpha(34)), egui::StrokeKind::Inside);
+    whole_field(ui, value, range, Steps::By(1.0), "").changed()
 }
 
 fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
@@ -1866,8 +1824,29 @@ pub fn action(ui: &mut Ui, text: &str, kind: Action, look: Option<Look>) -> Resp
 
 /// A button that waits on something (a route being plotted): a spinner and what it's doing, not clickable.
 pub fn busy_button(ui: &mut Ui, text: &str) -> Response {
+    busy_sized(ui, text, CONTROL_H)
+}
+
+/// [`busy_button`] as tall as a form's fields ([`FIELD_H`]): what an [`action_tall`] shows while it runs.
+pub fn busy_tall(ui: &mut Ui, text: &str) -> Response {
+    busy_sized(ui, text, FIELD_H)
+}
+
+/// The search at the end of a [`filter_card`] row of form fields: [`action_tall`] in the primary look, with a
+/// magnifying glass before `text`, or [`busy_tall`] saying `busy_text` while it runs. True when clicked.
+pub fn search_action(ui: &mut Ui, text: &str, busy: Option<&str>) -> bool {
+    match busy {
+        Some(b) => {
+            busy_tall(ui, b);
+            false
+        }
+        None => action_tall(ui, &format!("{} {text}", egui_phosphor::regular::MAGNIFYING_GLASS), Action::Primary).clicked(),
+    }
+}
+
+fn busy_sized(ui: &mut Ui, text: &str, height: f32) -> Response {
     let galley = ui.painter().layout_no_wrap(text.to_owned(), BUTTON_LABEL.font(), pal::DIM);
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + 2.0 * 14.0 + 14.0 + space::S8, CONTROL_H), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + 2.0 * 14.0 + 14.0 + space::S8, height), Sense::hover());
     resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, false, text));
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
@@ -1978,7 +1957,7 @@ pub fn disclosure(ui: &mut Ui, open: &mut bool, label: &str) -> bool {
     *open
 }
 
-/// How [`number`]'s − and + move its value.
+/// How [`number_field`]'s − and + move its value.
 #[derive(Debug, Clone, Copy)]
 pub enum Steps<'a> {
     /// To the next multiple of this (1 ly, 5 %).
@@ -2001,108 +1980,16 @@ impl Steps<'_> {
     }
 }
 
-/// A number to type or step (macOS 26's stepper and its field in one glass capsule): − and + move it by `steps`, a
-/// click on the value types a new one (read by [`parse_typed`]: "50k" is 50,000), a drag across it slides it. Kept
-/// within `range`, written with `decimals` places, its thousands grouped, and `suffix` after it (" ly"). The response
-/// is the value's and reports `changed()` whichever way it changed.
+/// The old name of [`number_field`], kept so callers still build: it draws the same 36-pt field. Use [`number_field`].
+#[allow(dead_code)]
 pub fn number(ui: &mut Ui, value: &mut f64, range: std::ops::RangeInclusive<f64>, steps: Steps, decimals: usize, suffix: &str) -> Response {
-    const H: f32 = 28.0;
-    let (lo, hi) = (*range.start(), *range.end());
-    let before = *value;
-    // Room for the widest value, so the capsule keeps its size as the value changes.
-    let widest = [lo, hi].map(|v| ui.painter().layout_no_wrap(format!("{}{suffix}", grouped(v, decimals)), FontId::proportional(size::CALLOUT), pal::TEXT).size().x);
-    let mid = widest[0].max(widest[1]) + 18.0;
-    // The glass goes under the controls, so its place is kept before they're drawn.
-    let under = ui.painter().add(egui::Shape::Noop);
-    // − value +, left to right even in a right-to-left row (a grouped list's trailing control), which would turn it round.
-    let row = ui.allocate_ui_with_layout(Vec2::new(28.0 * 2.0 + mid, H), Layout::left_to_right(Align::Center), |ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        let minus = step_half(ui, egui_phosphor::regular::MINUS, *value > lo, true);
-        let mut resp = ui
-            .scope(|ui| {
-                let s = ui.style_mut();
-                s.spacing.interact_size = Vec2::new(mid, H);
-                s.spacing.button_padding = Vec2::new(8.0, 0.0);
-                let w = &mut s.visuals.widgets;
-                for v in [&mut w.inactive, &mut w.hovered, &mut w.active] {
-                    v.bg_stroke = Stroke::NONE;
-                    v.expansion = 0.0;
-                    v.corner_radius = CornerRadius::same(6);
-                }
-                w.inactive.weak_bg_fill = Color32::TRANSPARENT;
-                w.hovered.weak_bg_fill = Color32::from_white_alpha(10);
-                w.active.weak_bg_fill = Color32::from_white_alpha(18);
-                let speed = match steps {
-                    Steps::By(d) => d / 4.0,
-                    Steps::Through(_) => (hi - lo) / 600.0,
-                };
-                ui.add(
-                    egui::DragValue::new(&mut *value)
-                        .range(range.clone())
-                        .speed(speed)
-                        .fixed_decimals(decimals)
-                        .suffix(suffix)
-                        .custom_formatter(move |v, _| grouped(v, decimals))
-                        .custom_parser(move |s| parse_typed(s, suffix)),
-                )
-            })
-            .inner;
-        let plus = step_half(ui, egui_phosphor::regular::PLUS, *value < hi, false);
-        let round = |v: f64| {
-            let k = 10f64.powi(decimals as i32);
-            ((v * k).round() / k).clamp(lo, hi)
-        };
-        if minus.clicked() {
-            *value = round(steps.step(*value, false, lo, hi));
-        }
-        if plus.clicked() {
-            *value = round(steps.step(*value, true, lo, hi));
-        }
-        if *value != before {
-            resp.mark_changed();
-        }
-        (resp, minus.rect.right(), plus.rect.left())
-    });
-    let (resp, left, right) = row.inner;
-    let rect = row.response.rect;
-    let r = CornerRadius::same((rect.height() / 2.0).min(255.0) as u8);
-    ui.painter().set(
-        under,
-        egui::Shape::Vec(vec![
-            Shadow { offset: [0, 1], blur: 4, spread: 0, color: Color32::from_black_alpha(70) }.as_shape(rect, r).into(),
-            egui::Shape::rect_filled(rect, r, Color32::from_white_alpha(16)),
-        ]),
-    );
-    let p = ui.painter();
-    p.rect_stroke(rect, r, Stroke::new(1.0, Color32::from_white_alpha(14)), egui::StrokeKind::Inside);
-    let top = Rect::from_min_max(rect.min, Pos2::new(rect.max.x, rect.center().y));
-    p.with_clip_rect(top).rect_stroke(rect, r, Stroke::new(1.0, Color32::from_white_alpha(34)), egui::StrokeKind::Inside);
-    for x in [left, right] {
-        p.vline(x, rect.y_range().shrink(7.0), Stroke::new(1.0, Color32::from_white_alpha(22)));
-    }
-    resp
+    number_field(ui, value, range, steps, decimals, suffix)
 }
 
-/// A [`number`] of whole units (stops, light years, percent).
+/// The old name of [`whole_field`], kept so callers still build: it draws the same 36-pt field. Use [`whole_field`].
+#[allow(dead_code)]
 pub fn whole(ui: &mut Ui, value: &mut u32, range: std::ops::RangeInclusive<u32>, steps: Steps, suffix: &str) -> Response {
-    let mut v = f64::from(*value);
-    let resp = number(ui, &mut v, f64::from(*range.start())..=f64::from(*range.end()), steps, 0, suffix);
-    *value = (v.round().max(0.0) as u32).clamp(*range.start(), *range.end());
-    resp
-}
-
-/// The − or + end of a [`number`] capsule.
-fn step_half(ui: &mut Ui, glyph: &str, enabled: bool, left: bool) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(28.0), if enabled { Sense::click() } else { Sense::hover() });
-    if ui.is_rect_visible(rect) {
-        let p = ui.painter();
-        if enabled && resp.hovered() {
-            let round = if left { CornerRadius { nw: 14, sw: 14, ne: 0, se: 0 } } else { CornerRadius { nw: 0, sw: 0, ne: 14, se: 14 } };
-            p.rect_filled(rect, round, Color32::from_white_alpha(if resp.is_pointer_button_down_on() { 30 } else { 14 }));
-        }
-        p.text(rect.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(size::CALLOUT), if enabled { pal::TEXT } else { pal::FAINT });
-    }
-    resp
+    whole_field(ui, value, range, steps, suffix)
 }
 
 /// `v` with `decimals` places and its thousands grouped: 50,000 or 19.6.
