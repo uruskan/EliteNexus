@@ -2235,6 +2235,66 @@ pub fn choices<T: PartialEq + Copy>(ui: &mut Ui, value: T, options: &[Choice<'_,
     clicked
 }
 
+/// One option of [`colour_choices`]: the colour it stands for, its name, what a hover over it says (empty for nothing),
+/// and whether it's the one picked (none may be).
+pub struct ColourChoice<'a> {
+    pub colour: Color32,
+    pub title: &'a str,
+    pub tip: &'a str,
+    pub picked: bool,
+}
+
+/// Options that are colours (a HUD theme): tiles on `FIELD` with a hairline, each a dot in its colour and its name,
+/// equal tiles side by side, each at least `min_width` wide, 8 apart, wrapping onto more rows as the window narrows; the
+/// one picked is ringed in the accent colour, as [`choices`] rings its card. Returns each tile's response, in the
+/// options' order, for its click and its context menu.
+pub fn colour_choices(ui: &mut Ui, options: &[ColourChoice<'_>], min_width: f32) -> Vec<Response> {
+    const H: f32 = FIELD_H + 4.0;
+    const PAD: f32 = space::S12;
+    const DOT: f32 = 6.0;
+    let gap = space::S8;
+    let base = ui.id().with(("colour-choices", ui.next_auto_id()));
+    let avail = ui.available_width();
+    let cols = (((avail + gap) / (min_width + gap)).floor() as usize).clamp(1, options.len().max(1));
+    let w = (avail - gap * (cols as f32 - 1.0)) / cols as f32;
+    let mut out = Vec::with_capacity(options.len());
+    let rows = options.len().div_ceil(cols);
+    for (row, cells) in options.chunks(cols).enumerate() {
+        let (band, _) = ui.allocate_exact_size(Vec2::new(avail, H), Sense::hover());
+        for (j, o) in cells.iter().enumerate() {
+            let i = row * cols + j;
+            let rect = Rect::from_min_size(Pos2::new(band.left() + j as f32 * (w + gap), band.top()), Vec2::new(w, H));
+            let resp = ui.interact(rect, base.with(i), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            resp.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, o.picked, o.title));
+            if ui.is_rect_visible(rect) {
+                let p = ui.painter();
+                p.rect_filled(rect, corner::CONTROL, pal::FIELD);
+                let ring = if o.picked {
+                    pal::ACCENT
+                } else if resp.hovered() {
+                    pal::CONTROL
+                } else {
+                    pal::CARD_HI
+                };
+                p.rect_stroke(rect, corner::CONTROL, Stroke::new(if o.picked { 1.5 } else { 1.0 }, ring), egui::StrokeKind::Inside);
+                let dot = Pos2::new(rect.left() + PAD + DOT, rect.center().y);
+                p.circle_filled(dot, DOT, o.colour);
+                // A dark colour still shows its edge on the well.
+                p.circle_stroke(dot, DOT, Stroke::new(1.0, pal::CARD_HI));
+                let font = if o.picked { role::BODY.semibold().font() } else { BUTTON_LABEL.font() };
+                let left = PAD + 2.0 * DOT + space::S8;
+                let name = truncated(p, o.title, font, pal::TEXT, (w - left - PAD).max(0.0));
+                p.galley(Pos2::new(rect.left() + left, rect.center().y - name.size().y / 2.0), name, pal::TEXT);
+            }
+            out.push(if o.tip.is_empty() { resp } else { resp.on_hover_text(o.tip) });
+        }
+        if row + 1 < rows {
+            ui.add_space(gap - ui.spacing().item_spacing.y);
+        }
+    }
+    out
+}
+
 /// A capsule search field with a magnifying-glass icon.
 pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> Response {
     search_capsule(ui, text, hint, width, None).inner
@@ -3220,6 +3280,34 @@ pub fn callout(ui: &mut Ui, tone: Tone, lead: &str, detail: &str, link_text: &st
         });
     });
     clicked
+}
+
+/// A well of monospaced text inside a card, as the Logbook shows an event's JSON: `FIELD` with corners of 8 and 12
+/// inside. Text in it is `role::MONO`, and so are the fields it holds (a pasted theme, a matrix's numbers): a text field
+/// or number without a box of its own (give a `TextEdit` `.frame(Frame::NONE)`), one step lighter while hovered.
+pub fn mono_well<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    Frame::new()
+        .fill(pal::FIELD)
+        .corner_radius(corner::CONTROL)
+        .inner_margin(Margin::same(space::S12 as i8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let s = ui.style_mut();
+            s.override_font_id = Some(role::MONO.font());
+            s.visuals.extreme_bg_color = Color32::TRANSPARENT;
+            let w = &mut s.visuals.widgets;
+            for v in [&mut w.inactive, &mut w.hovered, &mut w.active] {
+                v.bg_stroke = Stroke::NONE;
+                v.expansion = 0.0;
+                v.corner_radius = corner::CHIP;
+                v.fg_stroke.color = pal::TEXT;
+            }
+            w.inactive.weak_bg_fill = Color32::TRANSPARENT;
+            w.hovered.weak_bg_fill = pal::CARD;
+            w.active.weak_bg_fill = pal::CARD_HI;
+            add(ui)
+        })
+        .inner
 }
 
 /// A row of an activity feed (docs/DESIGN.md: feed rows; the Dashboard's Activity): the time in mono `DIM`, the event's

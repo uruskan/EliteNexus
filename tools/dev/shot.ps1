@@ -18,7 +18,10 @@
 #        With -Page Hud: glare or cockpit (those tabs), or a preset name (mocha, royalpurple, ...)
 #        to start the HUD colours tab from; add ,options (empireblue,options) to open the
 #        protection's options, or ,hue:<degrees> (mocha,hue:120; 0 to 360) to set the Colour
-#        slider on top of the theme. Set ELITE_NEXUS_GAME_DIR to show the page for a test copy of the
+#        slider on top of the theme; ,matrix shows the nine numbers, ,share the pasted-theme box,
+#        ,bottom the page scrolled to its end;
+#        cockpit,install and cockpit,remove show what Install and Remove ask first (nothing is
+#        written). Set ELITE_NEXUS_GAME_DIR to show the page for a test copy of the
 #        game folder instead of the real one (AGENTS.md says how to fake the installed hook).
 #        With -Page Navigation: carrier, exact or neutron opens that planner; route-carrier opens
 #        the fleet carrier planner and presses Route my ship here on the first frame;
