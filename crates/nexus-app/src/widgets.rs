@@ -48,12 +48,6 @@ pub fn card_with<R>(ui: &mut Ui, title: &str, title_right: impl FnOnce(&mut Ui),
     })
 }
 
-/// A card as [`card`] draws it. The icon and the tint are no longer drawn: a card's title is neutral, since a colour
-/// always means something (docs/DESIGN.md › Principles). They stay arguments until the pages stop passing them.
-pub fn card_tinted<R>(ui: &mut Ui, _icon: &str, title: &str, _tint: Color32, add: impl FnOnce(&mut Ui) -> R) -> R {
-    card(ui, title, add)
-}
-
 /// A card that holds a chart or a table: its title in `role::PANEL_TITLE` with a line under it saying what it shows,
 /// and `right` (a segmented control, a button) at the right of the title.
 pub fn panel<R>(ui: &mut Ui, title: &str, note: &str, right: impl FnOnce(&mut Ui), add: impl FnOnce(&mut Ui) -> R) -> R {
