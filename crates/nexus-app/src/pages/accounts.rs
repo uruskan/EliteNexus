@@ -202,7 +202,12 @@ fn eddn(ui: &mut Ui, acc: &mut Accounts, status: &StatusView) -> bool {
             "Share my market, outfitting, shipyard and exploration data",
             "The same data EDMC and EDDiscovery send. It keeps Inara, Spansh, EDSM and everyone else up to date.",
         );
-        sends(g, &["Station prices", "Outfitting", "Shipyards", "Station services", "System and body scans", "Routes"], &["Credits", "Cargo", "Personal data", "Your name", "History"]);
+        // The schemas eddn.rs builds messages for.
+        sends(
+            g,
+            &["Station prices", "Outfitting", "Shipyards", "Station services", "Docking replies", "System and body scans", "Signals", "Codex entries", "Settlements", "Routes", "Carrier bartender materials"],
+            &["Credits", "Cargo", "Personal data", "Your name", "History"],
+        );
         if acc.eddn_upload {
             changed |= g.switch(
                 &mut acc.eddn_paused,
@@ -283,7 +288,26 @@ fn inara(ui: &mut Ui, acc: &mut Accounts, st: &mut AccountsUi, status: &StatusVi
         changed |= g.switch(&mut acc.inara_enabled, "Sync my commander profile to Inara", "");
         sends(
             g,
-            &["Credits", "Ranks", "Reputation", "Ship and loadout", "Materials", "Cargo", "Location", "Community goals"],
+            // The events inara.rs builds: the profile (sent when sync starts) and what you do live.
+            &[
+                "Credits",
+                "Ranks",
+                "Reputation",
+                "Ships and loadouts",
+                "Stored modules",
+                "Materials",
+                "Cargo",
+                "Ship locker",
+                "Suit loadouts",
+                "Location",
+                "Game statistics",
+                "Community goals",
+                "Jumps and docking",
+                "Missions",
+                "Combat",
+                "Friends",
+                "Permits",
+            ],
             &["What you did before sync was on", "What you did while it was paused", "History"],
         );
         if acc.inara_enabled {
@@ -311,8 +335,8 @@ fn inara(ui: &mut Ui, acc: &mut Accounts, st: &mut AccountsUi, status: &StatusVi
                             }
                         }
                         (None, true) => {
-                            widgets::spinner(ui, ui.cursor().left_center() + egui::vec2(7.0, 10.0), 7.0);
-                            ui.add_space(18.0);
+                            let (r, _) = ui.allocate_exact_size(egui::vec2(14.0, role::SECONDARY.line), egui::Sense::hover());
+                            widgets::spinner(ui, r.center(), 7.0);
                             ui.label(role::SECONDARY.text("Checking the key with Inara…"));
                         }
                         (None, false) => {
