@@ -326,6 +326,21 @@ order, each step its own change:
      takes, yellow when you're short. Where to get (opened from Engineering and Missions): a `FIELD` well with one table
      of places (a name over its system with its copy button, what's there, the distance, how fresh), three columns in a
      panel narrower than 500 pt; it searches stations with a pad your ship fits, as before.
+   * **Mining and Where to mine**: done. Sessions and sites: the live session as a card through `beside` (the body as a
+     `HEADING`, its system with `system_name`, the locations the Rhino worked as `badge_wrap_tips`, the tonnes as the
+     view's `hero` over a `figure_row`, beside them the materials as a hairline table); the surface radar in a `panel`
+     with a legend under it and its marks in their meaning colours, as the Galaxy map's (you in the accent, deposits and
+     the ground the Rhino refined on in the first data colour, your ship neutral, a landing a `DIM` ring), the marks
+     then a table whose notes are `text_field`s keyed to their deposit, so a note keeps its focus as the rows reorder;
+     Placing rigs as a `figure_row` of rigs over widths; Surface mining sites as a `filter_card` (Gave, a `select`)
+     over a `results_line` and a panel whose table has `NameCell`s and tags that wrap with the note under them; Previous
+     sessions as a table. Where to mine is Market › Mining hotspots' sibling: one `filter_card` (Search, a `segmented`,
+     first; the ground as `select`s; Off the line and Stops as `whole_field`s stepping through the old picks up to
+     Spansh's limits, so Options is gone; Sort once there are results; the material's grounds as pills on a row of
+     their own after Search), a `results_line` with the count and Spansh's time, Bodies and Stops as panels with
+     hairline tables (`NameCell`s with a Mined tag, figures right-aligned, a stop's bodies as tags that wrap), In this
+     system and Your grounds as panels under them, the notes on the data at the end. The overlay's radar dial keeps its
+     own colours.
    * **Main merged in** on 1 December 2026 (0.8.2: the update banner, DirectX 12, the mixed-DPI fix): the update
      banner is a `banner` above the page header; Fleet › Plan a loadout's module list keeps its 340-pt height wherever
      the slot is (GitHub issue #30: a `ScrollArea` needs `min_scrolled_height` as well as `max_height` inside a scrolling

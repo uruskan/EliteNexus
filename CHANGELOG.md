@@ -133,6 +133,19 @@ release time that section becomes the new version and the release workflow publi
   rank as a meter. **Suits & weapons** and **Synthesis** show what each recipe takes as tags, what you have against
   what it needs, the ones you're short of in yellow. **Where to get it** (Engineering and Missions) is one table of
   places, each with its system's copy button, distance and how fresh the report is.
+- **Mining is redesigned.** **Sessions and sites**: the live session is a card with where you are (the body, its
+  system with a copy button, the mining locations the Rhino worked as tags), the tonnes refined as its big figure with
+  the rate, duration and prospects under it, and what came out as a table beside it with the richest prospect of each
+  material. The **surface radar** has a legend: you in orange, the deposits in blue with their numbers and the ground
+  the Rhino refined on, your ship and where it landed in grey; under it the marks are a table with their distance,
+  bearing and your note. **Placing rigs** shows how many rigs fit as figures. **Surface mining sites** is a table (the
+  location over its system with a copy button, what came out as tags with your note under them, how many of the body's
+  locations you've worked, the last visit, a route there), with **Gave** above it to show only the locations that gave
+  a commodity; **Previous sessions** is a table too. **Where to mine**: its filters sit in one card ending with Search
+  (the distance from the star, the distance from the line and the stops are no longer under Options; the last two are
+  fields you step or type, up to 1,000 ly and 2,000 stops), with how many it found and how long Spansh took under it;
+  the bodies and the stops are tables with a copy button on every system and a stop's bodies as tags; **In this
+  system** and **Your grounds** are tables under the results.
 - **Monospaced text** (the HUD colour matrix you paste in, a Logbook event's JSON, the likelihoods of a body's
   predicted species on Exploration) is set in Hack, the font that comes with Elite Nexus, on Windows too. It was
   Cascadia Mono or Consolas from Windows, so it looked different there than on Linux and macOS.
