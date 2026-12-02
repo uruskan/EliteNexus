@@ -49,6 +49,13 @@ const COLUMNS: [BgsKind; 9] = [
     BgsKind::Murder,
 ];
 
+/// `--tab merits-table` (a screenshot run): Merits by day as its table.
+pub fn open_tab(ctx: &egui::Context, name: Option<&str>) {
+    if name == Some("merits-table") {
+        charts::set_table_view(ctx, "bgs-merits", true);
+    }
+}
+
 /// Returns true when `st` changed (to be saved).
 pub fn show(ui: &mut Ui, gs: &GameState, st: &mut BgsPrefs) -> bool {
     let before = *st;
