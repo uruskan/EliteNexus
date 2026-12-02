@@ -85,10 +85,10 @@ pub struct EngineeringUi {
     pub get_list: WhereToGet,
     /// Screenshot runs (`get`): open "where to get it" on the plan's first short material on the first frame.
     open_short: bool,
-    /// Screenshot runs (`list`): an empty wishlist gets two sample plans on the first frame, so the shopping list shows.
-    /// They aren't reported as a change, but a screenshot run saves its settings on exit, so they stay in the build's own
-    /// data folder (`debug\nexus-data` beside the exe) until removed.
-    demo_list: bool,
+    /// Screenshot runs (`list`): two sample plans shown in place of an empty wishlist, so the shopping list shows, and
+    /// for how many more frames to scroll to it. They live here, never in the settings, so nothing of them is saved.
+    demo_list: Vec<WishItem>,
+    reveal_list: u8,
 }
 
 impl EngineeringUi {
@@ -121,7 +121,7 @@ impl EngineeringUi {
                 let blueprint = Some("HullReinforcement_HeavyDuty".into());
                 return EngineeringUi { module: "Hull Reinforcement Package".into(), blueprint, modules: 4, edit_rolls: true, ..Default::default() };
             }
-            Some("list") => return EngineeringUi { blueprint: Some("FSD_LongRange".into()), demo_list: true, ..Default::default() },
+            Some("list") => return EngineeringUi { blueprint: Some("FSD_LongRange".into()), demo_list: sample_plans(), reveal_list: 5, ..Default::default() },
             Some("get") => {
                 // Four modules' worth: enough to be short of a raw material in most holds.
                 let blueprint = Some("HullReinforcement_HeavyDuty".into());
@@ -156,7 +156,8 @@ impl Default for EngineeringUi {
             get_blueprint: WhereToGet::default(),
             get_list: WhereToGet::default(),
             open_short: false,
-            demo_list: false,
+            demo_list: Vec::new(),
+            reveal_list: 0,
         }
     }
 }
@@ -346,14 +347,7 @@ fn planner(ui: &mut Ui, gs: &GameState, st: &mut EngineeringUi, wishlist: &mut V
     let mut changed = false;
     let mut goto = None;
     let inv = inventory_map(gs);
-    if std::mem::take(&mut st.demo_list) && wishlist.is_empty() {
-        let plans = [("Frame Shift Drive", "FSD_LongRange", 1), ("Hull Reinforcement Package", "HullReinforcement_HeavyDuty", 4)];
-        for (module, symbol, modules) in plans {
-            if let Some(bp) = eng::blueprint_for(module, symbol).or_else(|| eng::blueprint(symbol)) {
-                wishlist.push(wish_item(format!("{module} — {}", bp.name), bp, module, bp.min_grade(), bp.max_grade(), prefs.rolls(), modules, None));
-            }
-        }
-    }
+
     let bps = eng::blueprints_for_module(&st.module);
     let mut bp = st.blueprint.as_deref().and_then(|s| bps.iter().find(|b| b.is(s)).copied());
     if let Some(b) = bp {
@@ -390,6 +384,12 @@ fn planner(ui: &mut Ui, gs: &GameState, st: &mut EngineeringUi, wishlist: &mut V
                     card(ui, "", |ui| empty(ui, icon::WRENCH, "No blueprint picked", "Pick a module and a blueprint above: what it needs, who can do it and the recipe at each grade show here."));
                 }
             }
+        } else if wishlist.is_empty() && !st.demo_list.is_empty() {
+            // A screenshot run's sample plans: shown, never saved, so what changes them isn't reported.
+            let mut demo = std::mem::take(&mut st.demo_list);
+            let (_, g) = plan_pane(ui, gs, st, &inv, &mut demo, prefs.rolls(), src);
+            st.demo_list = demo;
+            goto = goto.take().or(g);
         } else {
             let (c, g) = plan_pane(ui, gs, st, &inv, wishlist, prefs.rolls(), src);
             changed |= c;
@@ -397,6 +397,19 @@ fn planner(ui: &mut Ui, gs: &GameState, st: &mut EngineeringUi, wishlist: &mut V
         }
     });
     (changed, goto)
+}
+
+/// Two plans for the `list` screenshot run's wishlist: a frame shift drive's increased range, and heavy duty on four hull
+/// reinforcement packages, at the top rank's rolls.
+fn sample_plans() -> Vec<WishItem> {
+    let plans = [("Frame Shift Drive", "FSD_LongRange", 1), ("Hull Reinforcement Package", "HullReinforcement_HeavyDuty", 4)];
+    plans
+        .into_iter()
+        .filter_map(|(module, symbol, modules)| {
+            let bp = eng::blueprint_for(module, symbol).or_else(|| eng::blueprint(symbol))?;
+            Some(wish_item(format!("{module} — {}", bp.name), bp, module, bp.min_grade(), bp.max_grade(), eng::GRADE_ROLLS, modules, None))
+        })
+        .collect()
 }
 
 /// What the plan is, in a sentence under its form: the blueprint, the grades and on how many modules.
@@ -857,7 +870,7 @@ fn where_to_engineer(ui: &mut Ui, gs: &GameState, bp: &Blueprint, grade: u8, sho
         let listed = !gs.cmdr.engineers.is_empty();
         widgets::table(ui, "eng-who", |t| {
             t.vscroll(false)
-                .column(widgets::flex_column(150.0))
+                .column(widgets::flex_column(136.0))
                 .column(Column::exact(70.0))
                 .column(Column::exact(52.0))
                 .column(Column::exact(140.0))
@@ -875,7 +888,7 @@ fn where_to_engineer(ui: &mut Ui, gs: &GameState, bp: &Blueprint, grade: u8, sho
                     body.rows(58.0, shown, |mut row| {
                         let Some((e, max)) = list.get(row.index()) else { return };
                         row.col(|ui| {
-                            NameCell::new(icon::WRENCH, &e.name).system(&e.system).show(ui);
+                            NameCell::new(icon::WRENCH, &e.name).system(&e.system).plain().show(ui);
                         });
                         row.col(|ui| match here {
                             Some(p) => {
@@ -1058,7 +1071,9 @@ fn shopping_list(ui: &mut Ui, gs: &GameState, st: &mut EngineeringUi, inv: &Hash
         }
     }
     let mut goto = None;
-    widgets::panel(ui, "Shopping list", "Everything the wishlist needs, against what you hold", |_| {}, |ui| {
+    let reveal = st.reveal_list > 0;
+    st.reveal_list = st.reveal_list.saturating_sub(1);
+    let panel = ui.scope(|ui| widgets::panel(ui, "Shopping list", "Everything the wishlist needs, against what you hold", |_| {}, |ui| {
         if need.is_empty() {
             ui.label(role::SECONDARY.text("Nothing needed yet."));
             return;
@@ -1127,7 +1142,11 @@ fn shopping_list(ui: &mut Ui, gs: &GameState, st: &mut EngineeringUi, inv: &Hash
         if widgets::disclosure(ui, &mut st.show_list_options, "Options") {
             widgets::toggle(ui, &mut st.cross_category, "Trade across categories (costs 6× more)");
         }
-    });
+    }));
+    if reveal {
+        // The `list` screenshot run: its end, where the trades are.
+        ui.scroll_to_rect(panel.response.rect, Some(Align::BOTTOM));
+    }
     goto
 }
 

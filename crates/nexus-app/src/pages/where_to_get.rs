@@ -163,7 +163,7 @@ impl WhereToGet {
             if !scope.is_empty() {
                 ui.add(egui::Label::new(role::SECONDARY.paragraph(scope)).wrap());
             }
-            goto = self.places(ui, &wanted, pad, pad);
+            goto = self.places(ui, &wanted, pad);
         });
         goto
     }
@@ -239,7 +239,7 @@ impl WhereToGet {
 
     /// The places found, in one table, then what a search found none of or couldn't ask, the links to the Market page's
     /// full lists, and where it all comes from.
-    fn places(&self, ui: &mut Ui, wanted: &Wanted, pad: Option<char>, ship: Option<char>) -> Option<Goto> {
+    fn places(&self, ui: &mut Ui, wanted: &Wanted, pad: Option<char>) -> Option<Goto> {
         let mut goto = None;
         let mut rows: Vec<Place> = Vec::new();
         let mut notes: Vec<String> = Vec::new();
@@ -260,7 +260,7 @@ impl WhereToGet {
                 } else if let Some(l) = local {
                     rows.extend(l.traders.iter().map(|t| trader_row(t, m.kind)));
                     if l.traders.is_empty() {
-                        notes.push(no_trader(&m.kind.label().to_lowercase(), pad, ship));
+                        notes.push(no_trader(&m.kind.label().to_lowercase(), pad));
                     }
                 } else if no_db {
                     notes.push("The market database isn't open.".into());
@@ -284,7 +284,7 @@ impl WhereToGet {
                 if let Some(l) = local {
                     rows.extend(l.markets.iter().map(market_row));
                     if l.markets.is_empty() {
-                        notes.push(no_market(&c.name, pad, ship));
+                        notes.push(no_market(&c.name, pad));
                     }
                     rows.extend(l.hotspots.iter().map(ring_row));
                 } else if no_db {
@@ -424,15 +424,6 @@ fn scope(wanted: &Wanted, pad: Option<char>) -> String {
     }
 }
 
-/// "a large pad", "a medium or large pad": stations with a pad at least `p` big.
-fn pad_phrase(p: char) -> &'static str {
-    match p {
-        'L' => "a large pad",
-        'M' => "a medium or large pad",
-        _ => "a small pad or bigger",
-    }
-}
-
 fn pad_name(p: char) -> &'static str {
     match p {
         'L' => "Large",
@@ -441,22 +432,17 @@ fn pad_name(p: char) -> &'static str {
     }
 }
 
-/// No trader of a kind was found, with the pad looked for.
-fn no_trader(kind: &str, pad: Option<char>, ship: Option<char>) -> String {
+/// No trader of a kind was found; `pad` is your ship's, when it's known.
+fn no_trader(kind: &str, pad: Option<char>) -> String {
     match pad {
         None => format!("No {kind} material trader is in Elite Nexus's market database."),
-        Some(_) if pad == ship => format!("No {kind} material trader Elite Nexus knows of has a pad your ship fits."),
-        Some(p) => format!("No {kind} material trader Elite Nexus knows of has {}.", pad_phrase(p)),
+        Some(_) => format!("No {kind} material trader Elite Nexus knows of has a pad your ship fits."),
     }
 }
 
-/// No market was found that sold a commodity, with the pad looked for.
-fn no_market(name: &str, pad: Option<char>, ship: Option<char>) -> String {
-    let with = match pad {
-        None => String::new(),
-        Some(_) if pad == ship => " (with a pad your ship fits)".to_string(),
-        Some(p) => format!(" (with {})", pad_phrase(p)),
-    };
+/// No market was found that sold a commodity; `pad` is your ship's, when it's known.
+fn no_market(name: &str, pad: Option<char>) -> String {
+    let with = if pad.is_some() { " (with a pad your ship fits)" } else { "" };
     format!("No market Elite Nexus knows sold {name} in the last {MARKET_AGE_H:.0} hours{with}.")
 }
 
@@ -765,11 +751,10 @@ mod tests {
     /// The pad looked for, in words: your ship's, another, or any; and the limits the panel searches within.
     #[test]
     fn pads_and_limits_in_words() {
-        assert_eq!(no_trader("raw", Some('M'), Some('M')), "No raw material trader Elite Nexus knows of has a pad your ship fits.");
-        assert_eq!(no_trader("raw", Some('L'), Some('M')), "No raw material trader Elite Nexus knows of has a large pad.");
-        assert_eq!(no_trader("encoded", None, Some('S')), "No encoded material trader is in Elite Nexus's market database.");
-        assert_eq!(no_market("Gold", Some('L'), Some('L')), "No market Elite Nexus knows sold Gold in the last 72 hours (with a pad your ship fits).");
-        assert_eq!(no_market("Gold", None, Some('L')), "No market Elite Nexus knows sold Gold in the last 72 hours.");
+        assert_eq!(no_trader("raw", Some('M')), "No raw material trader Elite Nexus knows of has a pad your ship fits.");
+        assert_eq!(no_trader("encoded", None), "No encoded material trader is in Elite Nexus's market database.");
+        assert_eq!(no_market("Gold", Some('L')), "No market Elite Nexus knows sold Gold in the last 72 hours (with a pad your ship fits).");
+        assert_eq!(no_market("Gold", None), "No market Elite Nexus knows sold Gold in the last 72 hours.");
         let po = Wanted::of("polonium");
         assert_eq!(scope(&po, Some('M')), "The 2 nearest raw material traders with a pad your ship fits, and the 3 landable planets within 100 ly richest in it.");
         assert_eq!(scope(&Wanted::of("guardian_sentinel_wreckagecomponents"), None), "");
