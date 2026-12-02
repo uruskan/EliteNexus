@@ -388,6 +388,56 @@ impl Group<'_> {
         self.ui.add_space(9.0);
         r
     }
+
+    /// A row whose control is too wide to sit beside its title (a folder's field and its buttons, a long voice name):
+    /// the title and its `detail` over the control, which gets the row's whole width. Nothing is cut short, as it would
+    /// be at the right of a [`Group::row`].
+    pub fn stacked<R>(&mut self, title: &str, detail: &str, control: impl FnOnce(&mut Ui) -> R) -> R {
+        self.separator();
+        let ui = &mut *self.ui;
+        ui.add_space(9.0);
+        let r = ui
+            .scope(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.add(egui::Label::new(BUTTON_LABEL.text(title)).wrap());
+                if !detail.is_empty() {
+                    ui.add(egui::Label::new(role::SECONDARY.text(detail)).wrap());
+                }
+                ui.add_space(space::S8);
+                ui.spacing_mut().item_spacing.y = space::S8;
+                control(ui)
+            })
+            .inner;
+        ui.add_space(9.0);
+        r
+    }
+}
+
+/// A settings card (docs/DESIGN.md › Components: settings card): a card whose title is a `role::PANEL_TITLE` with
+/// `right` at its right (a state as a tag; added right to left, so a dot goes after its word), and the [`Group`]'s rows
+/// straight on the card, hairlines between them, so a section of settings is one card and not a grouped list inset in
+/// one.
+pub fn settings_card<R>(ui: &mut Ui, title: &str, right: impl FnOnce(&mut Ui), add: impl FnOnce(&mut Group) -> R) -> R {
+    card_impl(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.horizontal(|ui| {
+            ui.set_min_height(role::PANEL_TITLE.line);
+            ui.label(role::PANEL_TITLE.text(title));
+            ui.with_layout(Layout::right_to_left(Align::Center), right);
+        });
+        ui.add_space(space::S4);
+        let mut g = Group { ui, rows: 0 };
+        add(&mut g)
+    })
+}
+
+/// A state at the right of a [`settings_card`]'s title: a 7-pt dot in the state's colour, then the word in 13 pt `DIM`,
+/// as [`status_dot`] draws one, for the card's right-to-left title row.
+pub fn title_state(ui: &mut Ui, dot: Color32, word: &str) {
+    ui.spacing_mut().item_spacing.x = space::S8;
+    ui.label(role::SECONDARY.text(word));
+    let (r, _) = ui.allocate_exact_size(Vec2::new(7.0, role::SECONDARY.line), Sense::hover());
+    ui.painter().circle_filled(r.center(), 3.5, dot);
 }
 
 trait ColorIfDefault {
@@ -2612,13 +2662,18 @@ fn field_box(rect: Rect, hovered: bool, active: bool) -> Vec<egui::Shape> {
 /// with 12 inside each end and `hint` in `DIM` while it's empty; the hairline turns to the accent while typing. `width`
 /// is the whole box's. Put its label over it with [`labelled`]. The response is the text's (`changed`, `lost_focus`).
 pub fn text_field(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> Response {
+    text_edit_field(ui, egui::TextEdit::singleline(text), hint, width)
+}
+
+/// A [`text_field`] for a `TextEdit` set up as the caller needs (an `id` of its own, `password` for a key): the same
+/// box, font and hint; `width` is the whole box's.
+pub fn text_edit_field(ui: &mut Ui, edit: egui::TextEdit<'_>, hint: &str, width: f32) -> Response {
     let (rect, back) = ui.allocate_exact_size(Vec2::new(width, FIELD_H), Sense::click());
     let under = ui.painter().add(egui::Shape::Noop);
     let inner = rect.shrink2(Vec2::new(space::S12, 0.0));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(Layout::left_to_right(Align::Center)));
     let resp = child.add(
-        egui::TextEdit::singleline(text)
-            .frame(Frame::NONE)
+        edit.frame(Frame::NONE)
             .font(role::BODY.font())
             .text_color(pal::TEXT)
             .hint_text(role::BODY.with_color(pal::DIM).text(hint))
