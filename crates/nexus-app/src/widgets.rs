@@ -3515,11 +3515,18 @@ pub struct NameCell<'a> {
     mono: bool,
     tag: Option<(&'a str, Color32)>,
     system: Option<&'a str>,
+    plain: bool,
 }
 
 impl<'a> NameCell<'a> {
     pub fn new(icon: &'a str, name: &'a str) -> Self {
-        NameCell { icon, name, mono: false, tag: None, system: None }
+        NameCell { icon, name, mono: false, tag: None, system: None, plain: false }
+    }
+
+    /// The name opens nothing (a planet in a list of places, an engineer's row whose click is the row's): no pointing
+    /// hand and no underline on hover. It still says the whole name when it's cut short.
+    pub fn plain(self) -> Self {
+        NameCell { plain: true, ..self }
     }
 
     /// The name is an identifier (a carrier's callsign): 13 pt mono.
@@ -3537,8 +3544,8 @@ impl<'a> NameCell<'a> {
         NameCell { system: Some(system), ..self }
     }
 
-    /// Draws it. The response is the name's: it takes a click (open the station, say), underlined while hovered, and
-    /// says the whole name when it's cut short.
+    /// Draws it. The response is the name's: it takes a click (open the station, say), underlined while hovered, unless
+    /// it's [NameCell::plain], and says the whole name when it's cut short.
     pub fn show(self, ui: &mut Ui) -> Response {
         const TILE: f32 = 28.0;
         const COPY: f32 = 20.0;
@@ -3560,10 +3567,10 @@ impl<'a> NameCell<'a> {
         let (rect, _) = ui.allocate_exact_size(Vec2::new(avail, TILE.max(block)), Sense::hover());
         let top = rect.center().y - block / 2.0;
         let name_rect = Rect::from_min_size(Pos2::new(rect.left() + left, top), name.size());
-        let resp = ui.interact(name_rect, id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let resp = if self.plain { ui.interact(name_rect, id, Sense::hover()) } else { ui.interact(name_rect, id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand) };
         if ui.is_rect_visible(rect) {
             paint_tile(&p, Rect::from_center_size(Pos2::new(rect.left() + TILE / 2.0, rect.center().y), Vec2::splat(TILE)), self.icon, pal::TEXT);
-            if resp.hovered() {
+            if resp.hovered() && !self.plain {
                 p.hline(name_rect.x_range(), name_rect.bottom() - 1.5, Stroke::new(1.0, pal::TEXT));
             }
             if let Some((g, fill, ink)) = tag {
