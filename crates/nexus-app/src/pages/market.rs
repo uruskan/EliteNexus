@@ -5639,16 +5639,8 @@ fn mb(bytes: u64) -> String {
 fn database_tab(ui: &mut Ui, svc: &mut MarketService, st: &mut MarketUi, rt: &tokio::runtime::Handle) {
     let digits = |n: u64| group(n as i64);
     let stats = svc.db_stats().cloned();
-    let what = match &stats {
-        Some(s) => format!(
-            "Elite Nexus's own galaxy database: {} stations, {} of them with a market, {} on disk. Every Market tab searches it, and the live feed keeps it current.",
-            digits(s.stations),
-            digits(s.stations_with_market),
-            mb(s.db_bytes)
-        ),
-        None => "Elite Nexus's own galaxy database: every Market tab searches it, and the live feed keeps it current.".to_string(),
-    };
-    widgets::results_line(ui, &what, "");
+    // No counts here (the card under it has them): a sentence that grew with them rewrapped as the feed ran.
+    widgets::results_line(ui, "Elite Nexus's own galaxy database: every Market tab searches it, and the live feed keeps it current.", "");
     widgets::cards(ui, 2, 420.0, |c| {
         c.add(|ui| {
             widgets::panel(ui, "Local galaxy database", "What it holds now, from the live feed, your journal and the Spansh import.", |_| {}, |ui| match &stats {
@@ -5695,6 +5687,9 @@ fn database_tab(ui: &mut Ui, svc: &mut MarketService, st: &mut MarketUi, rt: &to
         }
     });
 }
+
+/// The height of Database & feed's list of the newest messages: six rows.
+const LATEST_H: f32 = 6.0 * 52.0;
 
 /// Database & feed's live feed: whether it's connected, its rate and counts, what kinds of message it brings (ranked
 /// bars), and its newest messages as a feed.
@@ -5756,11 +5751,16 @@ fn feed_card(ui: &mut Ui, svc: &mut MarketService) {
             widgets::divider(ui);
             ui.label(role::CARD_TITLE.text("Latest messages"));
             ui.add_space(space::S8);
-            for h in f.recent_headlines.iter().take(10) {
-                let t = nexus_journal::Timestamp(h.unix_ms / 1000);
-                let (time, tip) = (t.to_local_string("%H:%M"), t.to_local_string("%d %b %Y %H:%M:%S"));
-                widgets::FeedRow::new(&time, icon::BROADCAST, &h.text).time_tip(&tip).meta(&h.schema).show(ui);
-            }
+            // In a list of a fixed height that scrolls inside the card: the messages wrap to different heights as they
+            // arrive every second, which made the card, and the page under it, jump up and down while the feed ran.
+            widgets::capped_list(ui, "eddn-latest", LATEST_H, |ui| {
+                ui.set_min_height(LATEST_H);
+                for h in f.recent_headlines.iter().take(10) {
+                    let t = nexus_journal::Timestamp(h.unix_ms / 1000);
+                    let (time, tip) = (t.to_local_string("%H:%M"), t.to_local_string("%d %b %Y %H:%M:%S"));
+                    widgets::FeedRow::new(&time, icon::BROADCAST, &h.text).time_tip(&tip).meta(&h.schema).show(ui);
+                }
+            });
         }
     });
 }

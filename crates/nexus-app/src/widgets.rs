@@ -76,9 +76,19 @@ fn card_impl<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     framed(ui, card_frame(), add)
 }
 
-/// A card in `frame`: inside [`cards`], the first card of each column stretches to the row's tallest card.
+/// A card in `frame`: inside [`cards`], a cell's card stretches to the row's tallest card. A cell with several cards
+/// stacked in it stretches only its last, so the others take their content's height and follow each other directly.
 fn framed<R>(ui: &mut Ui, frame: Frame, add: impl FnOnce(&mut Ui) -> R) -> R {
-    let fill = ui.ctx().data_mut(|d| d.remove_temp::<f32>(ui.id().with(ROW_FILL)));
+    let key = ui.id().with(ROW_FILL);
+    let top = ui.cursor().top();
+    let cell = ui.ctx().data_mut(|d| {
+        let mut cell = d.get_temp::<CellFill>(key)?;
+        cell.seen += 1;
+        d.insert_temp(key, cell);
+        Some(cell)
+    });
+    // The row's bottom, as a height from this card's top: only for the cell's last card (as the last frame counted them).
+    let fill = cell.filter(|c| c.seen == c.cards).map(|c| (c.bottom - top).max(0.0));
     let (inner, natural) = frame
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -102,8 +112,9 @@ fn framed<R>(ui: &mut Ui, frame: Frame, add: impl FnOnce(&mut Ui) -> R) -> R {
             .inner
         })
         .inner;
-    if fill.is_some() {
-        ui.ctx().data_mut(|d| d.insert_temp(ui.id().with(ROW_NATURAL), natural));
+    if let (Some(c), Some(_)) = (cell, fill) {
+        // The cell's own height: the cards above this one, and this one's content.
+        ui.ctx().data_mut(|d| d.insert_temp(ui.id().with(ROW_NATURAL), top - c.top + natural));
     }
     inner
 }
@@ -111,6 +122,16 @@ fn framed<R>(ui: &mut Ui, frame: Frame, add: impl FnOnce(&mut Ui) -> R) -> R {
 const ROW_FILL: &str = "card-row-fill";
 const ROW_NATURAL: &str = "card-row-natural";
 const CARD_BOTTOM: &str = "card-bottom";
+
+/// What a cell of [`cards`] tells the cards in it: where it starts, where the row ends (its tallest card's bottom, from
+/// the frame before), how many cards it held last frame (the last of them stretches), and how many have been drawn.
+#[derive(Clone, Copy, Debug, Default)]
+struct CellFill {
+    top: f32,
+    bottom: f32,
+    cards: usize,
+    seen: usize,
+}
 
 /// What [`card_bottom`] needs from the card it's in: where the card's content ends when the card is as tall as its row
 /// (none outside a row of [`cards`], or before the row is measured), and the space it added to get there.
@@ -205,12 +226,21 @@ impl Cards<'_> {
         let mut child = self.ui.new_child(egui::UiBuilder::new().id_salt(self.key.with(self.index)).max_rect(rect).layout(Layout::top_down(Align::Min)));
         let target = self.targets.get(row).copied().unwrap_or(0.0);
         let id = child.id();
-        child.ctx().data_mut(|d| d.insert_temp(id.with(ROW_FILL), target));
+        let count_key = id.with("card-cell-count");
+        let cards = child.ctx().data(|d| d.get_temp::<usize>(count_key)).unwrap_or(1).max(1);
+        child.ctx().data_mut(|d| d.insert_temp(id.with(ROW_FILL), CellFill { top: self.y, bottom: self.y + target, cards, seen: 0 }));
         add(&mut child);
-        let natural = child.ctx().data_mut(|d| {
-            d.remove_temp::<f32>(id.with(ROW_FILL));
-            d.remove_temp::<f32>(id.with(ROW_NATURAL))
+        let (natural, recount) = child.ctx().data_mut(|d| {
+            let seen = d.remove_temp::<CellFill>(id.with(ROW_FILL)).map_or(1, |c| c.seen.max(1));
+            // The next frame stretches the last card the cell holds now.
+            if seen != cards {
+                d.insert_temp(count_key, seen);
+            }
+            (d.remove_temp::<f32>(id.with(ROW_NATURAL)), seen != cards)
         });
+        if recount {
+            child.ctx().request_repaint();
+        }
         self.row_natural = self.row_natural.max(natural.unwrap_or(0.0));
         self.row_h = self.row_h.max(child.min_rect().height());
         self.index += 1;
