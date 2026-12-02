@@ -1024,6 +1024,49 @@ fn patterns(ui: &mut Ui) {
             );
         });
     });
+    ui.add_space(widgets::GAP);
+    widgets::card(ui, "Summary beside a table", |ui| {
+        widgets::beside(
+            ui,
+            |ui| {
+                ui.label(role::HEADING.text("Hadley Terminal"));
+                ui.add_space(space::S8);
+                widgets::figure_row(ui, &[widgets::Figure::new("83.4 %", "Progress"), widgets::Figure::new("1,422 t", "Still needed"), widgets::Figure::new("9,022 t", "In all")]);
+                ui.add_space(space::S12);
+                widgets::bar(ui, 0.834, widgets::neutral(), 6.0, None);
+                ui.add_space(space::S12);
+                label(ui, "From 980 pt of card the table sits beside the summary; below, under it");
+            },
+            |ui| {
+                widgets::table(ui, "kit-beside", |t| {
+                    t.vscroll(false)
+                        .column(widgets::flex_column(120.0))
+                        .column(egui_extras::Column::exact(96.0))
+                        .column(egui_extras::Column::exact(96.0))
+                        .header(40.0, |mut h| {
+                            h.col(|ui| widgets::th(ui, "Commodity"));
+                            h.col(|ui| widgets::right(ui, |ui| widgets::th(ui, "To go")));
+                            h.col(|ui| widgets::right(ui, |ui| widgets::th(ui, "Paid / t")));
+                        })
+                        .body(|mut body| {
+                            for (name, to_go, paid) in [("Steel", "720 t", "5,057 Cr"), ("CMM Composite", "420 t", "6,788 Cr"), ("Polymers", "260 t", "682 Cr")] {
+                                body.row(40.0, |mut row| {
+                                    row.col(|ui| {
+                                        ui.label(role::BODY.text(name));
+                                    });
+                                    row.col(|ui| {
+                                        widgets::td_num(ui, to_go);
+                                    });
+                                    row.col(|ui| {
+                                        widgets::td_num(ui, paid);
+                                    });
+                                });
+                            }
+                        });
+                });
+            },
+        );
+    });
 }
 
 fn filters(ui: &mut Ui, st: &mut KitUi) {

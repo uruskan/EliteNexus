@@ -187,6 +187,7 @@ sidebar) shows each one in each of its states with sample data.
 | Facts | `facts` | Label over value in two columns |
 | Meter (card) | `meter`, `kv_line` | Label and amount over a 6-pt bar; neutral until a threshold, then red or yellow with the word ("Low · 3.1 / 16 t") |
 | Card rhythm | `BLOCK`, `block_gap`, `divider`, `hairline`, `card_bottom`, `card_footer`, `card_fill` | 18 between blocks; what closes a card sits at its bottom, level with the cards beside it; a footer is a `DIM` note and a link; `card_fill` is the height that reaches the row's bottom, for a chart that fills its card |
+| Summary beside a table | `beside`, `BESIDE_FROM` | In a wide card, its heading, figures and meter at the left (a third, 320 to 420 pt) and the table they sum up beside them, 32 apart; under 980 pt of card the table goes under the summary |
 | Link | `link` | Going to another page or tab: SemiBold accent, underlined on hover; an action is a button |
 | Callout | `callout` | A note inside a card about what its figures mean here, on `FIELD` with the tone's icon; news about the whole page is a banner |
 | Icon tile | `icon_tile` | An icon on `CARD_HI` leading a row: 28 in a table, 30 in a feed, 36 beside two lines |
@@ -295,6 +296,20 @@ order, each step its own change:
      among them), the alerts in a table card with a switch and a delete button per row. Services and Mining hotspots
      follow the search tabs; a picked market's card holds the price history (`charts::line`, with its table). Market
      was the last user of `settings_bar`, which is gone.
+   * **Fleet carrier, Colonisation and Missions**: done. Fleet carrier: `tabs` for your carrier and your squadron's; a
+     Carrier card (its name as the heading, the system with `system_name`, its settings as badges, a `figure_row` of
+     tritium, cargo and jump range, Route my ship here the view's one primary) beside a Jump card whose countdown or
+     cooldown is the view's `hero` over a meter, red in the lockdown; Finance as a `figure_row` with room for a fourth
+     figure and the tariffs as `facts`, beside Space as `charts::share_list`; Market orders and Services as hairline
+     tables (a state as `status_dot`); the jump history as the Dashboard's `FeedRow`s by day in a `capped_list`. The
+     cargo panel to come pairs with the history. Colonisation: a card per depot, its summary (heading, system, a
+     `figure_row`, a neutral meter, a `callout` when it's out of date) beside its needs table through `widgets::beside`
+     (new: a summary and its table side by side from 980 pt of card, the table under it below that), Where to buy's
+     nearest sellers as `NameCell`s with `freshness`; claims and hidden depots as panels. Missions: a massacre stack's
+     summary beside its issuers through `beside`, the accent meter its progress; active missions as a table of
+     two-line cells (title over faction, system with copy over station), time left in `WARN` under six hours and
+     `BAD_TEXT` under one, each with an icon; the goods as rows on hairlines (they will link to Market); the history
+     as a table with `status_dot` outcomes and the fine in `BAD_TEXT`.
    * **Main merged in** on 1 December 2026 (0.8.2: the update banner, DirectX 12, the mixed-DPI fix): the update
      banner is a `banner` above the page header; Fleet › Plan a loadout's module list keeps its 340-pt height wherever
      the slot is (GitHub issue #30: a `ScrollArea` needs `min_scrolled_height` as well as `max_height` inside a scrolling
