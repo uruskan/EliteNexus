@@ -146,6 +146,18 @@ release time that section becomes the new version and the release workflow publi
   fields you step or type, up to 1,000 ly and 2,000 stops), with how many it found and how long Spansh took under it;
   the bodies and the stops are tables with a copy button on every system and a stop's bodies as tags; **In this
   system** and **Your grounds** are tables under the results.
+- **Combat and BGS & Powerplay are redesigned.** **Combat › Fights near you**: being wanted, a war where you are and
+  an anarchy are red and yellow banners at the top; your system's card has its name with a copy button, the combat
+  sites your scans logged as tags, and its conflicts as a table beside them; the search choices are a card above the
+  list, with a line saying what it shows and how many it found; the fights are one table, each system with its copy
+  button and its government and security as tags, the conflict and its state as a dot and a word, the sides with
+  their days won and stakes, the distance, how fresh the report is and **Plot route**. **How to fight legally** opens
+  with the coming rule change as a banner; each topic is a card with its icon, and your first conflict zone is four
+  numbered steps side by side. **BGS & Powerplay**: the period and the tick hour are a card above the page, with a
+  line saying what's counted; the Powerplay card leads with the merits you earned in the period as its big figure,
+  your rank, all your merits and the time pledged under it, beside **Merits by day**; each system's card has a copy
+  button and its merits as a tag, its factions a table with the harmful work in red (in a narrow window, each
+  faction's work as tags beside its name).
 - **Monospaced text** (the HUD colour matrix you paste in, a Logbook event's JSON, the likelihoods of a body's
   predicted species on Exploration) is set in Hack, the font that comes with Elite Nexus, on Windows too. It was
   Cascadia Mono or Consolas from Windows, so it looked different there than on Linux and macOS.
