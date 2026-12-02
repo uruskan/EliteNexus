@@ -129,7 +129,7 @@ a layout changes.
   `update-blocked`, `update-download`, `update-ready`, `update-failed`, `update-notes`, `updated` (any page: the update
   banner's states, a next version made up, the notes from CHANGELOG.md; with `-Page Settings`, About's Updates row too), `glare`, `cockpit` or a preset name such as `mocha` (Hud: that tab, or HUD colours starting from that
   theme; add `,options` to open the protection's options, `,hue:120` to set the Colour slider to 120° on top of
-  the theme, `,matrix` for the nine numbers or `,share` for the pasted-theme box; `cockpit,install` and
+  the theme, `,matrix` for the nine numbers, `,share` for the pasted-theme box or `,bottom` for the page scrolled to its end; `cockpit,install` and
   `cockpit,remove` show what Install and Remove ask first; nothing is written). `find`, `untouched`, `known`, `buy`,
   `buy-one`, the `where` tabs, `route-carrier`, `route-neutron` and `plan-carrier` start their search on the first frame: add
   `-Delay 15` to `-Delay 25` for Spansh to answer. `routes` (Market › Trade routes) and `hotspots` (Market › Mining
