@@ -3,7 +3,7 @@
 //! on macOS the system's open panel).
 
 use crate::jobs::Job;
-use crate::theme::{pal, size};
+use crate::theme::pal;
 use crate::widgets;
 use egui::{RichText, Ui};
 use egui_phosphor::regular as icon;
@@ -99,15 +99,39 @@ pub struct FolderField {
 }
 
 impl FolderField {
-    /// The text field, full width. Returns the new value when one is entered.
-    pub fn field(&mut self, ui: &mut Ui, id_salt: &str, value: &Option<PathBuf>, hint: &str) -> Option<Option<PathBuf>> {
+    /// The field and its Browse button on one line, as wide as the room: a form's 36-pt field
+    /// ([`widgets::text_edit_field`]) and the button as tall as it. While the system's picker is open, a line under them
+    /// says so. Returns the new value when one is typed or picked.
+    pub fn line(&mut self, ui: &mut Ui, id_salt: &str, value: &Option<PathBuf>, hint: &str, picker_title: &str) -> Option<Option<PathBuf>> {
+        let browse = format!("{} Browse…", icon::FOLDER_OPEN);
+        let browse_w = ui.painter().layout_no_wrap(browse.clone(), crate::theme::role::BODY.semibold().font(), pal::TEXT).size().x + 28.0;
+        let mut entered = None;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let w = (ui.available_width() - browse_w - 8.0).max(120.0);
+            entered = self.field(ui, id_salt, value, hint, w);
+            if let Some(dir) = self.browse(ui, &browse, picker_title, value) {
+                entered = Some(dir);
+            }
+        });
+        if self.picker.busy() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(crate::theme::role::SECONDARY.text("Pick the folder in the window that opened…"));
+            });
+        }
+        entered
+    }
+
+    /// The text field, `width` wide. Returns the new value when one is entered.
+    fn field(&mut self, ui: &mut Ui, id_salt: &str, value: &Option<PathBuf>, hint: &str, width: f32) -> Option<Option<PathBuf>> {
         let id = ui.make_persistent_id(("folder-field", id_salt));
         let focused = ui.memory(|m| m.has_focus(id));
         if self.shown.as_ref() != Some(value) && !focused {
             self.text = value.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
             self.shown = Some(value.clone());
         }
-        let resp = ui.add(egui::TextEdit::singleline(&mut self.text).id(id).hint_text(hint).desired_width(ui.available_width()).margin(egui::Margin::symmetric(10, 6)));
+        let resp = widgets::text_edit_field(ui, egui::TextEdit::singleline(&mut self.text).id(id), hint, width);
         if !resp.lost_focus() {
             return None;
         }
@@ -121,12 +145,10 @@ impl FolderField {
         (entered != *value).then_some(entered)
     }
 
-    /// The Browse button (or, while the picker is open, a note saying so). Returns the folder picked.
-    pub fn browse(&mut self, ui: &mut Ui, title: &str, value: &Option<PathBuf>) -> Option<Option<PathBuf>> {
-        if self.picker.busy() {
-            ui.spinner();
-            ui.label(RichText::new("Pick the folder in the window that opened…").size(size::FOOTNOTE).color(pal::DIM));
-        } else if widgets::button(ui, &format!("{} Browse…", icon::FOLDER_OPEN)).clicked() {
+    /// The Browse button, as tall as the field (greyed while the picker is open). Returns the folder picked.
+    fn browse(&mut self, ui: &mut Ui, label: &str, title: &str, value: &Option<PathBuf>) -> Option<Option<PathBuf>> {
+        let busy = self.picker.busy();
+        if ui.add_enabled_ui(!busy, |ui| widgets::action_tall(ui, label, widgets::Action::Secondary)).inner.clicked() {
             let start = parse_folder(&self.text).or_else(|| value.clone());
             self.picker.open(ui.ctx(), title, start);
         }

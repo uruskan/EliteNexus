@@ -926,6 +926,7 @@ impl NexusApp {
                 // never on a journal that's merely quiet (`GameState::game_stopped`).
                 settings_changed |= pages::hud::show(ui, &mut self.hud, &mut s.hud_themes, &mut s.game_dir, !gs.game_stopped(), (&gs.cmdr.game_version, &gs.cmdr.game_build), self.rt.handle());
             }
+            Page::Accounts if self.shot.is_some() && self.overrides.tab.as_deref() == Some("sync") => pages::accounts::show_sample(ui, &mut self.accounts),
             Page::Accounts => {
                 let name = gs.cmdr.name.clone();
                 let status = pages::accounts::StatusView { eddn_feed: self.market.feed_summary().map(|(_, line)| line), uplink: self.sync.status() };
@@ -1032,7 +1033,7 @@ impl NexusApp {
     /// Before a commander is loaded: the journal folder can't be read, or holds no commander yet. Settings opens as
     /// usual; every other page shows the problem with the journal folder setting right under it (a laptop reading
     /// another PC's journals has no Saved Games folder of its own to fall back on).
-    fn before_commander(&mut self, ui: &mut Ui, status: &crate::core::CoreStatus, icon: &str, title: &str, hint: &str) {
+    fn before_commander(&mut self, ui: &mut Ui, status: &crate::core::CoreStatus, _icon: &str, title: &str, hint: &str) {
         let settings_page = self.page == Page::Settings;
         if settings_page {
             self.page_header(ui, Page::Settings.label(), self.settings_about());
@@ -1059,11 +1060,7 @@ impl NexusApp {
             if settings_page {
                 pages::settings::show(ui, &mut cx);
             } else {
-                widgets::empty(ui, icon, title, hint);
-                ui.vertical_centered(|ui| {
-                    ui.set_max_width(640.0);
-                    widgets::card(ui, "Journal folder", |ui| pages::settings::journal_setup(ui, &mut cx));
-                });
+                pages::settings::journal_problem(ui, &mut cx, title, hint);
             }
         });
         let (changed, test_voice, restart) = (cx.changed, cx.test_voice, cx.restart_core);
@@ -1683,7 +1680,7 @@ impl NexusApp {
         egui::CentralPanel::default()
             .frame(Frame::new().fill(pal::WINDOW).inner_margin(Margin { left: side, right: side, top: 28, bottom: 16 }))
             .show(ui, |ui| self.content(ui));
-        if !self.settings.welcomed && self.shot.is_none() && matches!(self.core.status.read().phase, Phase::Live) {
+        if !self.settings.welcomed && (self.shot.is_none() || self.overrides.tab.as_deref() == Some("welcome")) && matches!(self.core.status.read().phase, Phase::Live) {
             let files = self.core.status.read().files;
             let ctx = ui.ctx().clone();
             let model = self.core.model.read();

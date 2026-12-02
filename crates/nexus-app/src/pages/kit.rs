@@ -562,6 +562,14 @@ fn choosing(ui: &mut Ui, st: &mut KitUi) {
                 });
             });
         });
+        c.add(|ui| {
+            widgets::settings_card(ui, "A settings card", |ui| widgets::title_state(ui, pal::GOOD, "Live"), |g| {
+                g.switch(&mut st.upload, "Upload to EDDN", "Rows straight on the card: title, one line saying what it does, the control at the right.");
+                g.stacked("API key", "A control too wide for the row's right goes under its title, across the card: here a masked field.", |ui| {
+                    widgets::text_edit_field(ui, egui::TextEdit::singleline(&mut st.typo).password(true), "Paste the key", ui.available_width());
+                });
+            });
+        });
     });
 }
 

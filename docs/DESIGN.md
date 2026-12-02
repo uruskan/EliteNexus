@@ -162,6 +162,7 @@ sidebar) shows each one in each of its states with sample data.
 | Figure | `stat` | Value in `TEXT`, unit smaller in `DIM`; colour only on a change, with a sign and an arrow |
 | Stat tile | `StatTile` | Label, value, comparison with a named period, trend line in `GRAY` with the latest point in `ACCENT`; `detail` adds a second line, `trend_at_bottom` sets the trends level along a row |
 | Key and value rows | `kv_list` (`kv` in a `Grid`) | Label `DIM` left, value `TEXT` right, hairline between rows |
+| Settings card | `settings_card`, `Group::row`, `Group::switch`, `Group::stacked`, `title_state` | A section of settings: a panel title with its state at the right, then rows on hairlines, each a label, one line saying what it does and the control at the right; a control too wide for that (a folder, a long name) goes under its label across the card, never cut short |
 | Meter | `bar`, `neutral` | 4 to 6 pt; neutral (`TEXT` at 82%) until a threshold, then `WARN` or `BAD` with a word |
 | Segmented control | `segmented` | A few exclusive options; `FIELD` track, `CONTROL` for the selected segment |
 | Section tabs | `tabs` | Underline style, wrapping onto a second row when they don't fit; `segmented` keeps the pill |
@@ -171,7 +172,7 @@ sidebar) shows each one in each of its states with sample data.
 | Monospaced well | `mono_well` | Monospaced text, or fields of it (a matrix's numbers, a pasted theme), on a `FIELD` well inside a card |
 | Stepper | `number_field`, `whole_field`, `limit_field`, `stepper` | One shape for every number you type or step: the 36-pt form field with − and + inside its box (`stepper` is a `whole_field` stepping by 1); never a slider that rescales the page while it's dragged, never a capsule. A button in a row of them is `action_tall` (`search_action` for a search, `busy_tall` while it runs) |
 | Fields and search | `search_field`, `combobox_grouped` | Label above, help or error below; a search is one box with its results grouped under it |
-| Form fields | `text_field`, `number_field`, `whole_field`, `select`, `action_tall` (`FIELD_H`) | A form's row: fields 36 high, each under its label (`labelled`); numbers in a stepper box (type, drag or step); the action ending the row as tall as the fields |
+| Form fields | `text_field`, `text_edit_field`, `number_field`, `whole_field`, `select`, `action_tall` (`FIELD_H`) | A form's row: fields 36 high, each under its label (`labelled`); numbers in a stepper box (type, drag or step); the action ending the row as tall as the fields |
 | Buttons | `primary_button`, `button`, `ghost_button`, `destructive_button`, `busy_button`, `icon_button` | One primary per view; destructive is red text with a red hairline; icon buttons have a tooltip |
 | Badge | `badge`, `badge_dot`, `badge_mono` | A state or a tag: tinted only when the colour means something |
 | Tags that wrap | `badge_wrap`, `badge_wrap_tips`, `badge_wrap_height` | Badges wrap onto more lines and the row grows with them, never cut off; a table row takes its height from `badge_wrap_height` (`Body::heterogeneous_rows`) |
@@ -381,6 +382,23 @@ order, each step its own change:
      figure, zeros in `DIM`, over a `capped_list`; devices as two-line rows), then a `filter_card` (search, a `select` of contexts, a `chip_toggle`, Reload and the
      reference card) over a `results_line` and a `widgets::table` whose action cell is the name over its category; the
      page scrolls itself, the whole table with it (no scroll window of its own). Its fallback warning is a `banner`.
+   * **Settings, Accounts & sync, Welcome and Ask**: done, the last pages. Settings is the model for every
+     settings-style screen: each section a `settings_card` (new: a panel title with a state at its right through
+     `title_state`, and `Group` rows straight on the card) in two fixed columns, one below 776 pt, so a switch that opens
+     rows never moves a card to another column; a row is a label, one line and the control at the right, and a folder,
+     the voice or the size steps go under the label across the card (`Group::stacked`, new), so a path wraps instead of
+     being cut (the truncation AGENTS.md warned of). Folders are a `text_edit_field` (new: the 36-pt field around a
+     `TextEdit` with an id or masked) with Browse as an `action_tall`; sliders became `number_field`s and
+     `whole_field`s, the size keeps its fixed steps; the journal's figures are a `figure_row`; messages are `callout`s
+     in their tone; the notes are inside their cards. Accounts & sync: the promise as an info `banner`, each service a
+     `settings_card` with its state as a `badge`, what it sends and never sends as tags (`badge_wrap`), the key masked
+     with Save and a `destructive` Remove, the counts as tags and the last upload, a pause or an error as `callout`s
+     (`--tab sync` shows sample states from a copy never saved). Before a commander is loaded, the journal problem is a
+     `banner` over a Journal folder card. Welcome: a popover card with a `figure_row` of what the journals hold. Ask: the
+     commander's questions as `ACCENT_BG` bubbles at the right ("you"), the answers at the left under the assistant's
+     mark on `CARD_HI`, the sources each used as quiet rows, the question box pinned at the bottom as a card with a
+     hairline; setup a form card with numbered steps; What I can see and do a `panel`. `size::TITLE` lost its last
+     user.
    * **Main merged in** on 1 December 2026 (0.8.2: the update banner, DirectX 12, the mixed-DPI fix): the update
      banner is a `banner` above the page header; Fleet › Plan a loadout's module list keeps its 340-pt height wherever
      the slot is (GitHub issue #30: a `ScrollArea` needs `min_scrolled_height` as well as `max_height` inside a scrolling

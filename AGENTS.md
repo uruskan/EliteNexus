@@ -124,7 +124,8 @@ a layout changes.
   `activity-7`, `activity-all`, `ships-all`: that period; `activity-table`: Activity's charts as tables), `journal`,
   `journal-open`, `journal-search:Sol`, `travel`, `docking`, `ledger` (Logbook: that tab; `journal-open`: Every event
   with the newest event's JSON open; `journal-search:Sol`: with a search of every line for those words, run on the
-  first frame), `support`, `support-close` (any page: the support card shown at
+  first frame), `sync` (Accounts & sync with every service on and sample states, from a copy never saved or
+  applied), `welcome` (any page: the first-run welcome sheet), `support`, `support-close` (any page: the support card shown at
   each start, which screenshot runs otherwise never show; its countdown running, or over with Close showing), `update`,
   `update-blocked`, `update-download`, `update-ready`, `update-failed`, `update-notes`, `updated` (any page: the update
   banner's states, a next version made up, the notes from CHANGELOG.md; with `-Page Settings`, About's Updates row too), `glare`, `cockpit` or a preset name such as `mocha` (Hud: that tab, or HUD colours starting from that
