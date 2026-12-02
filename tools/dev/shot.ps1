@@ -48,6 +48,9 @@
 #        With -Page Logbook: journal, travel, docking or ledger opens that tab; journal-open opens
 #        Every event with the newest event's JSON showing, journal-search:Sol with a search of
 #        every line for those words run.
+#        With -Page Combat: guide opens How to fight legally, elections Fights near you with Elections
+#        switched on (give Fights near you -Delay 5: a journal's systems reach the galaxy database
+#        after the first query, so a fresh data folder needs a second run).
 #        On any page: support shows the support card of each start with its countdown running,
 #        support-close with the countdown over and Close showing (other shots never show it).
 #        On any page: update, update-blocked, update-download, update-ready, update-failed,
