@@ -807,10 +807,7 @@ fn one_view(ui: &mut Ui, gs: &GameState, st: &mut BuyUi, spansh: &Spansh, rt: &t
         }
         None => ("Pick a ship or module first", "Type what you want to buy and pick it from the list: Elite Nexus finds the nearest stations that sell it, starports, outposts, settlements and fleet carriers."),
     };
-    let action = results(ui, &st.one_job, "buy-one", idle);
-    ui.add_space(space::S12);
-    footnote(ui, ONE_SOURCE);
-    action
+    results(ui, &st.one_job, "buy-one", idle, ONE_SOURCE)
 }
 
 /// A whole build: the search's settings over its shopping list and what the search found, side by side.
@@ -854,16 +851,14 @@ fn build_view(ui: &mut Ui, gs: &GameState, st: &mut BuyUi, spansh: &Spansh, rt: 
                 list_card(ui, st);
             });
             ui.add_space(widgets::GAP - ui.spacing().item_spacing.x);
-            ui.vertical(|ui| action = results(ui, &st.job, "buy-build", idle));
+            ui.vertical(|ui| action = results(ui, &st.job, "buy-build", idle, BUILD_SOURCE));
         });
     } else {
         // Stacked, what the search found comes first and the list to edit under it.
-        action = results(ui, &st.job, "buy-build", idle);
+        action = results(ui, &st.job, "buy-build", idle, BUILD_SOURCE);
         ui.add_space(widgets::GAP);
         list_card(ui, st);
     }
-    ui.add_space(space::S12);
-    footnote(ui, BUILD_SOURCE);
     action
 }
 
@@ -1147,23 +1142,33 @@ fn error_line(ui: &mut Ui, text: &str) {
 
 /// What a search found, dimmed under a progress bar while the next one runs; before any search, what to do first
 /// (`idle`: a title and a line).
-fn results(ui: &mut Ui, slot: &Slot<Found>, id: &str, idle: (&str, &str)) -> Option<FleetAction> {
+/// `source`: where the stations come from, at the end of the card that shows them ([`source_note`]).
+fn results(ui: &mut Ui, slot: &Slot<Found>, id: &str, idle: (&str, &str), source: &str) -> Option<FleetAction> {
     let busy = slot.busy();
     if slot.last.is_none() && !busy {
-        card(ui, "", |ui| empty(ui, icon::STOREFRONT, idle.0, idle.1));
+        card(ui, "", |ui| {
+            empty(ui, icon::STOREFRONT, idle.0, idle.1);
+            source_note(ui, source);
+        });
         return None;
     }
-    widgets::loading(ui, busy, "Searching Spansh…", "The nearest stations first, a page at a time", |ui| found(ui, slot, id))
+    widgets::loading(ui, busy, "Searching Spansh…", "The nearest stations first, a page at a time", |ui| found(ui, slot, id, source))
+}
+
+/// Where Where to buy's stations come from, closed until clicked, at the end of a results card.
+fn source_note(ui: &mut Ui, source: &str) {
+    widgets::block_gap(ui);
+    widgets::explain(ui, "fleet-buy-sources", "Where these stations come from", source);
 }
 
 /// A search's answer, or its error.
-fn found(ui: &mut Ui, slot: &Slot<Found>, id: &str) -> Option<FleetAction> {
+fn found(ui: &mut Ui, slot: &Slot<Found>, id: &str, source: &str) -> Option<FleetAction> {
     match &slot.last {
         Some((_, _, Err(e))) => {
             widgets::banner(ui, Tone::Danger, e, "");
             None
         }
-        Some((q, from, Ok(out))) => outcome(ui, out, q, from, id),
+        Some((q, from, Ok(out))) => outcome(ui, out, q, from, id, source),
         None => None,
     }
 }
@@ -1189,7 +1194,7 @@ fn found_count(slot: &Slot<Found>) -> String {
 
 /// The search's answer: the stations that sell everything, or the stops that cover it between them, in a panel whose
 /// line says what Spansh matched and what was left out.
-fn outcome(ui: &mut Ui, out: &Outcome, q: &Search, from: &str, id: &str) -> Option<FleetAction> {
+fn outcome(ui: &mut Ui, out: &Outcome, q: &Search, from: &str, id: &str, source: &str) -> Option<FleetAction> {
     let n = q.wanted.len();
     let all: Vec<usize> = (0..n).collect();
     let stats = stats_text(out, q);
@@ -1199,6 +1204,7 @@ fn outcome(ui: &mut Ui, out: &Outcome, q: &Search, from: &str, id: &str) -> Opti
         return widgets::panel(ui, &what, &stats, |_| {}, |ui| {
             let action = offers_table(ui, &format!("{id}-one-stop"), &rows, q);
             arx_note(ui, &rows, q);
+            source_note(ui, source);
             action
         });
     }
@@ -1206,6 +1212,7 @@ fn outcome(ui: &mut Ui, out: &Outcome, q: &Search, from: &str, id: &str) -> Opti
         let what = if n == 1 { q.wanted[0].name.clone() } else { format!("any of these {n} items") };
         card(ui, "", |ui| {
             empty(ui, icon::STOREFRONT, "No station found", &format!("Spansh knows no station near {from} that sells {what}{}. Try without the data-age limit, with fleet carriers, or from another system.", pad_clause(q)));
+            source_note(ui, source);
         });
         return None;
     };
@@ -1219,6 +1226,7 @@ fn outcome(ui: &mut Ui, out: &Outcome, q: &Search, from: &str, id: &str) -> Opti
             ui.add_space(space::S8);
             let action = offers_table(ui, &format!("{id}-stops"), &rows, q);
             arx_note(ui, &rows, q);
+            source_note(ui, source);
             return action;
         }
         // No second stop has all the rest: the nearest seller of each piece.
@@ -1241,6 +1249,7 @@ fn outcome(ui: &mut Ui, out: &Outcome, q: &Search, from: &str, id: &str) -> Opti
             ui.add_space(space::S8);
             footnote(ui, &format!("{} more weren't looked up one by one (at most {} are).", out.not_looked_up, shopping::SINGLES));
         }
+        source_note(ui, source);
         action
     })
 }

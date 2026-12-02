@@ -34,6 +34,10 @@ release time that section becomes the new version and the release workflow publi
 
 ### Changed
 
+- **Explanations fold into their cards**: where a card's figures come from, what it can't show and how it works now
+  sit at the end of that card as a line with an info icon and a short title ("Where these figures come from"); a click
+  opens the whole text, and the app remembers what you opened. Nothing was cut. Warnings that change what to do now
+  stay in view. On Mining › Where to mine, Statistics, Colonisation, Combat and Fleet › Where to buy.
 - **A quieter, clearer look** (the first part of the redesign, docs/DESIGN.md): card titles are small and grey
   instead of coloured with an icon, so what a card holds reads first; figures set their unit smaller and grey
   (`19.6 ly`, `35.5 M Cr`); meters are slim, with an amount beside them instead of inside; badges are small rounded

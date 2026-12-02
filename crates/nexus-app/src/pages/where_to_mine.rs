@@ -168,15 +168,20 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut WhereUi, spansh: &nexus_spansh
     this_system(ui, gs, st.material);
     ui.add_space(GAP);
     your_grounds(ui, &own);
-    ui.add_space(space::S12);
-    footnote(
-        ui,
-        "Mining-location counts come from FSS and DSS scans commanders share through EDDN (EDMC, EDDiscovery…), collected by Spansh. Only scans since the Rhino update (September 2026) carry them, so a body without a count may still have mining locations.",
-    );
-    footnote(ui, &odds_note());
-    footnote(ui, NO_PROMISE);
     action
 }
+
+/// Where the counts and odds come from and what they can't know, closed until clicked, at the end of each card that
+/// shows them (Bodies, Stops, In this system).
+fn data_notes(ui: &mut Ui) {
+    widgets::explain_with(ui, "where-to-mine-data", "Where these figures come from", |ui| {
+        for n in [COUNTS_NOTE.to_string(), odds_note(), NO_PROMISE.to_string()] {
+            ui.add(egui::Label::new(role::SECONDARY.paragraph(n)).wrap());
+        }
+    });
+}
+
+const COUNTS_NOTE: &str = "Mining-location counts come from FSS and DSS scans commanders share through EDDN (EDMC, EDDiscovery…), collected by Spansh. Only scans since the Rhino update (September 2026) carry them, so a body without a count may still have mining locations.";
 
 /// "Rocky ice · you worked 3": an option, with how many locations you worked on such ground.
 fn option_text(label: &str, worked: usize) -> String {
@@ -422,6 +427,7 @@ fn near_results(ui: &mut Ui, gs: &GameState, found: &Found, q: &Query, order: Or
                 }
             }
             widgets::block_gap(ui);
+            data_notes(ui);
             footnote(ui, "Body data © Spansh (spansh.co.uk)");
         },
     );
@@ -752,6 +758,7 @@ fn route_results(ui: &mut Ui, gs: &GameState, found: &Found, q: &Query, stops_as
                 "Spansh measures how far a body is from the straight line between your system and the destination; a plotted route stays close to it. \
                  It reads at most 2,000 bodies nearest the line (four pages), which keeps the load on Spansh's server light.",
             );
+            data_notes(ui);
             footnote(ui, "Body data © Spansh (spansh.co.uk)");
         },
     );
@@ -875,6 +882,8 @@ fn this_system(ui: &mut Ui, gs: &GameState, material: Option<&str>) {
     widgets::panel(ui, "In this system", "The landable planets your own scans described, most mining locations first.", |_| {}, |ui| {
         if list.is_empty() {
             footnote(ui, "Scan this system with the FSS: its landable planets show here with their ground and mining locations.");
+            widgets::block_gap(ui);
+            data_notes(ui);
             return;
         }
         let ctx = ui.ctx().clone();
@@ -936,8 +945,9 @@ fn this_system(ui: &mut Ui, gs: &GameState, material: Option<&str>) {
         widgets::block_gap(ui);
         footnote(
             ui,
-            "From your own scans; the odds come from the survey (see the notes at the end). To mine one, target the body and pick a Planetary Mining Location in the navigation panel.",
+            "From your own scans; the odds come from the survey (Where these figures come from, below). To mine one, target the body and pick a Planetary Mining Location in the navigation panel.",
         );
+        data_notes(ui);
     });
 }
 

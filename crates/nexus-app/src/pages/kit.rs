@@ -909,6 +909,23 @@ fn messages(ui: &mut Ui) {
                 });
                 ui.add_space(space::S16);
                 widgets::footnote(ui, "Checked on Spansh against everything commanders have shared. No record isn't proof: someone who doesn't share data may have been there first.");
+                ui.add_space(space::S16);
+                label(ui, "An explanation, at the end of the card it explains: closed until clicked, remembered (explain)");
+                widgets::explain(
+                    ui,
+                    "kit-explain",
+                    "Where these figures come from",
+                    "Prices come from the live market feed (EDDN), the markets you open yourself and the Spansh import, newest first.\n\nA price can change before you arrive: the Updated column says how old each one is.",
+                );
+                ui.add_space(space::S8);
+                // Held open, to show it opened.
+                ui.data_mut(|d| d.insert_persisted(egui::Id::new(("explain", "kit-explain-open")), true));
+                widgets::explain(
+                    ui,
+                    "kit-explain-open",
+                    "How the run is planned",
+                    "Each stop is the best price for what's left to buy within the distance you set.\n\nCarriers come last: their markets change without notice.",
+                );
             });
         });
     });

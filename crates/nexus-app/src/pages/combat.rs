@@ -7,7 +7,7 @@
 
 use crate::jobs::Slot;
 use crate::theme::{pal, role, space};
-use crate::widgets::{self, Tone, cards, empty, footnote};
+use crate::widgets::{self, Tone, cards, empty};
 use egui::{Color32, Label, Ui};
 use egui_extras::Column;
 use egui_phosphor::regular as icon;
@@ -225,6 +225,17 @@ fn list(ui: &mut Ui, gs: &GameState, scan: &ConflictScan, prefs: CombatPrefs, fe
         Some(ly) => format!("within {ly:.0} ly"),
         None => "anywhere".to_string(),
     };
+    let mut note = format!(
+        "From the reports of players' game clients that Elite Nexus receives from EDDN while it runs, and your own journal: {} populated systems {within} reported in {}. \
+         A system nobody has visited since a war began, or since it ended, shows its last report, so check the system in the game's galaxy map before a long trip. \
+         Days won, sides and stakes come from the game's own list of a system's conflicts; where Elite Nexus has only the factions' states (reports stored by an \
+         earlier version, a Spansh dump), the table says the score isn't reported.",
+        nexus_data::names::group_digits(scan.systems_reported as i64),
+        prefs.fresh.words()
+    );
+    if !feed {
+        note.push_str(" The live feed is switched off (Accounts & sync › Receive the live market feed), so only the systems you visit yourself are reported.");
+    }
     if hits.is_empty() {
         let other = if here { " other" } else { "" };
         let what = if prefs.elections { format!("No{other} wars, civil wars or elections") } else { format!("No{other} wars or civil wars") };
@@ -248,7 +259,11 @@ fn list(ui: &mut Ui, gs: &GameState, scan: &ConflictScan, prefs: CombatPrefs, fe
                 if prefs.elections { "a war or an election" } else { "a war" }
             )
         };
-        empty(ui, icon::CROSSHAIR, &format!("{what} reported {within}"), &hint);
+        widgets::card(ui, "", |ui| {
+            empty(ui, icon::CROSSHAIR, &format!("{what} reported {within}"), &hint);
+            widgets::block_gap(ui);
+            widgets::explain(ui, "combat-fights-sources", "Where these reports come from", &note);
+        });
     } else {
         let systems = {
             let mut ids: Vec<u64> = hits.iter().map(|h| h.system_id64).collect();
@@ -270,21 +285,10 @@ fn list(ui: &mut Ui, gs: &GameState, scan: &ConflictScan, prefs: CombatPrefs, fe
             if let Some(a) = fights_table(ui, "combat-fights", &hits, false) {
                 action = Some(a);
             }
+            widgets::block_gap(ui);
+            widgets::explain(ui, "combat-fights-sources", "Where these reports come from", &note);
         });
     }
-    ui.add_space(space::S12);
-    let mut note = format!(
-        "From the reports of players' game clients that Elite Nexus receives from EDDN while it runs, and your own journal: {} populated systems {within} reported in {}. \
-         A system nobody has visited since a war began, or since it ended, shows its last report, so check the system in the game's galaxy map before a long trip. \
-         Days won, sides and stakes come from the game's own list of a system's conflicts; where Elite Nexus has only the factions' states (reports stored by an \
-         earlier version, a Spansh dump), the table says the score isn't reported.",
-        nexus_data::names::group_digits(scan.systems_reported as i64),
-        prefs.fresh.words()
-    );
-    if !feed {
-        note.push_str(" The live feed is switched off (Accounts & sync › Receive the live market feed), so only the systems you visit yourself are reported.");
-    }
-    footnote(ui, &note);
     action
 }
 
@@ -989,6 +993,13 @@ fn guide(ui: &mut Ui, gs: &GameState) {
                 ui.label(role::SECONDARY.text(meaning));
             });
         }
+        widgets::block_gap(ui);
+        widgets::explain(
+            ui,
+            "combat-guide-sources",
+            "How sure this guide is",
+            "As the game works in November 2026. Frontier doesn't document every detail: how long a war stays pending, and exactly which stations take a side's bonds, vary between reports, so the advice on this page takes the safe side.",
+        );
     });
 
     widgets::section(ui, "Where you can fight");
@@ -1013,11 +1024,6 @@ fn guide(ui: &mut Ui, gs: &GameState) {
 
     widgets::section(ui, "Staying out of trouble");
     widgets::masonry(ui, 2, 400.0, TROUBLE, topic);
-    ui.add_space(space::S12);
-    footnote(
-        ui,
-        "As the game works in November 2026. Frontier doesn't document every detail: how long a war stays pending, and exactly which stations take a side's bonds, vary between reports, so the advice above takes the safe side.",
-    );
 }
 
 #[cfg(test)]

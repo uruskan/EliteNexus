@@ -149,7 +149,7 @@ Inter, bundled, in its static weights. The canvas's 550 is Medium and its 650 is
 3. **Filters:** one card above everything they scope, each control with its label above it; the result count and time
    under it. A filter never sits inside one chart's card.
 4. **Content:** cards in a responsive row (`widgets::cards`), 16 apart; one hero figure per view at most.
-5. **Notes:** sources and caveats at the end, in `DIM` with an info icon.
+5. **Notes:** sources and caveats inside the card they explain, at its end, as an `explain` row (closed until clicked); a one-line credit or source as a `footnote` in that card. Nothing lies loose under the last card.
 
 ## Components
 
@@ -184,7 +184,8 @@ sidebar) shows each one in each of its states with sample data.
 | Toast, tooltip | `toast`, `on_hover_ui` | Short; a toast says something happened (at the bottom, clear of the alerts); a tooltip explains a column or a control |
 | Empty state | `empty`, `empty_with` | Icon in a circle, a title, one line saying how to fill it, an optional action |
 | Loading | `loading` | Keep the last results, dimmed, with a thin progress bar; never blank the page |
-| Source note | `footnote` | Info icon, where the data comes from and what it can't show |
+| Source note | `footnote` | Info icon, one short line inside a card: where its data comes from, a credit ("Body data © Spansh") |
+| Explanation | `explain`, `explain_with` | Anything longer about where a card's figures come from, what it can't show or how it works: an info icon and a short title ("Where these figures come from") at the end of the card it explains, closed until clicked and remembered, the whole text inside. Never loose under the last card, never a long paragraph on top of a card. What changes what to do right now is not an explanation: that stays a visible `callout` or `banner` |
 | Hero figure | `hero`, `Change` | The view's one big figure (40 pt, unit 18 `DIM`), the exact value and the change under it |
 | Figure row | `figure_row`, `Figure`, `key_figures` | Two to four figures, 22 pt with the unit 13 `DIM` and the label under; a zero in `DIM`; `key_figures` puts the labels over the figures with a colour key before each, heading the chart they key |
 | Facts | `facts` | Label over value in two columns |
@@ -230,6 +231,7 @@ sidebar) shows each one in each of its states with sample data.
 - [ ] No text in `FAINT`; nothing below 12 pt; red and blue text use their text tones.
 - [ ] Names you might paste into the game have a copy button.
 - [ ] The data says where it comes from and how fresh it is; the empty and loading states are written.
+- [ ] No loose text under the cards: each note is in the card it explains (`explain`, or a one-line `footnote`).
 - [ ] The page scrolls through `widgets::page_scroll`: nothing reaches into the scroll bar's gutter (a card's right edge, a selected row's ring, a table's last column).
 - [ ] Checked at 1000 px and at 1600×1000 with `tools\dev\shot.ps1`.
 - [ ] `docs/USER_GUIDE.md` and `CHANGELOG.md` updated when behaviour changes.

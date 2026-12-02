@@ -475,6 +475,60 @@ pub fn footnote(ui: &mut Ui, text: &str) {
     });
 }
 
+/// An explanation inside the card it explains (where its figures come from, what it can't show, how it works): a row
+/// with an info icon, a short `title` ("Where these figures come from") and a caret, closed by default; a click opens
+/// the full `text` under it (paragraphs split at blank lines), and the app remembers it open or closed (`key`, unique
+/// to this explanation, keeps that across starts). Nothing that changes what to do right now goes here: that is a
+/// [`callout`] or a [`banner`].
+pub fn explain(ui: &mut Ui, key: &str, title: &str, text: &str) {
+    explain_with(ui, key, title, |ui| {
+        for para in text.split("\n\n").filter(|p| !p.trim().is_empty()) {
+            ui.add(egui::Label::new(role::SECONDARY.paragraph(para.trim())).wrap());
+        }
+    });
+}
+
+/// [`explain`] with content of its own when open (several notes, a list).
+pub fn explain_with(ui: &mut Ui, key: &str, title: &str, add: impl FnOnce(&mut Ui)) {
+    use egui_phosphor::regular as icon;
+    let id = egui::Id::new(("explain", key));
+    let mut open = ui.data_mut(|d| *d.get_persisted_mut_or(id, false));
+    let caret = if open { icon::CARET_UP } else { icon::CARET_DOWN };
+    let galley = ui.painter().layout_no_wrap(title.to_owned(), role::SECONDARY.semibold().font(), pal::DIM);
+    let lead = 16.0 + space::S8;
+    let size = Vec2::new(lead + galley.size().x + space::S8 + 12.0, galley.size().y.max(20.0) + 4.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    resp.widget_info(|| WidgetInfo::selected(WidgetType::CollapsingHeader, true, open, title));
+    if resp.clicked() {
+        open = !open;
+        ui.data_mut(|d| d.insert_persisted(id, open));
+    }
+    if ui.is_rect_visible(rect) {
+        let ink = if resp.hovered() { pal::TEXT } else { pal::DIM };
+        let p = ui.painter();
+        let y = rect.center().y;
+        p.text(Pos2::new(rect.left() + 8.0, y), Align2::CENTER_CENTER, icon::INFO, FontId::proportional(15.0), ink);
+        p.galley(Pos2::new(rect.left() + lead, y - galley.size().y / 2.0), galley.clone(), ink);
+        p.text(Pos2::new(rect.left() + lead + galley.size().x + space::S8 + 6.0, y), Align2::CENTER_CENTER, caret, FontId::proportional(12.0), ink);
+        if resp.has_focus() {
+            p.rect_stroke(rect.expand(2.0), corner::CHIP, Stroke::new(2.0, pal::ACCENT), egui::StrokeKind::Outside);
+        }
+    }
+    if open {
+        ui.add_space(space::S4);
+        // Under the title, in from the icon; at most a comfortable reading width.
+        ui.horizontal_top(|ui| {
+            ui.add_space(lead);
+            ui.vertical(|ui| {
+                ui.set_max_width((ui.available_width()).min(820.0));
+                ui.spacing_mut().item_spacing.y = space::S8;
+                add(ui);
+            });
+        });
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Text and figures
 
