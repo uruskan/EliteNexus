@@ -376,7 +376,7 @@ order, each step its own change:
      and two in a narrow window (presets as a `kv_list` with a `figure_row`; conflicts and missing essentials each a
      figure, zeros in `DIM`, over a `capped_list`; devices as two-line rows), then a `filter_card` (search, a `select` of contexts, a `chip_toggle`, Reload and the
      reference card) over a `results_line` and a `widgets::table` whose action cell is the name over its category; the
-     page scrolls itself and the table keeps at least 320 pt. Its fallback warning is a `banner`.
+     page scrolls itself, the whole table with it (no scroll window of its own). Its fallback warning is a `banner`.
    * **Main merged in** on 1 December 2026 (0.8.2: the update banner, DirectX 12, the mixed-DPI fix): the update
      banner is a `banner` above the page header; Fleet › Plan a loadout's module list keeps its 340-pt height wherever
      the slot is (GitHub issue #30: a `ScrollArea` needs `min_scrolled_height` as well as `max_height` inside a scrolling
