@@ -10,7 +10,7 @@
 use crate::jobs::Job;
 use crate::theme::{display, pal, size};
 use crate::widgets;
-use egui::{Align, CornerRadius, Frame, Layout, Margin, RichText, Ui, Vec2};
+use egui::{Align, CornerRadius, Frame, Layout, Margin, RichText, Ui};
 use egui_phosphor::regular as icon;
 use nexus_update::{archive, install, notes, Asset, Manifest, Version};
 use serde::{Deserialize, Serialize};
@@ -731,7 +731,7 @@ impl Updater {
                 }
             } else {
                 let busy = self.check.is_some();
-                if ui.add_enabled(!busy, egui::Button::new(RichText::new(if busy { "Checking…" } else { "Check now" }).size(size::CALLOUT).color(pal::TEXT)).corner_radius(CornerRadius::same(255)).min_size(Vec2::new(0.0, 30.0))).clicked() {
+                if ui.add_enabled_ui(!busy, |ui| widgets::button(ui, if busy { "Checking…" } else { "Check now" })).inner.clicked() {
                     action = Some("check");
                 }
             }
