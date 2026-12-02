@@ -171,6 +171,19 @@ release time that section becomes the new version and the release workflow publi
   essentials and devices in four cards, each count over its list, then one card of filters over
   the actions table, each action over its category; the page scrolls as a whole, and the warning that the bindings
   shown aren't the ones the game uses is a yellow banner.
+- **Settings, Accounts & sync, the welcome and Ask are redesigned.** **Settings**: each section is a card in two
+  columns, every row a setting with a line saying what it does and its control at the right; folders and the voice go
+  across the card under their label, so a long path wraps instead of being cut off, and a folder's field has
+  **Browse…** beside it. The journal's figures head its card, with its state as a dot and a word. Speech rate, volume,
+  how long banners stay, the high-value threshold and the planet-view height are number fields with − and +, and what
+  happened (a voice test, a folder you entered, the last screenshot) is a note in the card. **Accounts & sync**: the
+  promise (off until you switch it on, keys kept on this PC, history never uploaded) is a banner at the top, and each
+  service is a card with its state as a tag (Off, Sharing, Syncing, Paused, Error) and what it sends and never sends as
+  tags; a key is a masked field with **Save** and **Remove**, and the last upload, a pause or an error is a note in the
+  card. Before a commander is loaded, the journal problem is a banner over the journal folder's card. The **welcome**
+  shows what your journals hold as figures. **Ask**: your questions are tinted bubbles at the right, the answers sit at
+  the left with the sources each used as quiet rows over them, and the question box stays at the bottom; setup is a
+  card with numbered steps and a masked key field.
 - **Monospaced text** (the HUD colour matrix you paste in, a Logbook event's JSON, the likelihoods of a body's
   predicted species on Exploration) is set in Hack, the font that comes with Elite Nexus, on Windows too. It was
   Cascadia Mono or Consolas from Windows, so it looked different there than on Linux and macOS.
