@@ -73,6 +73,8 @@ pub struct NexusApp {
     notices: Vec<crate::notices::Notice>,
     /// settings.json couldn't be read (or copied aside), so it isn't saved over this run.
     settings_read_only: bool,
+    /// A click in the header bar's capsule, done once the page has drawn.
+    cap_action: Option<CapAction>,
     /// `--tab sidebar-full` / `sidebar-icons` (`-hover`: the edge's arrow drawn hovered): the sidebar for a screenshot,
     /// never saved.
     sidebar_shot: Option<(crate::settings::SidebarSize, bool)>,
@@ -260,6 +262,7 @@ impl NexusApp {
             settings,
             notices,
             settings_read_only,
+            cap_action: None,
             sidebar_shot,
             data_dir,
             page,
@@ -793,7 +796,14 @@ impl NexusApp {
             widgets::set_bar_click(&ctx, clicked);
         }
         ui.add_space(m.gap_under - ui.spacing().item_spacing.y);
-        match action {
+        // Done once the page has drawn ([`Self::apply_cap_action`]): opening another page here would draw its body
+        // under this page's bar for a frame.
+        self.cap_action = action;
+    }
+
+    /// What a click in the header bar's capsule asked for, done after the page has drawn this frame.
+    fn apply_cap_action(&mut self) {
+        match self.cap_action.take() {
             Some(CapAction::MarketDb) => {
                 self.page = Page::Market;
                 self.market_ui.tab = pages::market::Tab::Database;
@@ -1908,6 +1918,7 @@ impl NexusApp {
         egui::CentralPanel::default()
             .frame(Frame::new().fill(pal::WINDOW).inner_margin(Margin { left: side, right: side, top: 10, bottom: 16 }))
             .show(ui, |ui| self.content(ui));
+        self.apply_cap_action();
         if !self.settings.welcomed && (self.shot.is_none() || self.overrides.tab.as_deref() == Some("welcome")) && matches!(self.core.status.read().phase, Phase::Live) {
             let files = self.core.status.read().files;
             let ctx = ui.ctx().clone();
