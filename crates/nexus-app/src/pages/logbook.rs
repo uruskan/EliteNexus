@@ -278,10 +278,12 @@ fn journal(ui: &mut Ui, st: &mut LogbookUi, index: &Arc<RwLock<JournalIndex>>) {
         st.selected = Some(idx.len() - 1);
     }
     let mut go = std::mem::take(&mut st.search_now);
+    // The picker 200 and the field 300 wide (as the other tabs' search): in a 1000-point window the row still has room
+    // for the closed results line's icon and count, so that line gives its row back.
     widgets::filter_card(ui, |f| {
         f.field("Event", "Only events of one kind, by the journal's own name; beside each, how many your journals hold", |ui| {
             let current = st.event.map(|id| idx.name(id).to_string()).unwrap_or_else(|| "All events".into());
-            egui::ComboBox::from_id_salt("evfilter").width(240.0).selected_text(current).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("evfilter").width(200.0).selected_text(current).show_ui(ui, |ui| {
                 if ui.selectable_label(st.event.is_none(), format!("All events ({})", group_digits(idx.len() as i64))).clicked() {
                     st.event = None;
                     st.selected = None;
@@ -298,7 +300,7 @@ fn journal(ui: &mut Ui, st: &mut LogbookUi, index: &Arc<RwLock<JournalIndex>>) {
             "Search every line",
             "Finds the words anywhere in an event's line, in every journal file: a system, a station, a commander, a material. Press Search or Enter; reading every file can take a moment.",
             |ui| {
-                let resp = widgets::search_field(ui, &mut st.search, "A system, a station, a commander…", 380.0);
+                let resp = widgets::search_field(ui, &mut st.search, "A system, a station, a commander…", 300.0);
                 go |= resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             },
         );
