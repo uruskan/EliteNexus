@@ -577,40 +577,30 @@ impl NexusApp {
 
     /// The toolbar capsule's items, left to right: credits, the EDDN feed, uploads sent this session, their pause, the
     /// live state. `short` 1 gives the credits in short and leaves out the feed's trend line; 2 also the feed's name,
-    /// the uploads still queued and what the pause is for (their tooltips still say).
-    fn toolbar_items(&self, status: &crate::core::CoreStatus, short: u8) -> Vec<CapItem> {
+    /// the uploads still queued and what the pause is for (their tooltips still say). `widest`: the items as wide as
+    /// they can grow with the current settings, for [`capsule_room`] (see there); `short` is then 0.
+    fn toolbar_items(&self, status: &crate::core::CoreStatus, short: u8, widest: bool) -> Vec<CapItem> {
         let mut items = Vec::new();
         let model = self.core.model.read();
         let gs = model.active();
         if let Some(gs) = gs {
-            let cr = gs.cmdr.credits;
+            let cr = if widest { widest_count(gs.cmdr.credits, 99_999_999_999) } else { gs.cmdr.credits };
             let figure = if short > 0 { nexus_data::names::compact_credits(cr) } else { nexus_data::names::group_digits(cr) };
             items.push(CapItem::new(&[(&figure, CAP_FIGURE), (" Cr", CAP_UNIT)]).tip("Credit balance"));
         }
         if let Some((connected, per_min)) = self.market.feed_state() {
             // `--demo` screenshots: the rate where the sample line ends, not the few seconds the run has been connected.
             let per_min = if self.overrides.demo && self.shot.is_some() { self.eddn_trend.back().map_or(per_min, |v| *v as u64) } else { per_min };
-            let mut tip = "Live market feed from EDDN: messages received in the last minute.".to_string();
-            let item = if connected {
-                let rate = format!("{per_min}/min");
-                let mut item = if short > 1 { CapItem::new(&[(&rate, CAP_FIGURE)]) } else { CapItem::new(&[("EDDN ", CAP_DIM), (&rate, CAP_FIGURE)]) };
-                if short == 0 && self.eddn_trend.len() >= 2 {
-                    item.trend = self.eddn_trend.iter().copied().collect();
-                    tip += " The line shows how that went over the last ten minutes (since Elite Nexus started, if that's less).";
-                }
-                item.dot(pal::GOOD)
-            } else {
-                tip = "Connecting to EDDN's live market feed.".to_string();
-                CapItem::new(&[("EDDN…", CAP_DIM)]).dot(pal::WARN)
-            };
-            items.push(item.action(CapAction::MarketDb).tip(tip + " Click for the market database."));
+            let item = if widest { widest_feed_item() } else { feed_item(connected, per_min, &self.eddn_trend, short) };
+            items.push(item);
         }
         if self.sync.any_enabled() {
             let st = self.sync.status();
             let all = [&st.eddn, &st.edsm, &st.inara, &st.edastro];
             let sent: u64 = all.iter().map(|x| x.sent).sum();
             let queued: usize = all.iter().map(|x| x.queued).sum();
-            let trouble = all.iter().any(|x| x.paused.is_some() || (x.last_error.is_some() && x.last_success.is_none()));
+            let (sent, queued) = if widest { (widest_count(i64::try_from(sent).unwrap_or(i64::MAX), 99_999) as u64, queued.max(999)) } else { (sent, queued) };
+            let trouble = widest || all.iter().any(|x| x.paused.is_some() || (x.last_error.is_some() && x.last_success.is_none()));
             let sent = nexus_data::names::group_digits(i64::try_from(sent).unwrap_or(i64::MAX));
             let waiting = format!(" · {queued} queued");
             let mut parts = vec![("Sent ", CAP_DIM), (sent.as_str(), CAP_FIGURE)];
@@ -683,7 +673,9 @@ impl NexusApp {
         let tabs_w = tabs.as_ref().map_or(0.0, |t| widgets::bar_tabs_width(ui, &t.labels));
         let buttons = if self.settings.overlay.enabled { 3.0 } else { 2.0 };
         let buttons_w = buttons * CAP_H + (buttons - 1.0) * space::S8;
-        let cap_w = capsule_width(ui, &self.toolbar_items(&status, 0));
+        // The capsule at its widest for the current settings, not as it is now: the feed connecting and then showing its
+        // rate, or the credits gaining a digit, must not move the page under the bar.
+        let cap_w = capsule_room(ui, self.toolbar_items(&status, 0, true));
         let tabs_need = if tabs.is_some() { BAR_SEP_BEFORE + 1.0 + BAR_SEP_AFTER + tabs_w } else { 0.0 };
         let need = BAR_PAD_L + title_w + line_w + tabs_need + space::S16 + cap_w + space::S8 + buttons_w + BAR_PAD_R;
         // One row or two: remembered per page, so a window dragged across the edge, or a figure that grows by a digit,
@@ -757,12 +749,12 @@ impl NexusApp {
             // title whole, and shorter still to keep the title whole. On one row everything fits at its natural width.
             let beside_one = title_w + line_w + if one_row { tabs_need } else { 0.0 };
             let fits = |items: &[CapItem], beside: f32| capsule_width(ui, items) <= ui.available_width() - beside - space::S16;
-            let mut items = self.toolbar_items(&status, 0);
+            let mut items = self.toolbar_items(&status, 0, false);
             if !fits(&items, beside_one) {
-                items = self.toolbar_items(&status, 1);
+                items = self.toolbar_items(&status, 1, false);
             }
             if !fits(&items, title_w) {
-                items = self.toolbar_items(&status, 2);
+                items = self.toolbar_items(&status, 2, false);
             }
             action = toolbar_capsule(ui, &items);
         }
@@ -1433,6 +1425,49 @@ fn capsule_width(ui: &Ui, items: &[CapItem]) -> f32 {
     2.0 * CAP_PAD + widths + items.len().saturating_sub(1) as f32 * (2.0 * CAP_GAP + 1.0)
 }
 
+/// The room the header bar keeps for the capsule when it decides one row or two: the capsule of `widest` items
+/// (`toolbar_items(.., widest: true)`, whose last item is the live state) with the widest state label. So the bar's
+/// height changes only with the window, the page or a setting, never with what the feed or the game is doing.
+fn capsule_room(ui: &Ui, mut items: Vec<CapItem>) -> f32 {
+    let mut room: f32 = 0.0;
+    for label in ["Live", "Offline", "Loading", "Error"] {
+        if let Some(last) = items.last_mut() {
+            *last = CapItem::new(&[(label, CAP_TEXT)]).dot(pal::GOOD);
+        }
+        room = room.max(capsule_width(ui, &items));
+    }
+    room
+}
+
+/// A count for the widest capsule: one digit more than `n`, and never under `floor`, so it holds still while `n` grows.
+fn widest_count(n: i64, floor: i64) -> i64 {
+    n.max(0).saturating_mul(10).saturating_add(9).max(floor)
+}
+
+/// The EDDN feed's item in the capsule: `connected` with its rate per minute (`short` 0 adds the `trend` line, 2 drops
+/// the feed's name), or still connecting.
+fn feed_item(connected: bool, per_min: u64, trend: &VecDeque<f64>, short: u8) -> CapItem {
+    let mut tip = "Live market feed from EDDN: messages received in the last minute.".to_string();
+    let item = if connected {
+        let rate = format!("{per_min}/min");
+        let mut item = if short > 1 { CapItem::new(&[(&rate, CAP_FIGURE)]) } else { CapItem::new(&[("EDDN ", CAP_DIM), (&rate, CAP_FIGURE)]) };
+        if short == 0 && trend.len() >= 2 {
+            item.trend = trend.iter().copied().collect();
+            tip += " The line shows how that went over the last ten minutes (since Elite Nexus started, if that's less).";
+        }
+        item.dot(pal::GOOD)
+    } else {
+        tip = "Connecting to EDDN's live market feed.".to_string();
+        CapItem::new(&[("EDDN…", CAP_DIM)]).dot(pal::WARN)
+    };
+    item.action(CapAction::MarketDb).tip(tip + " Click for the market database.")
+}
+
+/// The feed's item at its widest: connected, five figures a minute and the trend line.
+fn widest_feed_item() -> CapItem {
+    feed_item(true, 99_999, &VecDeque::from([0.0, 0.0]), 0)
+}
+
 /// The toolbar capsule as docs/DESIGN.md draws it: its items in a row with hairlines between them, those that do
 /// something lit on hover. Returns the action of the item clicked.
 fn toolbar_capsule(ui: &mut Ui, items: &[CapItem]) -> Option<CapAction> {
@@ -1973,6 +2008,51 @@ mod tests {
         // Settings that can't save says so beside its title (the app passes no tooltip then).
         assert_eq!(title_line("Changes aren't saved this run", ""), ("Changes aren't saved this run", ""));
         assert_eq!(title_line("", ""), ("", ""));
+    }
+
+    /// One row or two is decided with the capsule at its widest, so the feed connecting ("EDDN…") and then showing its
+    /// rate and trend line, or the credits and uploads gaining a digit, never changes the bar's height. The case: a page
+    /// whose bar fits on one row while the feed connects and wouldn't once the rate shows.
+    #[test]
+    fn the_header_bar_keeps_its_rows_whatever_the_feed_is_doing() {
+        use super::{capsule_room, capsule_width, feed_item, widest_count, widest_feed_item, CapItem, CAP_FIGURE, CAP_TEXT, CAP_UNIT};
+        use std::collections::VecDeque;
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let item = |text: &str| CapItem::new(&[(text, CAP_FIGURE), (" Cr", CAP_UNIT)]);
+        let state = || CapItem::new(&[("Live", CAP_TEXT)]).dot(crate::theme::pal::GOOD);
+        let trend: VecDeque<f64> = (0..20).map(|i| f64::from(i % 7) * 10.0).collect();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let now = |feed: CapItem| capsule_width(ui, &[item("27,625,680,057"), feed, state()]);
+            let connecting = now(feed_item(false, 0, &trend, 0));
+            let busy = now(feed_item(true, 4_821, &trend, 0));
+            let quiet = now(feed_item(true, 7, &VecDeque::new(), 0));
+            let room = capsule_room(ui, vec![item(&nexus_data::names::group_digits(widest_count(27_625_680_057, 99_999_999_999))), widest_feed_item(), state()]);
+            assert!(busy > connecting + 40.0, "the edge case: connecting {connecting}, busy {busy}");
+            for w in [connecting, busy, quiet] {
+                assert!(w <= room, "{w} > room {room}");
+            }
+            // Room for everything else plus the capsule, in a window where the capsule as it is now flips the answer.
+            let rest = 1_200.0;
+            let bar = rest + connecting + 10.0;
+            assert!(crate::widgets::bar_one_row(rest + connecting, bar, None));
+            assert!(!crate::widgets::bar_one_row(rest + busy, bar, None));
+            let mut rows = Vec::new();
+            let mut was = None;
+            for _feed in [connecting, busy, connecting, quiet, busy] {
+                let one = crate::widgets::bar_one_row(rest + room, bar, was);
+                was = Some(one);
+                rows.push(one);
+            }
+            assert!(rows.iter().all(|r| *r == rows[0]), "{rows:?}");
+            // A credit balance that gains a digit stays inside the room too.
+            assert_eq!(widest_count(27_625_680_057, 99_999_999_999), 276_256_800_579);
+            assert_eq!(widest_count(1_000, 99_999_999_999), 99_999_999_999);
+            assert_eq!(widest_count(-5, 99_999), 99_999);
+            let richer = capsule_width(ui, &[item("276,256,800,570"), feed_item(true, 4_821, &trend, 0), state()]);
+            assert!(richer <= room, "{richer} > room {room}");
+        });
+        out.textures_delta.clear();
     }
 
     /// The next system goes on the clipboard after a jump: not after the journals are read again, nor when another

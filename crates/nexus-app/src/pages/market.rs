@@ -1504,10 +1504,11 @@ pub fn show(ui: &mut Ui, gs: &GameState, svc: &mut MarketService, st: &mut Marke
     // The Station tab, whose markets fill the window, has what its freshness dots mean along the page's bottom, as a table
     // card's foot, and gets everything above it.
     let full = ui.available_rect_before_wrap();
-    let bar_h = foot_height(ui, full.width() - COL_GAP);
+    // The bar ends where the header bar and the markets do, the page's gutter short of its edge.
+    let bar_h = foot_height(ui, full.width() - widgets::GUTTER - COL_GAP);
     // Closed, no bar at all: the markets take the whole height.
     let (station, bar) = station_layout(st.tab, bar_h);
-    let bar_rect = egui::Rect::from_min_max(egui::pos2(full.left() + COL_GAP / 2.0, full.bottom() - bar_h), egui::pos2(full.right() - COL_GAP / 2.0, full.bottom()));
+    let bar_rect = egui::Rect::from_min_max(egui::pos2(full.left() + COL_GAP / 2.0, full.bottom() - bar_h), egui::pos2(full.right() - widgets::GUTTER - COL_GAP / 2.0, full.bottom()));
     let body_rect = if bar { egui::Rect::from_min_max(full.min, egui::pos2(full.right(), bar_rect.top())) } else { full };
     ui.advance_cursor_after_rect(full);
     if bar {
@@ -5429,7 +5430,6 @@ fn tile_filters_slim(ui: &mut Ui, p: &mut MarketPrefs, filter: &mut String, clos
             ui.ctx().request_repaint();
         }
     });
-    ui.add_space(space::S8);
 }
 
 /// A count with what the view shows behind an info icon just left of it (`DIM`, the sentence in its tooltip): a
@@ -5484,7 +5484,11 @@ fn market_tiles(ui: &mut Ui, gs: &GameState, st: &mut MarketUi) -> Option<Nav> {
     };
     let count = format!("{n} of {MAX_TILES} open");
     let mut close_all = false;
-    {
+    // What sits above the markets ends where they do (they keep the page's gutter for their scroll bar), with the
+    // header bar.
+    let above_w = (room.width() - widgets::GUTTER).max(0.0);
+    ui.scope(|ui| {
+        ui.set_max_width(above_w);
         let (p, filter) = (&mut st.prefs, &mut st.tile_filter);
         if compact {
             tile_filters_slim(ui, p, filter, &mut close_all, what, &count);
@@ -5504,29 +5508,42 @@ fn market_tiles(ui: &mut Ui, gs: &GameState, st: &mut MarketUi) -> Option<Nav> {
                 });
             });
         }
+    });
+    if compact {
+        ui.add_space(space::S8);
     }
     if close_all {
         st.prefs.tiles.clear();
     }
     if n == 0 {
-        message_card(
-            ui,
-            icon::STOREFRONT,
-            "No market open",
-            "Pick one in the list, search for a station or carrier, or click a station's name anywhere on the Market page. Up to eight open side by side, and a market you open in the game opens here by itself.",
-        );
+        ui.scope(|ui| {
+            ui.set_max_width(above_w);
+            message_card(
+                ui,
+                icon::STOREFRONT,
+                "No market open",
+                "Pick one in the list, search for a station or carrier, or click a station's name anywhere on the Market page. Up to eight open side by side, and a market you open in the game opens here by itself.",
+            );
+        });
         return None;
     }
-    if !compact {
-        widgets::results_note(ui, STATION_NOTE_KEY, what, "", &count);
-    }
-    ui.add_space(space::S4);
     let live = match &st.tiles_live.last {
         Some(Ok(l)) => Some(l),
         _ => None,
     };
+    // (Scopes only around what is there: an empty one would still add a gap.)
+    if !compact {
+        ui.scope(|ui| {
+            ui.set_max_width(above_w);
+            widgets::results_note(ui, STATION_NOTE_KEY, what, "", &count);
+        });
+    }
+    ui.add_space(space::S4);
     if let Some(Err(e)) = &st.tiles_live.last {
-        widgets::banner(ui, widgets::Tone::Danger, "The markets couldn't be read", e);
+        ui.scope(|ui| {
+            ui.set_max_width(above_w);
+            widgets::banner(ui, widgets::Tone::Danger, "The markets couldn't be read", e);
+        });
     }
     let tiles = st.prefs.tiles.clone();
     let best = best_prices(live, &tiles);

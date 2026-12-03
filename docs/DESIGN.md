@@ -157,9 +157,12 @@ Inter, bundled, in its static weights. The canvas's 550 is Medium and its 650 is
    the sidebar's hover (`widgets::row_hover`). No accent bar. When the title, the figures line, the tabs, the capsule
    and the buttons fit on one row at their natural widths, the tabs sit on row 1 after a 1-pt hairline (bar 52 tall);
    otherwise on a second row 4 under it, starting 12 left of the title so the current pill's text lines up under it
-   (bar 88). The figures line is never dropped to make one row. Which one is decided each frame
-   (`widgets::bar_one_row`) and remembered per page: on two rows the bar goes back to one only with 24 pt to spare
-   (`BAR_ROW_HYSTERESIS`), so a window dragged across the edge or a figure that grows a digit doesn't make it flap.
+   (bar 88). The figures line is never dropped to make one row. The capsule counts at its widest for the current
+   settings (`capsule_room`: the feed on counts as its rate with the trend line, credits and uploads a digit longer,
+   the longest state), so the bar's height changes with the window, the page or a setting, never a few seconds after
+   start when the feed connects. Which one is decided each frame (`widgets::bar_one_row`) and remembered per page: on
+   two rows the bar goes back to one only with 24 pt to spare (`BAR_ROW_HYSTERESIS`), so a window dragged across the
+   edge doesn't make it flap. The Station tab's filter row and legend end with the bar, as its markets do.
    Too many for row 2, the tabs close up and then wrap inside the bar; roomy, none goes under More.
 
    Each page keeps its tabs as a `TABS` constant, so the bar knows them, and its height, before the page draws: the
