@@ -400,11 +400,15 @@ impl Writer {
             if !dirty.is_empty() {
                 dirty.sort_unstable();
                 dirty.dedup();
-                if let Err(e) = shared.stations.write().refresh(&self.conn, &dirty) {
-                    tracing::error!(error = %e, "station index refresh failed; reloading it");
-                    match StationIndex::load(&self.conn) {
-                        Ok(idx) => *shared.stations.write() = idx,
-                        Err(e) => tracing::error!(error = %e, "station index reload failed"),
+                // Read first, then lock: searches wait for the write lock only while memory is updated.
+                match StationIndex::read_entries(&self.conn, &dirty) {
+                    Ok(entries) => shared.stations.write().apply(entries),
+                    Err(e) => {
+                        tracing::error!(error = %e, "station index refresh failed; reloading it");
+                        match StationIndex::load(&self.conn) {
+                            Ok(idx) => *shared.stations.write() = idx,
+                            Err(e) => tracing::error!(error = %e, "station index reload failed"),
+                        }
                     }
                 }
             }

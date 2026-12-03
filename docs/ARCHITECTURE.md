@@ -179,6 +179,10 @@ UI pages ──► background jobs (jobs.rs) ──► galaxy read pool / Spansh
   minutes, while live items wait in the writer's channel and searches read beside it the slow way.
   `GalaxyDb::price_index` says which, for the pages; dropping the last handle interrupts a build, and the next open
   starts it again.
+* The station index and the commodity list (`Shared`) are behind `parking_lot` locks the writer takes after every
+  commit. No search holds either across SQL: rows are looked up one at a time (`StationIndex::lookup`) or named once
+  they're read, and the writer reads a commit's stations before it locks the index. Otherwise one long scan stalls the
+  writer, and with it every search that starts meanwhile (a waiting writer queues new readers behind it).
 
 ## Conventions
 

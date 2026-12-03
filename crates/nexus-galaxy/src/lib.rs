@@ -324,20 +324,24 @@ impl GalaxyDb {
         commodity: &str,
         max_age_hours: Option<f64>,
     ) -> Result<Option<CommoditySummary>> {
-        let conn = self.inner.pool.get()?;
-        let cache = self.inner.shared.commodities.read();
-        let Some(cid) = cache.resolve(commodity) else {
+        // The commodity list's lock only for the lookup, never across SQL: the writer takes it to add a commodity, and
+        // the UI thread reads it every frame, which would then wait for the whole query.
+        let found = {
+            let cache = self.inner.shared.commodities.read();
+            cache.resolve(commodity).map(|cid| (cid, cache.meta(cid).cloned()))
+        };
+        let Some((cid, meta)) = found else {
             return Ok(None);
         };
-        query::commodity_summary(&conn, &self.inner.shared.stations, &cache, query::Goods::One(cid), max_age_hours)
+        let conn = self.inner.pool.get()?;
+        query::commodity_summary(&conn, &self.inner.shared.stations, meta.as_ref(), query::Goods::One(cid), max_age_hours)
     }
 
     /// [`Self::commodity_summary`] for rare goods taken as one (see [`Self::search_rare_goods`]). Its
     /// symbol and name are empty: the caller names it. The average is the mean of each rare good's own.
     pub fn rare_goods_summary(&self, category: Option<&str>, max_age_hours: Option<f64>) -> Result<Option<CommoditySummary>> {
         let conn = self.inner.pool.get()?;
-        let cache = self.inner.shared.commodities.read();
-        query::commodity_summary(&conn, &self.inner.shared.stations, &cache, query::Goods::Rare(category), max_age_hours)
+        query::commodity_summary(&conn, &self.inner.shared.stations, None, query::Goods::Rare(category), max_age_hours)
     }
 
     /// Every market trading one commodity, newest update first, with both its prices (the query's
@@ -369,17 +373,30 @@ impl GalaxyDb {
     /// Station details + system + every market row with commodity names.
     pub fn station_market(&self, market_id: u64) -> Result<Option<StationMarket>> {
         let conn = self.inner.pool.get()?;
+        let Some((mut m, cids)) = query::station_market(&conn, market_id)? else {
+            return Ok(None);
+        };
+        // Names from the commodity list once the rows are read: its lock is never held across SQL.
         let cache = self.inner.shared.commodities.read();
-        let mut m = query::station_market(&conn, &cache, market_id)?;
-        if let Some(m) = &mut m {
-            // prohibited lists hold symbols (EDDN) or display names (Spansh): show names
-            for p in &mut m.prohibited {
-                if let Some(meta) = cache.resolve(p).and_then(|id| cache.meta(id)) {
-                    p.clone_from(&meta.name);
-                }
+        for (item, cid) in m.items.iter_mut().zip(cids) {
+            if let Some(meta) = cache.meta(cid) {
+                item.symbol.clone_from(&meta.symbol);
+                item.name.clone_from(&meta.name);
+                item.category.clone_from(&meta.category);
+            } else {
+                item.symbol = format!("#{cid}");
+                item.name.clone_from(&item.symbol);
             }
         }
-        Ok(m)
+        // prohibited lists hold symbols (EDDN) or display names (Spansh): show names
+        for p in &mut m.prohibited {
+            if let Some(meta) = cache.resolve(p).and_then(|id| cache.meta(id)) {
+                p.clone_from(&meta.name);
+            }
+        }
+        drop(cache);
+        m.items.sort_by(|a, b| a.category.cmp(&b.category).then_with(|| a.name.cmp(&b.name)));
+        Ok(Some(m))
     }
 
     pub fn station(&self, market_id: u64) -> Result<Option<StationInfo>> {

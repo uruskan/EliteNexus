@@ -11,6 +11,9 @@ release time that section becomes the new version and the release workflow publi
 
 ### Fixed
 
+- **A long search held up the others**: while Abnormal prices scanned the galaxy, a market report from the live feed
+  made every other search, and the feed itself, wait until the scan was done (half a second with the database in
+  memory, several seconds straight after a start). Searches and the feed no longer wait for each other.
 - **The window grew and closed when moved between screens** (Windows 11): dragged between monitors set to different
   display scales, the window could get bigger with every move until Elite Nexus closed. It now takes the size and
   place Windows suggests. Older Windows versions keep the old behaviour.

@@ -1,6 +1,6 @@
 //! Read connections and the query implementations (run on the caller's thread).
 
-use crate::commodities::CommodityCache;
+use crate::commodities::CommodityMeta;
 use crate::error::Result;
 use crate::index::{StationFilter, StationIndex};
 use crate::model::*;
@@ -268,7 +268,6 @@ pub(crate) fn search_commodity(
             q.min_quantity.max(1),
             age_cutoff(q.max_age_hours)
         ])?;
-        let idx = index.read();
         let mut last_price = None;
         while let Some(r) = rows.next()? {
             let price: i64 = r.get(1)?;
@@ -276,10 +275,10 @@ pub(crate) fn search_commodity(
                 break;
             }
             let market_id: i64 = r.get(0)?;
-            let Some(st) = idx.get(market_id) else {
+            let Some(st) = StationIndex::lookup(index, market_id) else {
                 continue;
             };
-            if !filter.passes(st) {
+            if !filter.passes(&st) {
                 continue;
             }
             let d = match (q.origin, st.pos) {
@@ -429,17 +428,18 @@ fn rare_average(conn: &Connection, category: Option<&str>) -> Result<Option<i64>
 }
 
 /// Galaxy-wide counts and extremes for one commodity, or rare goods taken as one (only the age limit
-/// applies). Rare goods have no symbol or name of their own: those stay empty.
+/// applies). Rare goods have no symbol or name of their own: those stay empty. `meta` is the one commodity's (`None`:
+/// unknown), copied out of the commodity list so its lock isn't held here.
 pub(crate) fn commodity_summary(
     conn: &Connection,
     index: &RwLock<StationIndex>,
-    cache: &CommodityCache,
+    meta: Option<&CommodityMeta>,
     goods: Goods,
     max_age_hours: Option<f64>,
 ) -> Result<Option<CommoditySummary>> {
     let (symbol, name, category, is_rare, average) = match goods {
         Goods::One(cid) => {
-            let Some(meta) = cache.meta(cid) else {
+            let Some(meta) = meta else {
                 return Ok(None);
             };
             (meta.symbol.clone(), meta.name.clone(), meta.category.clone(), meta.rare, crate::deals::global_average(conn, cid)?)
@@ -461,7 +461,6 @@ pub(crate) fn commodity_summary(
         newest_unix: None,
     };
     let cutoff = age_cutoff(max_age_hours);
-    let idx = index.read();
     // Markets, not rows: a carrier with buy orders for ten rare goods is one market buying them.
     let mut counted = rustc_hash::FxHashSet::default();
     for selling in [true, false] {
@@ -469,7 +468,7 @@ pub(crate) fn commodity_summary(
         let mut rows = stmt.query(params![goods.key(), 1, cutoff])?;
         while let Some(r) = rows.next()? {
             let market_id: i64 = r.get(0)?;
-            let Some(st) = idx.get(market_id) else {
+            let Some(st) = StationIndex::lookup(index, market_id) else {
                 continue;
             };
             let price: i64 = r.get(1)?;
@@ -513,7 +512,6 @@ pub(crate) fn latest_prices(
     // One entry per market and commodity, even when the market both sells and buys it.
     let mut cands: Vec<LatestCand> = Vec::new();
     {
-        let idx = index.read();
         let mut seen = rustc_hash::FxHashSet::default();
         for selling in [true, false] {
             let mut stmt = conn.prepare_cached(goods.rows(selling))?;
@@ -525,10 +523,10 @@ pub(crate) fn latest_prices(
             while let Some(r) = rows.next()? {
                 let market_id: i64 = r.get(0)?;
                 let cid = goods.cid(r)?;
-                let Some(st) = idx.get(market_id) else {
+                let Some(st) = StationIndex::lookup(index, market_id) else {
                     continue;
                 };
-                if !filter.passes(st) || seen.contains(&(market_id, cid)) {
+                if !filter.passes(&st) || seen.contains(&(market_id, cid)) {
                     continue;
                 }
                 let d = match (q.origin, st.pos) {
@@ -610,11 +608,9 @@ pub(crate) fn station(conn: &Connection, market_id: u64) -> Result<Option<Statio
         .optional()?)
 }
 
-pub(crate) fn station_market(
-    conn: &Connection,
-    cache: &CommodityCache,
-    market_id: u64,
-) -> Result<Option<StationMarket>> {
+/// A station's market as stored, each row's commodity id beside it (same order): the caller names them from the
+/// commodity list (and sorts them), so that its lock isn't held while these rows are read.
+pub(crate) fn station_market(conn: &Connection, market_id: u64) -> Result<Option<(StationMarket, Vec<i64>)>> {
     let sql =
         format!("SELECT {STATION_COLS}, s.prohibited FROM stations AS s WHERE s.market_id = ?1");
     let Some((station, prohibited)) = conn
@@ -655,30 +651,21 @@ pub(crate) fn station_market(
             },
         ))
     })?;
-    let mut items = Vec::new();
+    let (mut items, mut cids) = (Vec::new(), Vec::new());
     for row in rows {
-        let (cid, mut item) = row?;
-        if let Some(m) = cache.meta(cid) {
-            item.symbol.clone_from(&m.symbol);
-            item.name.clone_from(&m.name);
-            item.category.clone_from(&m.category);
-        } else {
-            item.symbol = format!("#{cid}");
-            item.name.clone_from(&item.symbol);
-        }
+        let (cid, item) = row?;
+        cids.push(cid);
         items.push(item);
     }
-    items.sort_by(|a, b| {
-        a.category
-            .cmp(&b.category)
-            .then_with(|| a.name.cmp(&b.name))
-    });
-    Ok(Some(StationMarket {
-        station,
-        system,
-        prohibited: json_strings(prohibited),
-        items,
-    }))
+    Ok(Some((
+        StationMarket {
+            station,
+            system,
+            prohibited: json_strings(prohibited),
+            items,
+        },
+        cids,
+    )))
 }
 
 pub(crate) fn stations_in_system(conn: &Connection, id64: u64) -> Result<Vec<StationInfo>> {

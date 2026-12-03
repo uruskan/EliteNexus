@@ -8,7 +8,7 @@
 //!    station in range has one, the commodity's average is looked up across the whole database.
 
 use crate::error::Result;
-use crate::index::StationFilter;
+use crate::index::{StationFilter, StationIndex};
 use crate::model::*;
 use crate::query::{MAX_RADIUS, ReadPool, station};
 use crate::station::Pad;
@@ -283,15 +283,14 @@ fn abnormal_prices(pool: &ReadPool, shared: &Shared, q: &DealQuery) -> Result<Ve
     let conn = pool.get()?;
     let mut rows: Vec<Row> = Vec::new();
     {
-        let idx = shared.stations.read();
         for sql in [priced, unpriced] {
             let mut stmt = conn.prepare_cached(sql)?;
             let mut it = stmt.query([cutoff])?;
             while let Some(r) = it.next()? {
                 let market: i64 = r.get(0)?;
-                // Station filters and distance from the in-memory index (no extra queries).
-                let Some(s) = idx.get(market) else { continue };
-                if !filter.passes(s) {
+                // Station filters and distance from the in-memory index (no extra queries; its lock only per row).
+                let Some(s) = StationIndex::lookup(&shared.stations, market) else { continue };
+                if !filter.passes(&s) {
                     continue;
                 }
                 let d = match (q.origin, s.pos) {
@@ -362,11 +361,17 @@ fn abnormal_prices(pool: &ReadPool, shared: &Shared, q: &DealQuery) -> Result<Ve
 
 /// Names and station details for the winning rows.
 fn finish(conn: &Connection, shared: &Shared, rows: &[Row], cands: Vec<Cand>) -> Result<Vec<Deal>> {
-    let commodities = shared.commodities.read();
-    let mut out = Vec::with_capacity(cands.len());
+    // The stations first, then the commodity list's lock for the names alone (never across SQL).
+    let mut found = Vec::with_capacity(cands.len());
     for c in cands {
+        if let Some(st) = station(conn, rows[c.row].market as u64)? {
+            found.push((c, st));
+        }
+    }
+    let commodities = shared.commodities.read();
+    let mut out = Vec::with_capacity(found.len());
+    for (c, st) in found {
         let r = &rows[c.row];
-        let Some(st) = station(conn, r.market as u64)? else { continue };
         let (symbol, name) = commodities
             .meta(r.cid)
             .map(|m| (m.symbol.clone(), m.name.clone()))
