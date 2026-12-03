@@ -215,9 +215,9 @@ pub struct NavUi {
     /// A one-click route was asked for: the planner's form scrolls into view on the next frame, so a button further down
     /// (the administration list's) shows what it did.
     reveal: bool,
-    /// The page scrolls down to the administration list until it's in (the Fleet carrier page's "Nearest carrier
-    /// administration"); with `true` (screenshot runs, `--tab plan-admin`) its "Plan the carrier's jumps there" is
-    /// pressed then.
+    /// The page scrolls down to the administration list once, when it first has something to show (the Fleet carrier
+    /// page's "Nearest carrier administration"); with `true` (screenshot runs, `--tab plan-admin`) its "Plan the
+    /// carrier's jumps there" is pressed then. Any pick of a planner drops it.
     to_admin: Option<bool>,
 }
 
@@ -305,13 +305,15 @@ impl NavUi {
         self.to_admin = Some(false);
     }
 
-    /// Shows another planner: a one-click route still waiting for it is dropped.
+    /// Shows another planner: a one-click route still waiting for it is dropped. Any pick (every route asked for picks
+    /// its planner) also drops a scroll down to the administration list still waiting for it.
     pub fn pick(&mut self, planner: Planner) {
         if planner != self.planner {
             self.autoplot = None;
             self.fell_back = false;
         }
         self.planner = planner;
+        self.to_admin = None;
     }
 }
 
@@ -1219,19 +1221,26 @@ fn admin_card(ui: &mut Ui, gs: &GameState, st: &mut NavUi, kind: Option<CarrierK
             widgets::footnote(ui, &source);
         }
     });
-    // Asked for from another page: the card in view until its list is in (it grows as it comes). As little scrolling as
-    // that takes (its top first when it's taller than the window): the card ends the page, and a scroll asked for past
-    // the page's end would leave the next one short.
-    if st.to_admin.is_some() {
+    // Asked for from another page: one scroll to the card, on the frame its list (or error) first shows, never while the
+    // search runs, so the page can be scrolled meanwhile and a search that never answers holds nothing. As little
+    // scrolling as that takes (its top first when it's taller than the window): the card ends the page, and a scroll
+    // asked for past the page's end would leave the next one short.
+    if st.to_admin.is_some() && admin_shown(st.admin.job.busy(), st.admin.job.last.as_ref(), &key) {
         ui.scroll_to_rect(Rect::from_min_max(start, Pos2::new(start.x + width, ui.cursor().min.y)), None);
-        let settled = !st.admin.job.busy() && match &st.admin.job.last {
-            Some(Ok(l)) => l.key == key,
-            Some(Err(_)) => true,
-            None => reference.is_empty(),
-        };
-        if settled {
-            st.to_admin = None;
-        }
+        st.to_admin = None;
+    }
+}
+
+/// The administration card has something to show for `key`: its list, an error, or (no system to measure from) its
+/// title alone. Not while a search runs, nor with a list held from another place.
+fn admin_shown(busy: bool, last: Option<&Result<AdminList, String>>, key: &(Near, String)) -> bool {
+    if key.1.is_empty() {
+        return true;
+    }
+    !busy && match last {
+        Some(Ok(l)) => l.key == *key,
+        Some(Err(_)) => true,
+        None => false,
     }
 }
 
@@ -2341,6 +2350,59 @@ mod tests {
         assert_eq!(st.autoplot, None);
         st.pick(Planner::Neutron);
         assert_eq!(st.planner, Planner::Neutron);
+    }
+
+    #[test]
+    fn a_scroll_to_the_administration_list_is_dropped_by_any_route_or_planner() {
+        // "Nearest carrier administration", then before the list is in: Route my ship here, another planner, a route
+        // plotted from another page (app.rs picks the planner), or the carrier's own route.
+        let asks: [fn(&mut NavUi); 5] = [
+            |st| st.route_ship_to("Orrere"),
+            |st| st.pick(Planner::Neutron),
+            |st| st.pick(Planner::InGame),
+            |st| st.pick(Planner::Carrier),
+            |st| st.route_carrier_to("Kruger 60"),
+        ];
+        for (i, ask) in asks.iter().enumerate() {
+            let mut st = NavUi::default();
+            st.show_admin();
+            ask(&mut st);
+            assert_eq!(st.to_admin, None, "ask {i}: opening the fleet carrier planner later shows its form, not the list");
+        }
+    }
+
+    #[test]
+    fn the_administration_list_scrolls_into_view_once_it_shows() {
+        let key = (Near::Me, "Leesti".to_string());
+        let list = |k: &(Near, String)| Ok(AdminList { key: k.clone(), stations: Vec::new(), total: Some(0), offline: None });
+        // While the search runs, nothing: the page stays where the commander scrolls it.
+        assert!(!admin_shown(true, None, &key));
+        assert!(!admin_shown(true, Some(&list(&key)), &key));
+        // A list held from another place waits for this one.
+        assert!(!admin_shown(false, Some(&list(&(Near::Me, "Sol".into()))), &key));
+        // The list for this place, or an error: now (and at once when it's already in).
+        assert!(admin_shown(false, Some(&list(&key)), &key));
+        assert!(admin_shown(false, Some(&Err("offline".into())), &key));
+        // No system to measure from: no search starts, so the card is all there is, even with an older list held.
+        let none = (Near::Me, String::new());
+        assert!(admin_shown(false, Some(&list(&(Near::Me, "Sol".into()))), &none));
+        assert!(admin_shown(true, None, &none));
+    }
+
+    #[test]
+    fn a_search_that_never_answers_holds_no_scroll() {
+        // A search task that ends without sending: the slot calls it running for good, so the scroll never comes (the
+        // page is never pinned), and the next pick drops the request.
+        let mut slot: Slot<Result<AdminList, String>> = Slot::default();
+        slot.run(&egui::Context::default(), || -> Result<AdminList, String> { std::panic::resume_unwind(Box::new("dropped")) });
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        slot.tick();
+        assert!(slot.busy());
+        assert!(!admin_shown(slot.busy(), slot.last.as_ref(), &(Near::Me, "Leesti".into())));
+        let mut st = NavUi::default();
+        st.show_admin();
+        st.pick(Planner::Exact);
+        assert_eq!(st.to_admin, None);
     }
 
     #[test]
