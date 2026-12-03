@@ -1,0 +1,62 @@
+SELECT market_id, buy, stock, updated FROM market WHERE commodity_id = ?1 AND buy > 0 AND stock > 0 AND stock >= ?2 AND updated >= ?3 ORDER BY buy ASC
+SELECT market_id, sell, demand, updated FROM market WHERE commodity_id = ?1 AND sell > 0 AND demand > 0 AND demand >= ?2 AND updated >= ?3 ORDER BY sell DESC
+SELECT m.market_id, m.buy, m.stock, m.updated, m.commodity_id, c.symbol, c.name FROM commodities AS c CROSS JOIN market AS m ON m.commodity_id = c.id WHERE c.is_rare = 1 AND (?1 IS NULL OR c.category = ?1) AND m.buy > 0 AND m.stock > 0 AND m.stock >= ?2 AND m.updated >= ?3 ORDER BY buy ASC
+SELECT m.market_id, m.sell, m.demand, m.updated, m.commodity_id, c.symbol, c.name FROM commodities AS c CROSS JOIN market AS m ON m.commodity_id = c.id WHERE c.is_rare = 1 AND (?1 IS NULL OR c.category = ?1) AND m.sell > 0 AND m.demand > 0 AND m.demand >= ?2 AND m.updated >= ?3 ORDER BY sell DESC
+SELECT market_id, buy, stock, updated FROM market WHERE commodity_id = ?1 AND buy > 0 AND stock > 0 AND stock >= ?2 AND updated >= ?3
+SELECT market_id, sell, demand, updated FROM market WHERE commodity_id = ?1 AND sell > 0 AND demand > 0 AND demand >= ?2 AND updated >= ?3
+SELECT m.market_id, m.buy, m.stock, m.updated, m.commodity_id, c.symbol, c.name FROM commodities AS c CROSS JOIN market AS m ON m.commodity_id = c.id WHERE c.is_rare = 1 AND (?1 IS NULL OR c.category = ?1) AND m.buy > 0 AND m.stock > 0 AND m.stock >= ?2 AND m.updated >= ?3
+SELECT m.market_id, m.sell, m.demand, m.updated, m.commodity_id, c.symbol, c.name FROM commodities AS c CROSS JOIN market AS m ON m.commodity_id = c.id WHERE c.is_rare = 1 AND (?1 IS NULL OR c.category = ?1) AND m.sell > 0 AND m.demand > 0 AND m.demand >= ?2 AND m.updated >= ?3
+SELECT name, type, system_name, system_id64, x, y, z, dist_ls, max_pad, is_carrier, is_planetary, carrier_access FROM stations WHERE market_id = ?1
+SELECT mean FROM market WHERE market_id = ?1 AND commodity_id = ?2
+SELECT id FROM commodities WHERE is_rare = 1 AND (?1 IS NULL OR category = ?1)
+SELECT mean FROM market WHERE commodity_id = ?1 AND sell > 0 AND demand > 0 AND mean > 0 LIMIT 64
+SELECT mean FROM market WHERE commodity_id = ?1 AND buy > 0 AND stock > 0 AND mean > 0 LIMIT 64
+SELECT m.buy, m.sell, m.mean, m.stock, m.demand, m.updated, s.name, s.type, s.system_name, s.dist_ls, s.max_pad, s.is_carrier, s.is_planetary, s.carrier_access FROM market AS m JOIN stations AS s ON s.market_id = m.market_id WHERE m.market_id = ?1 AND m.commodity_id = ?2
+SELECT s.market_id, s.name, s.type, s.system_name, s.system_id64, s.x, s.y, s.z, s.dist_ls, s.max_pad, s.is_carrier, s.is_planetary, s.is_odyssey_settlement, s.services, s.mat_trader, s.tech_broker, s.economy, s.second_economy, s.faction, s.faction_state, s.government, s.allegiance, s.carrier_access, s.updated, s.market_updated, s.n_commodities FROM stations AS s WHERE s.market_id = ?1
+SELECT s.market_id, s.name, s.type, s.system_name, s.system_id64, s.x, s.y, s.z, s.dist_ls, s.max_pad, s.is_carrier, s.is_planetary, s.is_odyssey_settlement, s.services, s.mat_trader, s.tech_broker, s.economy, s.second_economy, s.faction, s.faction_state, s.government, s.allegiance, s.carrier_access, s.updated, s.market_updated, s.n_commodities, s.prohibited FROM stations AS s WHERE s.market_id = ?1
+SELECT commodity_id, buy, sell, mean, stock, stock_bracket, demand, demand_bracket, updated FROM market WHERE market_id = ?1
+SELECT s.market_id, s.name, s.type, s.system_name, s.system_id64, s.x, s.y, s.z, s.dist_ls, s.max_pad, s.is_carrier, s.is_planetary, s.is_odyssey_settlement, s.services, s.mat_trader, s.tech_broker, s.economy, s.second_economy, s.faction, s.faction_state, s.government, s.allegiance, s.carrier_access, s.updated, s.market_updated, s.n_commodities FROM stations AS s WHERE s.system_id64 = ?1 ORDER BY s.dist_ls
+SELECT s.market_id, s.name, s.type, s.system_name, s.system_id64, s.x, s.y, s.z, s.dist_ls, s.max_pad, s.is_carrier, s.is_planetary, s.is_odyssey_settlement, s.services, s.mat_trader, s.tech_broker, s.economy, s.second_economy, s.faction, s.faction_state, s.government, s.allegiance, s.carrier_access, s.updated, s.market_updated, s.n_commodities FROM stations AS s WHERE s.name LIKE ?1 ESCAPE '\' ORDER BY s.market_updated DESC LIMIT ?2
+SELECT s.market_id, s.name, s.type, s.system_name, s.system_id64, s.x, s.y, s.z, s.dist_ls, s.max_pad, s.is_carrier, s.is_planetary, s.is_odyssey_settlement, s.services, s.mat_trader, s.tech_broker, s.economy, s.second_economy, s.faction, s.faction_state, s.government, s.allegiance, s.carrier_access, s.updated, s.market_updated, s.n_commodities FROM stations AS s WHERE s.market_updated > 0 ORDER BY s.market_updated DESC LIMIT ?1
+SELECT sy.id64, sy.name, sy.x, sy.y, sy.z, sy.population, sy.allegiance, sy.government, sy.economy, sy.second_economy, sy.security, sy.controlling_faction, sy.controlling_faction_state, sy.controlling_power, sy.powerplay_state, sy.powers, sy.updated FROM systems AS sy WHERE sy.id64 = ?1
+SELECT sy.id64, sy.name, sy.x, sy.y, sy.z, sy.population, sy.allegiance, sy.government, sy.economy, sy.second_economy, sy.security, sy.controlling_faction, sy.controlling_faction_state, sy.controlling_power, sy.powerplay_state, sy.powers, sy.updated FROM systems AS sy WHERE sy.name_lower = ?1 ORDER BY (sy.x IS NULL), sy.updated DESC LIMIT 1
+SELECT sy.id64, sy.name, sy.x, sy.y, sy.z, sy.population, sy.allegiance, sy.government, sy.economy, sy.second_economy, sy.security, sy.controlling_faction, sy.controlling_faction_state, sy.controlling_power, sy.powerplay_state, sy.powers, sy.updated FROM systems AS sy WHERE sy.name_lower >= ?1 AND sy.name_lower < ?2 ORDER BY sy.name_lower LIMIT ?3
+SELECT sy.id64, sy.name, sy.x, sy.y, sy.z, sy.population, sy.allegiance, sy.government, sy.economy, sy.second_economy, sy.security, sy.controlling_faction, sy.controlling_faction_state, sy.controlling_power, sy.powerplay_state, sy.powers, sy.updated FROM systems_rtree AS r CROSS JOIN systems AS sy ON sy.id64 = r.id WHERE r.max_x >= ?1 AND r.min_x <= ?2 AND r.max_y >= ?3 AND r.min_y <= ?4 AND r.max_z >= ?5 AND r.min_z <= ?6
+SELECT faction, influence, state, government, allegiance, happiness, active_states, pending_states, recovering_states, updated FROM system_factions WHERE system_id64 = ?1 ORDER BY influence DESC, faction
+SELECT sy.name, rs.system_id64, sy.x, sy.y, sy.z, rs.body_name, rs.ring_type, rs.signal, rs.count, rs.updated FROM ring_signals AS rs CROSS JOIN systems AS sy ON sy.id64 = rs.system_id64 WHERE rs.signal = ?1 AND rs.count >= ?2 AND sy.x BETWEEN ?3 AND ?4 AND sy.y BETWEEN ?5 AND ?6 AND sy.z BETWEEN ?7 AND ?8
+SELECT ts, buy, sell FROM price_history WHERE market_id = ?1 AND commodity_id = ?2 ORDER BY ts
+SELECT m.buy, m.sell, s.history_since FROM market AS m JOIN stations AS s ON s.market_id = m.market_id WHERE m.market_id = ?1 AND m.commodity_id = ?2
+SELECT (SELECT COUNT(*) FROM systems), (SELECT COUNT(*) FROM commodities), (SELECT COUNT(*) FROM system_factions), (SELECT COUNT(*) FROM ring_signals)
+SELECT system_id64, body_id, name, planet_class, atmosphere, atmosphere_type, gravity_g, temperature_k, pressure_atm, volcanism, terraform_state, distance_ls, landable, scan_updated, was_discovered, discovered_seen, was_mapped, mapped_seen, was_footfalled, footfall_seen, footfall_source, bio_signals, geo_signals, genera, signals_updated, updated, source, checked_online FROM bodies WHERE system_id64 = ?1 ORDER BY body_id
+SELECT system_id64, body_id, name, planet_class, atmosphere, atmosphere_type, gravity_g, temperature_k, pressure_atm, volcanism, terraform_state, distance_ls, landable, scan_updated, was_discovered, discovered_seen, was_mapped, mapped_seen, was_footfalled, footfall_seen, footfall_source, bio_signals, geo_signals, genera, signals_updated, updated, source, checked_online FROM bodies WHERE name = ?1 ORDER BY updated DESC LIMIT 1
+SELECT system_id64, body_id, name, planet_class, atmosphere, atmosphere_type, gravity_g, temperature_k, pressure_atm, volcanism, terraform_state, distance_ls, landable, scan_updated, was_discovered, discovered_seen, was_mapped, mapped_seen, was_footfalled, footfall_seen, footfall_source, bio_signals, geo_signals, genera, signals_updated, updated, source, checked_online FROM bodies WHERE name >= ?1 AND name < ?2 ORDER BY name LIMIT ?3
+SELECT system_id64, body_id, name, planet_class, atmosphere, atmosphere_type, gravity_g, temperature_k, pressure_atm, volcanism, terraform_state, distance_ls, landable, scan_updated, was_discovered, discovered_seen, was_mapped, mapped_seen, was_footfalled, footfall_seen, footfall_source, bio_signals, geo_signals, genera, signals_updated, updated, source, checked_online FROM bodies WHERE system_id64 = ?1 AND body_id = ?2
+SELECT sy.id64, sy.name, sy.x, sy.y, sy.z, sy.government, sy.security, sy.allegiance, sy.population, sy.controlling_faction, c.faction1, c.faction2, c.kind, c.status, c.stake1, c.stake2, c.won1, c.won2, c.updated FROM system_conflicts AS c CROSS JOIN systems AS sy ON sy.id64 = c.system_id64 WHERE c.updated >= ?1 AND c.status IN ('active', 'pending') AND sy.x BETWEEN ?2 AND ?3 AND sy.y BETWEEN ?4 AND ?5 AND sy.z BETWEEN ?6 AND ?7
+SELECT sy.id64, sy.name, sy.x, sy.y, sy.z, sy.government, sy.security, sy.allegiance, sy.population, sy.controlling_faction, f.faction, f.active_states, f.pending_states, f.updated FROM system_factions AS f CROSS JOIN systems AS sy ON sy.id64 = f.system_id64 WHERE sy.conflicts_updated IS NULL AND f.updated >= ?1 AND (f.active_states LIKE '%War"%' OR f.active_states LIKE '%Election"%' OR f.pending_states LIKE '%War"%' OR f.pending_states LIKE '%Election"%') AND sy.x BETWEEN ?2 AND ?3 AND sy.y BETWEEN ?4 AND ?5 AND sy.z BETWEEN ?6 AND ?7
+SELECT faction, influence, allegiance, government FROM system_factions WHERE system_id64 = ?1
+SELECT sy.x, sy.y, sy.z FROM system_factions AS f CROSS JOIN systems AS sy ON sy.id64 = f.system_id64 WHERE f.updated >= ?1 AND sy.x BETWEEN ?2 AND ?3 AND sy.y BETWEEN ?4 AND ?5 AND sy.z BETWEEN ?6 AND ?7 GROUP BY f.system_id64
+SELECT commodity_id, buy, sell, mean, stock, demand, updated FROM market WHERE market_id = ?1
+SELECT market_id, commodity_id, buy, sell, mean, stock, demand, updated FROM market WHERE mean > 0 AND sell > 0 AND demand > 0 AND sell * 2 >= mean * 3 AND updated >= ?1
+SELECT market_id, commodity_id, buy, sell, mean, stock, demand, updated FROM market WHERE mean <= 0 AND sell > 0 AND demand > 0 AND updated >= ?1
+SELECT market_id, commodity_id, buy, sell, mean, stock, demand, updated FROM market WHERE mean > 0 AND buy > 0 AND stock > 0 AND buy * 3 <= mean * 2 AND updated >= ?1
+SELECT market_id, commodity_id, buy, sell, mean, stock, demand, updated FROM market WHERE mean <= 0 AND buy > 0 AND stock > 0 AND updated >= ?1
+SELECT commodity_id, buy, sell, stock, demand FROM market WHERE market_id = ?1
+SELECT market_id, x, y, z, services, market_updated, dist_ls, n_commodities, max_pad, is_carrier, is_planetary, is_odyssey_settlement, mat_trader, tech_broker FROM stations
+SELECT market_id, x, y, z, services, market_updated, dist_ls, n_commodities, max_pad, is_carrier, is_planetary, is_odyssey_settlement, mat_trader, tech_broker FROM stations WHERE market_id = ?1
+SELECT id, symbol, name, category, is_rare FROM commodities
+SELECT COUNT(*) FROM price_history
+SELECT market_id, system_id64, system_name, system_name_lower, name, type, dist_ls, max_pad, is_planetary, is_carrier, is_odyssey_settlement, services, mat_trader, tech_broker, economy, second_economy, economies, faction, faction_state, government, allegiance, carrier_access, x, y, z, updated, market_updated, n_commodities, prohibited, history_since, history_at FROM stations WHERE market_id = ?1
+SELECT id64, name, x, y, z FROM systems WHERE name_lower = ?1 ORDER BY (x IS NULL), updated DESC LIMIT 1
+SELECT name, x, y, z FROM systems WHERE id64 = ?1
+SELECT market_id FROM stations WHERE system_id64 IS NULL AND system_name_lower = ?1
+SELECT market_id FROM stations WHERE system_id64 = ?1
+SELECT commodity_id, buy, sell, updated FROM market WHERE market_id = ?1
+SELECT name, x, y, z, updated FROM systems WHERE id64 = ?1
+SELECT id FROM commodities WHERE symbol = ?1
+PRAGMA journal_mode = WAL
+PRAGMA user_version
+SELECT 1 FROM fixes WHERE name = ?1
+SELECT 1 FROM pragma_table_info('bodies') WHERE name = ?1
+SELECT COUNT(*) FROM commodities
+SELECT s.market_id FROM stations AS s WHERE s.name LIKE 'so%' ESCAPE '\' ORDER BY s.market_updated DESC LIMIT 10
+SELECT mean FROM market WHERE commodity_id = ?1 AND mean > 0 ORDER BY updated DESC LIMIT 64

@@ -66,6 +66,10 @@ Each crate ships examples that work on your own journals and database:
 | `cargo run --release -p nexus-uplink --example validate` | Every upload your journals would produce, checked against the EDDN schemas. Sends nothing. |
 | `cargo run --release -p nexus-galaxy --example seed_journal -- <db>` | Build a galaxy database from your journals. |
 | `cargo run -p nexus-eddn --example live -- <db> <seconds>` | Watch the live EDDN feed flow into a database. |
+| `cargo run --release -p nexus-galaxy --example perf_audit -- <db copy> --list` | Time every search of the galaxy database on a **copy** of one (it opens the writer; `--writes` changes prices): plans, rows walked, megabytes read, the write path. `tools\dev\perf-audit.ps1` runs it one test per process, cold or cached, several times, and notes the PC's load before each run. |
+| `cargo run --release -p nexus-journal --example synth_journals -- <dir> [events]` | Write a made-up explorer's journals of any length, for measuring start-up, memory and frame times. |
+| `cargo run --release -p nexus-model --example sizes [-- <journal dir>]` | What the model keeps in memory per record, and how many records a journal folder makes. |
+| `powershell -File tools\dev\perf-app.ps1 -Exe <exe> -DataDir <folder> -JournalDir <folder> -Page Market` | Run the app off-screen on one page with a data folder of your own and sample its memory and CPU. |
 | `cargo run -p nexus-update --example update_sign -- manifest <dir> <tag> <date>` | Write a release's `update.json` for the archives in `<dir>`; `sign <file>` signs it with the key in `UPDATE_SIGNING_KEY`, `verify <file>` checks it against the key the app has built in (the release workflow runs all three), `keygen <dir>` makes a new key (only to replace a lost or leaked one: every version already out refuses releases signed with another). |
 
 **Testing updates.** `ELITE_NEXUS_UPDATE_URL` points a build at a folder (or an address) holding `update.json`,
