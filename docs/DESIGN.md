@@ -172,8 +172,10 @@ text that takes a row can be closed, and closing it gives the row back. So the s
 close mark that closes all of it, and blue news (`info_banner`, `progress_banner`, `state_banner`) closes too; closed
 stays closed across starts, Settings › Display hides them all at once or brings back all that was closed. Closed, the
 info icon and the count go to the right end of the filter card's last row, measured in the same frame, the same place
-on every page (the count sits at the right in the open row too, so it doesn't jump sideways); a row of the icon and
-the count stays only when that card row has no room or no card sits right above. A fact closed this way is still
+on every page (the count sits at the right in the open row too, so it doesn't jump sideways): level with the controls,
+or, where the controls fill their line (a window width where the last control just fits), on that row's labels' line
+past its last label, which is nearly always free. A row of the icon and the count stays only when both are full or no
+card sits right above. A fact closed this way is still
 there: the icon's tooltip gives the sentence and then the fact, live, and AGENTS.md's honesty rule allows a cap to be
 told in a tooltip. What may not close: a warning or danger (it stays while it applies) and a line that says what to do
 now or answers a click (`results_line_open`). A legend a page draws itself (Market's freshness

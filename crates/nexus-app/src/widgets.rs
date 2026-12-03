@@ -3982,17 +3982,25 @@ pub fn filter_card<R>(ui: &mut Ui, add: impl FnOnce(&mut Filters) -> R) -> R {
             let first_row = Vec2::new(width, ui.spacing().interact_size.y);
             ui.allocate_ui_with_layout(first_row, Layout::left_to_right(Align::Min).with_main_wrap(true), |ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(28.0, space::S16);
-                let mut filters = Filters { ui, id, width, any: false };
+                let mut filters = Filters { ui, id, width, any: false, row_top: f32::NAN, label_right: f32::NEG_INFINITY };
                 let r = add(&mut filters);
+                let (row_top, label_right) = (filters.row_top, filters.label_right);
                 // The last row's free end, measured now: after its last control (the cursor sits one spacing past it)
-                // to the card's inner edge, as tall as the row.
+                // to the card's inner edge, as tall as the row; and its labels' line, from its last label on.
                 let free = Rect::from_min_max(Pos2::new(ui.cursor().min.x - ui.spacing().item_spacing.x, ui.cursor().min.y), Pos2::new(right, ui.min_rect().bottom()));
-                (r, free)
+                let label_h = ui.ctx().fonts_mut(|f| f.row_height(&role::LABEL.font()));
+                // A row of actions alone has the whole line.
+                let labels = if row_top.is_nan() {
+                    Rect::NOTHING
+                } else {
+                    Rect::from_min_max(Pos2::new(label_right.max(ui.max_rect().left()).min(right), row_top), Pos2::new(right, row_top + label_h))
+                };
+                (r, free, labels)
             })
             .inner
         });
-    let (r, free) = shown.inner;
-    let slot = CardSlot { free, card_bottom: shown.response.rect.bottom(), pass: ui.ctx().cumulative_pass_nr(), layer: ui.layer_id() };
+    let (r, free, labels) = shown.inner;
+    let slot = CardSlot { free, labels, card_bottom: shown.response.rect.bottom(), pass: ui.ctx().cumulative_pass_nr(), layer: ui.layer_id() };
     ui.data_mut(|d| d.insert_temp(card_slot_id(), slot));
     r
 }
@@ -4001,7 +4009,11 @@ pub fn filter_card<R>(ui: &mut Ui, add: impl FnOnce(&mut Filters) -> R) -> R {
 /// put its info icon and count in (Station's slim row does the same), so the note's row goes altogether.
 #[derive(Clone, Copy)]
 struct CardSlot {
+    /// After the last row's last control, level with the controls.
     free: Rect,
+    /// The last row's labels' line, after its last label: where the icon and the count go when the controls fill their
+    /// line (labels are short, so it nearly always has room).
+    labels: Rect,
     card_bottom: f32,
     pass: u64,
     layer: egui::LayerId,
@@ -4027,6 +4039,9 @@ pub struct Filters<'a> {
     width: f32,
     /// A control is on the row already.
     any: bool,
+    /// The current row's top, and where its labels end (the rightmost), for [`CardSlot::labels`].
+    row_top: f32,
+    label_right: f32,
 }
 
 impl Filters<'_> {
@@ -4050,6 +4065,7 @@ impl Filters<'_> {
     }
 
     fn place<R>(&mut self, key: &str, head: impl FnOnce(&mut Ui), control: impl FnOnce(&mut Ui) -> R) -> R {
+        let labelled = !key.starts_with('\u{1}');
         let key = self.id.with(key);
         let ui = &mut *self.ui;
         // The control's width from the frame before: a wrapping row places a child where the last one ended.
@@ -4062,15 +4078,24 @@ impl Filters<'_> {
         let r = ui.scope_builder(egui::UiBuilder::new().max_rect(room).layout(Layout::top_down(Align::Min)), |ui| {
             ui.spacing_mut().item_spacing.y = space::S8;
             head(ui);
-            control(ui)
+            // The label's right end; an action has none, so the line over it stays free.
+            let label_right = if labelled { ui.min_rect().right() } else { f32::NEG_INFINITY };
+            (control(ui), label_right)
         });
+        let (inner, label_right) = r.inner;
+        let top = r.response.rect.top();
+        if (top - self.row_top).abs() > 0.5 || self.row_top.is_nan() {
+            (self.row_top, self.label_right) = (top, label_right);
+        } else {
+            self.label_right = self.label_right.max(label_right);
+        }
         let w = r.response.rect.width();
         if width.is_none_or(|old| (old - w).abs() > 0.5) {
             ui.data_mut(|d| d.insert_temp(key, w));
             ui.ctx().request_repaint();
         }
         self.any = true;
-        r.inner
+        inner
     }
 }
 
@@ -4287,24 +4312,31 @@ fn closed_icon(ui: &Ui, p: &egui::Painter, count: Rect, key: &str, note: &str, f
 /// has room for them past its last control. Once there they stay while they fit; they move in only with
 /// [`SLOT_HYSTERESIS`] to spare, so a window resized across the edge doesn't move them back and forth.
 fn card_slot(ui: &Ui, key: &str, count_w: f32) -> Option<Rect> {
+    // Where it sat last frame: 0 under the card, 1 level with the last row's controls, 2 on that row's labels' line.
     let id = egui::Id::new(("results-note-in-card", key));
-    let was = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    let was = ui.data(|d| d.get_temp::<u8>(id)).unwrap_or(0);
     let need = NOTE_ICON.x + if count_w > 0.0 { space::S8 + count_w } else { 0.0 };
     let here = ui.cursor().min.y;
-    // Any card right above counts, as wide as its own column or narrower than the row: its last row's free end is
-    // measured, not assumed.
-    let fits = ui.data(|d| d.get_temp::<CardSlot>(card_slot_id())).is_some_and(|s| {
-        s.pass == ui.ctx().cumulative_pass_nr()
-            && s.layer == ui.layer_id()
-            && here >= s.card_bottom - 0.5
-            && here - s.card_bottom <= SLOT_REACH
-            && s.free.width() - SLOT_GAP >= need + if was { 0.0 } else { SLOT_HYSTERESIS }
+    // Any card right above counts, as wide as its own column or narrower than the row: its last row is measured, not
+    // assumed. A place is kept while it fits and taken only with SLOT_HYSTERESIS to spare.
+    let s = ui.data(|d| d.get_temp::<CardSlot>(card_slot_id())).filter(|s| {
+        s.pass == ui.ctx().cumulative_pass_nr() && s.layer == ui.layer_id() && here >= s.card_bottom - 0.5 && here - s.card_bottom <= SLOT_REACH
     });
-    if fits != was {
-        ui.data_mut(|d| d.insert_temp(id, fits));
+    let fits = |room: Rect, place: u8| room.is_positive() && room.width() - SLOT_GAP >= need + if was == place { 0.0 } else { SLOT_HYSTERESIS };
+    let place = match s {
+        Some(s) if fits(s.free, 1) => 1,
+        Some(s) if fits(s.labels, 2) => 2,
+        _ => 0,
+    };
+    if place != was {
+        ui.data_mut(|d| d.insert_temp(id, place));
     }
-    let s = ui.data(|d| d.get_temp::<CardSlot>(card_slot_id()))?;
-    fits.then(|| Rect::from_min_max(Pos2::new(s.free.right() - need, s.free.bottom() - FIELD_H), s.free.max))
+    let s = s?;
+    match place {
+        1 => Some(Rect::from_min_max(Pos2::new(s.free.right() - need, s.free.bottom() - FIELD_H), s.free.max)),
+        2 => Some(Rect::from_min_max(Pos2::new(s.labels.right() - need, s.labels.top()), s.labels.max)),
+        _ => None,
+    }
 }
 
 /// A closed explanation's info icon, as a [`results_note`] leaves it: `DIM`, `TEXT` when hovered, the explanation in its
@@ -4874,17 +4906,19 @@ mod tests {
     /// `fact`) and its count, then a line, as the pages lay them out. Returns whether the note's icon sat in the card,
     /// where the line under the note started, and where it starts with no note at all.
     fn slot_frame(ctx: &egui::Context, time: f64, width: f32, control: f32, fact: &str) -> (bool, f32, f32) {
-        slot_frame_with(ctx, time, width, control, None, "Markets selling Gold within 100 ly, cheapest first.", fact)
+        slot_frame_with(ctx, time, width, control, "Commodity", None, "Markets selling Gold within 100 ly, cheapest first.", fact)
     }
 
-    /// [`slot_frame`] with the card `card_w` wide (the row's width for `None`) and any note (empty: a [`results_line`]).
-    fn slot_frame_with(ctx: &egui::Context, time: f64, width: f32, control: f32, card_w: Option<f32>, note: &str, fact: &str) -> (bool, f32, f32) {
+    /// [`slot_frame`] with the control's `label`, the card `card_w` wide (the row's width for `None`) and any note
+    /// (empty: a [`results_line`]).
+    #[allow(clippy::too_many_arguments)]
+    fn slot_frame_with(ctx: &egui::Context, time: f64, width: f32, control: f32, label: &str, card_w: Option<f32>, note: &str, fact: &str) -> (bool, f32, f32) {
         let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 400.0))), time: Some(time), ..Default::default() };
         let (mut under, mut bare) = (0.0, 0.0);
         let mut out = ctx.run_ui(input, |ui| {
             let card = |ui: &mut Ui| {
                 filter_card(ui, |f| {
-                    f.field("Commodity", "", |ui| ui.add_sized([control, FIELD_H], egui::Label::new("Gold")));
+                    f.field(label, "", |ui| ui.add_sized([control, FIELD_H], egui::Label::new("Gold")));
                 });
             };
             match card_w {
@@ -4928,10 +4962,20 @@ mod tests {
         let bottom = bare - space::S12 - ctx.global_style().spacing.item_spacing.y;
         let icon = ctx.read_response(egui::Id::new(("results-note-open", "test.slot"))).expect("the icon").rect;
         assert!(icon.bottom() < bottom - space::S16 && icon.center().y > bottom - space::S16 - FIELD_H, "the icon in the card's last row: {icon:?}, card bottom {bottom}");
-        // A full last row: the closed row of its own, as before.
+        // Controls filling their line: the icon and the count go up to the labels' line, past the last label.
         let ctx = closed_ctx();
         for i in 0..4 {
             last = slot_frame(&ctx, f64::from(i) * 0.016, 900.0, 820.0, "");
+        }
+        assert!(last.0, "the labels' line had room: {last:?}");
+        let icon = ctx.read_response(egui::Id::new(("results-note-open", "test.slot"))).expect("the icon").rect;
+        let bottom = last.2 - space::S12 - ctx.global_style().spacing.item_spacing.y;
+        assert!(icon.center().y < bottom - space::S16 - FIELD_H, "on the labels' line, above the controls: {icon:?}, card bottom {bottom}");
+        // Both lines full (a label as long as the control): the closed row of its own, as before.
+        let ctx = closed_ctx();
+        let long = "Commodity, station, system, carrier or anything else you could want to look up anywhere in the whole galaxy today ".repeat(3);
+        for i in 0..4 {
+            last = slot_frame_with(&ctx, f64::from(i) * 0.016, 900.0, 820.0, &long, None, "Markets selling Gold.", "");
         }
         assert!(!last.0, "no room in the card");
         assert!(last.1 > last.2 + NOTE_ICON.y - 0.5);
@@ -4944,15 +4988,38 @@ mod tests {
         // A line that is only a fact closes the same way.
         let ctx = closed_ctx();
         for i in 0..4 {
-            last = slot_frame_with(&ctx, f64::from(i) * 0.016, 900.0, 200.0, None, "", "The latest 22 lines, back to 26 Oct 2026.");
+            last = slot_frame_with(&ctx, f64::from(i) * 0.016, 900.0, 200.0, "Commodity", None, "", "The latest 22 lines, back to 26 Oct 2026.");
         }
         assert!(last.0, "a closed fact line left a row: {last:?}");
         // A card narrower than the row (in a column of its own): its last row is measured, and the row goes too.
         let ctx = closed_ctx();
         for i in 0..4 {
-            last = slot_frame_with(&ctx, f64::from(i) * 0.016, 1300.0, 200.0, Some(750.0), "Markets buying Tritium within 50 ly.", "");
+            last = slot_frame_with(&ctx, f64::from(i) * 0.016, 1300.0, 200.0, "Commodity", Some(750.0), "Markets buying Tritium within 50 ly.", "");
         }
         assert!(last.0, "a narrower card left a row: {last:?}");
+    }
+
+    #[test]
+    fn an_action_at_the_rows_end_leaves_the_labels_line_free() {
+        // Find commodity's case: a field, then Back to the default filters (an action, no label) near the card's right
+        // end, filling the controls' line. The line over the action is free, so the row still goes.
+        let ctx = closed_ctx();
+        let mut row = (false, 0.0, 0.0);
+        for i in 0..4 {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 400.0))), time: Some(f64::from(i) * 0.016), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                filter_card(ui, |f| {
+                    f.field("Commodity", "", |ui| ui.add_sized([700.0, FIELD_H], egui::Label::new("Gold")));
+                    f.action(|ui| ui.add_sized([120.0, FIELD_H], egui::Button::new("Reset")));
+                });
+                ui.add_space(space::S12);
+                let bare = ui.cursor().min.y;
+                results_note(ui, "test.action", "Markets selling Gold.", "", "28 results in 1.1 ms");
+                row = ((ui.cursor().min.y - bare).abs() < 0.5, ui.cursor().min.y, bare);
+            });
+            out.textures_delta.clear();
+        }
+        assert!(row.0, "the row stayed: {row:?}");
     }
 
     #[test]
@@ -4974,21 +5041,33 @@ mod tests {
     fn a_resized_window_moves_the_count_once_and_never_back() {
         // Widened a point a frame from where the card has no room to where it has plenty, then narrowed back: the icon
         // changes place at most once each way, and at a still width it never moves.
+        // Where it sits: 0 its own row, 1 level with the controls, 2 on the labels' line. A long label keeps the labels'
+        // line short of room below about 600, so all three places come up.
         let ctx = closed_ctx();
+        let label = "Commodity, station or system name";
+        let place = |ctx: &egui::Context, time: f64, w: f32| -> u8 {
+            let (in_card, ..) = slot_frame_with(ctx, time, w, 200.0, label, None, "Markets selling Gold.", "");
+            let p = ctx.data(|d| d.get_temp::<u8>(egui::Id::new(("results-note-in-card", "test.slot")))).unwrap_or(0);
+            assert_eq!(in_card, p != 0, "a row only when it's in neither line, at {w}");
+            p
+        };
         let mut time = 0.0;
         let mut places = Vec::new();
-        for w in (300..=700).chain((300..=700).rev()) {
+        for w in (300..=800).chain((300..=800).rev()) {
             time += 0.016;
-            places.push(slot_frame(&ctx, time, w as f32, 200.0, "").0);
+            places.push(place(&ctx, time, w as f32));
         }
         let changes = places.windows(2).filter(|p| p[0] != p[1]).count();
-        assert_eq!(changes, 2, "in once and out once: {places:?}");
-        assert!(places[0] == places[places.len() - 1]);
-        for w in [300.0, 420.0, 440.0, 460.0, 480.0, 700.0] {
-            let first = slot_frame(&ctx, time, w, 200.0, "").0;
+        let seen: std::collections::BTreeSet<u8> = places.iter().copied().collect();
+        assert!(seen.len() >= 2, "it went somewhere: {seen:?}");
+        // Each edge crossed once each way: at most two places up and two back.
+        assert!((2..=4).contains(&changes), "{changes} moves: {places:?}");
+        assert_eq!(places[0], places[places.len() - 1]);
+        for w in (300..=800).step_by(10) {
+            let first = place(&ctx, time, w as f32);
             for _ in 0..5 {
                 time += 0.016;
-                assert_eq!(slot_frame(&ctx, time, w, 200.0, "").0, first, "moved at a still {w}");
+                assert_eq!(place(&ctx, time, w as f32), first, "moved at a still {w}");
             }
         }
     }

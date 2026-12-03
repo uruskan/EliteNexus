@@ -72,8 +72,8 @@ routing algorithm and neutron or injection choices. Elsewhere, advanced settings
 Texts you've read can go, to give the page room. The sentences under a page's filters, what the view shows and facts
 about the result (how far a search reached, that only the first 100 are listed), end in a small **×**: click it and
 they close together, the line goes, and an **info icon** moves up with the result count into the right end of the
-filters' card (hover it to read the sentences, click it to bring them back). Only when that row of the card has no
-room left do the icon and the count keep a line of their own. One line stays open: one that tells you what to do
+filters' card (hover it to read the sentences, click it to bring them back). Only when the card has no room left do
+the icon and the count keep a line of their own. One line stays open: one that tells you what to do
 (Fleet › Where to buy's "Nothing ticked to buy") or answers a click (Bindings' last export). A blue banner with news, such as the promise on Accounts &
 sync, has an **×** at its top right that closes it for good; a banner about something still going on (work running,
 or the game running while you change its colours) closes to a small sign that stays until it's over: hover it to read
