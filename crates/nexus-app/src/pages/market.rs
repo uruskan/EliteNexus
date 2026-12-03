@@ -4730,8 +4730,9 @@ const TILE_CHROME_H: f32 = 12.0 + HEAD_LINE_H + 2.0 + 26.0 + 4.0 + 8.0 + 8.0;
 const HEAD_LINE_H: f32 = 24.0;
 /// Between a dense goods table's rows (the hairline sits in it): the roomy rows have the theme's 8.
 const DENSE_GAP: f32 = 6.0;
-/// Below this width a tile's names take two lines (see [`tile_cols`]); only for sizing a tile before its table is laid out.
-const TILE_TWO_LINE_W: f32 = 320.0;
+/// Below this width a tile's names may take two lines (see [`tile_cols`]: a tile about 340 wide does when its best
+/// prices sit on wide capsules); only for sizing a tile before its table is laid out, so it errs on the tall side.
+const TILE_TWO_LINE_W: f32 = 380.0;
 /// What the labelled filter card and the sentence under it take above the tiles, with the gaps: the roomy layout's.
 const ROOMY_CHROME_H: f32 = 152.0;
 
