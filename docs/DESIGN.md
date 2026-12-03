@@ -149,7 +149,7 @@ Inter, bundled, in its static weights. The canvas's 550 is Medium and its 650 is
    control.
 
    **Compact header and tabs.** In a small window the header and the tabs take one line each, so the content starts
-   near the top (at 1000x760, 112 pt down instead of 212). `widgets::compact` says which this frame: the app resolves
+   near the top (at 1000x760 on Market, 120 pt down instead of 212). `widgets::compact` says which this frame: the app resolves
    Settings › Display › Header and tabs (`settings::HeaderSize`: Automatic, Compact, Roomy) at each frame's start.
    Automatic is compact in a window narrower than 1200 pt or lower than 900 pt (`COMPACT_BELOW_WIDTH`,
    `COMPACT_BELOW_HEIGHT`), measured in points, so larger text counts as a smaller window; the size alone decides, so

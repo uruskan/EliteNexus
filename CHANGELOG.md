@@ -34,7 +34,7 @@ or discussions). Smaller releases follow this one; faster market searches and a 
 - **More room for the page in a small window**: in a window narrower than 1200 pt or lower than 900 pt (a laptop,
   or larger text) the page's title and its tabs take one line each. The title is smaller, the line under it moves into
   its tooltip, and tabs that don't fit go under **More** at the end of the row; the tab you're on always stays in
-  view. At 1000x760 the page starts about 100 pt higher. **Settings › Display › Header and tabs** chooses Automatic,
+  view. At 1000x760 Market's content starts about 90 pt higher. **Settings › Display › Header and tabs** chooses Automatic,
   always Compact or always Roomy; full HD and larger windows look as before.
 - **Explanations fold into their cards**: where a card's figures come from, what it can't show and how it works now
   sit at the end of that card as a line with an info icon and a short title ("Where these figures come from"); a click
