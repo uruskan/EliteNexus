@@ -201,6 +201,10 @@ impl NexusApp {
         let map = pages::galaxy_map::MapUi::new(ov.tab.as_deref() == Some("galaxy"));
         pages::stats::open_tab(&cc.egui_ctx, ov.tab.as_deref());
         pages::bgs::open_tab(&cc.egui_ctx, ov.tab.as_deref());
+        // `--tab more`: the page's tabs, compact, with their More menu open.
+        if shot.is_some() && ov.tab.as_deref() == Some("more") {
+            widgets::open_more_menu(&cc.egui_ctx);
+        }
         let speaker = Speaker::start();
         speaker.set_rate(settings.tts_rate);
         speaker.set_volume(settings.tts_volume);
@@ -634,10 +638,15 @@ impl NexusApp {
 
     /// The page's header as docs/DESIGN.md draws it: the title and one line under it on the left; on the right the
     /// toolbar capsule and the round buttons (the overlay, its lock, the alert history). The capsule shortens when the
-    /// title needs the room, and the line under the title gives way before the title does.
+    /// title needs the room, and the line under the title gives way before the title does. Compact
+    /// ([`widgets::compact`]): one line, the title smaller with the line under it in its tooltip, and less space under.
     fn page_header(&mut self, ui: &mut Ui, title: &str, subtitle: &str) {
         let status = self.core.status.read().clone();
-        let lines = if subtitle.is_empty() { role::PAGE_TITLE.line } else { role::PAGE_TITLE.line + 2.0 + role::BODY.line };
+        let compact = widgets::compact(ui.ctx());
+        let title_role = if compact { role::PAGE_TITLE_COMPACT } else { role::PAGE_TITLE };
+        let tip = subtitle;
+        let subtitle = if compact { "" } else { subtitle };
+        let lines = if subtitle.is_empty() { title_role.line } else { title_role.line + 2.0 + role::BODY.line };
         let mut action = None;
         ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), lines.max(CAP_H)), Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = space::S8;
@@ -683,7 +692,7 @@ impl NexusApp {
             // The capsule as long as the room beside the title lets it be: shorter credits to keep the line under the
             // title whole, and shorter still to keep the title whole.
             let width = |text: &str, look: Role| ui.painter().layout_job(LayoutJob::single_section(text.to_owned(), look.format())).size().x;
-            let title_w = width(title, role::PAGE_TITLE);
+            let title_w = width(title, title_role);
             let lines_w = title_w.max(width(subtitle, role::BODY));
             let fits = |items: &[CapItem], beside: f32| capsule_width(ui, items) <= ui.available_width() - beside - space::S16;
             let mut items = self.toolbar_items(&status, 0);
@@ -696,15 +705,19 @@ impl NexusApp {
             action = toolbar_capsule(ui, &items);
             ui.add_space(space::S16 - space::S8);
             // The title and the line under it, in the room that's left.
-            ui.with_layout(Layout::top_down(Align::Min), |ui| {
+            // Compact, the title alone, level with the capsule.
+            ui.with_layout(if compact { Layout::left_to_right(Align::Center) } else { Layout::top_down(Align::Min) }, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
-                ui.add(egui::Label::new(role::PAGE_TITLE.text(title)).truncate());
+                let title = ui.add(egui::Label::new(title_role.text(title)).truncate());
+                if compact && !tip.is_empty() {
+                    title.on_hover_text(tip);
+                }
                 if !subtitle.is_empty() {
                     ui.add(egui::Label::new(role::BODY.with_color(pal::DIM).text(subtitle)).truncate());
                 }
             });
         });
-        ui.add_space(space::S24);
+        ui.add_space(if compact { space::S12 } else { space::S24 });
         match action {
             Some(CapAction::MarketDb) => {
                 self.page = Page::Market;
@@ -1677,8 +1690,13 @@ impl NexusApp {
             .frame(Frame::new().fill(pal::WINDOW).inner_margin(Margin { left: 10, right: 0, top: 10, bottom: 10 }))
             .show(ui, |ui| self.sidebar(ui, wide));
         let side = if wide { 28 } else { 24 };
+        // Compact header and tabs (Settings › Display › Header and tabs): the window's size in points decides
+        // Automatic; pages and widgets::tabs read it from the context this frame. Compact, the page starts 12 higher.
+        let compact = self.settings.header.compact(ctx.content_rect().size());
+        widgets::set_compact(&ctx, compact);
+        let top = if compact { 16 } else { 28 };
         egui::CentralPanel::default()
-            .frame(Frame::new().fill(pal::WINDOW).inner_margin(Margin { left: side, right: side, top: 28, bottom: 16 }))
+            .frame(Frame::new().fill(pal::WINDOW).inner_margin(Margin { left: side, right: side, top, bottom: 16 }))
             .show(ui, |ui| self.content(ui));
         if !self.settings.welcomed && (self.shot.is_none() || self.overrides.tab.as_deref() == Some("welcome")) && matches!(self.core.status.read().phase, Phase::Live) {
             let files = self.core.status.read().files;

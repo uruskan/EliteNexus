@@ -22,6 +22,8 @@ pub struct Settings {
     pub tts_voice: String,
     pub toast_seconds: f32,
     pub ui_scale: f32,
+    /// Settings › Display › Header and tabs: compact in a small window (Automatic), always, or never.
+    pub header: HeaderSize,
     /// Exploration: bodies worth at least this (mapped) are highlighted.
     pub high_value_threshold: i64,
     /// Copy the next route system to the clipboard after each jump.
@@ -99,6 +101,39 @@ impl AiSettings {
 
     pub fn is_ready(&self) -> bool {
         !self.provider.needs_key() || !self.api_key.is_empty()
+    }
+}
+
+/// The page header and its tabs: roomy (a 28-pt title over a line, tabs 40 high that wrap) or compact (one line, tabs
+/// 32 high on one row with a More menu). Automatic is compact in a small window ([`HeaderSize::compact`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HeaderSize {
+    Compact,
+    Roomy,
+    /// Last, so that a value this version doesn't know reads as Automatic.
+    #[default]
+    #[serde(other)]
+    Automatic,
+}
+
+impl HeaderSize {
+    /// Automatic is compact in a window less than this many points wide: the 11 tabs of Market don't fit on one row
+    /// beside the sidebar there, and the header's capsule crowds the title.
+    pub const COMPACT_BELOW_WIDTH: f32 = 1200.0;
+    /// Automatic is compact in a window less than this many points high: a 1366x768 or 1440x900 screen less its
+    /// taskbar and title bar, where the roomy header and tabs take a quarter of the height.
+    pub const COMPACT_BELOW_HEIGHT: f32 = 900.0;
+
+    /// Whether the header and tabs are compact in a window `window` points big. Points, not pixels: text at 125 %
+    /// leaves fewer points, so it counts as a smaller window. The answer depends on the size alone, so it can't flip
+    /// back and forth while the window is dragged: the same size always gets the same answer.
+    pub fn compact(self, window: egui::Vec2) -> bool {
+        match self {
+            HeaderSize::Compact => true,
+            HeaderSize::Roomy => false,
+            HeaderSize::Automatic => window.x < Self::COMPACT_BELOW_WIDTH || window.y < Self::COMPACT_BELOW_HEIGHT,
+        }
     }
 }
 
@@ -230,6 +265,7 @@ impl Default for Settings {
             tts_voice: String::new(),
             toast_seconds: 7.0,
             ui_scale: 1.0,
+            header: HeaderSize::Automatic,
             high_value_threshold: 1_000_000,
             auto_copy_next_system: true,
             auto_page: false,
@@ -564,6 +600,50 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn header_size_is_read_and_old_files_are_automatic() {
+        let read = |json: &str| serde_json::from_str::<Settings>(json).map(|s| s.header).ok();
+        assert_eq!(read("{}"), Some(HeaderSize::Automatic));
+        assert_eq!(read(r#"{"header":"compact"}"#), Some(HeaderSize::Compact));
+        assert_eq!(read(r#"{"header":"roomy"}"#), Some(HeaderSize::Roomy));
+        // A value a newer version might write reads as Automatic, not as a broken settings file.
+        assert_eq!(read(r#"{"header":"tiny"}"#), Some(HeaderSize::Automatic));
+        let json = serde_json::to_string(&Settings { header: HeaderSize::Roomy, ..Settings::default() }).unwrap_or_default();
+        assert!(json.contains(r#""header":"roomy""#), "{json}");
+    }
+
+    #[test]
+    fn automatic_header_is_compact_in_a_small_window() {
+        let auto = |w: f32, h: f32| HeaderSize::Automatic.compact(egui::vec2(w, h));
+        // Roomy: full HD and the maintainer's 1600x1000 stay as they were.
+        assert!(!auto(1920.0, 1080.0));
+        assert!(!auto(1920.0, 1009.0), "full HD maximised, less the taskbar and title bar");
+        assert!(!auto(1600.0, 1000.0));
+        assert!(!auto(1480.0, 920.0));
+        // Compact: the narrow check size, a 1280x800 laptop, and 1280x800 at 125 % (1024x640 points).
+        assert!(auto(1000.0, 760.0));
+        assert!(auto(1280.0, 800.0));
+        assert!(auto(1280.0 / 1.25, 800.0 / 1.25));
+        assert!(auto(1600.0 / 1.25, 1000.0 / 1.25), "1600x1000 at 125 % leaves 1280x800 points");
+        // Either limit alone is enough.
+        assert!(auto(1920.0, 899.0));
+        assert!(auto(1199.0, 1080.0));
+        // The limits themselves are roomy.
+        assert!(!auto(HeaderSize::COMPACT_BELOW_WIDTH, HeaderSize::COMPACT_BELOW_HEIGHT));
+        // The same size always gets the same answer, however the window got there.
+        for (w, h) in [(1199.5, 950.0), (1300.0, 899.9), (1300.0, 900.0)] {
+            let first = auto(w, h);
+            for _ in 0..3 {
+                let _ = auto(w + 50.0, h + 50.0);
+                let _ = auto(w - 50.0, h - 50.0);
+                assert_eq!(auto(w, h), first);
+            }
+        }
+        // Forced, the window doesn't matter.
+        assert!(HeaderSize::Compact.compact(egui::vec2(3840.0, 2160.0)));
+        assert!(!HeaderSize::Roomy.compact(egui::vec2(800.0, 600.0)));
     }
 
     /// The Frontier Forums case: a network folder typed in by hand with single backslashes, which JSON can't read.

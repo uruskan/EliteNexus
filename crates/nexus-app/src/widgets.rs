@@ -695,6 +695,39 @@ mod component_tests {
         assert_eq!(tab_pad(&[], 100.0, 2.0), TAB_PAD);
     }
 
+    /// A compact row of tabs: which show, which go into More (`tab_overflow`). Tabs 100 wide, 2 apart, More 60.
+    #[test]
+    fn compact_tabs_overflow_into_more() {
+        use super::tab_overflow;
+        let five = [100.0; 5];
+        let none: Vec<usize> = Vec::new();
+        // All fit (5 x 100 + 4 x 2 = 508): no More.
+        assert_eq!(tab_overflow(&five, Some(4), 508.0, 2.0, 60.0), (vec![0, 1, 2, 3, 4], none.clone()));
+        // One short: More takes 62 of 507, which leaves 445 for four tabs (406) in order.
+        assert_eq!(tab_overflow(&five, Some(0), 507.0, 2.0, 60.0), (vec![0, 1, 2, 3], vec![4]));
+        // The selected one in the overflow takes the last place; the tab it displaces goes to the menu, and the
+        // others keep their order.
+        assert_eq!(tab_overflow(&five, Some(4), 507.0, 2.0, 60.0), (vec![0, 1, 2, 4], vec![3]));
+        assert_eq!(tab_overflow(&five, Some(4), 400.0, 2.0, 60.0), (vec![0, 1, 4], vec![2, 3]));
+        // A wider selected tab can push out more than one.
+        assert_eq!(tab_overflow(&[100.0, 100.0, 100.0, 100.0, 250.0], Some(4), 507.0, 2.0, 60.0), (vec![0, 4], vec![1, 2, 3]));
+        // The selected one is the last that fits: unchanged.
+        assert_eq!(tab_overflow(&five, Some(3), 507.0, 2.0, 60.0), (vec![0, 1, 2, 3], vec![4]));
+        // Selected inside the row, or none selected: the same as plain order.
+        assert_eq!(tab_overflow(&five, Some(1), 400.0, 2.0, 60.0), (vec![0, 1, 2], vec![3, 4]));
+        assert_eq!(tab_overflow(&five, None, 400.0, 2.0, 60.0), (vec![0, 1, 2], vec![3, 4]));
+        // The order never changes: a narrow tab after one that doesn't fit stays in the menu.
+        assert_eq!(tab_overflow(&[100.0, 300.0, 20.0], Some(0), 300.0, 2.0, 60.0), (vec![0], vec![1, 2]));
+        // A single very wide tab shows alone, with nothing to put in a menu.
+        assert_eq!(tab_overflow(&[900.0], Some(0), 300.0, 2.0, 60.0), (vec![0], none.clone()));
+        // A very wide tab first, none selected: one tab at least shows.
+        assert_eq!(tab_overflow(&[900.0, 100.0], None, 300.0, 2.0, 60.0), (vec![0], vec![1]));
+        // Selected wider than the row: it shows, the rest go into the menu.
+        assert_eq!(tab_overflow(&[100.0, 900.0], Some(1), 300.0, 2.0, 60.0), (vec![1], vec![0]));
+        // No tabs: nothing either way.
+        assert_eq!(tab_overflow(&[], None, 300.0, 2.0, 60.0), (none.clone(), none));
+    }
+
     /// A table row sized for wrapped badges is as tall as the lines they take, with the gap between lines only.
     #[test]
     fn wrapped_badges_take_the_height_of_their_lines() {
@@ -1852,24 +1885,26 @@ fn segments<T: PartialEq + Copy>(ui: &mut Ui, value: T, options: &[(T, &str)]) -
 /// that to reset a drill-down). Tabs that don't fit the width first close up (less room inside each, down to
 /// [`TAB_PAD_MIN`]), and only when that isn't enough wrap onto another row at their usual room. In a row of other
 /// controls they take only their own width; on their own, the hairline runs the whole width.
+///
+/// On their own in a compact window ([`compact`]) they are [`tabs_compact`] instead: one row, 32 high, with the tabs
+/// that don't fit in a More menu.
 pub fn tabs<T: PartialEq + Copy>(ui: &mut Ui, value: T, options: &[(T, &str)]) -> Option<T> {
     const H: f32 = 40.0;
-    const GAP: f32 = 2.0;
-    let sel_font = role::BODY.semibold().font();
-    let font = BUTTON_LABEL.font();
-    // Widths from the semibold face, so tabs don't shift as the selection moves.
-    let texts: Vec<f32> = options.iter().map(|(_, l)| ui.painter().layout_no_wrap((*l).to_owned(), sel_font.clone(), pal::TEXT).size().x).collect();
-    let avail = ui.available_width();
-    let pad = tab_pad(&texts, avail, GAP);
-    let widths: Vec<f32> = texts.iter().map(|t| t + 2.0 * pad).collect();
-    let lines = wrap_lines(&widths, avail, GAP);
     let alone = !ui.layout().is_horizontal();
+    if alone && compact(ui.ctx()) {
+        return tabs_compact(ui, value, options);
+    }
+    let texts = tab_texts(ui, options);
+    let avail = ui.available_width();
+    let pad = tab_pad(&texts, avail, TAB_GAP);
+    let widths: Vec<f32> = texts.iter().map(|t| t + 2.0 * pad).collect();
+    let lines = wrap_lines(&widths, avail, TAB_GAP);
     let id = ui.id().with(("tabs", ui.next_auto_id()));
     let mut clicked = None;
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         for line in &lines {
-            let used: f32 = line.iter().map(|i| widths[*i]).sum::<f32>() + GAP * line.len().saturating_sub(1) as f32;
+            let used: f32 = line.iter().map(|i| widths[*i]).sum::<f32>() + TAB_GAP * line.len().saturating_sub(1) as f32;
             let (rect, _) = ui.allocate_exact_size(Vec2::new(if alone { avail } else { used }, H), Sense::hover());
             let visible = ui.is_rect_visible(rect);
             if visible {
@@ -1879,30 +1914,196 @@ pub fn tabs<T: PartialEq + Copy>(ui: &mut Ui, value: T, options: &[(T, &str)]) -
             for &i in line {
                 let (v, label) = options[i];
                 let tab = Rect::from_min_size(Pos2::new(x, rect.top()), Vec2::new(widths[i], H));
-                x += widths[i] + GAP;
-                let selected = v == value;
-                let r = ui.interact(tab, id.with(i), Sense::click());
-                r.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, label));
-                if r.clicked() {
+                x += widths[i] + TAB_GAP;
+                if tab_item(ui, tab, id.with(i), label, v == value, pad, visible).clicked() {
                     clicked = Some(v);
-                }
-                if !visible {
-                    continue;
-                }
-                let p = ui.painter();
-                let col = if selected || r.hovered() { pal::TEXT } else { pal::DIM };
-                p.text(tab.center() - Vec2::new(0.0, 1.0), Align2::CENTER_CENTER, label, if selected { sel_font.clone() } else { font.clone() }, col);
-                if selected {
-                    let bar = Rect::from_min_max(Pos2::new(tab.left() + pad, tab.bottom() - 2.0), Pos2::new(tab.right() - pad, tab.bottom()));
-                    p.rect_filled(bar, CornerRadius::same(1), pal::ACCENT);
-                }
-                if r.has_focus() {
-                    p.rect_stroke(tab.shrink(2.0), corner::CHIP, Stroke::new(2.0, pal::ACCENT), egui::StrokeKind::Inside);
                 }
             }
         }
     });
     clicked
+}
+
+/// [`tabs`] in a compact window, on their own under a header: one row 32 high that never wraps. They close up first as
+/// [`tabs`] do; the ones that still don't fit go into a menu opened by "More N" at the row's right end, in their order.
+/// The selected tab always shows: if it would be in the menu, it takes the last place in the row. Choosing a tab in the
+/// menu returns it as a click would. The Kit calls this directly to show the compact state in any window.
+pub fn tabs_compact<T: PartialEq + Copy>(ui: &mut Ui, value: T, options: &[(T, &str)]) -> Option<T> {
+    const H: f32 = 32.0;
+    let texts = tab_texts(ui, options);
+    let avail = ui.available_width();
+    let more_font = BUTTON_LABEL.font();
+    let more_text = |n: usize| format!("More {n} {}", egui_phosphor::regular::CARET_DOWN);
+    // Room for the most the menu could hold, so More doesn't change the row as its count changes.
+    let more_w = ui.painter().layout_no_wrap(more_text(options.len()), more_font.clone(), pal::TEXT).size().x + 2.0 * TAB_PAD_MIN;
+    let narrowest: Vec<f32> = texts.iter().map(|t| t + 2.0 * TAB_PAD_MIN).collect();
+    let selected = options.iter().position(|(v, _)| *v == value);
+    let (shown, hidden) = tab_overflow(&narrowest, selected, avail, TAB_GAP, more_w);
+    let room = if hidden.is_empty() { avail } else { avail - more_w - TAB_GAP };
+    // The tabs in the row open up again as far as the room lets them.
+    let shown_texts: Vec<f32> = shown.iter().map(|&i| texts[i]).collect();
+    let mut pad = tab_pad(&shown_texts, room, TAB_GAP);
+    if shown_texts.iter().map(|t| t + 2.0 * pad).sum::<f32>() + TAB_GAP * shown.len().saturating_sub(1) as f32 > room {
+        pad = TAB_PAD_MIN;
+    }
+    let id = ui.id().with(("tabs", ui.next_auto_id()));
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(avail, H), Sense::hover());
+    let visible = ui.is_rect_visible(rect);
+    if visible {
+        ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, pal::SEPARATOR));
+    }
+    let mut clicked = None;
+    let mut x = rect.left();
+    for &i in &shown {
+        let (v, label) = options[i];
+        let w = texts[i] + 2.0 * pad;
+        let tab = Rect::from_min_size(Pos2::new(x, rect.top()), Vec2::new(w, H));
+        x += w + TAB_GAP;
+        if tab_item(ui, tab, id.with(i), label, v == value, pad, visible).clicked() {
+            clicked = Some(v);
+        }
+    }
+    if hidden.is_empty() {
+        return clicked;
+    }
+    // More, at the right end of the row.
+    let more = Rect::from_min_size(Pos2::new(rect.right() - more_w, rect.top()), Vec2::new(more_w, H));
+    let resp = ui.interact(more, id.with("more"), Sense::click());
+    let text = more_text(hidden.len());
+    resp.widget_info(|| WidgetInfo::labeled(WidgetType::ComboBox, true, format!("{} more tabs", hidden.len())));
+    let popup_id = egui::Popup::default_response_id(&resp);
+    let ctx = ui.ctx().clone();
+    if ctx.data_mut(|d| d.remove_temp::<bool>(open_more_id())).is_some() {
+        egui::Popup::open_id(&ctx, popup_id);
+    }
+    let was_open = egui::Popup::is_id_open(&ctx, popup_id);
+    // Opened with Enter or Space: the keyboard goes on into the menu.
+    let by_key = resp.clicked() && !ui.input(|i| i.pointer.any_click());
+    if visible {
+        let p = ui.painter();
+        let col = if resp.hovered() || was_open { pal::TEXT } else { pal::DIM };
+        p.text(more.center() - Vec2::new(0.0, 1.0), Align2::CENTER_CENTER, &text, more_font, col);
+        if resp.has_focus() {
+            p.rect_stroke(more.shrink(2.0), corner::CHIP, Stroke::new(2.0, pal::ACCENT), egui::StrokeKind::Inside);
+        }
+    }
+    let menu = egui::Popup::menu(&resp).frame(popover_frame(ui.style()).inner_margin(Margin::same(space::S8 as i8))).align(egui::RectAlign::BOTTOM_END).gap(space::S4);
+    let chosen = menu.show(|ui| {
+        ui.set_min_width(more_w.max(160.0));
+        let mut chosen = None;
+        for (n, &i) in hidden.iter().enumerate() {
+            let (v, label) = options[i];
+            let item = ui.add(egui::Button::new(BUTTON_LABEL.text(label)).frame(false).min_size(Vec2::new(0.0, CONTROL_H)));
+            if n == 0 && by_key {
+                item.request_focus();
+            }
+            if item.clicked() {
+                chosen = Some(v);
+            }
+        }
+        chosen
+    });
+    if let Some(v) = chosen.and_then(|r| r.inner) {
+        clicked = Some(v);
+        egui::Popup::close_id(&ctx, popup_id);
+    }
+    // Escape closes the menu (egui does that) and gives the keyboard back to More.
+    if was_open && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        resp.request_focus();
+    }
+    clicked
+}
+
+/// The space between two [`tabs`].
+const TAB_GAP: f32 = 2.0;
+
+/// Each [`tabs`] label's width, from the semibold face, so tabs don't shift as the selection moves.
+fn tab_texts<T>(ui: &Ui, options: &[(T, &str)]) -> Vec<f32> {
+    let sel_font = role::BODY.semibold().font();
+    options.iter().map(|(_, l)| ui.painter().layout_no_wrap((*l).to_owned(), sel_font.clone(), pal::TEXT).size().x).collect()
+}
+
+/// One of [`tabs`] in `tab`: its label, `TEXT` when selected or hovered and `DIM` otherwise, the accent bar under the
+/// selected one `pad` in from its sides, and the focus ring. Drawn only when `visible`.
+fn tab_item(ui: &Ui, tab: Rect, id: egui::Id, label: &str, selected: bool, pad: f32, visible: bool) -> Response {
+    let r = ui.interact(tab, id, Sense::click());
+    r.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, label));
+    if !visible {
+        return r;
+    }
+    let p = ui.painter();
+    let col = if selected || r.hovered() { pal::TEXT } else { pal::DIM };
+    let font = if selected { role::BODY.semibold().font() } else { BUTTON_LABEL.font() };
+    p.text(tab.center() - Vec2::new(0.0, 1.0), Align2::CENTER_CENTER, label, font, col);
+    if selected {
+        let bar = Rect::from_min_max(Pos2::new(tab.left() + pad, tab.bottom() - 2.0), Pos2::new(tab.right() - pad, tab.bottom()));
+        p.rect_filled(bar, CornerRadius::same(1), pal::ACCENT);
+    }
+    if r.has_focus() {
+        p.rect_stroke(tab.shrink(2.0), corner::CHIP, Stroke::new(2.0, pal::ACCENT), egui::StrokeKind::Inside);
+    }
+    r
+}
+
+/// Which of a compact row's tabs show and which go into its More menu, as indices in their order: `widths` are the
+/// tabs' (closed up as far as they go), `width` the row's, `gap` the space between two, `more` More's width. All of
+/// them show when they fit, with no More. Otherwise as many as fit beside More show, in order; the `selected` one
+/// always shows, taking the last place when it would be in the menu, and the ones it pushes out go into the menu. One
+/// tab at least shows, however wide.
+fn tab_overflow(widths: &[f32], selected: Option<usize>, width: f32, gap: f32, more: f32) -> (Vec<usize>, Vec<usize>) {
+    let n = widths.len();
+    if widths.iter().sum::<f32>() + gap * n.saturating_sub(1) as f32 <= width {
+        return ((0..n).collect(), Vec::new());
+    }
+    let room = width - more - gap;
+    let selected = selected.filter(|&s| s < n);
+    // The selected tab's place is kept first; the others fill the rest in order, up to the first that doesn't fit.
+    let mut used = selected.map_or(0.0, |s| widths[s]);
+    let mut count = usize::from(selected.is_some());
+    let mut shown = Vec::new();
+    for (i, w) in widths.iter().enumerate() {
+        if Some(i) == selected {
+            continue;
+        }
+        let next = used + w + if count > 0 { gap } else { 0.0 };
+        if next > room {
+            break;
+        }
+        shown.push(i);
+        used = next;
+        count += 1;
+    }
+    shown.extend(selected);
+    shown.sort_unstable();
+    if shown.is_empty() {
+        shown.push(0);
+    }
+    let hidden = (0..n).filter(|i| !shown.contains(i)).collect();
+    (shown, hidden)
+}
+
+/// Whether the page header and its tabs are compact this frame: Settings › Display › Header and tabs, resolved against
+/// the window's size by the app at the start of each frame ([`set_compact`]).
+pub fn compact(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(compact_id())).unwrap_or(false)
+}
+
+/// Sets [`compact`] for this frame.
+pub fn set_compact(ctx: &egui::Context, compact: bool) {
+    ctx.data_mut(|d| d.insert_temp(compact_id(), compact));
+}
+
+fn compact_id() -> egui::Id {
+    egui::Id::new("widgets-compact")
+}
+
+/// For a screenshot (`--tab more`): the first compact row of tabs with a More menu opens it.
+pub fn open_more_menu(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(open_more_id(), true));
+}
+
+fn open_more_id() -> egui::Id {
+    egui::Id::new("widgets-open-more")
 }
 
 /// The room each side of a [`tabs`] label: [`TAB_PAD`], or less (not under [`TAB_PAD_MIN`], in half points) when that

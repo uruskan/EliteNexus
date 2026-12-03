@@ -64,6 +64,8 @@ pub struct KitUi {
     tab: Tab,
     period: u8,
     stats_tab: u8,
+    /// The compact tabs' sample, one from its More menu to begin with.
+    compact_tab: u8,
     steps: u32,
     overlay: bool,
     upload: bool,
@@ -94,6 +96,7 @@ impl KitUi {
             tab: tab.and_then(Tab::from_name).unwrap_or_default(),
             period: 30,
             stats_tab: 1,
+            compact_tab: 5,
             steps: 3,
             overlay: true,
             upload: false,
@@ -239,9 +242,10 @@ fn type_roles(ui: &mut Ui) {
 
 fn roles(ui: &mut Ui) {
     widgets::card(ui, "Roles", |ui| {
-        let roles: [(&str, Role, &str); 10] = [
+        let roles: [(&str, Role, &str); 11] = [
             ("FIGURE", role::FIGURE, "27.63 B Cr"),
             ("PAGE_TITLE", role::PAGE_TITLE, "Dashboard"),
+            ("PAGE_TITLE_COMPACT", role::PAGE_TITLE_COMPACT, "Dashboard"),
             ("HEADING", role::HEADING, "Kestrel Mk II"),
             ("PANEL_TITLE", role::PANEL_TITLE, "Money in and out"),
             ("CARD_TITLE", role::CARD_TITLE, "Commander"),
@@ -522,6 +526,15 @@ fn choosing(ui: &mut Ui, st: &mut KitUi) {
                 if let Some(t) = widgets::tabs(ui, st.stats_tab, &[(0, "Career"), (1, "Activity"), (2, "Ships"), (3, "All statistics")]) {
                     st.stats_tab = t;
                 }
+                ui.add_space(space::S16);
+                label(ui, "Tabs, compact (a small window): one row, the rest under More; the selected one always shows");
+                let compact = [(0, "Career"), (1, "Activity"), (2, "Ships"), (3, "All statistics"), (4, "Combat"), (5, "Trade"), (6, "Exploration")];
+                ui.scope(|ui| {
+                    ui.set_max_width(ui.available_width().min(380.0));
+                    if let Some(t) = widgets::tabs_compact(ui, st.compact_tab, &compact) {
+                        st.compact_tab = t;
+                    }
+                });
                 ui.add_space(space::S16);
                 label(ui, "Stepper: the one number field, here stepping a count by 1 (number_field, whole_field)");
                 widgets::stepper(ui, &mut st.steps, 1..=5);

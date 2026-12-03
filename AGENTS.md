@@ -144,6 +144,8 @@ a layout changes.
   the installed state. For README shots, also point `LOCALAPPDATA` at a demo folder holding
   `Frontier Developments\Elite Dangerous\Options\Graphics\GraphicsConfigurationOverride.xml` (a theme, glare values):
   the tabs then show an applied state, and no real paths or capture leftovers. Delete the demo folders afterwards.
+* `-Tab more` (any page with tabs): the first compact row of tabs opens its More menu. It shows only where the tabs
+  are compact: a small window, or `"header": "compact"` in the data folder's `settings.json`.
 * `-Demo` adds a sample Ask conversation, an alert banner, sample alerts in the alert history and ten minutes of the
   toolbar's EDDN trend line; `-Tab bell` with it opens the history (the list under the toolbar's bell).
 * `-Overlay <moment>` shows an overlay moment compact and expanded, see-through, as its own window (see-through off) and in VR's panel (`jump`, `hyperspace`, `arrival`, `approach`, `sampling`, `close`, `mining`, `trade`, `docking`, `docked`, `carrier`, `two`, `alert`, `quiet`).

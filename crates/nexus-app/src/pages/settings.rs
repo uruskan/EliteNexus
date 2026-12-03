@@ -270,6 +270,14 @@ fn display(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
                 changed = true;
             }
         });
+        use crate::settings::HeaderSize as H;
+        let detail = format!(
+            "Compact: the page's title on one line, its tabs on one row with the rest under More. Automatic is compact in a window narrower than {} pt or lower than {} pt.",
+            H::COMPACT_BELOW_WIDTH, H::COMPACT_BELOW_HEIGHT
+        );
+        g.stacked("Header and tabs", &detail, |ui| {
+            changed |= widgets::segmented(ui, &mut s.header, &[(H::Automatic, "Automatic"), (H::Compact, "Compact"), (H::Roomy, "Roomy")]);
+        });
     });
     cx.changed |= changed;
 }

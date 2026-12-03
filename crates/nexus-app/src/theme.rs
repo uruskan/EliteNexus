@@ -288,6 +288,8 @@ pub mod role {
     pub const FIGURE: Role = role(40.0, 44.0, Weight::SemiBold, -0.03, pal::TEXT);
     /// A page's title in its header.
     pub const PAGE_TITLE: Role = role(28.0, 34.0, Weight::SemiBold, -0.02, pal::TEXT);
+    /// A page's title in a compact header (a small window, or Settings › Display › Header and tabs).
+    pub const PAGE_TITLE_COMPACT: Role = role(20.0, 26.0, Weight::SemiBold, -0.015, pal::TEXT);
     /// The name a card is about: the ship, the system.
     pub const HEADING: Role = role(20.0, 26.0, Weight::SemiBold, -0.015, pal::TEXT);
     /// The title of a panel, a card that holds a chart or a table ("Money in and out").
@@ -513,7 +515,7 @@ mod tests {
     fn every_role_has_its_fonts() {
         let mut fonts = Fonts::new(TextOptions::default(), font_definitions());
         let mut view = fonts.with_pixels_per_point(1.0);
-        let roles = [role::FIGURE, role::PAGE_TITLE, role::HEADING, role::PANEL_TITLE, role::CARD_TITLE, role::BODY, role::SECONDARY, role::LABEL, role::MONO, role::AXIS];
+        let roles = [role::FIGURE, role::PAGE_TITLE, role::PAGE_TITLE_COMPACT, role::HEADING, role::PANEL_TITLE, role::CARD_TITLE, role::BODY, role::SECONDARY, role::LABEL, role::MONO, role::AXIS];
         for r in roles {
             assert!(r.size >= size::CAPTION, "{r:?} is below 12 pt");
             for font in [r.font(), r.tabular().font(), r.semibold().font()] {
