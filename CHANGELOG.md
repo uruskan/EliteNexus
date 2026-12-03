@@ -207,9 +207,11 @@ or discussions). Smaller releases follow this one; faster market searches and a 
 
 ### Added
 - **Texts you've read can go.** The sentence under a page's filters that says what the view shows has a small × after
-  it: closed, it leaves an info icon beside the result count, which shows the sentence when you hover it and brings it
-  back when you click it. Blue banners with news (Accounts & sync's promise, a decommissioned carrier) close for good
-  with an × at their top right; "The game is running" on HUD & cockpit closes to a small sign while you play. Closed
+  it: closed, the line goes, and an info icon beside the result count (which moves up into the filters' card) shows the
+  sentence when you hover it and brings it back when you click it. Blue banners with news (Accounts & sync's promise,
+  a decommissioned carrier) close for good with an × at their top right; "The game is running" on HUD & cockpit
+  closes to a small sign while you play. The legend under Market's lists of what the price dots' colours mean closes
+  too, under every list at once, and gives the lists its row; each dot's tooltip says what its colour means. Closed
   stays closed after a restart. Settings › Display has **Hide explanations**, to start every such sentence closed, and
   **Show closed texts again**. Warnings, what to do now and facts about the results (a widened search, only the first
   100 listed) stay.

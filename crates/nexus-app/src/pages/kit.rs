@@ -1147,6 +1147,14 @@ fn filters(ui: &mut Ui, st: &mut KitUi) {
         widgets::note_icon(ui, "kit.note-icon", NOTE);
     });
     ui.add_space(space::S12);
+    label(ui, "Closed right under a filter card: the icon and the count move into its last row, and the note's row goes");
+    ui.add_space(space::S4);
+    widgets::filter_card(ui, |f| {
+        f.field("Commodity", "", |ui| widgets::search_field(ui, &mut st.commodity, "Find a commodity", 220.0));
+    });
+    ui.add_space(space::S12);
+    widgets::results_note_as(ui, "kit.note-card", NOTE, "", &count, true);
+    ui.add_space(space::S12);
     widgets::panel(ui, "Name cells, ratio bars, states", "Each name over its system with a copy button; a factor with a bar to compare; a state as a dot and a word", |_| {}, name_table);
     ui.add_space(space::S16);
     label(ui, "A control under its label, outside a filter card");

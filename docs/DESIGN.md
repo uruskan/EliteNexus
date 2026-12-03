@@ -156,8 +156,10 @@ that only says what a view shows or how to read it (`results_note`) and blue new
 be closed, and stay closed across starts; Settings › Display hides every explanation at once, or brings back all that
 was closed. What may not close: a warning or danger (it stays while it applies), what to do now, and a fact about the
 result shown (a cap, a widened search, how far it reached), because the page would then say less than is true. A closed
-explanation is never gone: its info icon holds it, one hover away. Closing eases over 150 ms (what's under it moves up,
-never jumps), and nothing repaints once it's still.
+explanation is never gone: its info icon holds it, one hover away. A legend a page draws itself (Market's freshness
+dots) closes with the same `close_mark` and `closable` state and leaves nothing behind, because each thing it explains
+says it in its own tooltip (`freshness_says`). Closing eases over 150 ms (what's under it moves up, never jumps), and
+nothing repaints once it's still.
 
 ## Components
 
@@ -206,7 +208,7 @@ sidebar) shows each one in each of its states with sample data.
 | Callout | `callout` | A note inside a card about what its figures mean here, on `FIELD` with the tone's icon; news about the whole page is a banner |
 | Icon tile | `icon_tile` | An icon on `CARD_HI` leading a row: 28 in a table, 30 in a feed, 36 beside two lines |
 | Feed row | `FeedRow` | Time in mono, an icon tile, the text with the system and its copy button, the meta at the right |
-| Filters and results | `filter_card`, `Filters`, `labelled`, `results_note`, `results_line`, `note_icon`, `results_count` | Each control under its label in one wrapping card above what it scopes; under it, a line with "N results in X ms" at the right. What the view shows or how to read it is a `results_note` (by a key): a small X after its last word closes it, and an info icon (`note_icon`) just left of the count keeps it in its tooltip, a click bringing it back; the row is then the count's one line. A fact about this result (a cap, how far a search reached, "Of the 2,000 nearest") is the note's `fact`, or a `results_line` on its own: it never closes |
+| Filters and results | `filter_card`, `Filters`, `labelled`, `results_note`, `results_line`, `note_icon`, `results_count` | Each control under its label in one wrapping card above what it scopes; under it, a line with "N results in X ms" at the right. What the view shows or how to read it is a `results_note` (by a key): a small X after its last word closes it, and an info icon (`note_icon`) just left of the count keeps it in its tooltip, a click bringing it back. Closed with nothing else to show, the icon and the count move into the right end of the filter card's last row (as the Station tab's slim row has them) and the line goes; with no room there they keep a row of their own. A fact about this result (a cap, how far a search reached, "Of the 2,000 nearest") is the note's `fact`, on its own line under the note, or a `results_line` on its own: it never closes, and keeps its row |
 | Name cell | `NameCell`, `ratio_bar`, `status_dot` | A table's two-line name cell (tile, name, tag, system with copy); a 48 × 4 bar beside a ratio; a state as a dot and a word |
 
 ## Charts
