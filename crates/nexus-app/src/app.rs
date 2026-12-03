@@ -1013,6 +1013,10 @@ impl NexusApp {
                 self.nav.pick(pages::navigation::Planner::Carrier);
                 self.page = Page::Navigation;
             }
+            Some(pages::carrier::CarrierAction::Administration) => {
+                self.nav.show_admin();
+                self.page = Page::Navigation;
+            }
             None => {}
         }
         // A tour picked on Exploration, Exobiology or Mining becomes the active route.

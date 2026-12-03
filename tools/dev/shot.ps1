@@ -26,7 +26,9 @@
 #        With -Page Navigation: carrier, exact or neutron opens that planner; route-carrier opens
 #        the fleet carrier planner and presses Route my ship here on the first frame;
 #        route-neutron plots a neutron route from where you are to the Witch Head Nebula, and
-#        plan-carrier plots your carrier's jumps there (give each -Delay 15-25 for Spansh).
+#        plan-carrier plots your carrier's jumps there (give each -Delay 15-25 for Spansh);
+#        carrier-admin scrolls down to the nearest carrier administration, plan-admin then
+#        presses its Plan the carrier's jumps there (-Delay 15-30).
 #        With -Page Fleet: buy opens Where to buy with the current ship's build, every row
 #        ticked (a second ship like it), and searches on the first frame (give it -Delay 15-25
 #        for Spansh); buy-one searches for one module (a 6A frame shift drive) the same way;
