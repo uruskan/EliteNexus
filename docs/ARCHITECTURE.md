@@ -172,6 +172,13 @@ UI pages ──► background jobs (jobs.rs) ──► galaxy read pool / Spansh
   landable body. Footfall flags are dated, monotonic, and the commander's journal wins.
 * Abnormal prices: partial indexes (`deals::ANOMALY_INDEXES`) hold only market rows ≥ 1.5× off the galactic average and
   every unpriced (fleet-carrier) order, so a whole-galaxy scan reads just those rows.
+* Galactic averages come from the price index (`schema::PRICE_INDEX`, `market_means`: rows that carry an average, by
+  commodity and age; `deals::global_average` takes the most common of the newest 64). An empty database gets it in
+  `open_writer`; one that holds prices without it gets it from the writer thread after the open
+  (`Writer::build_price_index`), never on the UI thread: on a full database the build reads the whole market table for
+  minutes, while live items wait in the writer's channel and searches read beside it the slow way.
+  `GalaxyDb::price_index` says which, for the pages; dropping the last handle interrupts a build, and the next open
+  starts it again.
 
 ## Conventions
 

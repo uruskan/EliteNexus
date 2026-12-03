@@ -16,6 +16,8 @@
 //! say which of the two a slow run was waiting for. Windows only; zero elsewhere. For a cold first run, start one
 //! process per test (`--exact`) after emptying the operating system's cache of the file; `tools/dev/perf-audit.ps1`
 //! does both, repeats each test and notes the PC's load before each run.
+//!
+//! `--migrate` on a copy without the price index (as after an update): searches during its build and after it.
 
 use nexus_galaxy::*;
 use std::time::Instant;
@@ -359,6 +361,39 @@ fn counts(path: &str) {
     }
 }
 
+/// The first open after an update, on a database without the price index: the open's own time, a summary and an
+/// Abnormal search while the writer builds the index (averages the slow way), how long the build takes and how much
+/// waits for the writer meanwhile, then the same searches with the index.
+fn migrate(db: &GalaxyDb, open: f64) {
+    let started = Instant::now();
+    println!("open {open:.0} ms; price index {:?}", db.price_index());
+    let summary = |db: &GalaxyDb| {
+        let t = Instant::now();
+        let avg = db.commodity_summary("gold", Some(72.0)).ok().flatten().and_then(|s| s.average);
+        (ms(t), avg)
+    };
+    let abnormal = |db: &GalaxyDb| {
+        let q = DealQuery { mode: TradeMode::BuyFromStation, origin: Some(ORRERE), max_distance_ly: Some(100.0), min_ratio: 2.0, min_pad: None, include_carriers: true, max_age_hours: Some(72.0), cargo_capacity: 720, limit: 200 };
+        let t = Instant::now();
+        let n = db.price_deals(&q).map_or(0, |v| v.len());
+        (ms(t), n)
+    };
+    let (t, avg) = summary(db);
+    println!("during the build: summary gold 72h {t:.0} ms (average {avg:?}), price index {:?}", db.price_index());
+    let (t, n) = abnormal(db);
+    println!("during the build: abnormal Buy Orrere 100ly 72h x2 {t:.0} ms, {n} results, price index {:?}", db.price_index());
+    while matches!(db.price_index(), PriceIndex::Preparing { .. }) {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    println!("price index {:?} after {:.1} s; writer queue {}", db.price_index(), started.elapsed().as_secs_f64(), db.pending());
+    for _ in 0..2 {
+        let (t, avg) = summary(db);
+        println!("after: summary gold 72h {t:.1} ms (average {avg:?})");
+        let (t, n) = abnormal(db);
+        println!("after: abnormal Buy Orrere 100ly 72h x2 {t:.1} ms, {n} results");
+    }
+}
+
 fn main() {
     let _ = tracing_subscriber::fmt().with_env_filter("warn").try_init();
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -380,6 +415,10 @@ fn main() {
     let db = GalaxyDb::open(path).expect("open");
     let open = ms(t);
     let open_cpu = used().0;
+    if args.iter().any(|a| a == "--migrate") {
+        migrate(&db, open);
+        return;
+    }
     if args.iter().any(|a| a == "--writes") {
         writes(&db, arg("--writes").and_then(|s| s.parse().ok()).unwrap_or(2000), path);
         return;

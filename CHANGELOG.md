@@ -34,6 +34,14 @@ release time that section becomes the new version and the release workflow publi
 
 ### Changed
 
+- **Find commodity's summary and Abnormal prices answer in about a second**, where with the Spansh import they took
+  seconds to minutes: a commodity's galactic average now comes from a small price index instead of hundreds of
+  thousands of market rows (on a 6.7 GB database, gold's summary straight after a start went from 20 to 0.6 seconds,
+  Abnormal prices within 100 ly from almost two minutes to under half a second). The first start after this update
+  prepares that index once, in the background: about two minutes on a full database (well under a minute if Windows
+  still holds the file), while the window works as usual. A banner on those two tabs says so; until it's done they
+  still answer, the slow way. Closing Elite Nexus meanwhile is safe: the next start begins again. The database grows
+  by about 19 MB.
 - **Explanations fold into their cards**: where a card's figures come from, what it can't show and how it works now
   sit at the end of that card as a line with an info icon and a short title ("Where these figures come from"); a click
   opens the whole text, and the app remembers what you opened. Nothing was cut. Warnings that change what to do now

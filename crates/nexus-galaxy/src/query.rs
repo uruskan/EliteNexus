@@ -1114,5 +1114,8 @@ mod tests {
             let p = plan(sql);
             assert!(p.contains("USING INDEX market_") && p.contains("(commodity_id=?") && !p.contains("SCAN m"), "{sql}: {p}");
         }
+        // With the price index: the newest averages from the index alone, already in order.
+        let p = plan(crate::deals::AVERAGE_NEWEST);
+        assert!(p.contains("USING COVERING INDEX market_means (commodity_id=?)") && !p.contains("TEMP B-TREE"), "{p}");
     }
 }

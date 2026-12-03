@@ -1047,6 +1047,21 @@ pub enum Stood {
     Unknown,
 }
 
+/// The price index ([`GalaxyDb::price_index`](crate::GalaxyDb::price_index)): what a commodity's galactic average is
+/// read from. Searches answer either way; without it, every average Find commodity's summary and Abnormal prices look
+/// up reads up to hundreds of thousands of table rows (seconds to minutes on a database with a Spansh import).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PriceIndex {
+    /// Built: an average is a few pages.
+    Ready,
+    /// Being built, once, on a database that already held prices without it (after an update): since `since_unix`.
+    /// It reads the whole market table, a few minutes on a full database; meanwhile averages are found the slow way.
+    /// Closing the app stops it, and the next start builds it again.
+    Preparing { since_unix: i64 },
+    /// The build failed (the log says why): averages are found the slow way, and the next start tries again.
+    Unavailable,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct DbStats {
     pub systems: u64,

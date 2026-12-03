@@ -14,7 +14,7 @@ use egui_extras::Column;
 use egui_phosphor::regular as icon;
 use nexus_galaxy::{
     CommodityHit, CommodityInfo, CommodityQuery, CommodityQuote, CommoditySummary, Deal, DealQuery, GalaxyDb, HotspotHit, HotspotQuery, MaterialTrader, PricePoint,
-    PriceSince, Services, Sort, StationHit, StationInfo, StationMarket, StationQuery, Stood, TechBroker, TradeMode, TradeQuery, TradeRoute,
+    PriceIndex, PriceSince, Services, Sort, StationHit, StationInfo, StationMarket, StationQuery, Stood, TechBroker, TradeMode, TradeQuery, TradeRoute,
 };
 use nexus_model::GameState;
 use rustc_hash::FxHashMap;
@@ -1294,6 +1294,35 @@ fn notes_explain(ui: &mut Ui, id: &str, notes: &[String]) {
         }
     });
 }
+
+/// Above the searches that need galactic averages (Find commodity's summary, Abnormal prices): while the price index
+/// is being prepared, once after an update, why they are slow, for how long, and that they keep working.
+fn price_index_banner(ui: &mut Ui, db: &GalaxyDb) {
+    match db.price_index() {
+        PriceIndex::Ready => {}
+        PriceIndex::Preparing { since_unix } => {
+            let mins = age_secs(since_unix) / 60;
+            let so_far = match mins {
+                0 => "started under a minute ago".to_string(),
+                1 => "1 minute so far".to_string(),
+                m => format!("{m} minutes so far"),
+            };
+            let detail = format!(
+                "Once, after this update, Elite Nexus indexes the galactic averages in its database: a few minutes on a large database ({so_far}). \
+                 Until then each average is looked up the slow way, so this search can take a minute or more. Searches keep working meanwhile; \
+                 if you close Elite Nexus first, it starts again at the next start."
+            );
+            widgets::banner(ui, widgets::Tone::Info, "Preparing the price index", &detail);
+        }
+        PriceIndex::Unavailable => widgets::banner(
+            ui,
+            widgets::Tone::Warn,
+            "The price index couldn't be prepared",
+            "Galactic averages are looked up the slow way, so this search can take a minute or more. Elite Nexus tries again at the next start; its log says what went wrong.",
+        ),
+    }
+}
+
 /// [`crate::widgets::results_count`] in seconds once a search takes one or more: "200 results in 24.2 s".
 fn took_text(n: usize, took: Option<std::time::Duration>) -> String {
     took_words(n, "result", "results", took)
@@ -1618,6 +1647,7 @@ fn commodity_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, 
         message_card(ui, icon::MAGNIFYING_GLASS, "Find the best price for anything", "Type a commodity: where to buy it, where to sell it, and the latest prices, nearest or best first.");
         return None;
     }
+    price_index_banner(ui, db);
     let q = CommodityQuery {
         commodity: p.commodity.clone(),
         mode: TradeMode::BuyFromStation,
@@ -2783,6 +2813,7 @@ fn abnormal_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, h
     if refresh {
         st.abn_key = None;
     }
+    price_index_banner(ui, db);
     let p = &st.prefs;
     let key = (p.abn_mode, (p.abn_ratio * 100.0) as u64, p.abn_radius.map(|r| r as u64), p.abn_age_h as u64, p.abn_carriers, p.min_pad);
     // A distance needs to know where you are; the whole galaxy doesn't.

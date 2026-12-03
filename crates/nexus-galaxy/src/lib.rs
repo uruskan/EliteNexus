@@ -123,6 +123,18 @@ struct Inner {
 
 impl Drop for Inner {
     fn drop(&mut self) {
+        // A price index build would hold the writer for minutes: one that hasn't started won't, and one that has is
+        // stopped (it's built again at the next open). Only while it runs, under the lock the writer clears it with,
+        // so an ordinary commit is never interrupted; again until it's over, since an interrupt that comes before
+        // SQLite starts the statement does nothing.
+        self.shared.closing.store(true, Ordering::SeqCst);
+        loop {
+            match self.shared.building.lock().as_ref() {
+                Some(h) => h.interrupt(),
+                None => break,
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
         // Closing the channel makes the writer commit what it has and exit.
         drop(self.tx.take());
         if let Some(h) = self.writer.lock().take()
@@ -156,6 +168,10 @@ impl GalaxyDb {
         }
         let conn = schema::open_writer(&path)?;
         let shared = Arc::new(Shared::default());
+        if !schema::has_price_index(&conn)? {
+            // Built by the writer thread, never here: the window may be waiting for this open.
+            shared.set_price_index(PriceIndex::Preparing { since_unix: util::now_unix() });
+        }
         shared.load_commodities(&conn)?;
         *shared.stations.write() = index::StationIndex::load(&conn)?;
         let (tx, rx) = crossbeam_channel::unbounded();
@@ -451,6 +467,12 @@ impl GalaxyDb {
     /// Best single-hop trade routes near an origin.
     pub fn trade_routes(&self, q: &TradeQuery) -> Result<Vec<TradeRoute>> {
         trade::trade_routes(&self.inner.pool, &self.inner.shared, q)
+    }
+
+    /// Whether commodities' galactic averages can be read from the price index yet (see [`PriceIndex`]). Reads an
+    /// atomic: cheap enough for every frame.
+    pub fn price_index(&self) -> PriceIndex {
+        self.inner.shared.price_index()
     }
 
     /// Prices far better than the galactic average near an origin, best value for one hold first.

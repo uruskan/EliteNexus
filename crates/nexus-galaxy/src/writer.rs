@@ -12,11 +12,11 @@ use crate::services::{MaterialTrader, Services, TechBroker};
 use crate::station::{Pad, StationKind};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TrySendError};
 use parking_lot::{Mutex, RwLock};
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, InterruptHandle, OptionalExtension, Transaction, TransactionBehavior, params};
 use rustc_hash::FxHashMap;
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 /// Upper bound of ingest items per transaction (keeps a single commit short).
@@ -113,9 +113,38 @@ pub(crate) struct Shared {
     /// before its first prune).
     pub history_rows: AtomicI64,
     pub history_counted: AtomicBool,
+    /// The price index ([`PriceIndex`]): 0 ready, 1 being built, 2 unavailable; and since when it's being built.
+    price_index: AtomicU8,
+    price_index_since: AtomicI64,
+    /// The writer connection's interrupt handle while it builds the price index, so that closing the database stops
+    /// the build (SQLite rolls it back, and the next open builds it again) instead of waiting minutes for it.
+    pub building: Mutex<Option<InterruptHandle>>,
+    /// The last handle is gone: a price index build that hasn't started doesn't start. Set before `building` is
+    /// locked, and read under that lock, so a build either sees it or is interrupted.
+    pub closing: AtomicBool,
 }
 
 impl Shared {
+    pub fn price_index(&self) -> PriceIndex {
+        match self.price_index.load(Ordering::Acquire) {
+            1 => PriceIndex::Preparing { since_unix: self.price_index_since.load(Ordering::Relaxed) },
+            2 => PriceIndex::Unavailable,
+            _ => PriceIndex::Ready,
+        }
+    }
+
+    pub fn set_price_index(&self, state: PriceIndex) {
+        let code = match state {
+            PriceIndex::Ready => 0,
+            PriceIndex::Preparing { since_unix } => {
+                self.price_index_since.store(since_unix, Ordering::Relaxed);
+                1
+            }
+            PriceIndex::Unavailable => 2,
+        };
+        self.price_index.store(code, Ordering::Release);
+    }
+
     pub fn load_commodities(&self, conn: &Connection) -> Result<()> {
         let mut cache = CommodityCache::default();
         let mut stmt =
@@ -198,6 +227,9 @@ impl Writer {
             Err(e) => tracing::warn!(error = %e, "couldn't count the price history"),
         }
         self.ctx.maybe_prune(&mut self.conn);
+        if matches!(self.ctx.shared.price_index(), PriceIndex::Preparing { .. }) {
+            self.build_price_index();
+        }
         loop {
             let Ok(first) = self.rx.recv() else { break };
             let mut weight = first.weight();
@@ -234,6 +266,42 @@ impl Writer {
             tracing::debug!(error = %e, "final WAL checkpoint failed");
         }
         tracing::debug!("galaxy writer stopped");
+    }
+
+    /// Builds the price index on a database that holds prices without it (`schema::PRICE_INDEX`). It holds SQLite's
+    /// write lock for as long as it reads the market table (minutes on a full database), so it runs here, where
+    /// everything sent meanwhile simply waits in the channel and is committed afterwards; searches go on reading
+    /// beside it. Closing the database interrupts it (`Inner::drop`); SQLite then rolls it back, as it does when the
+    /// process ends mid-build, and the next open builds it again.
+    fn build_price_index(&mut self) {
+        let shared = &self.ctx.shared;
+        {
+            let mut building = shared.building.lock();
+            if shared.closing.load(Ordering::SeqCst) {
+                tracing::info!("not preparing the price index: the database is closing; the next start builds it");
+                return;
+            }
+            *building = Some(self.conn.get_interrupt_handle());
+        }
+        tracing::info!("preparing the price index (once; minutes on a large database)");
+        let started = Instant::now();
+        let built = self.conn.execute_batch(crate::schema::PRICE_INDEX);
+        *shared.building.lock() = None;
+        let secs = started.elapsed().as_secs_f64();
+        let queued = self.rx.len();
+        match built {
+            Ok(()) => {
+                shared.set_price_index(PriceIndex::Ready);
+                tracing::info!(secs, queued, "price index ready");
+            }
+            Err(rusqlite::Error::SqliteFailure(e, _)) if e.code == rusqlite::ErrorCode::OperationInterrupted => {
+                tracing::info!(secs, queued, "price index build stopped by closing; the next start builds it again");
+            }
+            Err(e) => {
+                shared.set_price_index(PriceIndex::Unavailable);
+                tracing::warn!(error = %e, secs, queued, "couldn't build the price index; averages are found the slow way until the next start");
+            }
+        }
     }
 
     fn process(&mut self, batch: Vec<WriterMsg>) {
