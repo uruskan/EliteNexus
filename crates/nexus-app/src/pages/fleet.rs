@@ -211,13 +211,15 @@ fn start_search(ui: &Ui, slot: &mut Slot<Found>, spansh: &Spansh, rt: &tokio::ru
     });
 }
 
+/// The page's tabs, drawn in its header bar (`widgets::page_tabs`).
+pub const TABS: [(Tab, &str); 3] = [(Tab::Ships, "Ships"), (Tab::Plan, "Plan a loadout"), (Tab::Buy, "Where to buy")];
+
 pub fn show(ui: &mut Ui, gs: &GameState, st: &mut FleetUi, spansh: &Spansh, rt: &tokio::runtime::Handle) -> Option<FleetAction> {
     st.buy.job.tick();
     st.buy.one_job.tick();
-    if let Some(t) = widgets::tabs(ui, st.tab, &[(Tab::Ships, "Ships"), (Tab::Plan, "Plan a loadout"), (Tab::Buy, "Where to buy")]) {
+    if let Some(t) = widgets::page_tabs(ui, st.tab, &TABS) {
         st.tab = t;
     }
-    ui.add_space(12.0);
     if std::mem::take(&mut st.plan_autostart)
         && let Some(s) = gs.fleet.current()
     {

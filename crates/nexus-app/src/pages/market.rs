@@ -1447,6 +1447,21 @@ fn ratio_frac(ratio: f64) -> f32 {
 /// What the bars of a × column show, for its heading's tooltip.
 const RATIO_TIP: &str = "Bars use a log scale: 10× is halfway, 100× is full";
 
+/// The page's tabs, drawn in its header bar (`widgets::page_tabs`).
+pub const TABS: [(Tab, &str); 11] = [
+    (Tab::Commodity, "Find commodity"),
+    (Tab::Trip, "Shopping trip"),
+    (Tab::Abnormal, "Abnormal prices"),
+    (Tab::Plan, "Run planner"),
+    (Tab::Sell, "Sell my cargo"),
+    (Tab::Routes, "Trade routes"),
+    (Tab::Services, "Services"),
+    (Tab::Hotspots, "Mining hotspots"),
+    (Tab::Alerts, "Price alerts"),
+    (Tab::Docked, "Station"),
+    (Tab::Database, "Database & feed"),
+];
+
 /// Returns true when the price-alert rules changed (settings to save).
 pub fn show(ui: &mut Ui, gs: &GameState, svc: &mut MarketService, st: &mut MarketUi, rt: &tokio::runtime::Handle, watches: &mut Vec<PriceWatch>) -> bool {
     st.page.tick();
@@ -1483,26 +1498,9 @@ pub fn show(ui: &mut Ui, gs: &GameState, svc: &mut MarketService, st: &mut Marke
         st.tiles_again = Some(std::time::Instant::now() + std::time::Duration::from_millis(1500));
     }
 
-    if let Some(t) = crate::widgets::tabs(
-        ui,
-        st.tab,
-        &[
-            (Tab::Commodity, "Find commodity"),
-            (Tab::Trip, "Shopping trip"),
-            (Tab::Abnormal, "Abnormal prices"),
-            (Tab::Plan, "Run planner"),
-            (Tab::Sell, "Sell my cargo"),
-            (Tab::Routes, "Trade routes"),
-            (Tab::Services, "Services"),
-            (Tab::Hotspots, "Mining hotspots"),
-            (Tab::Alerts, "Price alerts"),
-            (Tab::Docked, "Station"),
-            (Tab::Database, "Database & feed"),
-        ],
-    ) {
+    if let Some(t) = crate::widgets::page_tabs(ui, st.tab, &TABS) {
         st.set_tab(t);
     }
-    ui.add_space(BLOCK_GAP - ui.spacing().item_spacing.y);
     // The Station tab, whose markets fill the window, has what its freshness dots mean along the page's bottom, as a table
     // card's foot, and gets everything above it.
     let full = ui.available_rect_before_wrap();

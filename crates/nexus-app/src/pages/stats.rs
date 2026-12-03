@@ -65,15 +65,19 @@ pub fn open_tab(ctx: &egui::Context, name: Option<&str>) {
     }
 }
 
+/// The page's tabs and the one open, for the header bar (`widgets::page_tabs`).
+pub fn bar_tabs(ctx: &egui::Context) -> widgets::BarTabs {
+    widgets::bar_tabs(&TABS, ctx.data_mut(|d| *d.get_persisted_mut_or(tab_id(), CAREER)))
+}
+
 pub fn show(ui: &mut Ui, gs: &GameState) {
     let mut tab: u8 = ui.data_mut(|d| *d.get_persisted_mut_or(tab_id(), CAREER));
-    if let Some(t) = widgets::tabs(ui, tab, &TABS)
+    if let Some(t) = widgets::page_tabs(ui, tab, &TABS)
         && t != tab
     {
         tab = t;
         ui.data_mut(|d| d.insert_persisted(tab_id(), tab));
     }
-    ui.add_space(GAP);
     match tab {
         ACTIVITY => activity_tab(ui, gs),
         SHIPS => ships_tab(ui, gs),

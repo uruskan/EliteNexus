@@ -177,11 +177,13 @@ pub enum ExoAction {
     ClearUnsold(Timestamp),
 }
 
+/// The page's tabs, drawn in its header bar (`widgets::page_tabs`).
+pub const TABS: [(Tab, &str); 2] = [(Tab::ThisSystem, "This system"), (Tab::Find, "Find planets")];
+
 pub fn show(ui: &mut Ui, gs: &GameState, st: &mut ExobioUi, spansh: &nexus_spansh::Spansh, rt: &tokio::runtime::Handle, db: Option<&nexus_galaxy::GalaxyDb>) -> Option<ExoAction> {
-    if let Some(t) = widgets::tabs(ui, st.tab, &[(Tab::ThisSystem, "This system"), (Tab::Find, "Find planets")]) {
+    if let Some(t) = widgets::page_tabs(ui, st.tab, &TABS) {
         st.tab = t;
     }
-    ui.add_space(GAP);
     match st.tab {
         Tab::ThisSystem => {
             let clear = show_page(ui, gs, &mut st.confirm_clear);

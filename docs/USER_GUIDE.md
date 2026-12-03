@@ -28,9 +28,13 @@ you're on keeps its highlight, hovering the app's tile shows the version, a newe
 under the tile, and the commander is a circle with your initials (hover for name, ship and system). Your fuel is on
 the Dashboard's ship card.
 
-Each page has a large title with a line under it saying where you are or where the page's data comes from, and the
-**toolbar** at the top right shows, left to right: your credits, the live market feed (**EDDN n/min**, messages in
-the last minute, with a small line showing how that went over the last ten minutes: click it for the market
+Each page starts with its **header bar**, one panel level with the top of the sidebar: the page's title, beside it a
+line with your own figures where the page has one ("Docked at … in …", "5 engineers unlocked", where your route goes;
+hover it when it ends in "…" for the whole line), and the page's tabs as pills, the one you're on highlighted as the
+sidebar highlights the page you're on. When everything fits on one line the tabs sit on it after a thin divider;
+otherwise they get a second line inside the bar. What a page is for (Market's "Prices from EDDN…" and the like) is
+in the title's tooltip: hover the title. At the bar's right end the **toolbar** shows, left to right: your credits,
+the live market feed (**EDDN n/min**, messages in the last minute, with a small line showing how that went over the last ten minutes: click it for the market
 database), uploads sent this session (**Sent n**, once you enable a service; an amber dot = a service is paused or
 rejecting, click for details), **Pause uploads / Resume uploads** when you share with EDDN, EDSM, Inara or EDAstro
 (**Pause EDDN** and so on when you share with only one): it pauses every service you share with, or resumes them all,
@@ -42,11 +46,10 @@ to it switches the **overlay** on and off: a small black island at the top of th
 [Overlay](#overlay)). While it's on, the lock beside it locks it (clicks go to the game) or unlocks it to move it.
 
 In a small window (narrower than 1200 pt or lower than 900 pt; larger text leaves fewer points, so 125 % counts) the
-header and the page's tabs go **compact** to leave more room for the page: the title is smaller and on one line, the
-line under it moves into the title's tooltip, and the tabs sit on one row. Tabs that don't fit go under **More** at
-the row's right end (it says how many; click it, or Tab to it and press Enter, for the list). The tab you're on always
-stays in the row. **Settings › Display › Header and tabs** picks Automatic (the default), always Compact or always
-Roomy.
+header bar goes **compact** to leave more room for the page: it is a little tighter, and its tabs stay on one row.
+Tabs that don't fit go under **More** at the row's right end (it says how many; click it, or Tab to it and press
+Enter, for the list). The tab you're on always stays in the row. **Settings › Display › Header and tabs** picks
+Automatic (the default), always Compact or always Roomy.
 
 A crash leaves no Shutdown in the game's journal, so Elite Nexus also looks for the game's program on this computer
 (Windows and Linux). Once it has seen the game running and the program is gone, the toolbar says Offline, and the
@@ -82,9 +85,8 @@ move up into the filters' card and the line goes. A blue banner with news, such 
 sync, has an **×** at its top right that closes it for good; a banner about something still going on (work running,
 or the game running while you change its colours) closes to a small sign that stays until it's over: hover it to read
 the banner, click it to open it again. What you close stays closed after a restart. Settings › Display › **Hide
-explanations** starts every such sentence closed and moves the line under a page's title into the title's tooltip
-when it only says what the page is (one with your own figures, such as Exploration's, stays), and
-**Show closed texts again** brings back everything you closed.
+explanations** starts every such sentence closed (what a page is for is always in its title's tooltip), and **Show
+closed texts again** brings back everything you closed.
 Warnings, what to do now and facts about the results (a search widened to a larger radius, only the first 100 listed,
 how far a search reached) can't be closed.
 

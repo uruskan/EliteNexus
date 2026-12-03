@@ -110,8 +110,8 @@ pub fn show(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
         cx.refresh_voices = true;
     }
     cx.ui.shown_pass = Some(pass);
-    // Clear of the page's scroll bar.
-    let avail = ui.available_width() - space::S12;
+    // The page's scroll (`widgets::page_scroll`) already keeps clear of its bar: the cards end where the header bar does.
+    let avail = ui.available_width();
     let gap = widgets::GAP;
     let n = (((avail + gap) / (CARD_MIN + gap)).floor() as usize).clamp(1, 2);
     let width = (avail - gap * (n as f32 - 1.0)) / n as f32;
@@ -289,7 +289,7 @@ fn display(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
         });
         use crate::settings::HeaderSize as H;
         let detail = format!(
-            "Compact: the page's title on one line, its tabs on one row with the rest under More. Automatic is compact in a window narrower than {} pt or lower than {} pt.",
+            "Compact: a tighter header bar, its tabs on one row with the rest under More. Automatic is compact in a window narrower than {} pt or lower than {} pt.",
             H::COMPACT_BELOW_WIDTH, H::COMPACT_BELOW_HEIGHT
         );
         g.stacked("Header and tabs", &detail, |ui| {

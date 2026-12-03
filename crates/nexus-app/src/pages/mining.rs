@@ -216,6 +216,9 @@ impl MiningUi {
     }
 }
 
+/// The page's tabs, drawn in its header bar (`widgets::page_tabs`).
+pub const TABS: [(Tab, &str); 2] = [(Tab::Sites, "Sessions and sites"), (Tab::Where, "Where to mine")];
+
 /// Returns whether `prefs` changed (to be saved), a system to plot a route to, and a route to follow. `route_end` is
 /// where the active route ends, Where to mine's destination when none is typed.
 pub fn show(
@@ -227,10 +230,9 @@ pub fn show(
     rt: &tokio::runtime::Handle,
     route_end: Option<&str>,
 ) -> (bool, Option<MapAction>, Option<PlannedRoute>) {
-    if let Some(t) = widgets::tabs(ui, st.tab, &[(Tab::Sites, "Sessions and sites"), (Tab::Where, "Where to mine")]) {
+    if let Some(t) = widgets::page_tabs(ui, st.tab, &TABS) {
         st.tab = t;
     }
-    ui.add_space(GAP);
     match st.tab {
         Tab::Sites => {
             let (changed, action) = sessions_and_sites(ui, gs, prefs);
