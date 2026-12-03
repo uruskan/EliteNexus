@@ -480,6 +480,14 @@ impl GalaxyDb {
         deals::price_deals(&self.inner.pool, &self.inner.shared, q)
     }
 
+    /// [`Self::price_deals`] down one path whatever the search: market by market (`true`, as with a radius) or through
+    /// the anomaly indexes (`false`, as for the whole galaxy at 1.5× or more). For comparing the two (`perf_audit
+    /// --compare`, tests); the app calls `price_deals`.
+    #[doc(hidden)]
+    pub fn price_deals_path(&self, q: &DealQuery, by_market: bool) -> Result<Vec<Deal>> {
+        deals::price_deals_path(&self.inner.pool, &self.inner.shared, q, by_market)
+    }
+
     /// Recorded price changes of one commodity at one station, oldest first.
     pub fn price_history(&self, market_id: u64, commodity: &str) -> Result<Vec<PricePoint>> {
         let Some(cid) = self.inner.shared.commodities.read().resolve(commodity) else {

@@ -7,6 +7,8 @@
 //! cargo run -p nexus-galaxy --release --example perf_audit -- <db path> --stall [hours=720] [--galaxy]  (a small search beside a long scan, 100 ly or the whole galaxy, and a write)
 //! cargo run -p nexus-galaxy --release --example perf_audit -- <db path> --explain <file>     (the plan of each statement in the file)
 //! cargo run -p nexus-galaxy --release --example perf_audit -- <db path> --counts             (rows walked: the same on a busy PC and a quiet one)
+//! cargo run -p nexus-galaxy --release --example perf_audit -- <db path> --compare            (Abnormal prices with a radius down both paths, every difference)
+//! cargo run -p nexus-galaxy --release --example perf_audit -- <db path> --unpriced           (the "unpriced" anomaly indexes: carriers' orders or stations' prices)
 //! ```
 //!
 //! Run it on a copy of a database, never a player's own: `--writes` changes prices. Each test prints one line:
@@ -294,6 +296,123 @@ fn stall(db: &GalaxyDb, hours: f64, radius: Option<f64>) {
     println!("a small search beside it: before the write {} runs, slowest {:.1} ms; after the write {} runs, slowest {:.1} ms", before.len(), max(&before), after.len(), max(&after));
 }
 
+/// Abnormal prices with a radius, down both paths: through the anomaly indexes (what the search did before) and market
+/// by market (what it does now). For each question, how many deals each found, how many they share and every
+/// difference: a deal only one found, or the same deal with another price or average. Lists that reach the limit (500)
+/// are compared above the lower of their last values only, where both are complete.
+fn compare(db: &GalaxyDb) {
+    let mut questions = Vec::new();
+    for (oname, o) in [("Orrere", ORRERE), ("Colonia", COLONIA)] {
+        for r in [100.0, 500.0] {
+            for age in [72.0, 720.0] {
+                for mode in [TradeMode::BuyFromStation, TradeMode::SellToStation] {
+                    let ratios: &[f64] = if oname == "Orrere" && r == 100.0 { &[1.5, 2.0] } else { &[2.0] };
+                    for &ratio in ratios {
+                        questions.push((format!("{mode:?} {oname} {r:.0}ly {age:.0}h x{ratio}"), DealQuery { mode, origin: Some(o), max_distance_ly: Some(r), min_ratio: ratio, min_pad: None, include_carriers: true, max_age_hours: Some(age), cargo_capacity: 720, limit: 500 }));
+                    }
+                }
+            }
+        }
+    }
+    let key = |d: &Deal| (d.market_id, d.commodity.clone());
+    let show = |d: &Deal| {
+        let age = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|t| t.as_secs() as i64).unwrap_or(0) - d.updated_unix) as f64 / 3600.0;
+        format!("{} at {} / {} ({}): price {} average {} x{:.2} extra {} {:.0} ly {:.1} h old{}", d.commodity, d.station, d.system, d.market_id, d.price, d.average, d.ratio, d.extra_value, d.distance_ly.unwrap_or(-1.0), age, if d.is_carrier { " carrier" } else { "" })
+    };
+    for (name, q) in questions {
+        let t = Instant::now();
+        let a = db.price_deals_path(&q, false).expect("index path");
+        let ta = ms(t);
+        let t = Instant::now();
+        let b = db.price_deals_path(&q, true).expect("market path");
+        let tb = ms(t);
+        let full = |v: &[Deal]| v.len() >= q.limit;
+        let cut = [(&a, full(&a)), (&b, full(&b))].iter().filter(|(_, f)| *f).filter_map(|(v, _)| v.last().map(|d| d.extra_value)).max();
+        let keep = |v: &[Deal]| -> Vec<Deal> { v.iter().filter(|d| cut.is_none_or(|c| d.extra_value > c)).cloned().collect() };
+        let (a2, b2) = (keep(&a), keep(&b));
+        let am: std::collections::HashMap<_, _> = a2.iter().map(|d| (key(d), d)).collect();
+        let bm: std::collections::HashMap<_, _> = b2.iter().map(|d| (key(d), d)).collect();
+        let only_a: Vec<&Deal> = a2.iter().filter(|d| !bm.contains_key(&key(d))).collect();
+        let only_b: Vec<&Deal> = b2.iter().filter(|d| !am.contains_key(&key(d))).collect();
+        let differ: Vec<(&Deal, &Deal)> = a2.iter().filter_map(|d| bm.get(&key(d)).map(|e| (d, *e))).filter(|(d, e)| d.price != e.price || d.average != e.average).collect();
+        let same = a2.len() - only_a.len() - differ.len();
+        let cut_text = cut.map_or(String::new(), |c| format!(" (compared above extra {c})"));
+        println!("compare {name} | index path {} in {ta:.0} ms | market path {} in {tb:.0} ms{cut_text} | same {same} | only index {} | only market {} | differ {}", a.len(), b.len(), only_a.len(), only_b.len(), differ.len());
+        for d in only_a.iter().take(8) {
+            println!("    only index: {}", show(d));
+        }
+        for d in only_b.iter().take(8) {
+            println!("    only market: {}", show(d));
+        }
+        for (d, e) in differ.iter().take(8) {
+            println!("    differ: index {} | market average {} price {}", show(d), e.average, e.price);
+        }
+    }
+}
+
+/// What the two "unpriced" anomaly indexes hold, for deciding whether to keep them: within 72 and 720 hours, their
+/// entries split into fleet carriers' orders and stations' prices (the Spansh import reports no average), and how many
+/// of each are at least 1.5× and 2× off the commodity's galactic average (the most common of its 64 newest, as the app
+/// takes it). Needs the price index (run the app or `--migrate` first).
+fn unpriced(path: &str) {
+    let conn = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).expect("open");
+    conn.execute_batch("PRAGMA temp_store = MEMORY; PRAGMA mmap_size = 268435456; PRAGMA cache_size = -32768;").expect("pragmas");
+    let mut averages: std::collections::HashMap<i64, Option<i64>> = std::collections::HashMap::new();
+    let mut average = |cid: i64| -> Option<i64> {
+        *averages.entry(cid).or_insert_with(|| {
+            let mut stmt = conn.prepare_cached("SELECT mean FROM market INDEXED BY market_means WHERE commodity_id = ?1 AND mean > 0 ORDER BY updated DESC LIMIT 64").expect("price index");
+            let mut counts: std::collections::HashMap<i64, u32> = std::collections::HashMap::new();
+            for m in stmt.query_map([cid], |r| r.get::<_, i64>(0)).expect("query").flatten() {
+                *counts.entry(m).or_default() += 1;
+            }
+            counts.into_iter().max_by_key(|&(v, n)| (n, v)).map(|(v, _)| v)
+        })
+    };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    for hours in [72, 720] {
+        for (index, selling) in [("market_unpriced_buyers", true), ("market_unpriced_sellers", false)] {
+            let cond = if selling { "m.mean <= 0 AND m.sell > 0 AND m.demand > 0" } else { "m.mean <= 0 AND m.buy > 0 AND m.stock > 0" };
+            let sql = format!("SELECT m.commodity_id, m.buy, m.sell, s.is_carrier FROM market AS m INDEXED BY {index} JOIN stations AS s ON s.market_id = m.market_id WHERE {cond} AND m.updated >= ?1");
+            let rows: Vec<(i64, i64, i64, bool)> = {
+                let mut stmt = conn.prepare(&sql).expect("prepare");
+                stmt.query_map([now - hours * 3600], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, i64>(3)? != 0))).expect("query").flatten().collect()
+            };
+            // [carrier, station] x [entries, ≥1.5×, ≥2×]
+            let mut n = [[0u64; 3]; 2];
+            for (cid, buy, sell, carrier) in rows {
+                let k = usize::from(!carrier);
+                n[k][0] += 1;
+                let Some(avg) = average(cid).filter(|a| *a > 0) else { continue };
+                let ratio = if selling { sell as f64 / avg as f64 } else { avg as f64 / buy as f64 };
+                n[k][1] += u64::from(ratio >= 1.5);
+                n[k][2] += u64::from(ratio >= 2.0);
+            }
+            println!("{index} within {hours} h: carriers {} entries, {} at 1.5x or more, {} at 2x; stations {} entries, {} at 1.5x or more, {} at 2x", n[0][0], n[0][1], n[0][2], n[1][0], n[1][1], n[1][2]);
+        }
+    }
+    // What the whole-galaxy search lists: carriers' orders, stations' prices without an average, or prices with one.
+    let db = GalaxyDb::open(path).expect("open");
+    for hours in [72.0, 720.0] {
+        for mode in [TradeMode::BuyFromStation, TradeMode::SellToStation] {
+            let q = DealQuery { mode, origin: Some(ORRERE), max_distance_ly: None, min_ratio: 2.0, min_pad: None, include_carriers: true, max_age_hours: Some(hours), cargo_capacity: 720, limit: 200 };
+            let deals = db.price_deals(&q).unwrap_or_default();
+            let mut stmt = conn.prepare_cached("SELECT m.mean FROM market AS m JOIN commodities AS c ON c.id = m.commodity_id WHERE m.market_id = ?1 AND c.symbol = ?2").expect("prepare");
+            let (mut carriers, mut unpriced, mut priced) = (0, 0, 0);
+            for d in &deals {
+                let mean: i64 = stmt.query_row(rusqlite::params![d.market_id as i64, d.commodity], |r| r.get(0)).unwrap_or(0);
+                if d.is_carrier {
+                    carriers += 1;
+                } else if mean <= 0 {
+                    unpriced += 1;
+                } else {
+                    priced += 1;
+                }
+            }
+            println!("whole galaxy {mode:?} {hours:.0} h x2, best {}: {carriers} carriers' orders, {unpriced} stations' prices without an average, {priced} with one", deals.len());
+        }
+    }
+}
+
 /// `EXPLAIN QUERY PLAN` for each line of `file` (one statement a line, `?N` left unbound), from the SQLite the app is
 /// built with, on a reader opened as the app opens one.
 fn explain(path: &str, file: &str) {
@@ -412,6 +531,10 @@ fn main() {
         counts(path);
         return;
     }
+    if args.iter().any(|a| a == "--unpriced") {
+        unpriced(path);
+        return;
+    }
     let t = Instant::now();
     let db = GalaxyDb::open(path).expect("open");
     let open = ms(t);
@@ -422,6 +545,10 @@ fn main() {
     }
     if args.iter().any(|a| a == "--writes") {
         writes(&db, arg("--writes").and_then(|s| s.parse().ok()).unwrap_or(2000), path);
+        return;
+    }
+    if args.iter().any(|a| a == "--compare") {
+        compare(&db);
         return;
     }
     if args.iter().any(|a| a == "--stall") {

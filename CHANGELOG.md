@@ -42,6 +42,10 @@ release time that section becomes the new version and the release workflow publi
   still holds the file), while the window works as usual. A banner on those two tabs says so; until it's done they
   still answer, the slow way. Closing Elite Nexus meanwhile is safe: the next start begins again. The database grows
   by about 19 MB.
+- **Abnormal prices within 100 or 500 ly** reads only the markets in range, with the same results: prices up to 30
+  days old within 100 ly take under a second straight after a start (over three minutes before), and a few seconds
+  within 500 ly. The whole galaxy still reads the indexes of unusual prices: under half a second for 72 hours, a few
+  seconds for 30 days.
 - **Explanations fold into their cards**: where a card's figures come from, what it can't show and how it works now
   sit at the end of that card as a line with an info icon and a short title ("Where these figures come from"); a click
   opens the whole text, and the app remembers what you opened. Nothing was cut. Warnings that change what to do now

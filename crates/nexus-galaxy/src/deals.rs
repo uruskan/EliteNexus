@@ -57,14 +57,40 @@ CREATE INDEX IF NOT EXISTS market_unpriced_sellers ON market(updated) WHERE mean
 /// The multiple from which the anomaly indexes hold every qualifying row.
 const INDEXED_RATIO: f64 = 1.5;
 
-pub(crate) fn price_deals(pool: &ReadPool, shared: &Shared, q: &DealQuery) -> Result<Vec<Deal>> {
-    if q.min_ratio >= INDEXED_RATIO {
-        return abnormal_prices(pool, shared, q);
-    }
-    let cutoff = match q.max_age_hours {
+/// The search's radius in light years, if it has one.
+fn radius(q: &DealQuery) -> Option<f64> {
+    q.max_distance_ly.filter(|d| d.is_finite() && *d >= 0.0).map(|d| d.min(MAX_RADIUS))
+}
+
+/// The oldest report a search reads (unix seconds).
+fn cutoff(q: &DealQuery) -> i64 {
+    match q.max_age_hours {
         Some(h) if h.is_finite() && h > 0.0 => now_unix() - (h * 3600.0) as i64,
         _ => 1,
-    };
+    }
+}
+
+/// Market by market whenever the search has a radius: the markets in range are few, and their rows are read by
+/// primary key (Abnormal prices at 720 h within 100 ly of the bubble: 31 MB read from a cold file). Only a whole-galaxy
+/// search at 1.5× or more walks the anomaly indexes; their two "unpriced" ones hold nearly every row of a Spansh
+/// import (2.1 M entries within 30 days, a table row read for each), which within a radius would be read only to be
+/// thrown away.
+pub(crate) fn price_deals(pool: &ReadPool, shared: &Shared, q: &DealQuery) -> Result<Vec<Deal>> {
+    if q.min_ratio >= INDEXED_RATIO && radius(q).is_none() {
+        return abnormal_prices(pool, shared, q);
+    }
+    by_market(pool, shared, q)
+}
+
+/// [`price_deals`] down one path whatever the search (`by_market_path` false: the anomaly indexes, which hold every
+/// qualifying row only from 1.5×): for comparing the two.
+pub(crate) fn price_deals_path(pool: &ReadPool, shared: &Shared, q: &DealQuery, by_market_path: bool) -> Result<Vec<Deal>> {
+    if by_market_path { by_market(pool, shared, q) } else { abnormal_prices(pool, shared, q) }
+}
+
+/// Candidate stations from the station index, then their market rows.
+fn by_market(pool: &ReadPool, shared: &Shared, q: &DealQuery) -> Result<Vec<Deal>> {
+    let cutoff = cutoff(q);
     let filter = StationFilter {
         min_pad: match q.min_pad.and_then(Pad::from_char) {
             Some(Pad::Medium) => 2,
@@ -75,10 +101,7 @@ pub(crate) fn price_deals(pool: &ReadPool, shared: &Shared, q: &DealQuery) -> Re
         planetary: true,
         max_dist_ls: -1.0,
     };
-    let radius = q
-        .max_distance_ly
-        .filter(|d| d.is_finite() && *d >= 0.0)
-        .map(|d| d.min(MAX_RADIUS));
+    let radius = radius(q);
 
     // 1. candidate stations
     let stations: Vec<(i64, Option<f64>)> = {
@@ -102,19 +125,31 @@ pub(crate) fn price_deals(pool: &ReadPool, shared: &Shared, q: &DealQuery) -> Re
             .collect()
     };
 
-    // 2. market rows
-    let parts: Vec<Result<Vec<Row>>> = stations
+    // 2. market rows: every average reported in range is counted (the reference for rows without one), but only rows
+    // that can still be a deal are kept, those of the search's side that report no average or are already far enough
+    // off their own. Keeping every row would hold millions within 500 ly (over 700 MB at 720 h).
+    let min_ratio = if q.min_ratio.is_finite() { q.min_ratio.max(1.0) } else { 1.0 };
+    let selling = q.mode == TradeMode::SellToStation;
+    let may_deal = |r: &Row| {
+        if selling {
+            r.sell > 0 && r.demand > 0 && (r.mean <= 0 || (r.sell as f64 >= r.mean as f64 * min_ratio && r.sell > r.mean))
+        } else {
+            r.buy > 0 && r.stock > 0 && (r.mean <= 0 || (r.buy as f64 * min_ratio <= r.mean as f64 && r.buy < r.mean))
+        }
+    };
+    type Counts = FxHashMap<i64, FxHashMap<i64, u32>>;
+    let parts: Vec<Result<(Vec<Row>, Counts)>> = stations
         .par_chunks(LOAD_CHUNK)
         .map(|chunk| {
             let conn = pool.get()?;
             let mut stmt = conn.prepare_cached(
                 "SELECT commodity_id, buy, sell, mean, stock, demand, updated FROM market WHERE market_id = ?1",
             )?;
-            let mut out = Vec::with_capacity(chunk.len() * 64);
+            let (mut out, mut counts) = (Vec::new(), Counts::default());
             for &(market, dist) in chunk {
                 let mut rows = stmt.query([market])?;
                 while let Some(r) = rows.next()? {
-                    out.push(Row {
+                    let row = Row {
                         market,
                         dist,
                         cid: r.get(0)?,
@@ -124,22 +159,35 @@ pub(crate) fn price_deals(pool: &ReadPool, shared: &Shared, q: &DealQuery) -> Re
                         stock: r.get(4)?,
                         demand: r.get(5)?,
                         updated: r.get(6)?,
-                    });
+                    };
+                    if row.mean > 0 {
+                        *counts.entry(row.cid).or_default().entry(row.mean).or_default() += 1;
+                    }
+                    if may_deal(&row) {
+                        out.push(row);
+                    }
                 }
             }
-            Ok(out)
+            // Each market is read once: its pages in this connection's cache (up to 32 MB, one connection per thread)
+            // would only stay there, in the pool, after the search.
+            conn.execute_batch("PRAGMA shrink_memory")?;
+            Ok((out, counts))
         })
         .collect();
     let mut rows = Vec::new();
+    let mut counts = Counts::default();
     for p in parts {
-        rows.extend(p?);
+        let (r, c) = p?;
+        rows.extend(r);
+        for (cid, means) in c {
+            let into = counts.entry(cid).or_default();
+            for (mean, n) in means {
+                *into.entry(mean).or_default() += n;
+            }
+        }
     }
 
-    // 3. reference averages (for carrier rows that report 0)
-    let mut counts: FxHashMap<i64, FxHashMap<i64, u32>> = FxHashMap::default();
-    for r in rows.iter().filter(|r| r.mean > 0) {
-        *counts.entry(r.cid).or_default().entry(r.mean).or_default() += 1;
-    }
+    // 3. reference averages (for carrier rows that report 0): the one most markets in range report
     let mut reference: FxHashMap<i64, i64> = counts
         .into_iter()
         .filter_map(|(cid, m)| m.into_iter().max_by_key(|&(v, n)| (n, v)).map(|(v, _)| (cid, v)))
@@ -159,7 +207,6 @@ pub(crate) fn price_deals(pool: &ReadPool, shared: &Shared, q: &DealQuery) -> Re
 
     // 4. deals
     let cap = q.cargo_capacity.max(1);
-    let min_ratio = if q.min_ratio.is_finite() { q.min_ratio.max(1.0) } else { 1.0 };
     let mut cands: Vec<Cand> = Vec::new();
     for (i, r) in rows.iter().enumerate() {
         let average = if r.mean > 0 { r.mean } else { reference.get(&r.cid).copied().unwrap_or(0) };
@@ -210,10 +257,7 @@ pub(crate) fn price_deals(pool: &ReadPool, shared: &Shared, q: &DealQuery) -> Re
 /// through the anomaly indexes. Unpriced rows (fleet carriers) are compared with the average the
 /// stations report for that commodity.
 fn abnormal_prices(pool: &ReadPool, shared: &Shared, q: &DealQuery) -> Result<Vec<Deal>> {
-    let cutoff = match q.max_age_hours {
-        Some(h) if h.is_finite() && h > 0.0 => now_unix() - (h * 3600.0) as i64,
-        _ => 1,
-    };
+    let cutoff = cutoff(q);
     let filter = StationFilter {
         min_pad: match q.min_pad.and_then(Pad::from_char) {
             Some(Pad::Medium) => 2,
@@ -224,7 +268,7 @@ fn abnormal_prices(pool: &ReadPool, shared: &Shared, q: &DealQuery) -> Result<Ve
         planetary: true,
         max_dist_ls: -1.0,
     };
-    let radius = q.max_distance_ly.filter(|d| d.is_finite() && *d >= 0.0);
+    let radius = radius(q);
     // The WHERE clauses repeat the index conditions word for word, so SQLite uses the indexes.
     let (priced, unpriced) = match q.mode {
         TradeMode::SellToStation => (
