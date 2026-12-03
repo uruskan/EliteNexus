@@ -5,32 +5,13 @@ release time that section becomes the new version and the release workflow publi
 
 ## Unreleased
 
-### Added
-- **Exploration › Current system** can show bodies in system-map order or newest activity first. Automatic, basic,
-  FSS and DSS activity has badges and dates in Newest First, where mapping moves the same body back to the top.
+**The whole interface is rebuilt.** Every page, the sidebar, the toolbar and the charts now follow one design
+(`docs/DESIGN.md`): the same cards, tables, tags and meters everywhere, the figure that matters most set largest, a
+copy button beside system names, and the notes on where a figure comes from folded into the card they belong to. What
+each page does is the same; how it is laid out is new. Changed lists it page by page.
 
-### Fixed
-
-- **The window grew and closed when moved between screens** (Windows 11): dragged between monitors set to different
-  display scales, the window could get bigger with every move until Elite Nexus closed. It now takes the size and
-  place Windows suggests. Older Windows versions keep the old behaviour.
-- **Exobiology › This system with many samples** (reported by WadRail in GitHub discussion #21): a long list of unsold
-  samples made the Unsold Vista Genomics data card so tall that the biological signals were several screens down, and
-  a body with many genera had its genus and species chips cut off at the edge of the table. The list now scrolls
-  inside its card, and the chips wrap onto more lines, each row as tall as they need.
-- **Fleet › Plan a loadout: the list of modules a slot opens was tiny** (reported by MightyHalfGinger in GitHub issue
-  #30): it took its height from the room left in the window, so a slot near the bottom, or any slot in a small window,
-  opened a list only a module or two tall. The list now keeps its height and may reach past the bottom of the window;
-  the planner scrolls to it.
-- **Galaxy map**: the distance to what you pick is the real one; it was measured across the flat map, leaving out how
-  far above or below the galactic plane it is. Shinrarta Dezhra was drawn in the wrong place, and a second landmark for
-  Colonia, under its old name, is gone.
-- **Cards ran under the scroll bar**: on a page that scrolls, the bar sat on top of the cards' right edge. Pages now
-  keep a gutter for it.
-- **Scrolling past a tall table jumped** (Engineering › Synthesis, Suits & weapons): once a table with rows of
-  different heights had scrolled out of view above, it lost its height for a frame, and the page leapt. It now keeps
-  it.
-- **Bindings' table scrolled in a small window of its own**: the page now scrolls it, so the whole window shows rows.
+It is a big change to something you look at every day, so tell me where a page reads worse than it did (GitHub issues
+or discussions). Smaller releases follow this one; faster market searches and a quicker start come first.
 
 ### Changed
 
@@ -42,7 +23,7 @@ release time that section becomes the new version and the release workflow publi
   feed's state stays in the toolbar and on Database & feed. A table with an Updated column ends with what its dots
   mean, small. Database & feed's cards are as tall as their content, and its latest messages scroll in a box of their
   own, so the page no longer jumps as messages arrive.
-- **A quieter, clearer look** (the first part of the redesign, docs/DESIGN.md): card titles are small and grey
+- **A quieter, clearer look** (docs/DESIGN.md): card titles are small and grey
   instead of coloured with an icon, so what a card holds reads first; figures set their unit smaller and grey
   (`19.6 ly`, `35.5 M Cr`); meters are slim, with an amount beside them instead of inside; badges are small rounded
   tiles, tinted only when the colour means something; buttons have rounded corners, a delete button says so in red,
@@ -207,6 +188,33 @@ release time that section becomes the new version and the release workflow publi
   as Elite Nexus or as its official successor, and the licence gives no trademark rights to the name or the icon.
   `NAME-POLICY.md` says how the name may be used: unchanged copies keep it, a fork takes a name and an icon of its
   own.
+
+### Added
+- **Exploration › Current system** can show bodies in system-map order or newest activity first. Automatic, basic,
+  FSS and DSS activity has badges and dates in Newest First, where mapping moves the same body back to the top.
+
+### Fixed
+
+- **The window grew and closed when moved between screens** (Windows 11): dragged between monitors set to different
+  display scales, the window could get bigger with every move until Elite Nexus closed. It now takes the size and
+  place Windows suggests. Older Windows versions keep the old behaviour.
+- **Exobiology › This system with many samples** (reported by WadRail in GitHub discussion #21): a long list of unsold
+  samples made the Unsold Vista Genomics data card so tall that the biological signals were several screens down, and
+  a body with many genera had its genus and species chips cut off at the edge of the table. The list now scrolls
+  inside its card, and the chips wrap onto more lines, each row as tall as they need.
+- **Fleet › Plan a loadout: the list of modules a slot opens was tiny** (reported by MightyHalfGinger in GitHub issue
+  #30): it took its height from the room left in the window, so a slot near the bottom, or any slot in a small window,
+  opened a list only a module or two tall. The list now keeps its height and may reach past the bottom of the window;
+  the planner scrolls to it.
+- **Galaxy map**: the distance to what you pick is the real one; it was measured across the flat map, leaving out how
+  far above or below the galactic plane it is. Shinrarta Dezhra was drawn in the wrong place, and a second landmark for
+  Colonia, under its old name, is gone.
+- **Cards ran under the scroll bar**: on a page that scrolls, the bar sat on top of the cards' right edge. Pages now
+  keep a gutter for it.
+- **Scrolling past a tall table jumped** (Engineering › Synthesis, Suits & weapons): once a table with rows of
+  different heights had scrolled out of view above, it lost its height for a frame, and the page leapt. It now keeps
+  it.
+- **Bindings' table scrolled in a small window of its own**: the page now scrolls it, so the whole window shows rows.
 
 ## [0.8.2] - 2026-11-25
 
