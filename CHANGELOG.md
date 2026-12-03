@@ -217,8 +217,9 @@ or discussions). Smaller releases follow this one; faster market searches and a 
   a decommissioned carrier) close for good with an × at their top right; "The game is running" on HUD & cockpit
   closes to a small sign while you play. The legend under Market's lists of what the price dots' colours mean closes
   too, under every list at once, and gives the lists its row; each dot's tooltip says what its colour means. Closed
-  stays closed after a restart. Settings › Display has **Hide explanations**, to start every such sentence closed (the
-  line under a page's title then moves into the title's tooltip), and **Show closed texts again**. Warnings, what to do now and facts about the results (a widened search, only the first
+  stays closed after a restart. Settings › Display has **Hide explanations**, to start every such sentence closed (a
+  line under a page's title that only says what the page is then moves into the title's tooltip), and **Show closed
+  texts again**. Warnings, what to do now and facts about the results (a widened search, only the first
   100 listed) stay.
 - **Exploration › Current system** can show bodies in system-map order or newest activity first. Automatic, basic,
   FSS and DSS activity has badges and dates in Newest First, where mapping moves the same body back to the top.

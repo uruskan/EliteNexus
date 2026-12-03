@@ -645,14 +645,16 @@ impl NexusApp {
     /// toolbar capsule and the round buttons (the overlay, its lock, the alert history). The capsule shortens when the
     /// title needs the room, and the line under the title gives way before the title does. Compact
     /// ([`widgets::compact`]): one line, the title smaller with the line under it in its tooltip, and less space under.
-    /// With explanations hidden (texts.rs), the line under the title is in the tooltip in the roomy header too.
-    fn page_header(&mut self, ui: &mut Ui, title: &str, subtitle: &str) {
+    /// With explanations hidden (texts.rs), a line that only describes the page (`explains`) is in the tooltip in the
+    /// roomy header too.
+    fn page_header(&mut self, ui: &mut Ui, title: &str, subtitle: &str, explains: bool) {
         let status = self.core.status.read().clone();
         let compact = widgets::compact(ui.ctx());
         let title_role = if compact { role::PAGE_TITLE_COMPACT } else { role::PAGE_TITLE };
         let tip = subtitle;
-        // Settings › Display › Hide explanations takes the line too: it stays in the title's tooltip, as when compact.
-        let in_tip = compact || crate::texts::read(ui.ctx(), |t| t.hide_explanations);
+        // Settings › Display › Hide explanations takes a line that only says what the page is (`explains`); it stays in
+        // the title's tooltip, as when compact. A line with the commander's own figures stays.
+        let in_tip = compact || (explains && crate::texts::read(ui.ctx(), |t| t.hide_explanations));
         let subtitle = if in_tip { "" } else { subtitle };
         let lines = if subtitle.is_empty() { title_role.line } else { title_role.line + 2.0 + role::BODY.line };
         let mut action = None;
@@ -770,7 +772,7 @@ impl NexusApp {
         self.update.banner(ui, &self.settings.updates);
         if self.page == Page::Kit {
             // Sample data only: the kit needs no commander, nor journals read.
-            self.page_header(ui, Page::Kit.label(), page_about(Page::Kit));
+            self.page_header(ui, Page::Kit.label(), page_about(Page::Kit), true);
             widgets::page_scroll(ui, ("page", Page::Kit as u8), |ui| pages::kit::show(ui, &mut self.kit));
             return;
         }
@@ -815,7 +817,9 @@ impl NexusApp {
         if self.page == Page::Settings {
             subtitle = self.settings_about().to_string();
         }
-        self.page_header(ui, &title, &subtitle);
+        // A line that only says what the page is (not one with the commander's own figures) is an explanation.
+        let explains = !subtitle.is_empty() && subtitle == page_about(self.page);
+        self.page_header(ui, &title, &subtitle, explains);
         let model = self.core.model.read();
         let Some(gs) = model.active() else { return };
         // Whose unsold exobiology list a Clear on the Exobiology page clears, as the model keys its commanders.
@@ -1057,7 +1061,8 @@ impl NexusApp {
     fn before_commander(&mut self, ui: &mut Ui, status: &crate::core::CoreStatus, _icon: &str, title: &str, hint: &str) {
         let settings_page = self.page == Page::Settings;
         if settings_page {
-            self.page_header(ui, Page::Settings.label(), self.settings_about());
+            let about = self.settings_about();
+            self.page_header(ui, Page::Settings.label(), about, about == page_about(Page::Settings));
         }
         let mut cx = pages::settings::SettingsCtx {
             settings: &mut self.settings,
