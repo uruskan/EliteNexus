@@ -4700,7 +4700,9 @@ const LIST_W: f32 = 300.0;
 /// scroll.
 const TILE_GOOD_W: f32 = 400.0;
 const TILE_MIN_W: f32 = 300.0;
-const TILE_MIN_H: f32 = 220.0;
+/// Rows of tiles lower than this take another, narrower column ([`tile_columns`]); how low a tile may get is
+/// [`tile_floor`]'s.
+const TILE_LOW_H: f32 = 220.0;
 
 /// How many columns `n` market tiles take in `w` × `h`: side by side as long as each keeps a comfortable width (markets
 /// are long lists, so tall narrow tiles beat short wide ones), then more and narrower while the rows would get too
@@ -4713,10 +4715,105 @@ fn tile_columns(n: usize, w: f32, h: f32, gap: f32) -> usize {
     };
     let n = n.max(1);
     let mut cols = (1..=n).rev().find(|c| width(*c) >= TILE_GOOD_W).unwrap_or(1);
-    while cols < n && height(cols) < TILE_MIN_H && width(cols + 1) >= TILE_MIN_W {
+    while cols < n && height(cols) < TILE_LOW_H && width(cols + 1) >= TILE_MIN_W {
         cols += 1;
     }
     cols
+}
+
+/// Goods rows a tile always shows: lower than that, the tiles keep their height and their area scrolls.
+const TILE_ROWS: f32 = 5.0;
+/// A tile's own room around its table: the card's margins (12 above, 8 below), its two-line head (a 24-pt name line,
+/// 2, the 26-pt facts line) and the 4 and the spacing under it.
+const TILE_CHROME_H: f32 = 12.0 + HEAD_LINE_H + 2.0 + 26.0 + 4.0 + 8.0 + 8.0;
+/// A tile's name line.
+const HEAD_LINE_H: f32 = 24.0;
+/// Between a dense goods table's rows (the hairline sits in it): the roomy rows have the theme's 8.
+const DENSE_GAP: f32 = 6.0;
+/// Below this width a tile's names take two lines (see [`tile_cols`]); only for sizing a tile before its table is laid out.
+const TILE_TWO_LINE_W: f32 = 320.0;
+/// What the labelled filter card and the sentence under it take above the tiles, with the gaps: the roomy layout's.
+const ROOMY_CHROME_H: f32 = 152.0;
+
+/// A goods table's heading and row heights: roomy, or dense (the compact state); a two-line name takes a taller row.
+fn tile_row_h(dense: bool, two_line: bool) -> (f32, f32) {
+    match (dense, two_line) {
+        (false, false) => (36.0, 34.0),
+        (false, true) => (36.0, 44.0),
+        (true, false) => (28.0, 24.0),
+        (true, true) => (28.0, 38.0),
+    }
+}
+
+/// The lowest a tile `w` wide gets: its head, the table's heading and [`TILE_ROWS`] rows, `gap` apart (the theme's
+/// spacing; dense rows have [`DENSE_GAP`]).
+fn tile_floor(dense: bool, w: f32, gap: f32) -> f32 {
+    let (head, row) = tile_row_h(dense, w < TILE_TWO_LINE_W);
+    let gap = if dense { DENSE_GAP } else { gap };
+    TILE_CHROME_H + head + gap + TILE_ROWS * (row + gap)
+}
+
+/// Whether the Station tab is short of room for `n` markets in `w` × `h` (the tab's content, under its tabs): when the
+/// roomy layout (the labelled filter card, the sentence under it, roomy rows) would leave a row of tiles too low for
+/// [`TILE_ROWS`] goods. Then the filter card becomes one slim row and the rows dense. Decided from the room alone, never
+/// from what the compact layout makes of it, so a window dragged to some size doesn't flip between the two.
+fn station_compact(n: usize, w: f32, h: f32, gap: f32, row_gap: f32) -> bool {
+    if n == 0 {
+        return false;
+    }
+    let area = h - ROOMY_CHROME_H;
+    let cols = tile_columns(n, w, area, gap);
+    let rows = n.div_ceil(cols) as f32;
+    let tile_w = (w - gap * (cols as f32 - 1.0)) / cols as f32;
+    (area - gap * (rows - 1.0)) / rows < tile_floor(false, tile_w, row_gap)
+}
+
+/// The least room a commodity's name keeps before Avg shows, and below which it takes two lines.
+const NAME_MIN: f32 = 110.0;
+/// The room a name keeps before Stock and Demand show: "Agronomic Treatment", "Consumer Technology", "Hydrogen
+/// Peroxide" and the like whole.
+const NAME_ROOM: f32 = 180.0;
+/// The pin's column.
+const PIN_W: f32 = 22.0;
+/// A price column's narrowest, whatever it holds.
+const PRICE_MIN_W: f32 = 48.0;
+/// A table heading's look, as `widgets::th_sort` writes it: for sizing a column to its heading.
+const TH_LOOK: Role = role::LABEL.semibold();
+
+/// Which of a goods table's columns show in `w`, and how wide the name's is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct TileCols {
+    name_w: f32,
+    avg: bool,
+    /// Stock and Demand.
+    qty: bool,
+    /// The name's column is too narrow for most names on one line: they wrap.
+    two_line: bool,
+}
+
+/// The widths a goods table's columns need: each as wide as its widest figure or its heading.
+#[derive(Debug, Clone, Copy)]
+struct TileWidths {
+    buy: f32,
+    sell: f32,
+    stock: f32,
+    demand: f32,
+    avg: f32,
+    /// Between columns.
+    gap: f32,
+}
+
+/// A goods table's columns in `w`: the prices always; Avg while the name keeps [`NAME_MIN`]; Stock and Demand while it
+/// keeps [`NAME_ROOM`]; and names on two lines when the name is left less than [`NAME_MIN`].
+fn tile_cols(w: f32, c: TileWidths) -> TileCols {
+    let gap = c.gap;
+    let base = w - PIN_W - c.buy - c.sell - gap * 3.0;
+    let avg = base - c.avg - gap >= NAME_MIN;
+    let name = if avg { base - c.avg - gap } else { base };
+    let with_qty = name - c.stock - c.demand - gap * 2.0;
+    let qty = avg && with_qty >= NAME_ROOM;
+    let name_w = if qty { with_qty } else { name };
+    TileCols { name_w: name_w.max(60.0), avg, qty, two_line: name_w < NAME_MIN }
 }
 /// How often the open markets are read again from the database while the Station tab shows.
 const TILES_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
@@ -5141,7 +5238,76 @@ struct TileCtx<'a> {
     docked: Option<u64>,
     /// The market just opened and how lit it still is (1 to 0).
     flash: Option<(u64, f32)>,
+    /// The compact state ([`station_compact`]): dense goods rows.
+    dense: bool,
 }
+
+const GOODS_TIP: &str = "Shows only the goods whose name or category holds this, in every market";
+const SHOW_TIP: &str = "All the goods each market trades, only what it sells (where you buy), or only what it buys (where you sell).";
+const TILE_SHOW: &[(TileShow, &str)] = &[(TileShow::All, "All goods"), (TileShow::Sells, "Buy here"), (TileShow::Buys, "Sell here")];
+
+/// The list button and Close all, at the end of the filters.
+fn tile_actions(ui: &mut Ui, p: &mut MarketPrefs, n: usize, close_all: &mut bool) {
+    let tip = if p.tiles_list { "Hide the list of markets, for more room" } else { "Show the list of markets" };
+    if widgets::icon_action(ui, icon::SIDEBAR_SIMPLE, tip).clicked() {
+        p.tiles_list = !p.tiles_list;
+    }
+    if n > 0 && widgets::button(ui, "Close all").clicked() {
+        *close_all = true;
+    }
+}
+
+/// The Station tab's filters when room is short ([`station_compact`]): the same controls in one slim card without
+/// their labels (they say it in their tooltips), how many markets are open at the right end, and what the tab shows in
+/// the tooltip of an info icon beside that, in place of the sentence under the roomy card. Too narrow for one row, the
+/// goods filter takes a row of its own above the rest.
+fn tile_filters_slim(ui: &mut Ui, p: &mut MarketPrefs, filter: &mut String, close_all: &mut bool, what: &str, count: &str) {
+    let n = p.tiles.len();
+    let key = ui.id().with("station-slim-widths");
+    widgets::card_frame().inner_margin(egui::Margin::symmetric(space::S16 as i8, space::S8 as i8)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let width = ui.available_width();
+        // The controls but the filter field, as wide as they were last frame, with their gaps.
+        let rest: f32 = ui.data(|d| d.get_temp(key)).unwrap_or(0.0);
+        let one_row = width - rest >= SLIM_FIELD_MIN;
+        let field_w = if one_row { (width - rest).min(200.0) } else { width };
+        let field = |ui: &mut Ui, filter: &mut String| {
+            widgets::text_field(ui, filter, "Filter goods", field_w).on_hover_text(GOODS_TIP);
+        };
+        if !one_row {
+            field(ui, filter);
+        }
+        let row = ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = space::S8;
+            if one_row {
+                field(ui, filter);
+                ui.add_space(space::S12 - space::S8);
+            }
+            let start = ui.cursor().left();
+            ui.scope(|ui| widgets::segmented(ui, &mut p.tiles_show, TILE_SHOW)).response.on_hover_text(SHOW_TIP);
+            ui.add_space(space::S12 - space::S8);
+            tile_actions(ui, p, n, close_all);
+            let used = ui.cursor().left() - start;
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = space::S8;
+                ui.add(egui::Label::new(role::SECONDARY.with_color(pal::DIM).text(icon::INFO)).selectable(false)).on_hover_text(what);
+                ui.label(role::SECONDARY.tabular().text(count));
+                // What the row needs beside the field: its own controls, the count and the gaps.
+                used + (ui.max_rect().right() - ui.min_rect().left()) + space::S24 + space::S12
+            })
+            .inner
+        });
+        let need = row.inner;
+        if (need - rest).abs() > 0.5 {
+            ui.data_mut(|d| d.insert_temp(key, need));
+            ui.ctx().request_repaint();
+        }
+    });
+    ui.add_space(space::S8);
+}
+
+/// The goods filter's narrowest in the slim row before it takes a row of its own.
+const SLIM_FIELD_MIN: f32 = 140.0;
 
 enum TileAction {
     Close,
@@ -5166,29 +5332,36 @@ fn market_tiles(ui: &mut Ui, gs: &GameState, st: &mut MarketUi) -> Option<Nav> {
         }
     }
     let n = st.prefs.tiles.len();
+    let room = ui.available_rect_before_wrap();
+    let row_gap = ui.spacing().item_spacing.y;
+    let compact = station_compact(n, room.width(), room.height(), widgets::GAP, row_gap);
+    let what = if n >= 2 {
+        "The markets side by side, read again every ten seconds: where two or more trade a good, the cheapest to buy and the best price to sell are marked. A column heading sorts them all."
+    } else {
+        "The market, read again every ten seconds. Open more beside it to compare their prices: the cheapest and the best are marked."
+    };
+    let count = format!("{n} of {MAX_TILES} open");
     let mut close_all = false;
     {
         let (p, filter) = (&mut st.prefs, &mut st.tile_filter);
-        widgets::filter_card(ui, |f| {
-            f.field("Goods", "Shows only the goods whose name or category holds this, in every market", |ui| {
-                widgets::text_field(ui, filter, "Filter goods", 200.0);
-            });
-            f.field("Show", "All the goods each market trades, only what it sells (where you buy), or only what it buys (where you sell).", |ui| {
-                widgets::segmented(ui, &mut p.tiles_show, &[(TileShow::All, "All goods"), (TileShow::Sells, "Buy here"), (TileShow::Buys, "Sell here")]);
-            });
-            f.action(|ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = space::S8;
-                    let tip = if p.tiles_list { "Hide the list of markets, for more room" } else { "Show the list of markets" };
-                    if widgets::icon_action(ui, icon::SIDEBAR_SIMPLE, tip).clicked() {
-                        p.tiles_list = !p.tiles_list;
-                    }
-                    if n > 0 && widgets::button(ui, "Close all").clicked() {
-                        close_all = true;
-                    }
+        if compact {
+            tile_filters_slim(ui, p, filter, &mut close_all, what, &count);
+        } else {
+            widgets::filter_card(ui, |f| {
+                f.field("Goods", GOODS_TIP, |ui| {
+                    widgets::text_field(ui, filter, "Filter goods", 200.0);
+                });
+                f.field("Show", SHOW_TIP, |ui| {
+                    widgets::segmented(ui, &mut p.tiles_show, TILE_SHOW);
+                });
+                f.action(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = space::S8;
+                        tile_actions(ui, p, n, &mut close_all);
+                    });
                 });
             });
-        });
+        }
     }
     if close_all {
         st.prefs.tiles.clear();
@@ -5202,12 +5375,9 @@ fn market_tiles(ui: &mut Ui, gs: &GameState, st: &mut MarketUi) -> Option<Nav> {
         );
         return None;
     }
-    let what = if n >= 2 {
-        "The markets side by side, read again every ten seconds: where two or more trade a good, the cheapest to buy and the best price to sell are marked. A column heading sorts them all."
-    } else {
-        "The market, read again every ten seconds. Open more beside it to compare their prices: the cheapest and the best are marked."
-    };
-    widgets::results_line(ui, what, &format!("{n} of {MAX_TILES} open"));
+    if !compact {
+        widgets::results_line(ui, what, &count);
+    }
     ui.add_space(space::S4);
     let live = match &st.tiles_live.last {
         Some(Ok(l)) => Some(l),
@@ -5226,12 +5396,14 @@ fn market_tiles(ui: &mut Ui, gs: &GameState, st: &mut MarketUi) -> Option<Nav> {
     if flash.is_some() {
         ui.ctx().request_repaint();
     }
-    let cx = TileCtx { origin: gs.location.star_pos, prefs: &st.prefs, filter: &filter, best: &best, docked: st.docked_market, flash };
+    let cx = TileCtx { origin: gs.location.star_pos, prefs: &st.prefs, filter: &filter, best: &best, docked: st.docked_market, flash, dense: compact };
     let area = ui.available_rect_before_wrap();
     let gap = widgets::GAP;
     let cols = tile_columns(n, area.width(), area.height(), gap);
     let rows = n.div_ceil(cols);
-    let tile_h = ((area.height() - gap * (rows as f32 - 1.0)) / rows as f32).max(TILE_MIN_H);
+    // The narrowest tile sets the floor (its names may take two lines): every tile shows its five rows.
+    let narrowest = (area.width() - widgets::GUTTER - gap * (cols as f32 - 1.0)) / cols as f32;
+    let tile_h = ((area.height() - gap * (rows as f32 - 1.0)) / rows as f32).max(tile_floor(compact, narrowest, row_gap));
     let content_h = tile_h * rows as f32 + gap * (rows as f32 - 1.0);
     let mut sort = TableSort::load(ui, "db-market");
     let mut acted: Option<(u64, TileAction)> = None;
@@ -5340,7 +5512,24 @@ fn tile_close_only(ui: &mut Ui, action: &mut Option<TileAction>) {
 /// distance from the star and how fresh its prices are.
 fn tile_header(ui: &mut Ui, m: &StationMarket, cx: &TileCtx, action: &mut Option<TileAction>) {
     let s = &m.station;
-    let place = Place { name: &s.name, system: &s.system, carrier: s.is_carrier, planetary: s.is_planetary, settlement: s.is_odyssey_settlement, ..Default::default() };
+    let away = match (cx.origin, s.pos) {
+        (Some(o), Some(p)) => Some(((o[0] - p[0]).powi(2) + (o[1] - p[1]).powi(2) + (o[2] - p[2]).powi(2)).sqrt()),
+        _ => None,
+    };
+    let docked = cx.docked == Some(s.market_id);
+    let place = Place {
+        name: &s.name,
+        system: &s.system,
+        carrier: s.is_carrier,
+        planetary: s.is_planetary,
+        settlement: s.is_odyssey_settlement,
+        access: s.carrier_docking_access.as_deref(),
+        // The name's tooltip says every fact, as the line under it may leave some out.
+        away,
+        dist_ls: s.dist_ls,
+        pad: s.max_pad,
+        ..Default::default()
+    };
     ui.horizontal_top(|ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
             if widgets::icon_button(ui, icon::X, "Close this market").clicked() {
@@ -5348,46 +5537,83 @@ fn tile_header(ui: &mut Ui, m: &StationMarket, cx: &TileCtx, action: &mut Option
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
                 ui.spacing_mut().item_spacing.x = space::S12;
-                widgets::icon_tile(ui, place.icon(), 36.0, if cx.docked == Some(s.market_id) { pal::ACCENT } else { pal::TEXT });
+                widgets::icon_tile(ui, place.icon(), 36.0, if docked { pal::ACCENT } else { pal::TEXT });
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(space::S8, 2.0);
-                    // The tags after the name; in a narrow tile they wrap under it rather than push the name out of sight.
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing.y = space::S4;
-                        let docked_w = if cx.docked == Some(s.market_id) { widgets::badge_size(ui, "Docked").x + space::S8 } else { 0.0 };
-                        let tag_w = if s.is_carrier { widgets::badge_size(ui, access_tag(s.carrier_docking_access.as_deref()).0).x + space::S8 } else { 0.0 };
-                        let avail = ui.available_width();
-                        let room = if avail - docked_w - tag_w >= 140.0 { avail - docked_w - tag_w } else { avail };
-                        ui.add(egui::Label::new(one_line(ui, &s.name, role::PANEL_TITLE, room)).selectable(false)).on_hover_text(place.about());
+                    let avail = ui.available_width();
+                    // The name and its tags on one line: the name is cut short for them, and in a tile too narrow for
+                    // both Docked gives way (the icon tile in the accent and the name's tooltip still say it).
+                    let tag_w = if s.is_carrier { widgets::badge_size(ui, access_tag(s.carrier_docking_access.as_deref()).0).x + space::S8 } else { 0.0 };
+                    let docked_w = widgets::badge_size(ui, "Docked").x + space::S8;
+                    let show_docked = docked && avail - tag_w - docked_w >= HEAD_NAME_MIN;
+                    let room = (avail - tag_w - if show_docked { docked_w } else { 0.0 }).max(40.0);
+                    // One line as high as the name and its tags, not a control's 28.
+                    ui.spacing_mut().interact_size.y = HEAD_LINE_H;
+                    ui.horizontal(|ui| {
+                        let mut about = place.about();
+                        if docked {
+                            about = format!("You're docked here.\n\n{about}");
+                        }
+                        ui.add(egui::Label::new(one_line(ui, &s.name, role::PANEL_TITLE, room)).selectable(false)).on_hover_text(about.trim_end());
                         if s.is_carrier {
                             access_badge(ui, s.carrier_docking_access.as_deref());
                         }
-                        if cx.docked == Some(s.market_id) {
+                        if show_docked {
                             widgets::badge(ui, "Docked", pal::ACCENT).on_hover_text("You're docked here");
                         }
                     });
-                    let mut facts = Vec::new();
-                    if let (Some(o), Some(p)) = (cx.origin, s.pos) {
-                        facts.push(ly(((o[0] - p[0]).powi(2) + (o[1] - p[1]).powi(2) + (o[2] - p[2]).powi(2)).sqrt()));
-                    }
-                    if let Some(p) = s.max_pad {
-                        facts.push(format!("{p} pad"));
-                    }
-                    if let Some(ls) = s.dist_ls {
-                        facts.push(format!("{} ls", group(ls.round() as i64)));
-                    }
-                    let age = (s.market_updated_unix > 0).then(|| age_secs(s.market_updated_unix));
-                    let fresh = widgets::facts_line(ui, Some(&s.system), &facts, age, |ui| {
-                        if !m.prohibited.is_empty() {
-                            widgets::badge(ui, &format!("{} {} prohibited", icon::PROHIBIT, m.prohibited.len()), pal::TEXT).on_hover_text(format!("Prohibited here: {}", m.prohibited.join(", ")));
-                        }
-                    });
-                    if let Some(f) = fresh {
-                        f.on_hover_text("When this market was last reported");
-                    }
+                    tile_facts(ui, m, away, avail);
                 });
             });
         });
+    });
+}
+
+/// The least a tile's name keeps beside its tags before Docked gives way.
+const HEAD_NAME_MIN: f32 = 100.0;
+/// Between the pieces of a tile's facts line, as `widgets::facts_line` spaces them.
+const FACT_GAP: f32 = 6.0;
+
+/// A tile's facts line, always one line `avail` wide: its system with a copy button, how far, its pad, its distance
+/// from the star, how fresh, and how many goods are prohibited. Short of room it shortens rather than wrap, in this
+/// order: the prohibited count as its icon and number, then without the distance from the star, the pad, how far, and
+/// last the system's name cut short. The name's tooltip still says each of them, the prohibited badge which goods.
+fn tile_facts(ui: &mut Ui, m: &StationMarket, away: Option<f64>, avail: f32) {
+    let s = &m.station;
+    let age = (s.market_updated_unix > 0).then(|| age_secs(s.market_updated_unix));
+    let facts: Vec<String> = [away.map(ly), s.max_pad.map(|p| format!("{p} pad")), s.dist_ls.map(|ls| format!("{} ls", group(ls.round() as i64)))].into_iter().flatten().collect();
+    let banned = m.prohibited.len();
+    let banned_long = format!("{} {banned} prohibited", icon::PROHIBIT);
+    let banned_short = format!("{} {banned}", icon::PROHIBIT);
+    let badge_w = |t: &str| widgets::badge_size(ui, t).x;
+    // A freshness tag is a badge with a dot (6) and 6 before its words.
+    let age_w = age.map_or(0.0, |a| badge_w(&widgets::age_text(a)) + 12.0 + FACT_GAP);
+    let system_w = text_width(ui, &s.system, role::SECONDARY).ceil() + 2.0 + 26.0;
+    let fact_w: Vec<f32> = facts.iter().map(|f| badge_w(f) + FACT_GAP).collect();
+    let (long_w, short_w) = if banned > 0 { (badge_w(&banned_long) + FACT_GAP, badge_w(&banned_short) + FACT_GAP) } else { (0.0, 0.0) };
+    // Which facts are left out (from the last: the distance from the star first), and whether the count is short.
+    let fits = |kept: usize, short: bool| system_w + fact_w[..kept].iter().sum::<f32>() + age_w + if short { short_w } else { long_w } <= avail - 1.0;
+    let (kept, short) = std::iter::once((facts.len(), false)).chain((0..=facts.len()).rev().map(|k| (k, true))).find(|(k, sh)| fits(*k, *sh)).unwrap_or((0, true));
+    let rest = fact_w[..kept].iter().sum::<f32>() + age_w + if short { short_w } else { long_w };
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(FACT_GAP, FACT_GAP);
+        ui.spacing_mut().interact_size.y = 0.0;
+        // The system and its copy button as one piece, from the right, so a name too long is cut and its button stays.
+        let size = egui::vec2(system_w.min((avail - rest).max(60.0)), 26.0);
+        ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            widgets::copy_icon(ui, &s.system);
+            ui.add(egui::Label::new(role::SECONDARY.text(&s.system)).truncate());
+        });
+        for f in &facts[..kept] {
+            badge(ui, f, pal::TEXT);
+        }
+        if let Some(a) = age {
+            widgets::freshness_tag(ui, a).on_hover_text("When this market was last reported");
+        }
+        if banned > 0 {
+            badge(ui, if short { &banned_short } else { &banned_long }, pal::TEXT).on_hover_text(format!("Prohibited here: {}", m.prohibited.join(", ")));
+        }
     });
 }
 
@@ -5443,44 +5669,61 @@ fn tile_table(ui: &mut Ui, m: &StationMarket, cx: &TileCtx, sort: &mut TableSort
         tile_note(ui, title, hint);
         return;
     }
-    // Narrow tiles keep the prices; stock, demand and the average come back as the tile widens.
-    let w = ui.available_width();
-    let layout = if w >= 520.0 { 2 } else if w >= 360.0 { 1 } else { 0 };
-    // Narrow, a long name takes two lines rather than ending in "…".
-    let (price_w, row_h) = if layout == 0 { (72.0, 44.0) } else { (84.0, 34.0) };
-    const QTY_W: f32 = 64.0;
-    const AVG_W: f32 = 56.0;
-    let fixed = 22.0 + price_w * 2.0 + if layout == 2 { QTY_W * 2.0 } else { 0.0 } + if layout >= 1 { AVG_W } else { 0.0 };
-    let cols = 4 + if layout == 2 { 2 } else { 0 } + usize::from(layout >= 1);
-    let name_w = (w - fixed - COL_GAP * (cols as f32 - 1.0)).max(80.0);
-    // Keyed by market: where it was scrolled stays with it when the tiles move.
-    widgets::table(ui, &format!("market-tile/{}/{layout}", m.station.market_id), |t| {
+    // The prices as wide as their widest figure (on its capsule when it's the best), never narrower than their heading
+    // with its sort arrow; the name takes the rest, and stock, demand and the average show while it keeps its room.
+    let heading_w = |t: &str| text_width(ui, &format!("{t} {}", icon::CARET_DOWN), TH_LOOK).ceil();
+    let figure_w = |v: i64| text_width(ui, &group(v), NUM).ceil();
+    let capsule_w = |v: i64| text_width(ui, &format!("{} {}", icon::CHECK, group(v)), NUM.semibold()).ceil() + 14.0;
+    let widest = |side: fn(&nexus_galaxy::MarketRow) -> Option<i64>, best: fn(&Best) -> (u8, i64)| {
+        rows.iter().filter_map(|i| {
+            let v = side(i)?;
+            let (n, top) = cx.best.get(&i.symbol).map_or((0, 0), best);
+            Some(if n >= 2 && top == v { capsule_w(v) } else { figure_w(v) })
+        })
+        .fold(0.0_f32, f32::max)
+    };
+    let buy_w = widest(|i| (i.buy > 0 && i.stock > 0).then_some(i.buy), |b| (b.buys, b.buy)).max(heading_w("Buy")).max(PRICE_MIN_W);
+    let sell_w = widest(|i| (i.sell > 0 && i.demand > 0).then_some(i.sell), |b| (b.sells, b.sell)).max(heading_w("Sell")).max(PRICE_MIN_W);
+    let qty_w = |side: fn(&nexus_galaxy::MarketRow) -> Option<i64>, head: &str| rows.iter().filter_map(|i| side(i)).map(figure_w).fold(heading_w(head), f32::max);
+    let stock_w = qty_w(|i| (i.buy > 0 && i.stock > 0).then_some(i.stock), "Stock");
+    let demand_w = qty_w(|i| (i.sell > 0 && i.demand > 0).then_some(i.demand), "Demand");
+    let avg_w = text_width(ui, "+999%", NUM).ceil().max(heading_w("Avg"));
+    // The table's own scroll bar keeps its room beside the columns.
+    let w = ui.available_width() - ui.spacing().scroll.allocated_width();
+    if cx.dense {
+        ui.spacing_mut().item_spacing.y = DENSE_GAP;
+    }
+    let col_gap = ui.spacing().item_spacing.x;
+    let c = tile_cols(w, TileWidths { buy: buy_w, sell: sell_w, stock: stock_w, demand: demand_w, avg: avg_w, gap: col_gap });
+    let (head_h, row_h) = tile_row_h(cx.dense, c.two_line);
+    // Keyed by market and the columns shown: where it was scrolled stays with it when the tiles move.
+    widgets::table(ui, &format!("market-tile/{}/{}{}{}", m.station.market_id, u8::from(c.avg), u8::from(c.qty), u8::from(c.two_line)), |t| {
         // A low tile's table scrolls in what's left of it (egui_extras would take at least 200 points).
-        let mut t = t.vscroll(true).auto_shrink([false, false]).min_scrolled_height(0.0).column(Column::exact(22.0)).column(Column::exact(name_w)).column(Column::exact(price_w));
-        if layout == 2 {
-            t = t.column(Column::exact(QTY_W));
+        let mut t = t.vscroll(true).auto_shrink([false, false]).min_scrolled_height(0.0).column(Column::exact(PIN_W)).column(Column::exact(c.name_w)).column(Column::exact(buy_w));
+        if c.qty {
+            t = t.column(Column::exact(stock_w));
         }
-        t = t.column(Column::exact(price_w));
-        if layout == 2 {
-            t = t.column(Column::exact(QTY_W));
+        t = t.column(Column::exact(sell_w));
+        if c.qty {
+            t = t.column(Column::exact(demand_w));
         }
-        if layout >= 1 {
-            t = t.column(Column::exact(AVG_W));
+        if c.avg {
+            t = t.column(Column::exact(avg_w));
         }
         // Sortable columns, as every tile has them: 0 commodity, 2 buy price, 3 stock, 4 sell price, 5 demand, 6 against
         // the average.
-        let t = t.header(36.0, |mut h| {
+        let t = t.header(head_h, |mut h| {
             h.col(|_| {});
             h.col(|ui| widgets::th_sort(ui, "Commodity", 0, sort, "db-market", false));
             h.col(|ui| widgets::right(ui, |ui| widgets::th_sort(ui, "Buy", 2, sort, "db-market", false)));
-            if layout == 2 {
+            if c.qty {
                 h.col(|ui| widgets::right(ui, |ui| widgets::th_sort(ui, "Stock", 3, sort, "db-market", true)));
             }
             h.col(|ui| widgets::right(ui, |ui| widgets::th_sort(ui, "Sell", 4, sort, "db-market", true)));
-            if layout == 2 {
+            if c.qty {
                 h.col(|ui| widgets::right(ui, |ui| widgets::th_sort(ui, "Demand", 5, sort, "db-market", true)));
             }
-            if layout >= 1 {
+            if c.avg {
                 h.col(|ui| widgets::right(ui, |ui| widgets::th_sort(ui, "Avg", 6, sort, "db-market", true)));
             }
         });
@@ -5532,8 +5775,16 @@ fn tile_table(ui: &mut Ui, m: &StationMarket, cx: &TileCtx, sort: &mut TableSort
                     }
                 });
                 row.col(|ui| {
-                    let tip = format!("{} ({}): where to buy and sell it, latest prices", i.name, i.category);
-                    let clicked = if layout == 0 {
+                    let mut tip = format!("{} ({}): where to buy and sell it, latest prices", i.name, i.category);
+                    // Stock and demand, when their columns don't show.
+                    if !c.qty {
+                        let qty = [sells.then(|| format!("{} in stock", group(i.stock))), buys.then(|| format!("{} wanted", group(i.demand)))];
+                        let qty: Vec<String> = qty.into_iter().flatten().collect();
+                        if !qty.is_empty() {
+                            tip = format!("{tip}\n{}", qty.join(" · "));
+                        }
+                    }
+                    let clicked = if c.two_line {
                         let r = ui.add(egui::Label::new(NAME.text(&i.name)).wrap().sense(egui::Sense::click()));
                         let r = r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip);
                         if r.hovered() {
@@ -5555,7 +5806,7 @@ fn tile_table(ui: &mut Ui, m: &StationMarket, cx: &TileCtx, sort: &mut TableSort
                         tile_price(ui, i.buy, top).on_hover_text(format!("{} Cr · {} in stock{avg}{more}", group(i.buy), group(i.stock)));
                     }
                 });
-                if layout == 2 {
+                if c.qty {
                     row.col(|ui| {
                         if sells {
                             widgets::right(ui, |ui| ui.label(NUM_DIM.text(group(i.stock))));
@@ -5569,14 +5820,14 @@ fn tile_table(ui: &mut Ui, m: &StationMarket, cx: &TileCtx, sort: &mut TableSort
                         tile_price(ui, i.sell, top).on_hover_text(format!("{} Cr · {} wanted{avg}{more}", group(i.sell), group(i.demand)));
                     }
                 });
-                if layout == 2 {
+                if c.qty {
                     row.col(|ui| {
                         if buys {
                             widgets::right(ui, |ui| ui.label(NUM_DIM.text(group(i.demand))));
                         }
                     });
                 }
-                if layout >= 1 {
+                if c.avg {
                     row.col(|ui| {
                         // Against the side the station trades: what it sells is judged as a purchase.
                         if sells {
@@ -6727,6 +6978,52 @@ mod tests {
         assert_eq!(tile_columns(8, 1284.0, 800.0, 12.0), 3);
         // Too narrow for two: one column, and the tiles scroll.
         assert_eq!(tile_columns(4, 600.0, 800.0, 12.0), 1);
+        // A tile never gets lower than its head, its heading and five rows; dense rows let it be lower, two-line names
+        // make it taller.
+        let roomy = tile_floor(false, 420.0, 8.0);
+        assert_eq!(roomy, TILE_CHROME_H + 36.0 + 8.0 + 5.0 * (34.0 + 8.0));
+        assert_eq!(tile_floor(true, 420.0, 8.0), TILE_CHROME_H + 28.0 + DENSE_GAP + 5.0 * (24.0 + DENSE_GAP));
+        assert!(tile_floor(true, 420.0, 8.0) < roomy);
+        assert!(tile_floor(false, 300.0, 8.0) > roomy);
+    }
+
+    #[test]
+    fn station_goes_compact_only_when_room_is_short() {
+        // Four markets: in a large window (1920 × 1080) the roomy layout keeps five rows a tile; in 1480 × 920 and
+        // 1600 × 1000 it wouldn't, and the tab turns compact. The heights are the tab's content under its tabs.
+        assert!(!station_compact(4, 1290.0, 850.0, 16.0, 8.0));
+        assert!(station_compact(4, 1166.0 - 316.0, 690.0, 16.0, 8.0));
+        assert!(station_compact(4, 1286.0 - 316.0, 770.0, 16.0, 8.0));
+        // One or two markets side by side have the whole height: never short.
+        assert!(!station_compact(1, 850.0, 690.0, 16.0, 8.0));
+        assert!(!station_compact(2, 850.0, 690.0, 16.0, 8.0));
+        assert!(!station_compact(0, 850.0, 300.0, 16.0, 8.0));
+        // Decided from the room alone: the same room gives the same answer, and more height never makes it compact.
+        let mut was = true;
+        for h in (500..1200).step_by(10) {
+            let now = station_compact(4, 1000.0, h as f32, 16.0, 8.0);
+            assert!(was || !now, "compact again at {h}");
+            was = now;
+        }
+    }
+
+    #[test]
+    fn goods_columns_give_names_the_room() {
+        // A narrow tile keeps the prices, at their own width; the name takes the rest, on two lines when that's little.
+        let widths = TileWidths { buy: 60.0, sell: 60.0, stock: 50.0, demand: 50.0, avg: 46.0, gap: 8.0 };
+        let narrow = tile_cols(250.0, widths);
+        assert!(!narrow.avg && !narrow.qty && narrow.two_line);
+        assert_eq!(narrow.name_w, 250.0 - PIN_W - 120.0 - 8.0 * 3.0);
+        // Wider, Avg shows while the name keeps its least room; Stock and Demand only once it keeps room for long names.
+        let mid = tile_cols(400.0, widths);
+        assert!(mid.avg && !mid.qty && !mid.two_line);
+        assert!(mid.name_w >= NAME_MIN);
+        let wide = tile_cols(560.0, widths);
+        assert!(wide.avg && wide.qty);
+        assert!(wide.name_w >= NAME_ROOM);
+        // Wide prices (a market with figures in the hundreds of thousands) cost Stock and Demand before the name.
+        let dear = tile_cols(560.0, TileWidths { buy: 90.0, sell: 90.0, stock: 70.0, demand: 70.0, ..widths });
+        assert!(dear.avg && !dear.qty && dear.name_w >= NAME_ROOM);
     }
 
     #[test]

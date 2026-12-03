@@ -147,7 +147,9 @@ Inter, bundled, in its static weights. The canvas's 550 is Medium and its 650 is
 2. **Section tabs:** underline tabs under the header, the selected one in `TEXT` with an accent bar. Not a segmented
    control.
 3. **Filters:** one card above everything they scope, each control with its label above it; the result count and time
-   under it. A filter never sits inside one chart's card.
+   under it. A filter never sits inside one chart's card. A view that fills the window and runs short of height (Market
+   › Station) may fold the card into one slim row: the same controls without labels (their tooltips say them), the
+   count at the row's right end and the sentence under the card in an info icon's tooltip beside it.
 4. **Content:** cards in a responsive row (`widgets::cards`), 16 apart; one hero figure per view at most.
 5. **Notes:** sources and caveats inside the card they explain, at its end, as an `explain` row (closed until clicked); a one-line credit or source as a `footnote` in that card. Nothing lies loose under the last card.
 
@@ -165,7 +167,7 @@ sidebar) shows each one in each of its states with sample data.
 | Settings card | `settings_card`, `Group::row`, `Group::switch`, `Group::stacked`, `title_state` | A section of settings: a panel title with its state at the right, then rows on hairlines, each a label, one line saying what it does and the control at the right; a control too wide for that (a folder, a long name) goes under its label across the card, never cut short |
 | Meter | `bar`, `neutral` | 4 to 6 pt; neutral (`TEXT` at 82%) until a threshold, then `WARN` or `BAD` with a word |
 | Segmented control | `segmented` | A few exclusive options; `FIELD` track, `CONTROL` for the selected segment |
-| Section tabs | `tabs` | Underline style, wrapping onto a second row when they don't fit; `segmented` keeps the pill |
+| Section tabs | `tabs` | Underline style; when they don't fit, they first close up (12 pt inside each tab, down to 7) and only then wrap onto a second row at their usual room; `segmented` keeps the pill |
 | Switch | `switch`, `toggle` | Settings that act at once; `GOOD` when on |
 | Checkbox, chip toggle | `chip_toggle` | Options inside a form; accent when on |
 | Colour choices | `colour_choices` | Options that are colours (a HUD theme): compact chips on `FIELD`, a dot in the colour and the name, as wide as the name and wrapping whole, the picked one ringed in the accent |
@@ -298,8 +300,14 @@ order, each step its own change:
      the toolbar's and Database & feed's, not every table's); the Station tab, whose markets fill the window, has that
      legend along the page's bottom.
      Station: a Markets card (search, sections under `role::LABEL` headings, rows with an icon tile and a freshness dot)
-     beside the markets as cards without borders (an icon tile, the name with its tags, which wrap under it in a narrow
-     tile; the best price among the open markets on a green capsule with a tick, prices otherwise neutral). Database &
+     beside the markets as cards without borders (an icon tile, the name with its tags on one line and the facts line
+     under it: a head of two lines whatever the tile's width, shortening rather than wrapping; the best price among the
+     open markets on a green capsule with a tick, prices otherwise neutral; price columns as wide as their figures, Stock
+     and Demand only while a name keeps 180 pt). A tile never shows fewer than five goods rows: lower, the tiles scroll.
+     When a row of tiles would be too low for five rows under the labelled filter card, the tab turns compact: the
+     filter card folds into one slim row (Page anatomy 3) and the goods tables take dense rows (24 pt, a 28-pt heading,
+     the green capsule still fitting); it's decided from the tab's height, so a window dragged to some size doesn't
+     flip between the two, and a large window keeps the roomy layout. Database &
      feed: figure rows, `kv_list`s, the feed's message kinds as `charts::bars` and its newest messages as `FeedRow`s, the
      Spansh import's progress as a `meter`. Price alerts: the new alert's fields in a `filter_card` (Measure it against
      among them), the alerts in a table card with a switch and a delete button per row. Services and Mining hotspots

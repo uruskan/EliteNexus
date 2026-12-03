@@ -646,7 +646,7 @@ pub fn split_unit(value: &str) -> (&str, &str) {
 
 #[cfg(test)]
 mod component_tests {
-    use super::{age_text, figure_columns, results_count, split_unit, stacked_height, wrap_lines};
+    use super::{age_text, figure_columns, results_count, split_unit, stacked_height, tab_pad, wrap_lines, TAB_PAD, TAB_PAD_MIN};
 
     /// A figure row keeps every figure on one line while each fits its share, and takes fewer columns when one doesn't.
     #[test]
@@ -678,6 +678,21 @@ mod component_tests {
         // Exactly full: the gap counts between items, not after the last.
         assert_eq!(wrap_lines(&[97.0, 97.0], 200.0, 6.0), vec![vec![0, 1]]);
         assert_eq!(wrap_lines(&[97.0, 98.0], 200.0, 6.0), vec![vec![0], vec![1]]);
+    }
+
+    #[test]
+    fn tabs_close_up_before_they_wrap() {
+        let texts = [80.0; 10];
+        // Room for the usual 12 each side: unchanged.
+        assert_eq!(tab_pad(&texts, 1100.0, 2.0), TAB_PAD);
+        // A little short: less room inside each tab, and they all fit on one line.
+        let pad = tab_pad(&texts, 1000.0, 2.0);
+        assert!((TAB_PAD_MIN..TAB_PAD).contains(&pad), "{pad}");
+        let widths: Vec<f32> = texts.iter().map(|t| t + 2.0 * pad).collect();
+        assert_eq!(wrap_lines(&widths, 1000.0, 2.0).len(), 1);
+        // Far too short: the usual room, and they wrap.
+        assert_eq!(tab_pad(&texts, 900.0, 2.0), TAB_PAD);
+        assert_eq!(tab_pad(&[], 100.0, 2.0), TAB_PAD);
     }
 
     /// A table row sized for wrapped badges is as tall as the lines they take, with the gap between lines only.
@@ -1834,17 +1849,19 @@ fn segments<T: PartialEq + Copy>(ui: &mut Ui, value: T, options: &[(T, &str)]) -
 
 /// Section tabs under a page's header: underline tabs, the selected one in `TEXT` with an accent bar under it, the
 /// others in `DIM`, over a hairline. Returns the tab clicked this frame, including the one already selected (pages use
-/// that to reset a drill-down). Tabs that don't fit the width wrap onto another row. In a row of other controls they
-/// take only their own width; on their own, the hairline runs the whole width.
+/// that to reset a drill-down). Tabs that don't fit the width first close up (less room inside each, down to
+/// [`TAB_PAD_MIN`]), and only when that isn't enough wrap onto another row at their usual room. In a row of other
+/// controls they take only their own width; on their own, the hairline runs the whole width.
 pub fn tabs<T: PartialEq + Copy>(ui: &mut Ui, value: T, options: &[(T, &str)]) -> Option<T> {
     const H: f32 = 40.0;
-    const PAD: f32 = 12.0;
     const GAP: f32 = 2.0;
     let sel_font = role::BODY.semibold().font();
     let font = BUTTON_LABEL.font();
     // Widths from the semibold face, so tabs don't shift as the selection moves.
-    let widths: Vec<f32> = options.iter().map(|(_, l)| ui.painter().layout_no_wrap((*l).to_owned(), sel_font.clone(), pal::TEXT).size().x + 2.0 * PAD).collect();
+    let texts: Vec<f32> = options.iter().map(|(_, l)| ui.painter().layout_no_wrap((*l).to_owned(), sel_font.clone(), pal::TEXT).size().x).collect();
     let avail = ui.available_width();
+    let pad = tab_pad(&texts, avail, GAP);
+    let widths: Vec<f32> = texts.iter().map(|t| t + 2.0 * pad).collect();
     let lines = wrap_lines(&widths, avail, GAP);
     let alone = !ui.layout().is_horizontal();
     let id = ui.id().with(("tabs", ui.next_auto_id()));
@@ -1876,7 +1893,7 @@ pub fn tabs<T: PartialEq + Copy>(ui: &mut Ui, value: T, options: &[(T, &str)]) -
                 let col = if selected || r.hovered() { pal::TEXT } else { pal::DIM };
                 p.text(tab.center() - Vec2::new(0.0, 1.0), Align2::CENTER_CENTER, label, if selected { sel_font.clone() } else { font.clone() }, col);
                 if selected {
-                    let bar = Rect::from_min_max(Pos2::new(tab.left() + PAD, tab.bottom() - 2.0), Pos2::new(tab.right() - PAD, tab.bottom()));
+                    let bar = Rect::from_min_max(Pos2::new(tab.left() + pad, tab.bottom() - 2.0), Pos2::new(tab.right() - pad, tab.bottom()));
                     p.rect_filled(bar, CornerRadius::same(1), pal::ACCENT);
                 }
                 if r.has_focus() {
@@ -1887,6 +1904,23 @@ pub fn tabs<T: PartialEq + Copy>(ui: &mut Ui, value: T, options: &[(T, &str)]) -
     });
     clicked
 }
+
+/// The room each side of a [`tabs`] label: [`TAB_PAD`], or less (not under [`TAB_PAD_MIN`], in half points) when that
+/// keeps labels `texts` wide on one line of `width`; [`TAB_PAD`] again when even that wouldn't, and the tabs wrap.
+fn tab_pad(texts: &[f32], width: f32, gap: f32) -> f32 {
+    let n = texts.len() as f32;
+    let fixed = texts.iter().sum::<f32>() + gap * (n - 1.0).max(0.0);
+    if n == 0.0 || fixed + 2.0 * TAB_PAD * n <= width {
+        return TAB_PAD;
+    }
+    // Half a point to spare, so rounding never pushes the last tab onto a line of its own.
+    let pad = ((width - fixed - 0.5) / (2.0 * n) * 2.0).floor() / 2.0;
+    if pad >= TAB_PAD_MIN { pad } else { TAB_PAD }
+}
+
+/// A [`tabs`] label's room each side, and the least it closes up to before the tabs wrap.
+const TAB_PAD: f32 = 12.0;
+const TAB_PAD_MIN: f32 = 7.0;
 
 /// Which items go on each line (tabs, badges): as many as fit `width` with `gap` between them, in order (one at least,
 /// however wide).

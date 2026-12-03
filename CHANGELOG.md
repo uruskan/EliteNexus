@@ -44,8 +44,8 @@ or discussions). Smaller releases follow this one; faster market searches and a 
   (`19.6 ly`, `35.5 M Cr`); meters are slim, with an amount beside them instead of inside; badges are small rounded
   tiles, tinted only when the colour means something; buttons have rounded corners, a delete button says so in red,
   and keyboard focus shows a ring. Cards sit a little further apart, and source notes start with an info icon.
-  A page's tabs are words with an orange line under the one you're on (in a narrow window they wrap onto a second
-  row instead of running off the edge); in a switch between views, the highlight slides to the one you pick. The
+  A page's tabs are words with an orange line under the one you're on (in a narrow window they close up, and only then
+  wrap onto a second row instead of running off the edge); in a switch between views, the highlight slides to the one you pick. The
   tables on Market and Fleet › Plan a loadout draw a hairline between rows instead of stripes, under small grey
   headings, and outline the selected row. The notices at the top of the window (a settings file that couldn't be
   read, an unclean exit, running from the zip, an old cockpit-light dimmer) are yellow banners: what happened and
