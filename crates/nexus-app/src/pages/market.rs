@@ -5291,9 +5291,7 @@ fn tile_filters_slim(ui: &mut Ui, p: &mut MarketPrefs, filter: &mut String, clos
             tile_actions(ui, p, n, close_all);
             let used = ui.cursor().left() - start;
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = space::S8;
-                ui.add(egui::Label::new(role::SECONDARY.with_color(pal::DIM).text(icon::INFO)).selectable(false)).on_hover_text(what);
-                ui.label(role::SECONDARY.tabular().text(count));
+                count_with_info(ui, what, count);
                 // What the row needs beside the field: its own controls, the count and the gaps.
                 used + (ui.max_rect().right() - ui.min_rect().left()) + space::S24 + space::S12
             })
@@ -5306,6 +5304,18 @@ fn tile_filters_slim(ui: &mut Ui, p: &mut MarketPrefs, filter: &mut String, clos
         }
     });
     ui.add_space(space::S8);
+}
+
+/// A count with what the view shows behind an info icon just left of it (`DIM`, the sentence in its tooltip): a
+/// results line's closed form. Kept here as one piece, to give way to the shared component once there is one.
+fn count_with_info(ui: &mut Ui, what: &str, count: &str) {
+    // Left to right at its own size, whichever way the row around it runs.
+    let w = text_width(ui, icon::INFO, role::SECONDARY) + space::S8 + text_width(ui, count, role::SECONDARY.tabular()) + 1.0;
+    ui.allocate_ui_with_layout(egui::vec2(w, ui.spacing().interact_size.y), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = space::S8;
+        ui.add(egui::Label::new(role::SECONDARY.with_color(pal::DIM).text(icon::INFO)).selectable(false)).on_hover_text(what);
+        ui.label(role::SECONDARY.tabular().text(count));
+    });
 }
 
 /// The goods filter's narrowest in the slim row before it takes a row of its own.
