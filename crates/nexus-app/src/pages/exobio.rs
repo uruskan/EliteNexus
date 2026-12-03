@@ -348,13 +348,7 @@ fn bonus_results(ui: &mut Ui, gs: &GameState, found: &Found, filters: &Filters, 
     widgets::results_line(
         ui,
         "exobio.untouched",
-        &format!(
-            "Within {} ly, Spansh lists {matched} planets where {} can grow. Of the {} nearest (out to {:.0} ly):",
-            group(found.radius as usize),
-            found.name,
-            group(s.examined),
-            s.reach_ly
-        ),
+        &format!("Within {} ly, Spansh lists {matched} planets where {} can grow.", group(found.radius as usize), found.name),
         &count(shown.len(), "planet to try", "planets to try"),
     );
     ui.add_space(space::S12);
@@ -430,7 +424,9 @@ fn funnel(ui: &mut Ui, found: &Found) {
         .into_iter()
         .map(|(name, n)| charts::Share { detail: format!("{} · {}", count(n, "planet", "planets"), charts::share_text(n as f64, checked)), name, value: n as f64 })
         .collect();
-    widgets::panel(ui, "What the search found", "The planets checked, by what's on record about them", |_| {}, |ui| {
+    // The card names what it counts itself: the results line above it may be closed.
+    let checked_what = format!("The {} nearest planets, out to {:.0} ly, by what's on record about them", group(s.examined), s.reach_ly);
+    widgets::panel(ui, "What the search found", &checked_what, |_| {}, |ui| {
         charts::share_bar(ui, "exobio-funnel", &shares, false);
         ui.add_space(space::S12);
         ui.scope(|ui| {

@@ -303,8 +303,8 @@ fn display(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
         g.stacked("Sidebar", &detail, |ui| {
             changed |= widgets::segmented(ui, &mut s.sidebar, &[(Sb::Automatic, "Automatic"), (Sb::Full, "Page names"), (Sb::Icons, "Icons only")]);
         });
-        let tip ="The sentence under a page's filters that says what the view shows starts closed, leaving an info icon beside the results: hover it to read the sentence, click it to bring that one back. Facts about the results, such as how far a search was widened, always show; so do banners.";
-        if g.row("Hide explanations", "Sentences that only describe a page start closed; the info icon beside the results still has them.", |ui| widgets::switch(ui, &mut hide).on_hover_text(tip).changed()) {
+        let tip = "The line under a page's filters starts closed, both what the view shows and the facts about its results (only the first 100 listed, how many a search found), leaving an info icon beside the result count: hover it to read the line, click it to bring that one back. Warnings, banners and lines that say what to do now still show.";
+        if g.row("Hide explanations", "The lines under a page's filters start closed; the info icon beside the results still has them.", |ui| widgets::switch(ui, &mut hide).on_hover_text(tip).changed()) {
             crate::texts::update(&ctx, |t| t.hide_explanations = hide);
         }
         g.row("Closed texts", "Explanations and blue banners you closed with their X stay closed, also after a restart.", |ui| {
