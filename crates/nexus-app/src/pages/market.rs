@@ -1167,6 +1167,14 @@ fn foot_full(ui: &Ui, width: f32) -> f32 {
     FOOT_TOP + n * FOOT.line + (n - 1.0) * FOOT_GAP + FOOT_BOTTOM
 }
 
+/// Whether `tab` is the Station tab, whose markets fill the window instead of scrolling as a page, and whether its
+/// legend bar shows under them (`bar_h` is 0 with the legend closed). Two answers: the tab is laid out as the Station
+/// tab with or without its bar.
+fn station_layout(tab: Tab, bar_h: f32) -> (bool, bool) {
+    let station = tab == Tab::Docked;
+    (station, station && bar_h > 0.0)
+}
+
 /// A table card's foot, for a table with an Updated column: a hairline, then what its dots mean, small, at the left, and
 /// at the right the X that closes it for good. Closed it takes `least` (a table card's bottom padding, 0 for the
 /// Station tab's bar) and draws nothing, and the table gets the room. (The live feed's state is the toolbar's and
@@ -1499,7 +1507,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, svc: &mut MarketService, st: &mut Marke
     let full = ui.available_rect_before_wrap();
     let bar_h = foot_height(ui, full.width() - COL_GAP);
     // Closed, no bar at all: the markets take the whole height.
-    let bar = st.tab == Tab::Docked && bar_h > 0.0;
+    let (station, bar) = station_layout(st.tab, bar_h);
     let bar_rect = egui::Rect::from_min_max(egui::pos2(full.left() + COL_GAP / 2.0, full.bottom() - bar_h), egui::pos2(full.right() - COL_GAP / 2.0, full.bottom()));
     let body_rect = if bar { egui::Rect::from_min_max(full.min, egui::pos2(full.right(), bar_rect.top())) } else { full };
     ui.advance_cursor_after_rect(full);
@@ -1522,7 +1530,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, svc: &mut MarketService, st: &mut Marke
     refresh_pins(&ctx, gs, &db, st);
     let mut nav = None;
     let pins = !st.prefs.pins.is_empty() && !matches!(st.tab, Tab::Database | Tab::Alerts);
-    if !bar {
+    if !station {
         // A tab's body: the pins on top, then its blocks 16 apart, scrolling as a whole when the window is too short for
         // it. Each tab gets the body's height, for the room its table card may take.
         let height = ui.available_height();
@@ -4778,6 +4786,8 @@ const DENSE_GAP: f32 = 6.0;
 const TILE_TWO_LINE_W: f32 = 380.0;
 /// What the labelled filter card and the sentence under it take above the tiles, with the gaps: the roomy layout's.
 const ROOMY_CHROME_H: f32 = 152.0;
+/// The sentence under the Station tab's filters, as `widgets::results_note` keeps it closed or open.
+const STATION_NOTE_KEY: &str = "market.station";
 
 /// A goods table's heading and row heights: roomy, or dense (the compact state); a two-line name takes a taller row.
 fn tile_row_h(dense: bool, two_line: bool) -> (f32, f32) {
@@ -5381,7 +5391,8 @@ fn tile_filters_slim(ui: &mut Ui, p: &mut MarketPrefs, filter: &mut String, clos
 }
 
 /// A count with what the view shows behind an info icon just left of it (`DIM`, the sentence in its tooltip): a
-/// results line's closed form. Kept here as one piece, to give way to the shared component once there is one.
+/// results line's closed form as `widgets::note_icon` draws it. The slim row has no sentence to bring back, so this one
+/// only explains: it takes no click.
 fn count_with_info(ui: &mut Ui, what: &str, count: &str) {
     // Left to right at its own size, whichever way the row around it runs.
     let w = text_width(ui, icon::INFO, role::SECONDARY) + space::S8 + text_width(ui, count, role::SECONDARY.tabular()) + 1.0;
@@ -5420,7 +5431,10 @@ fn market_tiles(ui: &mut Ui, gs: &GameState, st: &mut MarketUi) -> Option<Nav> {
     let n = st.prefs.tiles.len();
     let room = ui.available_rect_before_wrap();
     let row_gap = ui.spacing().item_spacing.y;
-    let compact = station_compact(n, room.width(), room.height(), widgets::GAP, row_gap);
+    // Decided as if no text were closed: closing the legend under the markets (or the sentence under the card) only
+    // gives the markets more rows, and never turns dense rows back into roomy ones, which would show fewer.
+    let legend_gone = foot_full(ui, room.width()) * (1.0 - widgets::closable(ui, FRESHNESS_KEY));
+    let compact = station_compact(n, room.width(), room.height() - legend_gone, widgets::GAP, row_gap);
     let what = if n >= 2 {
         "The markets side by side, read again every ten seconds: where two or more trade a good, the cheapest to buy and the best price to sell are marked. A column heading sorts them all."
     } else {
@@ -5462,7 +5476,7 @@ fn market_tiles(ui: &mut Ui, gs: &GameState, st: &mut MarketUi) -> Option<Nav> {
         return None;
     }
     if !compact {
-        widgets::results_line(ui, what, &count);
+        widgets::results_note(ui, STATION_NOTE_KEY, what, "", &count);
     }
     ui.add_space(space::S4);
     let live = match &st.tiles_live.last {
@@ -6868,6 +6882,15 @@ mod tests {
             assert!((rows - bare.1).abs() < 0.5 && rows > open_rows, "the rows get the room: {rows} vs {open_rows}");
             assert!(card < open_card);
         }
+    }
+
+    /// The Station tab stays the Station tab with its legend closed: only the bar goes. (Taking "no bar" for "another
+    /// tab" drew nothing at all.)
+    #[test]
+    fn the_station_tab_draws_without_its_legend_bar() {
+        assert_eq!(station_layout(Tab::Docked, 42.0), (true, true));
+        assert_eq!(station_layout(Tab::Docked, 0.0), (true, false));
+        assert_eq!(station_layout(Tab::Commodity, 42.0), (false, false));
     }
 
     /// With the legend closed, each dot says what its colour means.

@@ -645,12 +645,15 @@ impl NexusApp {
     /// toolbar capsule and the round buttons (the overlay, its lock, the alert history). The capsule shortens when the
     /// title needs the room, and the line under the title gives way before the title does. Compact
     /// ([`widgets::compact`]): one line, the title smaller with the line under it in its tooltip, and less space under.
+    /// With explanations hidden (texts.rs), the line under the title is in the tooltip in the roomy header too.
     fn page_header(&mut self, ui: &mut Ui, title: &str, subtitle: &str) {
         let status = self.core.status.read().clone();
         let compact = widgets::compact(ui.ctx());
         let title_role = if compact { role::PAGE_TITLE_COMPACT } else { role::PAGE_TITLE };
         let tip = subtitle;
-        let subtitle = if compact { "" } else { subtitle };
+        // Settings › Display › Hide explanations takes the line too: it stays in the title's tooltip, as when compact.
+        let in_tip = compact || crate::texts::read(ui.ctx(), |t| t.hide_explanations);
+        let subtitle = if in_tip { "" } else { subtitle };
         let lines = if subtitle.is_empty() { title_role.line } else { title_role.line + 2.0 + role::BODY.line };
         let mut action = None;
         ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), lines.max(CAP_H)), Layout::right_to_left(Align::Center), |ui| {
@@ -714,7 +717,7 @@ impl NexusApp {
             ui.with_layout(if compact { Layout::left_to_right(Align::Center) } else { Layout::top_down(Align::Min) }, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let title = ui.add(egui::Label::new(title_role.text(title)).truncate());
-                if compact && !tip.is_empty() {
+                if in_tip && !tip.is_empty() {
                     title.on_hover_text(tip);
                 }
                 if !subtitle.is_empty() {

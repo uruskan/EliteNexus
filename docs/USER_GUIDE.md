@@ -76,7 +76,8 @@ move up into the filters' card and the line goes. A blue banner with news, such 
 sync, has an **×** at its top right that closes it for good; a banner about something still going on (work running,
 or the game running while you change its colours) closes to a small sign that stays until it's over: hover it to read
 the banner, click it to open it again. What you close stays closed after a restart. Settings › Display › **Hide
-explanations** starts every such sentence closed, and **Show closed texts again** brings back everything you closed.
+explanations** starts every such sentence closed and moves the line under a page's title into the title's tooltip, and
+**Show closed texts again** brings back everything you closed.
 Warnings, what to do now and facts about the results (a search widened to a larger radius, only the first 100 listed,
 how far a search reached) can't be closed.
 
