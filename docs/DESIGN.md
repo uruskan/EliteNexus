@@ -151,6 +151,14 @@ Inter, bundled, in its static weights. The canvas's 550 is Medium and its 650 is
 4. **Content:** cards in a responsive row (`widgets::cards`), 16 apart; one hero figure per view at most.
 5. **Notes:** sources and caveats inside the card they explain, at its end, as an `explain` row (closed until clicked); a one-line credit or source as a `footnote` in that card. Nothing lies loose under the last card.
 
+**Texts that close.** Room is what a page is shortest of, and a commander reads a page's explanation once. So a sentence
+that only says what a view shows or how to read it (`results_note`) and blue news (`info_banner`, `progress_banner`) can
+be closed, and stay closed across starts; Settings › Display hides every explanation at once, or brings back all that
+was closed. What may not close: a warning or danger (it stays while it applies), what to do now, and a fact about the
+result shown (a cap, a widened search, how far it reached), because the page would then say less than is true. A closed
+explanation is never gone: its info icon holds it, one hover away. Closing eases over 150 ms (what's under it moves up,
+never jumps), and nothing repaints once it's still.
+
 ## Components
 
 What to use, from `widgets.rs`, and for charts `charts.rs` (see Charts). The kit page (`--page Kit`, not in the
@@ -181,7 +189,7 @@ sidebar) shows each one in each of its states with sample data.
 | Table | `table`, `th`, `th_sort`, `td_num` | Hairlines instead of stripes; headers 12 pt `DIM` with the sort arrow; numbers right-aligned and tabular; a name over its system in a two-line cell |
 | Page that scrolls | `page_scroll`, `GUTTER` | A page that scrolls itself keeps a 12-pt gutter at its right, always, that its content never enters: the scroll bar never covers a card's edge, a selected row's ring or a table's last figures, and the layout doesn't move as the bar comes and goes. A table or list scrolling inside a card gets room beside its bar from the theme |
 | Long list in a card | `capped_list` | Capped in height, scrolling inside with its scroll bar showing, so the cards beside it keep their height; a short list takes only the room it needs |
-| Banner | `banner`, `banner_with` (`Tone`) | Info, warning or danger: what happened, what it means, what to do, in one paragraph; buttons at the right |
+| Banner | `banner`, `banner_with` (`Tone`), `info_banner`, `progress_banner` | Info, warning or danger: what happened, what it means, what to do, in one paragraph; buttons at the right. Blue news or a promise worth reading once is an `info_banner`, with an X at its top right that closes it for good (by a key, never its words); work in progress is a `progress_banner`, which closes to a small hourglass and its title while the work runs (hover for the text, click for the banner) and leaves nothing once it's done. A yellow or red banner, and a blue one that says what to do now or states a fact about the result under it ("so the search was widened to 250 ly"), stays a plain `banner` with no close |
 | Toast, tooltip | `toast`, `on_hover_ui` | Short; a toast says something happened (at the bottom, clear of the alerts); a tooltip explains a column or a control |
 | Empty state | `empty`, `empty_with` | Icon in a circle, a title, one line saying how to fill it, an optional action |
 | Loading | `loading` | Keep the last results, dimmed, with a thin progress bar; never blank the page |
@@ -198,7 +206,7 @@ sidebar) shows each one in each of its states with sample data.
 | Callout | `callout` | A note inside a card about what its figures mean here, on `FIELD` with the tone's icon; news about the whole page is a banner |
 | Icon tile | `icon_tile` | An icon on `CARD_HI` leading a row: 28 in a table, 30 in a feed, 36 beside two lines |
 | Feed row | `FeedRow` | Time in mono, an icon tile, the text with the system and its copy button, the meta at the right |
-| Filters and results | `filter_card`, `Filters`, `labelled`, `results_line`, `results_count` | Each control under its label in one wrapping card above what it scopes; under it, what the view shows and "N results in X ms" |
+| Filters and results | `filter_card`, `Filters`, `labelled`, `results_note`, `results_line`, `note_icon`, `results_count` | Each control under its label in one wrapping card above what it scopes; under it, a line with "N results in X ms" at the right. What the view shows or how to read it is a `results_note` (by a key): a small X after its last word closes it, and an info icon (`note_icon`) just left of the count keeps it in its tooltip, a click bringing it back; the row is then the count's one line. A fact about this result (a cap, how far a search reached, "Of the 2,000 nearest") is the note's `fact`, or a `results_line` on its own: it never closes |
 | Name cell | `NameCell`, `ratio_bar`, `status_dot` | A table's two-line name cell (tile, name, tag, system with copy); a 48 × 4 bar beside a ratio; a state as a dot and a word |
 
 ## Charts
@@ -233,6 +241,7 @@ sidebar) shows each one in each of its states with sample data.
 - [ ] Names you might paste into the game have a copy button.
 - [ ] The data says where it comes from and how fresh it is; the empty and loading states are written.
 - [ ] No loose text under the cards: each note is in the card it explains (`explain`, or a one-line `footnote`).
+- [ ] The sentence under the filters is a `results_note` with a key of its own when it only explains (it closes), and a `results_line` or the note's `fact` when it states a fact about the result (it stays); a blue banner is an `info_banner` only when it's news, never when it says what to do.
 - [ ] The page scrolls through `widgets::page_scroll`: nothing reaches into the scroll bar's gutter (a card's right edge, a selected row's ring, a table's last column).
 - [ ] Checked at 1000 px and at 1600×1000 with `tools\dev\shot.ps1`.
 - [ ] `docs/USER_GUIDE.md` and `CHANGELOG.md` updated when behaviour changes.
@@ -390,7 +399,7 @@ order, each step its own change:
      being cut (the truncation AGENTS.md warned of). Folders are a `text_edit_field` (new: the 36-pt field around a
      `TextEdit` with an id or masked) with Browse as an `action_tall`; sliders became `number_field`s and
      `whole_field`s, the size keeps its fixed steps; the journal's figures are a `figure_row`; messages are `callout`s
-     in their tone; the notes are inside their cards. Accounts & sync: the promise as an info `banner`, each service a
+     in their tone; the notes are inside their cards. Accounts & sync: the promise as an `info_banner` (closable), each service a
      `settings_card` with its state as a `badge`, what it sends and never sends as tags (`badge_wrap`), the key masked
      with Save and a `destructive` Remove, the counts as tags and the last upload, a pause or an error as `callout`s
      (`--tab sync` shows sample states from a copy never saved). Before a commander is loaded, the journal problem is a

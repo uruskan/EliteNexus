@@ -256,10 +256,13 @@ fn exploration(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
     cx.changed |= changed;
 }
 
-/// Settings › Display: the size of text and controls, in fixed steps.
+/// Settings › Display: the size of text and controls, in fixed steps; explanations hidden, and what was closed brought
+/// back (texts.rs keeps both, and saves them in a live run only).
 fn display(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
     let s = &mut *cx.settings;
     let mut changed = false;
+    let ctx = ui.ctx().clone();
+    let (mut hide, any_closed) = crate::texts::read(&ctx, |t| (t.hide_explanations, t.any_closed()));
     widgets::settings_card(ui, "Display", |_| {}, |g| {
         // Fixed steps, not a slider: zooming while dragging rescales the slider under the pointer, which runs the value
         // off to either end.
@@ -268,6 +271,17 @@ fn display(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
             if widgets::segmented(ui, &mut scale, &UI_SCALES) {
                 s.ui_scale = scale;
                 changed = true;
+            }
+        });
+        let tip = "The sentence under a page's filters that says what the view shows starts closed, leaving an info icon beside the results: hover it to read the sentence, click it to bring that one back. Facts about the results, such as how far a search was widened, always show; so do banners.";
+        if g.row("Hide explanations", "Sentences that only describe a page start closed; the info icon beside the results still has them.", |ui| widgets::switch(ui, &mut hide).on_hover_text(tip).changed()) {
+            crate::texts::update(&ctx, |t| t.hide_explanations = hide);
+        }
+        g.row("Closed texts", "Explanations and blue banners you closed with their X stay closed, also after a restart.", |ui| {
+            let tip = if any_closed { "Every explanation and banner you closed shows again (with Hide explanations on, explanations come back as their info icon)." } else { "Nothing is closed." };
+            let r = ui.add_enabled_ui(any_closed, |ui| widgets::button(ui, "Show closed texts again")).inner.on_hover_text(tip).on_disabled_hover_text(tip);
+            if r.clicked() {
+                crate::texts::update(&ctx, crate::texts::TextPrefs::forget_all);
             }
         });
     });
