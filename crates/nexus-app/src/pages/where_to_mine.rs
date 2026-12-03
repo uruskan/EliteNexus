@@ -375,7 +375,7 @@ fn near_you(ui: &mut Ui, gs: &GameState, st: &mut WhereUi, spansh: &nexus_spansh
     let WhereUi { near, near_query, order, shown, .. } = st;
     match &near.last {
         None if busy => widgets::loading(ui, true, looking, "", |_| {}),
-        None => widgets::results_line(ui, NEAR_INTRO, ""),
+        None => widgets::results_note(ui, "mining.where-start", NEAR_INTRO, "", ""),
         Some(Err(e)) => widgets::loading(ui, busy, looking, "", |ui| widgets::banner(ui, Tone::Warn, "The search failed.", e)),
         Some(Ok(found)) => {
             let Some(q) = near_query.as_ref() else { return };
@@ -692,7 +692,7 @@ fn along_route(
     match &st.route.last {
         None if busy => widgets::loading(ui, true, looking, "", |_| {}),
         None => {
-            widgets::results_line(ui, ROUTE_INTRO, "");
+            widgets::results_note(ui, "mining.route-start", ROUTE_INTRO, "", "");
             if to.is_none() {
                 ui.add_space(space::S8);
                 footnote(ui, "Type a destination, or plot a route in the game's galaxy map or on the Navigation page: its end is used.");

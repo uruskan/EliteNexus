@@ -313,7 +313,7 @@ fn bonus_hunt(ui: &mut Ui, gs: &GameState, st: &mut ExobioUi, spansh: &nexus_spa
     let mut action = None;
     match &st.job.last {
         None if busy => widgets::loading(ui, true, &looking, "", |_| {}),
-        None => widgets::results_line(ui, "Pick a species and a range, then Search. Every planet that suits it is checked against everything commanders have shared through EDDN.", ""),
+        None => widgets::results_note(ui, "exobio.untouched-start", "Pick a species and a range, then Search. Every planet that suits it is checked against everything commanders have shared through EDDN.", "", ""),
         Some(Err(e)) => widgets::loading(ui, busy, &looking, "", |ui| widgets::banner(ui, Tone::Warn, "The search failed.", e)),
         Some(Ok((list, stats))) => {
             let (name, radius) = st.results_for.unwrap_or(("", st.radius));
@@ -592,7 +592,7 @@ fn known_species(ui: &mut Ui, gs: &GameState, st: &mut ExobioUi, spansh: &nexus_
         None if busy => widgets::loading(ui, true, looking, "", |_| {}),
         None => {
             let from = if gs.location.system.is_empty() { "where you are".to_string() } else { gs.location.system.clone() };
-            widgets::results_line(ui, &format!("From {from}, Spansh plans a route through the planets where commanders logged species worth this much. Choose how far, how many stops and how much, then Search."), "");
+            widgets::results_note(ui, "exobio.known-start", &format!("From {from}, Spansh plans a route through the planets where commanders logged species worth this much. Choose how far, how many stops and how much, then Search."), "", "");
         }
         Some(Err(e)) => widgets::loading(ui, busy, looking, "", |ui| widgets::banner(ui, Tone::Warn, "The search failed.", e)),
         Some(Ok(t)) if t.is_empty() => widgets::loading(ui, busy, looking, "", |ui| {
@@ -609,9 +609,11 @@ fn known_species(ui: &mut Ui, gs: &GameState, st: &mut ExobioUi, spansh: &nexus_
 /// from.
 fn known_results(ui: &mut Ui, t: &Tour) -> Option<ExoAction> {
     let stops: Vec<&nexus_spansh::ScanSystem> = t.route.systems.iter().filter(|s| !s.bodies.is_empty()).collect();
-    widgets::results_line(
+    widgets::results_note(
         ui,
+        "exobio.known",
         &format!("Systems within {} ly with planets where commanders logged species, in the order to fly them.", group(t.radius as usize)),
+        "",
         &count(stops.len(), "system", "systems"),
     );
     if let Some(asked) = t.widened_from {

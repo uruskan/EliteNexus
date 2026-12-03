@@ -117,10 +117,11 @@ fn find(ui: &mut Ui, filter: &mut String, label: &str, tip: &str, hint: &str) {
     });
 }
 
-/// Under the filters: what the list shows at the left and how many at the right, 16 above what follows.
-fn results(ui: &mut Ui, what: &str, count: &str) {
+/// Under the filters: what the list shows at the left (`note`, which may be closed; `key` names it) and how far back it
+/// goes (`fact`, which stays), how many at the right, 16 above what follows.
+fn results(ui: &mut Ui, key: &str, note: &str, fact: &str, count: &str) {
     ui.add_space(space::S12 - ui.spacing().item_spacing.y);
-    widgets::results_line(ui, what, count);
+    widgets::results_note(ui, key, note, fact, count);
     ui.add_space(GAP - ui.spacing().item_spacing.y);
 }
 
@@ -212,12 +213,9 @@ fn activity(ui: &mut Ui, gs: &GameState, st: &mut LogbookUi) {
     find(ui, &mut st.filter, "Find", "Matches a line's words (a system, a station, a ship, what happened) and the journal event behind it (FSDJump, Docked, MarketSell…)", "A system, a station, what happened");
     let needle = Needle::new(&st.filter);
     let rows: Vec<&FeedItem> = gs.feed.iter().rev().filter(|x| needle.finds(&x.text) || needle.finds(&x.event)).collect();
-    let what = format!(
-        "What happened in the game, newest first, as the Dashboard's Activity tells it: its latest {}, back to {}. Every event has the whole of your journals.",
-        plural(gs.feed.len(), "line", "lines"),
-        date(oldest.ts)
-    );
-    results(ui, &what, &plural(rows.len(), "line", "lines"));
+    let fact = format!("The latest {}, back to {}.", plural(gs.feed.len(), "line", "lines"), date(oldest.ts));
+    let what = "What happened in the game, newest first, as the Dashboard's Activity tells it. Every event has the whole of your journals.";
+    results(ui, "logbook.activity", what, &fact, &plural(rows.len(), "line", "lines"));
     if rows.is_empty() {
         nothing_matches(ui, &format!("No line of the Activity has {}. Every event searches the whole of your journals.", quoted(&st.filter)));
         return;
@@ -327,14 +325,19 @@ fn journal(ui: &mut Ui, st: &mut LogbookUi, index: &Arc<RwLock<JournalIndex>>) {
         rows.retain(|&i| idx.entries[i].name == id);
     }
     let kind = st.event.map(|id| idx.name(id));
-    let mut what = match (hits.map(|(s, _)| s.as_str()), kind) {
+    // How much the journals hold is a fact that stays when the explanation is closed.
+    let fact = match (hits, kind) {
         (None, None) => format!(
-            "Every event in your journals, newest first: {} from {} journal files, {} to {}.",
+            "{} from {} journal files, {} to {}.",
             plural(idx.len(), "event", "events"),
             group_digits(idx.files.len() as i64),
             date(Timestamp(idx.entries[0].ts)),
             date(Timestamp(idx.entries[idx.len() - 1].ts))
         ),
+        _ => String::new(),
+    };
+    let mut what = match (hits.map(|(s, _)| s.as_str()), kind) {
+        (None, None) => "Every event in your journals, newest first.".to_string(),
         (None, Some(k)) => format!("Your journals' {k} events, newest first."),
         (Some(s), None) => format!("Events whose journal line has {}, newest first.", quoted(s)),
         (Some(s), Some(k)) => format!("{k} events whose journal line has {}, newest first.", quoted(s)),
@@ -346,7 +349,7 @@ fn journal(ui: &mut Ui, st: &mut LogbookUi, index: &Arc<RwLock<JournalIndex>>) {
         Some(_) => widgets::results_count(rows.len(), st.search_hits.took),
         None => plural(rows.len(), "event", "events"),
     };
-    results(ui, &what, &count);
+    results(ui, "logbook.journal", &what, &fact, &count);
     if rows.is_empty() {
         let s = hits.map(|(s, _)| quoted(s)).unwrap_or_default();
         nothing_matches(ui, &match kind {
@@ -545,11 +548,8 @@ fn travel(ui: &mut Ui, gs: &GameState, st: &mut LogbookUi) {
     find(ui, &mut st.filter, "Find a system", "", "A system's name");
     let needle = Needle::new(&st.filter);
     let rows: Vec<_> = h.jumps.iter().rev().filter(|j| needle.finds(&j.system)).collect();
-    let what = format!(
-        "Every jump in your journals, newest first, back to {}: your ship's, with how far it went and the fuel it used, and a fleet carrier's while you were docked on it.",
-        date(first.ts)
-    );
-    results(ui, &what, &plural(rows.len(), "jump", "jumps"));
+    let what = "Every jump in your journals, newest first: your ship's, with how far it went and the fuel it used, and a fleet carrier's while you were docked on it.";
+    results(ui, "logbook.travel", what, &format!("Back to {}.", date(first.ts)), &plural(rows.len(), "jump", "jumps"));
     if rows.is_empty() {
         nothing_matches(ui, &format!("You haven't jumped to a system with {} in its name.", quoted(&st.filter)));
         return;
@@ -610,8 +610,8 @@ fn docking(ui: &mut Ui, gs: &GameState, st: &mut LogbookUi) {
     find(ui, &mut st.filter, "Find a station or system", "", "A station or a system");
     let needle = Needle::new(&st.filter);
     let rows: Vec<_> = docks.iter().rev().filter(|d| needle.finds(&d.station) || needle.finds(&d.system)).collect();
-    let what = format!("Every time you docked, newest first, back to {}: stations, outposts, settlements and fleet carriers.", date(first.ts));
-    results(ui, &what, &plural(rows.len(), "dock", "docks"));
+    let what = "Every time you docked, newest first: stations, outposts, settlements and fleet carriers.";
+    results(ui, "logbook.docking", what, &format!("Back to {}.", date(first.ts)), &plural(rows.len(), "dock", "docks"));
     if rows.is_empty() {
         nothing_matches(ui, &format!("You haven't docked at a station, or in a system, with {} in its name.", quoted(&st.filter)));
         return;
@@ -700,17 +700,13 @@ fn ledger(ui: &mut Ui, gs: &GameState, st: &mut LogbookUi) {
         }
     }
     let side = |v: i64, way: &str| if v == 0 { format!("nothing {way}") } else { format!("{} {way}", signed_credits(v)) };
-    let mut what = format!(
-        "Credits in and out as your journals record them, newest first, back to {}. Those listed come to {} and {}",
-        date(first.ts),
-        side(earned, "in"),
-        side(spent, "out")
-    );
+    // How far back, and what those listed come to, are facts that stay when the explanation is closed.
+    let mut fact = format!("Back to {}. Those listed come to {} and {}", date(first.ts), side(earned, "in"), side(spent, "out"));
     if moved > 0 {
-        what.push_str(&format!(", besides {} moved between you and your carrier", widgets::short_credits(moved)));
+        fact.push_str(&format!(", besides {} moved between you and your carrier", widgets::short_credits(moved)));
     }
-    what.push('.');
-    results(ui, &what, &plural(rows.len(), "entry", "entries"));
+    fact.push('.');
+    results(ui, "logbook.ledger", "Credits in and out as your journals record them, newest first.", &fact, &plural(rows.len(), "entry", "entries"));
     if rows.is_empty() {
         nothing_matches(ui, &format!("No entry's category or note has {}.", quoted(&st.filter)));
         return;

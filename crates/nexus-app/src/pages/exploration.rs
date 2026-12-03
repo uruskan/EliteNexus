@@ -486,7 +486,7 @@ fn find_bodies(ui: &mut Ui, gs: &GameState, f: &mut FindBodies, spansh: &nexus_s
     let mut follow = None;
     match &f.job.last {
         None if busy => widgets::loading(ui, true, looking, "", |_| {}),
-        None => widgets::results_line(ui, RICHES_INTRO, ""),
+        None => widgets::results_note(ui, "exploration.find-start", RICHES_INTRO, "", ""),
         Some(Err(e)) => widgets::loading(ui, busy, looking, "", |ui| widgets::banner(ui, Tone::Warn, "The search failed.", e)),
         Some(Ok(t)) if t.is_empty() => widgets::loading(ui, busy, looking, "", |ui| {
             widgets::card(ui, "", |ui| {
@@ -507,7 +507,7 @@ fn find_bodies(ui: &mut Ui, gs: &GameState, f: &mut FindBodies, spansh: &nexus_s
 /// route and Open on Spansh, its systems in order and where the data comes from. `mapping`: values once mapped.
 fn tour_results(ui: &mut Ui, t: &Tour, mapping: bool) -> Option<PlannedRoute> {
     let stops: Vec<&nexus_spansh::ScanSystem> = t.route.systems.iter().filter(|s| !s.bodies.is_empty()).collect();
-    widgets::results_line(ui, &format!("Systems within {} ly with bodies worth scanning, in the order to fly them.", group(t.radius as usize)), &count(stops.len(), "system", "systems"));
+    widgets::results_note(ui, "exploration.find", &format!("Systems within {} ly with bodies worth scanning, in the order to fly them.", group(t.radius as usize)), "", &count(stops.len(), "system", "systems"));
     if let Some(asked) = t.widened_from {
         ui.add_space(space::S12);
         widgets::banner(ui, Tone::Info, &format!("Nothing within {asked} ly (Spansh skips populated systems), so the search was widened to {} ly.", t.radius), "");
@@ -842,7 +842,7 @@ fn system_view(ui: &mut Ui, gs: &GameState, sys: &SystemScan, st: &mut Explorati
         bodies.sort_by_cached_key(|b| (std::cmp::Reverse(b.recent_scan.map(ScanActivity::order_key)), b.recent_scan.is_none().then(|| tree_key(b))));
         ui.add_space(space::S12);
         let shown = if bodies.len() == all { count(all, "body", "bodies") } else { format!("{} of {all} bodies", group(bodies.len())) };
-        widgets::results_line(ui, "Each body by its latest scan or mapping, from this visit and earlier ones; mapping a body brings it back to the top.", &shown);
+        widgets::results_note(ui, "exploration.recent", "Each body by its latest scan or mapping, from this visit and earlier ones; mapping a body brings it back to the top.", "", &shown);
     }
     ui.add_space(GAP);
 
@@ -1766,12 +1766,13 @@ fn codex(ui: &mut Ui, gs: &GameState, st: &mut ExplorationUi) {
         widgets::card(ui, "", |ui| empty(ui, icon::BOOK_BOOKMARK, "No codex entries yet", "Scan anything new and it shows up here."));
         return;
     }
-    let what = match list.iter().filter(|c| c.new_entry).count() {
-        0 => "What your codex logged, the latest first.".to_string(),
-        1 => "What your codex logged, the latest first: 1 entry was new to it.".to_string(),
-        n => format!("What your codex logged, the latest first: {} entries were new to it.", group(n)),
+    // How many were new is a fact that stays when the explanation is closed.
+    let new = match list.iter().filter(|c| c.new_entry).count() {
+        0 => String::new(),
+        1 => "1 entry was new to it.".to_string(),
+        n => format!("{} entries were new to it.", group(n)),
     };
-    widgets::results_line(ui, &what, &count(list.len(), "entry", "entries"));
+    widgets::results_note(ui, "exploration.codex", "What your codex logged, the latest first.", &new, &count(list.len(), "entry", "entries"));
     ui.add_space(space::S12);
     let mut open = None;
     widgets::panel(ui, "Codex entries", "New marks an entry your codex didn't have yet. Pick one to see where it was logged.", |_| {}, |ui| {

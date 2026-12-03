@@ -367,9 +367,9 @@ fn planner(ui: &mut Ui, gs: &GameState, st: &mut EngineeringUi, wishlist: &mut V
         Some(b) => {
             let one = rolls_in(&rolls, st.from, st.to);
             let count = if st.modules > 1 { format!("{} in all", rolls_text(one.saturating_mul(st.modules))) } else { rolls_text(one) };
-            widgets::results_line(ui, &plan_line(st, b), &count);
+            widgets::results_note(ui, "engineering.plan", &plan_line(st, b), "", &count);
         }
-        None => widgets::results_line(ui, "Pick a blueprint to see what it needs and who can do it.", ""),
+        None => widgets::results_note(ui, "engineering.plan-start", "Pick a blueprint to see what it needs and who can do it.", "", ""),
     }
     gap(ui);
     panes(ui, |ui, i| {
@@ -1202,7 +1202,7 @@ fn materials(ui: &mut Ui, gs: &GameState, st: &mut EngineeringUi) {
         format!("Materials whose name has \u{201c}{}\u{201d}, against the most you can hold of each.", st.filter.trim())
     };
     let count = if shown == 1 { "1 material".to_string() } else { format!("{shown} materials") };
-    widgets::results_line(ui, &what, &count);
+    widgets::results_note(ui, "engineering.materials", &what, "", &count);
     gap(ui);
     widgets::cards(ui, 3, 340.0, |c| {
         for (i, ((cat, _), items)) in kinds.iter().zip(&lists).enumerate() {
@@ -1711,7 +1711,7 @@ fn synthesis(ui: &mut Ui, gs: &GameState) {
     families.dedup();
     let ready = eng::synthesis_recipes().iter().filter(|r| r.cost.iter().all(|i| have(&i.symbol) >= i64::from(i.count))).count();
     let what = "Each family's recipes at the synthesis menu, against the materials you hold.";
-    widgets::results_line(ui, what, &format!("{ready} of {} ready", eng::synthesis_recipes().len()));
+    widgets::results_note(ui, "engineering.synthesis", what, "", &format!("{ready} of {} ready", eng::synthesis_recipes().len()));
     gap(ui);
     // Two columns where there's room: a family's three rows don't need the whole width.
     widgets::cards(ui, 2, 460.0, |c| {

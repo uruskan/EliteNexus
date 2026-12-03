@@ -840,7 +840,12 @@ fn build_view(ui: &mut Ui, gs: &GameState, st: &mut BuyUi, spansh: &Spansh, rt: 
             ("No search yet", "Find stations asks Spansh for the nearest stations that sell everything ticked: starports, outposts, settlements and fleet carriers."),
         )
     };
-    widgets::results_line(ui, what, &found_count(&st.job));
+    // Nothing ticked says what to do now, so it stays; the view's description may be closed.
+    if wanted == 0 {
+        widgets::results_line(ui, what, &found_count(&st.job));
+    } else {
+        widgets::results_note(ui, "fleet.buy-build", what, "", &found_count(&st.job));
+    }
     ui.add_space(space::S12);
     let mut action = None;
     let avail = ui.available_width();

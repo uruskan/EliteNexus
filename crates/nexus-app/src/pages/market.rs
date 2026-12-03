@@ -1718,11 +1718,14 @@ fn commodity_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, 
     if n > 0 {
         what.push_str(" Click a row for that market's details and price history.");
     }
-    if n >= PAGE_LIMIT {
-        what.push_str(&if sorted { format!(" The first {PAGE_LIMIT}, {order}, are listed.") } else { format!(" The first {PAGE_LIMIT} are listed.") });
-    }
+    // A cap is a fact about this result: it stays when the explanation is closed.
+    let fact = match (n >= PAGE_LIMIT, sorted) {
+        (false, _) => String::new(),
+        (true, true) => format!("The first {PAGE_LIMIT}, {order}, are listed."),
+        (true, false) => format!("The first {PAGE_LIMIT} are listed."),
+    };
     let count = if busy { String::new() } else { took_text(n, st.page.took) };
-    widgets::results_line(ui, &what, &count);
+    widgets::results_note(ui, "market.find", &what, &fact, &count);
     let mut note = String::new();
     if p.carriers {
         note.push_str("Fleet carrier owners set their own prices and can change them at any time, and a carrier marked Docking unknown may not let you land.");
@@ -2817,18 +2820,22 @@ fn abnormal_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, h
     // The scan's own order, until a heading sorts the table: what the price is worth to one hold.
     let capped = deals.len() >= ABN_LIMIT;
     let gain = if sell { "earns over" } else { "saves on" };
+    // A cap is a fact about this result: it stays when the explanation is closed.
+    let mut fact = String::new();
     if TableSort::load(ui, ABN_TABLE).column.is_none() && !deals.is_empty() {
-        what.push_str(&format!(" Best first, by what one hold of {cargo} t {gain} the average"));
-        what.push_str(&if capped { format!(": the best {ABN_LIMIT} are listed.") } else { ".".to_string() });
+        what.push_str(&format!(" Best first, by what one hold of {cargo} t {gain} the average."));
+        if capped {
+            fact = format!("The best {ABN_LIMIT} are listed.");
+        }
     } else if capped {
-        what.push_str(&format!(" The best {ABN_LIMIT} for one hold of {cargo} t are listed."));
+        fact = format!("The best {ABN_LIMIT} for one hold of {cargo} t are listed.");
     }
     let count = if found && placed && !busy { took_text(deals.len(), st.abn.took) } else { String::new() };
     let scanning = match p.abn_radius {
         Some(r) => format!("Scanning the markets within {r:.0} ly"),
         None => "Scanning every market".to_string(),
     };
-    widgets::results_line(ui, &what, &count);
+    widgets::results_note(ui, "market.abnormal", &what, &fact, &count);
     if let Some(Err(e)) = &st.abn.last {
         widgets::banner(ui, widgets::Tone::Danger, "The scan failed", e);
     }
@@ -3440,7 +3447,7 @@ fn plan_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, heigh
     let here = if gs.location.system.is_empty() { "where you are".to_string() } else { gs.location.system.clone() };
     let what = format!("A run from {here} that fills the pinned orders: everything is bought before it's sold, on the shortest straight-line trip.");
     let count = if busy { String::new() } else { took_words(plan.stops.len(), "stop", "stops", st.plan.took) };
-    widgets::results_line(ui, &what, &count);
+    widgets::results_note(ui, "market.run", &what, "", &count);
     let stops: Vec<StopRow> = plan
         .stops
         .iter()
@@ -3717,7 +3724,7 @@ fn trip_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, marke
     let here = if gs.location.system.is_empty() { "where you are".to_string() } else { gs.location.system.clone() };
     let what = format!("The shortest trip from {here} that buys every good on the list; a station that sells several of them is one stop.");
     let count = if fresh && !busy { took_words(trip.stops.len(), "stop", "stops", st.trip.took) } else { String::new() };
-    widgets::results_line(ui, &what, &count);
+    widgets::results_note(ui, "market.trip", &what, "", &count);
     let spend: i64 = trip.stops.iter().flat_map(|s| &s.buys).filter(|b| amount(&b.symbol)).map(|b| b.tonnes * b.price).sum();
     // What the hold allows.
     let free = gs.fleet.current().map(|s| i64::from(s.cargo_capacity)).filter(|c| *c > 0).map(|c| (c - gs.inventory.cargo.items.iter().map(|c| c.count).sum::<i64>()).max(0));
@@ -4068,7 +4075,7 @@ fn routes_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, hei
         Some(Ok(routes)) => routes,
     };
     let count = if busy { String::new() } else { took_words(routes.len(), "route", "routes", st.routes.took) };
-    widgets::results_line(ui, &st.routes_what, &count);
+    widgets::results_note(ui, "market.routes", &st.routes_what, "", &count);
     if routes.is_empty() {
         let text = match &st.routes_from {
             Some(station) => format!("Nothing you can buy at {station} sells for more within reach, with the prices Elite Nexus knows. A longer reach or older prices may find some."),
@@ -4593,7 +4600,7 @@ fn hotspots_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, h
         Some(Ok(list)) => list,
     };
     let count = if busy { String::new() } else { took_words(rings.len(), "ring", "rings", st.hotspots.took) };
-    widgets::results_line(ui, &st.hotspots_what, &count);
+    widgets::results_note(ui, "market.hotspots", &st.hotspots_what, "", &count);
     let signal = st.hotspots_for.as_str();
     let mut nav = None;
     ui.scope(|ui| {
@@ -5602,7 +5609,7 @@ fn database_tab(ui: &mut Ui, svc: &mut MarketService, st: &mut MarketUi, rt: &to
     let digits = |n: u64| group(n as i64);
     let stats = svc.db_stats().cloned();
     // No counts here (the card under it has them): a sentence that grew with them rewrapped as the feed ran.
-    widgets::results_line(ui, "Elite Nexus's own galaxy database: every Market tab searches it, and the live feed keeps it current.", "");
+    widgets::results_note(ui, "market.database", "Elite Nexus's own galaxy database: every Market tab searches it, and the live feed keeps it current.", "", "");
     widgets::cards(ui, 2, 420.0, |c| {
         c.add(|ui| {
             widgets::panel(ui, "Local galaxy database", "What it holds now, from the live feed, your journal and the Spansh import.", |_| {}, |ui| match &stats {
@@ -5893,7 +5900,7 @@ fn sell_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, heigh
         group(st.prefs.sell_radius.round() as i64)
     );
     let count = if busy { String::new() } else { took_words(plan.stops.len(), "station", "stations", st.sell.took) };
-    widgets::results_line(ui, &what, &count);
+    widgets::results_note(ui, "market.sell", &what, "", &count);
     if plan.stops.is_empty() {
         widgets::loading(ui, busy, "Planning again", "", |ui| {
             message_card(ui, icon::STOREFRONT, "No known buyer in range", "Widen Buyers within, or fill the database: Database & feed imports every station from Spansh.");
@@ -6288,9 +6295,11 @@ fn alerts_tab(ui: &mut Ui, gs: &GameState, svc: &MarketService, db: &GalaxyDb, s
     }
     let on = watches.iter().filter(|w| w.enabled).count();
     let count = if watches.is_empty() { String::new() } else { format!("{} · {on} on", took_words(watches.len(), "alert", "alerts", None)) };
-    widgets::results_line(
+    widgets::results_note(
         ui,
+        "market.alerts",
         "Every market update from the live feed, and every market you open, is checked against your alerts the moment it arrives, usually seconds after a commander docks.",
+        "",
         &count,
     );
     let notes = ["An alert fires at most once per station an hour, as a toast and, with voice on, spoken. Distances are from where you are when the report arrives.".to_string()];
