@@ -328,8 +328,10 @@ order, each step its own change:
      beside the markets as cards without borders (an icon tile, the name with its tags on one line and the facts line
      under it: a head of two lines whatever the tile's width, shortening rather than wrapping; the best price among the
      open markets on a green capsule with a tick, prices otherwise neutral; price columns as wide as their figures over
-     every open market, so tiles of one width show the same columns and line up; Avg only while every name fits whole
-     beside it, Stock and Demand only while they fit too with at least 180 pt for the name; the tiles in a balanced
+     every open market, so tiles of one width show the same columns and line up; Avg beside whole names first (with the
+     tick; else on capsules without it; else, dense, a 4-pt gap and an 18-pt pin column), else while the name's column
+     keeps 170 pt, longer names ending in an ellipsis with the whole name in their tooltip (one line, never a break
+     inside a word), else it gives way; Stock and Demand only while they fit too with at least 180 pt for the name; the tiles in a balanced
      grid, four as 2 × 2, a column fewer while names would get under 110 pt: no name ever breaks inside a word). A tile never shows fewer than five goods rows: lower, the tiles scroll.
      When a row of tiles would be too low for five rows under the labelled filter card, the tab turns compact: the
      filter card folds into one slim row (Page anatomy 3) and the goods tables take dense rows (24 pt, a 28-pt heading,
