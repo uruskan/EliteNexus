@@ -153,6 +153,8 @@ pub struct NexusApp {
     eddn_sampled: Option<Instant>,
     /// Newer versions: the checks, the banner, the download (update.rs).
     update: crate::update::Updater,
+    /// The changes to the closed texts seen so far (`texts::changed`).
+    texts_seen: u64,
 }
 
 /// How often the toolbar's EDDN trend line takes the feed's rate, and how many it keeps: the last ten minutes.
@@ -164,6 +166,7 @@ impl NexusApp {
         crate::theme::install(&cc.egui_ctx);
         crate::gpu::watch(cc.wgpu_render_state.as_ref());
         let (mut settings, settings_problem) = Settings::load(&data_dir);
+        crate::texts::install(&cc.egui_ctx, settings.texts.clone());
         let settings_read_only = settings_problem.as_ref().is_some_and(|p| !p.can_save);
         let mut notices = Vec::new();
         if let Some(p) = settings_problem {
@@ -306,6 +309,7 @@ impl NexusApp {
             eddn_trend: if demo { [61.0, 66.0, 63.0, 72.0, 69.0, 70.0, 66.0, 78.0, 74.0, 81.0, 77.0, 84.0].into() } else { VecDeque::new() },
             eddn_sampled: demo.then(Instant::now),
             update,
+            texts_seen: 0,
         }
     }
 
@@ -1560,6 +1564,13 @@ impl eframe::App for NexusApp {
         if (self.settings.ui_scale - self.applied_scale).abs() > f32::EPSILON {
             ctx.set_zoom_factor(self.settings.ui_scale);
             self.applied_scale = self.settings.ui_scale;
+        }
+        // A text closed or opened again: kept in the settings, except in a test run, which writes none of it.
+        if let Some(texts) = crate::texts::changed(ctx, &mut self.texts_seen)
+            && self.live_run()
+        {
+            self.settings.texts = texts;
+            self.settings_dirty = Some(Instant::now());
         }
         if let Some(t) = self.settings_dirty
             && t.elapsed() > Duration::from_millis(600) {

@@ -34,6 +34,7 @@ mod surface_finder;
 mod sync;
 #[cfg(test)]
 mod testutil;
+mod texts;
 mod theme;
 mod tours;
 mod tts;

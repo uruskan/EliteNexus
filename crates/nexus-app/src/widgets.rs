@@ -994,18 +994,155 @@ const BANNER_ICON: f32 = 18.0;
 
 /// A banner, above a page's content or in a card: what happened (`title`, a sentence) and what it means or what to do
 /// (`detail`), in one paragraph, on the tone's tint with its icon, so the colour isn't all that says it: information in
-/// blue, a warning in yellow, danger in red.
+/// blue, a warning in yellow, danger in red. It can't be closed: a warning or danger stays while it applies, and so does
+/// an information banner that says what to do now or states a fact about the result under it ("so the search was
+/// widened to 250 ly"). Information the commander may close for good is an [`info_banner`].
 pub fn banner(ui: &mut Ui, tone: Tone, title: &str, detail: &str) {
-    banner_impl(ui, tone, title, detail, None::<fn(&mut Ui)>);
+    banner_impl(ui, tone, title, detail, None::<fn(&mut Ui)>, None);
 }
 
 /// [`banner`] with buttons at its right. `actions` adds them right to left, so the first one added is the rightmost
 /// (Close, say).
 pub fn banner_with(ui: &mut Ui, tone: Tone, title: &str, detail: &str, actions: impl FnOnce(&mut Ui)) {
-    banner_impl(ui, tone, title, detail, Some(actions));
+    banner_impl(ui, tone, title, detail, Some(actions), None);
 }
 
-fn banner_impl(ui: &mut Ui, tone: Tone, title: &str, detail: &str, actions: Option<impl FnOnce(&mut Ui)>) {
+/// How long a closed text takes to go, or to come back, in seconds.
+const CLOSE_EASE: f32 = 0.15;
+
+/// An information banner the commander may close for good, with an X at its top right: news or a promise worth
+/// reading once ("Nothing leaves this PC unless you ask"), never what to do now. `key` names it for good (texts.rs,
+/// "accounts.promise"; not its words, which may carry figures); a closed banner stays closed across starts until
+/// Settings › Display › Show closed texts again. Returns whether it's shown (or still going), for the space after it.
+pub fn info_banner(ui: &mut Ui, key: &str, title: &str, detail: &str) -> bool {
+    closable_banner(ui, key, title, detail, None)
+}
+
+/// [`info_banner`] held open or closed (the UI kit), whatever the commander closed.
+pub fn info_banner_as(ui: &mut Ui, key: &str, title: &str, detail: &str, closed: bool) -> bool {
+    closable_banner(ui, key, title, detail, Some(closed))
+}
+
+fn closable_banner(ui: &mut Ui, key: &str, title: &str, detail: &str, force: Option<bool>) -> bool {
+    let closed = force.unwrap_or_else(|| crate::texts::is_closed(ui.ctx(), key, crate::texts::Kind::Banner));
+    let t = ease(ui, egui::Id::new(("banner", key)), !closed, force.is_some());
+    if t <= 0.0 {
+        return false;
+    }
+    collapse(ui, egui::Id::new(("banner", key)), t, |ui| {
+        if banner_impl(ui, Tone::Info, title, detail, None::<fn(&mut Ui)>, Some((egui::Id::new(("banner-close", key)), "Close for good. Settings › Display › Show closed texts again brings it back."))) {
+            crate::texts::set_closed(ui.ctx(), key, true);
+        }
+    });
+    true
+}
+
+/// An information banner about work in progress ("Preparing the price index"): the commander may close it, but while
+/// the caller keeps showing it (the work runs) a small sign stays in its place, its words in full in a tooltip and a
+/// click bringing the banner back; once the caller stops showing it, nothing is left. Closed stays closed across starts,
+/// as [`info_banner`].
+#[allow(dead_code)] // No work on main needs it yet; the price index's banner will (the kit shows it).
+pub fn progress_banner(ui: &mut Ui, key: &str, title: &str, detail: &str) {
+    progress_impl(ui, key, title, detail, None);
+}
+
+/// [`progress_banner`] held open or closed (the UI kit).
+pub fn progress_banner_as(ui: &mut Ui, key: &str, title: &str, detail: &str, closed: bool) {
+    progress_impl(ui, key, title, detail, Some(closed));
+}
+
+fn progress_impl(ui: &mut Ui, key: &str, title: &str, detail: &str, force: Option<bool>) {
+    use egui_phosphor::regular as icon;
+    let closed = force.unwrap_or_else(|| crate::texts::is_closed(ui.ctx(), key, crate::texts::Kind::Banner));
+    let t = ease(ui, egui::Id::new(("progress", key)), !closed, force.is_some());
+    if t > 0.0 {
+        collapse(ui, egui::Id::new(("progress", key)), t, |ui| {
+            if banner_impl(ui, Tone::Info, title, detail, None::<fn(&mut Ui)>, Some((egui::Id::new(("progress-close", key)), "Make it small: a sign stays here while this runs"))) {
+                crate::texts::set_closed(ui.ctx(), key, true);
+            }
+        });
+    }
+    if t < 1.0 {
+        collapse(ui, egui::Id::new(("progress-sign", key)), 1.0 - t, |ui| {
+            // An hourglass and the title on one line, quiet; still (no spinner), so it costs no frames while it waits.
+            let words = ui.painter().layout_no_wrap(title.trim_end_matches([':', '.']).to_owned(), role::SECONDARY.font(), pal::DIM);
+            let size = Vec2::new(16.0 + space::S8 + words.size().x, role::SECONDARY.line.max(18.0));
+            let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+            resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, title));
+            let ink = if resp.hovered() { pal::TEXT } else { pal::DIM };
+            if ui.is_rect_visible(rect) {
+                let p = ui.painter();
+                p.text(Pos2::new(rect.left() + 8.0, rect.center().y), Align2::CENTER_CENTER, icon::HOURGLASS_MEDIUM, FontId::proportional(14.0), pal::BLUE_TEXT);
+                p.galley(Pos2::new(rect.left() + 16.0 + space::S8, rect.center().y - words.size().y / 2.0), words, ink);
+            }
+            let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_ui(|ui| {
+                ui.set_max_width(360.0);
+                let text = if detail.is_empty() { title.to_owned() } else { format!("{title} {detail}") };
+                ui.add(egui::Label::new(role::BODY.paragraph(text)).wrap());
+                ui.add(egui::Label::new(CAPTION.text("Click to show it in full again.")));
+            });
+            if resp.clicked() && force.is_none() {
+                crate::texts::set_closed(ui.ctx(), key, false);
+            }
+        });
+    }
+}
+
+/// How far open a closable text is, 0 closed to 1 open, easing over [`CLOSE_EASE`] when it changes (`still`: no ease,
+/// for the kit). Asks for frames only while it moves.
+fn ease(ui: &Ui, id: egui::Id, open: bool, still: bool) -> f32 {
+    if still {
+        return if open { 1.0 } else { 0.0 };
+    }
+    ui.ctx().animate_bool_with_time(id.with("ease"), open, CLOSE_EASE)
+}
+
+/// Draws `add` at `t` (0 to 1) of its height, faded as much, so what's under it moves up smoothly while it goes; at 1 as
+/// it is. Its full height is remembered from the frames it was drawn.
+fn collapse(ui: &mut Ui, id: egui::Id, t: f32, add: impl FnOnce(&mut Ui)) {
+    let hid = id.with("height");
+    if t >= 1.0 {
+        let h = ui.scope(add).response.rect.height();
+        ui.data_mut(|d| d.insert_temp(hid, h));
+        return;
+    }
+    let full = ui.data(|d| d.get_temp::<f32>(hid)).unwrap_or(0.0);
+    let shown = (full * t).round();
+    let at = ui.cursor().min;
+    let w = ui.available_width();
+    let mut child = ui.new_child(egui::UiBuilder::new().id_salt(hid).max_rect(Rect::from_min_size(at, Vec2::new(w, f32::INFINITY))).layout(*ui.layout()));
+    child.set_clip_rect(ui.clip_rect().intersect(Rect::from_min_size(at, Vec2::new(w, shown))));
+    child.multiply_opacity(t);
+    add(&mut child);
+    let h = child.min_rect().height();
+    ui.data_mut(|d| d.insert_temp(hid, h));
+    ui.allocate_exact_size(Vec2::new(w, shown), Sense::hover());
+}
+
+/// The banner's close button: an X, quiet until hovered, centred on the first line, taking no more height than it.
+const BANNER_CLOSE: f32 = 26.0;
+
+fn banner_close(ui: &mut Ui, id: egui::Id, lift: f32, tip: &str) -> Response {
+    use egui_phosphor::regular as icon;
+    let (r, _) = ui.allocate_exact_size(Vec2::new(BANNER_CLOSE, lift + role::BODY.line), Sense::hover());
+    let square = Rect::from_center_size(Pos2::new(r.center().x, r.bottom() - role::BODY.line / 2.0), Vec2::splat(BANNER_CLOSE));
+    let resp = ui.interact(square, id, Sense::click());
+    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Close"));
+    if ui.is_rect_visible(square) {
+        let p = ui.painter();
+        if resp.hovered() {
+            p.rect_filled(square, corner::CONTROL, ui.visuals().widgets.hovered.weak_bg_fill);
+        }
+        p.text(square.center(), Align2::CENTER_CENTER, icon::X, FontId::proportional(15.0), if resp.hovered() { pal::TEXT } else { pal::DIM });
+        if resp.has_focus() {
+            p.rect_stroke(square.expand(2.0), corner::CHIP, Stroke::new(2.0, pal::ACCENT), egui::StrokeKind::Outside);
+        }
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip)
+}
+
+/// Returns whether its close button (`close`: its id and tooltip) was clicked.
+fn banner_impl(ui: &mut Ui, tone: Tone, title: &str, detail: &str, actions: Option<impl FnOnce(&mut Ui)>, close: Option<(egui::Id, &str)>) -> bool {
     use egui_phosphor::regular as icon;
     let (tint, strength, glyph, ink) = match tone {
         Tone::Info => (pal::BLUE, 0.13, icon::INFO, pal::BLUE_TEXT),
@@ -1022,7 +1159,15 @@ fn banner_impl(ui: &mut Ui, tone: Tone, title: &str, detail: &str, actions: Opti
     // Beside buttons the text comes down to their middle (a one-line banner reads centred), and the padding is a
     // little less, as the buttons fill the height.
     let lift = if actions.is_some() { (CONTROL_H - role::BODY.line) / 2.0 } else { 0.0 };
-    let margin = if actions.is_some() { Margin { left: 16, right: 12, top: 12, bottom: 12 } } else { Margin::symmetric(16, 14) };
+    let margin = if actions.is_some() {
+        Margin { left: 16, right: 12, top: 12, bottom: 12 }
+    } else if close.is_some() {
+        // The X's square reaches a little into the right padding.
+        Margin { left: 16, right: 10, top: 14, bottom: 14 }
+    } else {
+        Margin::symmetric(16, 14)
+    };
+    let mut closed = false;
     egui::Frame::new().fill(tint.gamma_multiply(strength)).corner_radius(corner::CALLOUT).inner_margin(margin).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal_top(|ui| {
@@ -1036,19 +1181,24 @@ fn banner_impl(ui: &mut Ui, tone: Tone, title: &str, detail: &str, actions: Opti
                     ui.add(egui::Label::new(job).wrap());
                 });
             };
-            match actions {
-                None => text(ui),
-                Some(add) => {
-                    ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                        ui.spacing_mut().item_spacing.x = space::S8;
-                        add(ui);
-                        ui.add_space(space::S4);
-                        ui.with_layout(Layout::left_to_right(Align::Min), text);
-                    });
-                }
+            if actions.is_none() && close.is_none() {
+                text(ui);
+                return;
             }
+            ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                ui.spacing_mut().item_spacing.x = space::S8;
+                if let Some((id, tip)) = close {
+                    closed = banner_close(ui, id, lift, tip).clicked();
+                }
+                if let Some(add) = actions {
+                    add(ui);
+                    ui.add_space(space::S4);
+                }
+                ui.with_layout(Layout::left_to_right(Align::Min), text);
+            });
         });
     });
+    closed
 }
 
 /// The toast on screen: what it says and when it was raised (`InputState::time`).
@@ -3618,23 +3768,159 @@ pub fn labelled<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> 
     .inner
 }
 
-/// Under a [`filter_card`]: what the view shows, in a `DIM` sentence at the left (wrapping, 820 wide at most), and how
-/// many results it found and how fast at the right ([`results_count`]: "12 results in 160.3 ms"; empty for none).
-pub fn results_line(ui: &mut Ui, what: &str, count: &str) {
-    ui.horizontal_top(|ui| {
-        ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-            ui.spacing_mut().item_spacing.x = space::S24;
-            if !count.is_empty() {
-                ui.label(role::SECONDARY.tabular().text(count));
-            }
-            ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
-                ui.vertical(|ui| {
-                    ui.set_max_width(ui.available_width().min(820.0));
-                    ui.add(egui::Label::new(role::BODY.with_color(pal::DIM).paragraph(what)).wrap());
-                });
-            });
-        });
+/// Under a [`filter_card`]: a fact about this result in a `DIM` sentence at the left (wrapping, 820 wide at most) that
+/// stays ("Of the 2,000 nearest, out to 162 ly"; "The first 500 are listed"), and how many results it found and how fast
+/// at the right ([`results_count`]: "12 results in 160.3 ms"; empty for none). A sentence that only describes the view
+/// is a [`results_note`], which the commander may close.
+pub fn results_line(ui: &mut Ui, fact: &str, count: &str) {
+    results_row(ui, None, "", fact, count, None);
+}
+
+/// Under a [`filter_card`]: what the view shows or how to read it (`note`, an explanation) with a small close mark after
+/// its last word, then a fact that stays (`fact`, may be empty), and the count at the right as [`results_line`]. Closed,
+/// the row keeps only the fact and the count, with a [`note_icon`] just left of the count (alone at the right without
+/// one) whose tooltip is the note and whose click brings it back. `key` names the note for good ("market.find"), so it
+/// stays closed across starts; Settings › Display › Hide explanations starts every note closed.
+pub fn results_note(ui: &mut Ui, key: &str, note: &str, fact: &str, count: &str) {
+    results_row(ui, Some(key), note, fact, count, None);
+}
+
+/// [`results_note`] held open or closed (the UI kit), whatever the commander closed.
+pub fn results_note_as(ui: &mut Ui, key: &str, note: &str, fact: &str, count: &str, closed: bool) {
+    results_row(ui, Some(key), note, fact, count, Some(closed));
+}
+
+/// The longest a results line's sentence runs before it wraps, for reading.
+const NOTE_MAX_W: f32 = 820.0;
+/// The info icon of a closed note: its box.
+const NOTE_ICON: Vec2 = Vec2::new(18.0, 20.0);
+
+fn results_row(ui: &mut Ui, key: Option<&str>, note: &str, fact: &str, count: &str, force: Option<bool>) {
+    use egui_phosphor::regular as icon;
+    let key = key.filter(|_| !note.trim().is_empty());
+    if note.is_empty() && fact.is_empty() && count.is_empty() {
+        return;
+    }
+    let closed = key.is_some_and(|k| force.unwrap_or_else(|| crate::texts::is_closed(ui.ctx(), k, crate::texts::Kind::Explanation)));
+    let t = match key {
+        Some(k) => ease(ui, egui::Id::new(("results-note", k)), !closed, force.is_some()),
+        None => 1.0,
+    };
+    let w = ui.available_width();
+    let para = |r: Role| egui::TextFormat { line_height: Some(r.line), ..r.format() };
+    let body = para(role::BODY.with_color(pal::DIM));
+    let wrapped = |job: egui::text::LayoutJob, width: f32| {
+        let mut job = job;
+        job.wrap.max_width = width.max(40.0);
+        ui.painter().layout_job(job)
+    };
+    let count_g = (!count.is_empty()).then(|| {
+        let mut job = egui::text::LayoutJob::default();
+        job.append(count, 0.0, role::SECONDARY.tabular().format());
+        ui.painter().layout_job(job)
     });
+    let count_w = count_g.as_ref().map_or(0.0, |g| g.size().x);
+    let beside = if count_w > 0.0 { count_w + space::S24 } else { 0.0 };
+    // Open: the note, its close mark (drawn on its own, so it can light up), then the fact.
+    let mark = icon::X;
+    let mark_font = FontId::proportional(13.0);
+    let mut job = egui::text::LayoutJob::default();
+    let mut mark_at = None;
+    if key.is_some() {
+        job.append(note.trim_end(), 0.0, body.clone());
+        mark_at = Some(job.text.chars().count() + 1);
+        // A no-break space: the mark wraps with the last word, never alone onto a line of its own.
+        job.append("\u{a0}", 0.0, body.clone());
+        job.append(mark, 0.0, egui::TextFormat { font_id: mark_font.clone(), color: Color32::TRANSPARENT, line_height: Some(role::BODY.line), valign: Align::Center, ..Default::default() });
+        if !fact.is_empty() {
+            job.append(" ", 0.0, body.clone());
+        }
+    }
+    if !fact.is_empty() {
+        job.append(fact, 0.0, body.clone());
+    }
+    let open_g = wrapped(job, (w - beside).min(NOTE_MAX_W));
+    let count_h = count_g.as_ref().map_or(0.0, |g| g.size().y);
+    // Closed: the fact alone, with the icon beside the count.
+    let icon_room = if key.is_some() { NOTE_ICON.x + space::S8 } else { 0.0 };
+    let fact_g = (key.is_some() && !fact.is_empty()).then(|| {
+        let mut job = egui::text::LayoutJob::default();
+        job.append(fact, 0.0, body.clone());
+        wrapped(job, (w - beside - icon_room).min(NOTE_MAX_W))
+    });
+    let open_h = open_g.size().y.max(count_h);
+    let closed_h = fact_g.as_ref().map_or(0.0, |g| g.size().y).max(count_h).max(if key.is_some() { NOTE_ICON.y } else { 0.0 });
+    let h = egui::lerp(closed_h..=open_h, t).round();
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
+    if let Some(g) = count_g {
+        ui.painter().galley(Pos2::new(rect.right() - count_w, rect.top()), g, pal::DIM);
+    }
+    let mut p = ui.painter_at(rect);
+    if t > 0.0 {
+        p.multiply_opacity(t);
+        let at = rect.min;
+        if let (Some(k), Some(i)) = (key, mark_at) {
+            // The mark's place in the sentence, wherever it wrapped to.
+            let c = open_g.pos_from_cursor(egui::text::CCursor { prefer_next_row: true, ..egui::text::CCursor::new(i) });
+            let mark_w = ui.painter().layout_no_wrap(mark.to_owned(), mark_font.clone(), pal::DIM).size().x;
+            let glyph = Rect::from_min_size(at + c.min.to_vec2(), Vec2::new(mark_w, c.height()));
+            let target = glyph.expand2(Vec2::new(5.0, 2.0));
+            let resp = ui.interact(target, egui::Id::new(("results-note-close", k)), if t >= 1.0 { Sense::click() } else { Sense::hover() });
+            resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Hide this explanation"));
+            let ink = if resp.hovered() { pal::TEXT } else { pal::DIM };
+            if resp.hovered() {
+                p.rect_filled(target, corner::CHIP, ui.visuals().widgets.hovered.weak_bg_fill);
+            }
+            p.text(glyph.center(), Align2::CENTER_CENTER, mark, mark_font, ink);
+            let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Hide this explanation. The info icon left in its place shows it again; Settings › Display can hide them all.");
+            if resp.clicked() && force.is_none() {
+                crate::texts::set_closed(ui.ctx(), k, true);
+            }
+        }
+        p.galley(at, open_g, pal::DIM);
+    }
+    if t < 1.0 && let Some(k) = key {
+        let mut p = ui.painter_at(rect);
+        p.multiply_opacity(1.0 - t);
+        if let Some(g) = fact_g {
+            p.galley(rect.min, g, pal::DIM);
+        }
+        let right = rect.right() - if count_w > 0.0 { count_w + space::S8 } else { 0.0 };
+        let line = if count_h > 0.0 { count_h } else { NOTE_ICON.y };
+        let icon_rect = Rect::from_min_size(Pos2::new(right - NOTE_ICON.x, rect.top() + (line - NOTE_ICON.y) / 2.0), NOTE_ICON);
+        let resp = note_icon_at(ui, &p, icon_rect, egui::Id::new(("results-note-open", k)), note, t <= 0.0);
+        if resp.clicked() && force.is_none() {
+            crate::texts::set_closed(ui.ctx(), k, false);
+        }
+    }
+}
+
+/// A closed explanation's info icon, as a [`results_note`] leaves it: `DIM`, `TEXT` when hovered, the explanation in its
+/// tooltip, and a click on it opening the note `key` again. Takes [`NOTE_ICON`]'s room; another layout (a compact row)
+/// draws exactly this.
+pub fn note_icon(ui: &mut Ui, key: &str, note: &str) -> Response {
+    let (rect, _) = ui.allocate_exact_size(NOTE_ICON, Sense::hover());
+    let p = ui.painter().clone();
+    let resp = note_icon_at(ui, &p, rect, egui::Id::new(("results-note-open", key)), note, true);
+    if resp.clicked() {
+        crate::texts::set_closed(ui.ctx(), key, false);
+    }
+    resp
+}
+
+fn note_icon_at(ui: &Ui, p: &egui::Painter, rect: Rect, id: egui::Id, note: &str, active: bool) -> Response {
+    let resp = ui.interact(rect.expand(3.0), id, if active { Sense::click() } else { Sense::hover() });
+    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Show the explanation"));
+    let ink = if resp.hovered() { pal::TEXT } else { pal::DIM };
+    p.text(rect.center(), Align2::CENTER_CENTER, egui_phosphor::regular::INFO, FontId::proportional(16.0), ink);
+    if !active {
+        return resp;
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_ui(|ui| {
+        ui.set_max_width(380.0);
+        ui.add(egui::Label::new(role::BODY.paragraph(note)).wrap());
+        ui.add(egui::Label::new(CAPTION.text("Click to show it here again.")));
+    })
 }
 
 /// "1 result", "12 results", "1,204 results", with the time it took when there's one: "12 results in 160.3 ms".
@@ -4110,6 +4396,54 @@ mod tests {
             frame.textures_delta.clear();
         }
         height
+    }
+
+    /// One frame of a page 400 wide holding a results note: the room the row took (its top, its height), at `time`
+    /// seconds with `events`.
+    fn note_frame(ctx: &egui::Context, time: f64, events: Vec<egui::Event>, count: &str) -> (egui::Pos2, f32) {
+        const LONG: &str = "A sentence long enough to wrap onto more than one line at 400 points wide, so the open row is taller than the count's one line.";
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0))), time: Some(time), events, ..Default::default() };
+        let mut room = (egui::Pos2::ZERO, 0.0);
+        let mut frame = ctx.run_ui(input, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let top = ui.cursor().min.y;
+            results_note(ui, "test.note", LONG, "", count);
+            room = (egui::pos2(ui.min_rect().right(), top), ui.cursor().min.y - top);
+        });
+        frame.textures_delta.clear();
+        room
+    }
+
+    #[test]
+    fn a_closed_note_takes_one_line_and_its_icon_opens_it() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        crate::texts::install(&ctx, crate::texts::TextPrefs::default());
+        let (_, open) = note_frame(&ctx, 0.0, vec![], "12 results");
+        assert!(open > 2.0 * role::BODY.line - 1.0, "open: {open}");
+        // Closed: it eases to the count's one line, then stays still.
+        crate::texts::set_closed(&ctx, "test.note", true);
+        let mut h = open;
+        for i in 1..=6 {
+            h = note_frame(&ctx, f64::from(i) * 0.05, vec![], "12 results").1;
+        }
+        assert!(h <= role::BODY.line.max(NOTE_ICON.y) + 0.5, "closed: {h}");
+        // Hide explanations: closed from the first frame, with no count the icon's line alone.
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        crate::texts::install(&ctx, crate::texts::TextPrefs { hide_explanations: true, ..Default::default() });
+        let (top_right, h) = note_frame(&ctx, 0.0, vec![], "");
+        assert!((h - NOTE_ICON.y).abs() < 0.5, "hidden: {h}");
+        // A click on the icon (at the row's right end) opens it again, and that's a change to save.
+        let at = top_right + egui::vec2(-NOTE_ICON.x / 2.0, NOTE_ICON.y / 2.0);
+        let press = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let mut seen = 0;
+        crate::texts::changed(&ctx, &mut seen);
+        note_frame(&ctx, 0.1, vec![egui::Event::PointerMoved(at)], "");
+        note_frame(&ctx, 0.2, vec![press(true)], "");
+        note_frame(&ctx, 0.3, vec![press(false)], "");
+        assert!(!crate::texts::is_closed(&ctx, "test.note", crate::texts::Kind::Explanation));
+        assert_eq!(crate::texts::changed(&ctx, &mut seen).and_then(|t| t.closed.get("test.note").copied()), Some(false));
     }
 
     #[test]

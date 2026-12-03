@@ -883,7 +883,14 @@ fn table(ui: &mut Ui) {
 
 fn messages(ui: &mut Ui) {
     heading(ui, "Telling you things", "Say what happened, what it means and what to do; name where data comes from and what it can't show.");
-    widgets::banner(ui, widgets::Tone::Info, "Nothing leaves this PC unless you ask.", "Uploads to EDDN, EDSM and Inara are off until you switch each one on in Accounts & sync, and they only ever send what happens from then on.");
+    // Held open, so screenshots compare; on a page its X closes it for good.
+    widgets::info_banner_as(ui, "kit.banner", "Nothing leaves this PC unless you ask.", "Uploads to EDDN, EDSM and Inara are off until you switch each one on in Accounts & sync, and they only ever send what happens from then on.", false);
+    ui.add_space(space::S8);
+    widgets::progress_banner_as(ui, "kit.progress", "Preparing the price index.", "Price searches take longer until it's ready, a few minutes after the first start with a new database.", false);
+    ui.add_space(space::S8);
+    label(ui, "The same, closed while the work runs");
+    ui.add_space(space::S4);
+    widgets::progress_banner_as(ui, "kit.progress-closed", "Preparing the price index.", "Price searches take longer until it's ready, a few minutes after the first start with a new database.", true);
     ui.add_space(space::S8);
     widgets::banner_with(ui, widgets::Tone::Warn, "EDDN isn't connected.", "Prices stop updating until it reconnects; what you see is from 18 h ago.", |ui| {
         widgets::button(ui, "Reconnect");
@@ -1125,7 +1132,21 @@ fn filters(ui: &mut Ui, st: &mut KitUi) {
     });
     ui.add_space(space::S12);
     let count = widgets::results_count(12, Some(std::time::Duration::from_micros(160_300)));
-    widgets::results_line(ui, "Stations that buy Gold within 100 ly of Orrere, with prices seen in the last day. Carriers last: their markets change without notice.", &count);
+    const NOTE: &str = "Stations that buy Gold within 100 ly of Orrere, with prices seen in the last day. Carriers last: their markets change without notice.";
+    widgets::results_note_as(ui, "kit.note", NOTE, "", &count, false);
+    ui.add_space(space::S8);
+    label(ui, "Closed: the info icon holds it; a fact that stays; a closed note with nothing else on its row");
+    ui.add_space(space::S4);
+    widgets::results_note_as(ui, "kit.note-closed", NOTE, "", &count, true);
+    ui.add_space(space::S8);
+    widgets::results_line(ui, "Of the 2,000 nearest, out to 162 ly.", &count);
+    ui.add_space(space::S8);
+    widgets::results_note_as(ui, "kit.note-alone", "Pick a commodity and a range, then Search.", "", "", true);
+    ui.add_space(space::S8);
+    ui.horizontal(|ui| {
+        label(ui, "The closed note's icon on its own, for a compact row");
+        widgets::note_icon(ui, "kit.note-icon", NOTE);
+    });
     ui.add_space(space::S12);
     widgets::panel(ui, "Name cells, ratio bars, states", "Each name over its system with a copy button; a factor with a bar to compare; a state as a dot and a word", |_| {}, name_table);
     ui.add_space(space::S16);
