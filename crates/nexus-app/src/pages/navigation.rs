@@ -212,6 +212,13 @@ pub struct NavUi {
     admin: AdminSearch,
     /// Route the ship to the carrier on the first frame (screenshot runs: `--tab route-carrier`).
     route_to_carrier: bool,
+    /// A one-click route was asked for: the planner's form scrolls into view on the next frame, so a button further down
+    /// (the administration list's) shows what it did.
+    reveal: bool,
+    /// The page scrolls down to the administration list until it's in (the Fleet carrier page's "Nearest carrier
+    /// administration"); with `true` (screenshot runs, `--tab plan-admin`) its "Plan the carrier's jumps there" is
+    /// pressed then.
+    to_admin: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -247,10 +254,11 @@ const SHOT_DESTINATION: &str = "Witch Head Sector DL-Y d12";
 impl NavUi {
     /// `--tab carrier` (or `exact`, `neutron`) opens that planner (for screenshots); `route-carrier` presses Route my
     /// ship here on the first frame, `route-neutron` plots a neutron route from where you are to the Witch Head Nebula,
-    /// and `plan-carrier` plots your carrier's jumps there.
+    /// and `plan-carrier` plots your carrier's jumps there. `carrier-admin` opens the fleet carrier planner scrolled down to
+    /// the administration list, and `plan-admin` then presses its "Plan the carrier's jumps there" once the list is in.
     pub fn new(tab: Option<&str>) -> Self {
         let planner = match tab {
-            Some("carrier" | "route-carrier" | "plan-carrier") => Planner::Carrier,
+            Some("carrier" | "route-carrier" | "plan-carrier" | "carrier-admin" | "plan-admin") => Planner::Carrier,
             Some("exact") => Planner::Exact,
             Some("neutron" | "route-neutron") => Planner::Neutron,
             _ => Planner::InGame,
@@ -265,6 +273,8 @@ impl NavUi {
                 st.carrier_to = SHOT_DESTINATION.to_string();
                 st.autoplot = Some(Planner::Carrier);
             }
+            Some("carrier-admin") => st.to_admin = Some(false),
+            Some("plan-admin") => st.to_admin = Some(true),
             _ => {}
         }
         st
@@ -277,6 +287,7 @@ impl NavUi {
         self.to = system.to_string();
         self.from.clone_from(&self.auto_from);
         self.autoplot = Some(Planner::Exact);
+        self.reveal = true;
     }
 
     /// Plots the carrier's jumps from where it is to `system` at once.
@@ -285,6 +296,13 @@ impl NavUi {
         self.carrier_to = system.to_string();
         self.carrier_from.clone_from(&self.auto_carrier_from);
         self.autoplot = Some(Planner::Carrier);
+        self.reveal = true;
+    }
+
+    /// Opens the fleet carrier planner scrolled down to the nearest Fleet Carrier Administration.
+    pub fn show_admin(&mut self) {
+        self.pick(Planner::Carrier);
+        self.to_admin = Some(false);
     }
 
     /// Shows another planner: a one-click route still waiting for it is dropped.
@@ -322,6 +340,8 @@ impl Default for NavUi {
             auto_range: 0.0,
             admin: AdminSearch::default(),
             route_to_carrier: false,
+            reveal: false,
+            to_admin: None,
         }
     }
 }
@@ -495,16 +515,18 @@ fn page(ui: &mut Ui, gs: &GameState, st: &mut NavUi, auto_copy: &mut bool, carri
     tours_line(ui, st);
     block(ui);
     let now = Timestamp::now();
-    let picked = crate::pages::carrier::pick(gs, *carrier, now);
+    // The fleet carrier planner: its form first, the carrier's card beside it (under it when narrow), the route, and the
+    // nearest administration at the end.
     if st.planner == Planner::Carrier {
-        changed |= carrier_panel(ui, gs, st, carrier, spansh, db, rt);
-        block(ui);
+        changed |= carrier_top(ui, gs, st, carrier, auto_copy, spansh, rt);
+    } else {
+        changed |= match st.planner {
+            Planner::InGame => in_game_card(ui, gs, st, auto_copy),
+            _ => planner_form(ui, gs, st, crate::pages::carrier::pick(gs, *carrier, now), auto_copy, spansh, rt),
+        };
     }
-    changed |= match st.planner {
-        Planner::InGame => in_game_card(ui, gs, st, auto_copy),
-        _ => planner_form(ui, gs, st, crate::pages::carrier::pick(gs, *carrier, now), auto_copy, spansh, rt),
-    };
     block(ui);
+    let picked = crate::pages::carrier::pick(gs, *carrier, now);
     // The carrier's countdown or cooldown while one runs, or while its route is active: for the carrier picked for the
     // planner, else the one a carrier route is for.
     let timed = if st.planner == Planner::Carrier { picked } else { st.planned.as_ref().and_then(|p| p.carrier()) };
@@ -512,11 +534,24 @@ fn page(ui: &mut Ui, gs: &GameState, st: &mut NavUi, auto_copy: &mut bool, carri
         let running = gs.carrier_of(kind).jump_timer(now).is_some();
         let route = st.planned.as_ref().is_some_and(|p| p.carrier() == Some(kind) && !p.remaining().is_empty());
         if running || route {
-            widgets::card(ui, &format!("{} jump", kind.label()), |ui| crate::pages::carrier::jump_timer(ui, kind, gs.carrier_of(kind)));
+            let title = format!("{} jump", kind.label());
+            if running {
+                widgets::card(ui, &title, |ui| crate::pages::carrier::jump_timer(ui, kind, gs.carrier_of(kind)));
+            } else {
+                // Nothing scheduled: the title with its state beside it, and one line saying so.
+                let (heading, text) = crate::pages::carrier::jump_idle(kind);
+                widgets::card_with(ui, &title, |ui| {
+                    widgets::badge_dot(ui, "Ready", pal::GOOD);
+                }, |ui| para(ui, &format!("{heading}. {text}")));
+            }
             block(ui);
         }
     }
     route_card(ui, gs, st, *auto_copy);
+    if st.planner == Planner::Carrier {
+        block(ui);
+        admin_card(ui, gs, st, picked, spansh, db, rt);
+    }
     changed
 }
 
@@ -719,6 +754,8 @@ fn planner_form(ui: &mut Ui, gs: &GameState, st: &mut NavUi, carrier: Option<Car
     let title = if for_carrier { "Plan the carrier's jumps" } else { "" };
     let mut clicked = false;
     let mut changed = false;
+    let start = ui.cursor().min;
+    let width = ui.available_width();
     widgets::card(ui, title, |ui| {
         let avail = ui.available_width();
         // What follows From and To on the first row, measured before it's drawn.
@@ -828,6 +865,15 @@ fn planner_form(ui: &mut Ui, gs: &GameState, st: &mut NavUi, carrier: Option<Car
         }
         changed = form_footer(ui, auto_copy, "Route data © Spansh (spansh.co.uk)");
     });
+    // A one-click route from further down the page: the form comes into view, with what it plots under it.
+    if std::mem::take(&mut st.reveal) {
+        // Its top at the window's top when it isn't all in view: a fixed place, which a scroll still running (towards
+        // the administration list) can't leave short.
+        let rect = Rect::from_min_max(start, Pos2::new(start.x + width, ui.cursor().min.y));
+        if !ui.clip_rect().contains_rect(rect) {
+            ui.scroll_to_rect(rect, Some(Align::TOP));
+        }
+    }
     // A one-click route waits for a plot still running, and is for its own planner only.
     let auto = !busy && st.autoplot == Some(st.planner);
     if auto {
@@ -859,8 +905,13 @@ fn error_line(ui: &mut Ui, text: &str) {
 }
 
 /// The bottom of a planner's card, under a hairline: the switch that copies the next system after every jump at the
-/// left, where the route data comes from at the right (under it when there's no room). True when the switch flipped.
+/// left, where the route data comes from at the right (under it when there's no room). At the card's bottom when a card
+/// beside it is taller (the fleet carrier planner's). True when the switch flipped.
 fn form_footer(ui: &mut Ui, auto_copy: &mut bool, source: &str) -> bool {
+    widgets::card_bottom(ui, |ui| form_footer_rows(ui, auto_copy, source))
+}
+
+fn form_footer_rows(ui: &mut Ui, auto_copy: &mut bool, source: &str) -> bool {
     const SWITCH: &str = "Copy the next system to the clipboard after every jump";
     ui.add_space(GAP - ui.spacing().item_spacing.y);
     widgets::hairline(ui);
@@ -923,9 +974,15 @@ fn tour_name(p: &PlannedRoute) -> String {
 // ---------------------------------------------------------------------------------------------
 // The fleet carrier planner's own cards
 
-/// The fleet carrier planner's own cards: where the carrier is, with a route for the ship to it, and the nearest
-/// Fleet Carrier Administration. Returns true when the carrier picked changed.
-fn carrier_panel(ui: &mut Ui, gs: &GameState, st: &mut NavUi, carrier: &mut CarrierKind, spansh: &Spansh, db: Option<&GalaxyDb>, rt: &tokio::runtime::Handle) -> bool {
+/// The least width of the carrier's card beside the fleet carrier planner's form.
+const CARRIER_CARD_MIN: f32 = 380.0;
+
+/// The top of the fleet carrier planner: the carrier switch when you have two, then the form that plans its jumps,
+/// first, with the carrier's card beside it (where it is, a route for your ship to it, what the planner plans with).
+/// The nearest Fleet Carrier Administration comes after the route ([`admin_card`]). Returns true when the carrier picked
+/// or the form's switch changed.
+#[allow(clippy::too_many_arguments)]
+fn carrier_top(ui: &mut Ui, gs: &GameState, st: &mut NavUi, carrier: &mut CarrierKind, auto_copy: &mut bool, spansh: &Spansh, rt: &tokio::runtime::Handle) -> bool {
     let now = Timestamp::now();
     let mut changed = false;
     if gs.carriers(now).len() > 1 {
@@ -933,9 +990,12 @@ fn carrier_panel(ui: &mut Ui, gs: &GameState, st: &mut NavUi, carrier: &mut Carr
         block(ui);
     }
     let kind = crate::pages::carrier::pick(gs, *carrier, now);
-    widgets::cards(ui, 2, 340.0, |col| {
+    // The form three fifths of the width, the carrier's card the rest, when the form keeps From, To and Plot route on one
+    // line there; else (a page under about 1,100 wide) the form takes the whole width and the carrier's card goes under it.
+    let form_min = 2.0 * FIELD_MIN + ARROW_W + plot_width(ui) + 3.0 * FORM_GAP + 2.0 * space::CARD_PAD;
+    widgets::cards_weighted(ui, &[3.0, 2.0], &[form_min, CARRIER_CARD_MIN], |col| {
+        col.add(|ui| changed |= planner_form(ui, gs, st, kind, auto_copy, spansh, rt));
         col.add(|ui| carrier_card(ui, gs, st, kind));
-        col.add(|ui| admin_card(ui, gs, st, kind, spansh, db, rt));
     });
     changed
 }
@@ -958,7 +1018,7 @@ fn carrier_card(ui: &mut Ui, gs: &GameState, st: &mut NavUi, kind: Option<Carrie
         widgets::card(ui, "Fleet carrier", |ui| {
             ui.add(egui::Label::new(role::HEADING.text("No fleet carrier in your journal")).wrap());
             ui.add_space(space::S4 - ui.spacing().item_spacing.y + 4.0);
-            para(ui, "Your carrier shows here once the game reports it: it does when you log in, and when you open the carrier management screen. The planner below still works without one: Spansh works out the tritium an empty carrier needs.");
+            para(ui, "Your carrier shows here once the game reports it: it does when you log in, and when you open the carrier management screen. The planner still works without one: Spansh works out the tritium an empty carrier needs.");
         });
         return;
     };
@@ -1060,6 +1120,8 @@ fn admin_card(ui: &mut Ui, gs: &GameState, st: &mut NavUi, kind: Option<CarrierK
         st.admin.key = Some(key.clone());
         st.admin.job.run_async(ui.ctx(), rt, find_admin(spansh.clone(), key.clone(), db.cloned(), place));
     }
+    let start = ui.cursor().min;
+    let width = ui.available_width();
     widgets::card(ui, ADMIN, |ui| {
         if let Some(c) = carrier {
             let label = format!("Near {}", crate::pages::carrier::carrier_name(kind.unwrap_or_default(), c));
@@ -1127,10 +1189,12 @@ fn admin_card(ui: &mut Ui, gs: &GameState, st: &mut NavUi, kind: Option<CarrierK
                     st.route_ship_to(&a.system);
                 }
                 if !carrier_there
-                    && widgets::button(ui, &format!("{} Plan the carrier's jumps there", icon::ANCHOR))
-                        .on_hover_text(format!("Plots the carrier's jumps to {} with its tritium and cargo.", a.system))
+                    && (widgets::button(ui, &format!("{} Plan the carrier's jumps there", icon::ANCHOR))
+                        .on_hover_text(format!("Plots the carrier's jumps to {} with its tritium and cargo, in the form at the top of the tab.", a.system))
                         .clicked()
+                        || st.to_admin == Some(true))
                 {
+                    st.to_admin = None;
                     st.route_carrier_to(&a.system);
                 }
             });
@@ -1155,6 +1219,20 @@ fn admin_card(ui: &mut Ui, gs: &GameState, st: &mut NavUi, kind: Option<CarrierK
             widgets::footnote(ui, &source);
         }
     });
+    // Asked for from another page: the card in view until its list is in (it grows as it comes). As little scrolling as
+    // that takes (its top first when it's taller than the window): the card ends the page, and a scroll asked for past
+    // the page's end would leave the next one short.
+    if st.to_admin.is_some() {
+        ui.scroll_to_rect(Rect::from_min_max(start, Pos2::new(start.x + width, ui.cursor().min.y)), None);
+        let settled = !st.admin.job.busy() && match &st.admin.job.last {
+            Some(Ok(l)) => l.key == key,
+            Some(Err(_)) => true,
+            None => reference.is_empty(),
+        };
+        if settled {
+            st.to_admin = None;
+        }
+    }
 }
 
 /// One station of the administration list: its name over its system (with a copy button) and what kind it is, the
@@ -2253,6 +2331,11 @@ mod tests {
         st.route_carrier_to("Kruger 60");
         assert_eq!((st.planner, st.carrier_from.as_str(), st.carrier_to.as_str(), st.autoplot), (Planner::Carrier, "Orrere", "Kruger 60", Some(Planner::Carrier)));
         assert_eq!(st.to, "Orrere", "the ship's destination is its own");
+        assert!(st.reveal, "the form comes into view: the administration list's buttons are under it");
+        // The Fleet carrier page's "Nearest carrier administration": the carrier planner, scrolled down to the list.
+        st.pick(Planner::Exact);
+        st.show_admin();
+        assert_eq!((st.planner, st.to_admin), (Planner::Carrier, Some(false)));
         // Waiting for a plot still running, then another planner is picked: the one-click route is dropped.
         st.pick(Planner::Neutron);
         assert_eq!(st.autoplot, None);

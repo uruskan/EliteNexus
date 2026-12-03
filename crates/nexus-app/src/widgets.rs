@@ -149,10 +149,40 @@ pub fn cards(ui: &mut Ui, max_cols: usize, min_width: f32, add: impl FnOnce(&mut
     let avail = ui.available_width();
     let cols = (((avail + GAP) / (min_width + GAP)).floor() as usize).clamp(1, max_cols.max(1));
     let width = (avail - GAP * (cols as f32 - 1.0)) / cols as f32;
+    let spans = (0..cols).map(|c| (c as f32 * (width + GAP), width)).collect();
+    cards_in(ui, spans, add);
+}
+
+/// Cards side by side at shares of the width (`weights`, one per column), as [`cards`] lays them out (a row shares the
+/// height of its tallest) when every column is at least its `min_widths`; otherwise one under another, full width.
+pub fn cards_weighted(ui: &mut Ui, weights: &[f32], min_widths: &[f32], add: impl FnOnce(&mut Cards)) {
+    let avail = ui.available_width();
+    let total: f32 = weights.iter().sum();
+    let room = avail - GAP * (weights.len().max(1) - 1) as f32;
+    let widths: Vec<f32> = weights.iter().map(|w| room * w / total.max(f32::EPSILON)).collect();
+    let fits = !widths.is_empty() && widths.iter().zip(min_widths.iter().chain(std::iter::repeat(&0.0))).all(|(w, m)| w >= m);
+    let spans = if fits {
+        let mut x = 0.0;
+        let mut spans = Vec::with_capacity(widths.len());
+        for w in widths {
+            spans.push((x, w));
+            x += w + GAP;
+        }
+        spans
+    } else {
+        vec![(0.0, avail)]
+    };
+    cards_in(ui, spans, add);
+}
+
+/// [`cards`] with its columns given: each one's offset from the left and its width.
+fn cards_in(ui: &mut Ui, spans: Vec<(f32, f32)>, add: impl FnOnce(&mut Cards)) {
+    let avail = ui.available_width();
+    let cols = spans.len().max(1);
     let key = ui.id().with(("cards", ui.next_auto_id()));
     let targets: Vec<f32> = ui.ctx().data(|d| d.get_temp(key)).unwrap_or_default();
     let origin = ui.cursor().min;
-    let mut c = Cards { ui, cols, width, origin, key, targets, naturals: Vec::new(), index: 0, y: origin.y, row_h: 0.0, row_natural: 0.0, avail };
+    let mut c = Cards { ui, cols, spans, origin, key, targets, naturals: Vec::new(), index: 0, y: origin.y, row_h: 0.0, row_natural: 0.0, avail };
     add(&mut c);
     c.finish();
 }
@@ -201,7 +231,8 @@ pub fn page_scroll<R>(ui: &mut Ui, id: impl egui::AsIdSalt, add: impl FnOnce(&mu
 pub struct Cards<'a> {
     ui: &'a mut Ui,
     cols: usize,
-    width: f32,
+    /// Each column's offset from the left and its width.
+    spans: Vec<(f32, f32)>,
     origin: Pos2,
     key: egui::Id,
     targets: Vec<f32>,
@@ -221,8 +252,8 @@ impl Cards<'_> {
             self.end_row();
         }
         let row = self.naturals.len();
-        let x = self.origin.x + col as f32 * (self.width + GAP);
-        let rect = Rect::from_min_size(Pos2::new(x, self.y), Vec2::new(self.width, f32::INFINITY));
+        let (dx, width) = self.spans.get(col).copied().unwrap_or((0.0, self.avail));
+        let rect = Rect::from_min_size(Pos2::new(self.origin.x + dx, self.y), Vec2::new(width, f32::INFINITY));
         let mut child = self.ui.new_child(egui::UiBuilder::new().id_salt(self.key.with(self.index)).max_rect(rect).layout(Layout::top_down(Align::Min)));
         let target = self.targets.get(row).copied().unwrap_or(0.0);
         let id = child.id();

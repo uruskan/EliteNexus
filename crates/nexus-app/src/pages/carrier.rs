@@ -85,6 +85,15 @@ fn kind_icon(kind: CarrierKind) -> &'static str {
     if kind == CarrierKind::Squadron { icon::USERS_THREE } else { icon::ANCHOR }
 }
 
+/// What the jump card says while no jump is scheduled: its heading, and what shows there and where it comes from.
+pub fn jump_idle(kind: CarrierKind) -> (&'static str, &'static str) {
+    if kind == CarrierKind::Squadron {
+        ("No jump you scheduled", SQUADRON_JUMPS)
+    } else {
+        ("No jump scheduled", "Schedule a jump in the carrier management screen: the countdown, and the cooldown after the jump, show here.")
+    }
+}
+
 /// The jump countdown or cooldown, for a card: its phase as a chip, the time left as the view's big figure with when it
 /// departs (or can jump again) under it, where to with a copy button, and how far along it is. Repaints every second
 /// while a timer runs.
@@ -92,10 +101,11 @@ pub fn jump_timer(ui: &mut Ui, kind: CarrierKind, c: &Carrier) {
     let now = Timestamp::now();
     let squadron = kind == CarrierKind::Squadron;
     let Some(t) = c.jump_timer(now) else {
+        let (heading, text) = jump_idle(kind);
         widgets::badge_dot(ui, "Ready", pal::GOOD);
         ui.add_space(space::S12 - ui.spacing().item_spacing.y);
-        ui.add(Label::new(role::HEADING.text(if squadron { "No jump you scheduled" } else { "No jump scheduled" })).wrap());
-        para(ui, if squadron { SQUADRON_JUMPS } else { "Schedule a jump in the carrier management screen: the countdown, and the cooldown after the jump, show here." });
+        ui.add(Label::new(role::HEADING.text(heading)).wrap());
+        para(ui, text);
         return;
     };
     ui.ctx().request_repaint_after(Duration::from_secs(1));
@@ -223,8 +233,10 @@ fn scrapped(ui: &mut Ui, c: &Carrier, alone: bool) {
 pub enum CarrierAction {
     /// A route for the ship to this system.
     RouteShipTo(String),
-    /// Navigation's fleet carrier planner: the carrier's jumps and the nearest Fleet Carrier Administration.
+    /// Navigation's fleet carrier planner, to plan the carrier's jumps (its form is at the top).
     Plan,
+    /// Navigation's fleet carrier planner scrolled down to the nearest Fleet Carrier Administration.
+    Administration,
 }
 
 /// Returns true when the carrier picked changed (it's kept in the settings), and what was asked of Navigation.
@@ -397,7 +409,7 @@ fn carrier_card(ui: &mut Ui, gs: &GameState, kind: CarrierKind, c: &Carrier, act
                     .on_hover_text("Navigation › Fleet carrier lists the stations with Fleet Carrier Administration nearest the carrier or you, with a route there.")
                     .clicked()
                 {
-                    *action = Some(CarrierAction::Plan);
+                    *action = Some(CarrierAction::Administration);
                 }
             });
             widgets::block_gap(ui);

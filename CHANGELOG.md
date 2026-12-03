@@ -16,7 +16,8 @@ each page does is the same; how it is laid out is new. In short:
 - **The Dashboard**: your balance is the one big figure; ranks, ship, system and station sit in clear blocks, each
   with a link to where there is more.
 - **Navigation**: the planners are cards to pick from, and a route is a ribbon of its stops over a table of
-  waypoints.
+  waypoints. On Fleet carrier, planning the carrier's jumps comes first, beside the carrier's card, with the nearest
+  carrier administration under the route.
 - **Every other page** (Market, Fleet, Engineering, Exploration, Exobiology, Mining, Combat, BGS & Powerplay,
   Missions, Fleet carrier, Colonisation, Statistics, the Logbook, HUD & cockpit, Bindings, Settings, Accounts & sync,
   Ask) is rebuilt the same way: figures first, lists as tables with tags, a copy button beside system names.
