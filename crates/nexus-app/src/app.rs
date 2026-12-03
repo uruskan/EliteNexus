@@ -669,7 +669,11 @@ impl NexusApp {
         let bar_w = (ui.available_width() - widgets::GUTTER).max(0.0);
         let width = |text: &str, look: Role| ui.painter().layout_job(LayoutJob::single_section(text.to_owned(), look.format())).size().x;
         let title_w = width(title, role::HEADING);
-        let line_w = if line.is_empty() { 0.0 } else { BAR_LINE_GAP + width(line, role::SECONDARY) };
+        // The figures line counts as `BAR_LINE_ROOM` in the choice of rows, whatever it says now (Exploration's changes
+        // when data is sold), and is drawn in the room it gets, ending in an ellipsis when longer. Whether there is one
+        // depends on the page only, for every page with tabs.
+        let line_room = if line.is_empty() { 0.0 } else { BAR_LINE_GAP + BAR_LINE_ROOM };
+        let line_w = if line.is_empty() { 0.0 } else { BAR_LINE_GAP + width(line, role::SECONDARY).min(BAR_LINE_ROOM) };
         let tabs_w = tabs.as_ref().map_or(0.0, |t| widgets::bar_tabs_width(ui, &t.labels));
         let buttons = if self.settings.overlay.enabled { 3.0 } else { 2.0 };
         let buttons_w = buttons * CAP_H + (buttons - 1.0) * space::S8;
@@ -677,7 +681,7 @@ impl NexusApp {
         // rate, or the credits gaining a digit, must not move the page under the bar.
         let cap_w = capsule_room(ui, self.toolbar_items(&status, 0, true));
         let tabs_need = if tabs.is_some() { BAR_SEP_BEFORE + 1.0 + BAR_SEP_AFTER + tabs_w } else { 0.0 };
-        let need = BAR_PAD_L + title_w + line_w + tabs_need + space::S16 + cap_w + space::S8 + buttons_w + BAR_PAD_R;
+        let need = bar_need(title_w, line_room, tabs_need, cap_w, buttons_w);
         // One row or two: remembered per page, so a window dragged across the edge, or a figure that grows by a digit,
         // doesn't make the bar flap.
         let key = egui::Id::new(("header-bar-one-row", title));
@@ -771,8 +775,13 @@ impl NexusApp {
             }
             if !line.is_empty() {
                 ui.add_space(BAR_LINE_GAP);
-                // Too long for its room it ends in an ellipsis; the label's own tooltip has it whole.
-                ui.add(egui::Label::new(role::SECONDARY.text(line)).truncate());
+                // Too long for its room it ends in an ellipsis; the label's own tooltip has it whole. On one row the tabs
+                // keep their room after it.
+                let after = if tabs.is_some() && one_row { BAR_SEP_BEFORE + 1.0 + BAR_SEP_AFTER + tabs_w } else { 0.0 };
+                let max = (ui.available_width() - after).max(0.0);
+                ui.allocate_ui(Vec2::new(max, BAR_ROW_H), |ui| {
+                    ui.add(egui::Label::new(role::SECONDARY.text(line)).truncate());
+                });
             }
             if tabs.is_some() && one_row {
                 ui.add_space(BAR_SEP_BEFORE);
@@ -793,9 +802,14 @@ impl NexusApp {
         self.cap_action = action;
     }
 
-    /// What a click in the header bar's capsule asked for, done after the page has drawn this frame.
+    /// What a click in the header bar's capsule (or a notice under it) asked for, done after the page has drawn this
+    /// frame.
     fn apply_cap_action(&mut self) {
         match self.cap_action.take() {
+            Some(CapAction::CockpitLights) => {
+                self.hud.show_cockpit();
+                self.page = Page::Hud;
+            }
             Some(CapAction::MarketDb) => {
                 self.page = Page::Market;
                 self.market_ui.tab = pages::market::Tab::Database;
@@ -828,9 +842,9 @@ impl NexusApp {
                 self.notices.push(crate::notices::old_dimmer());
             }
         }
+        // Done once the page has drawn, as a click in the capsule is: the notice sits under the bar.
         if crate::notices::show(ui, &mut self.notices, &self.data_dir) == Some(crate::notices::Action::CockpitLights) {
-            self.hud.show_cockpit();
-            self.page = Page::Hud;
+            self.cap_action = Some(CapAction::CockpitLights);
         }
     }
 
@@ -1330,6 +1344,8 @@ enum CapAction {
     MarketDb,
     Accounts,
     TogglePause,
+    /// Not the capsule's: the old-dimmer notice's button, under the bar, opening HUD & cockpit › Cockpit lights.
+    CockpitLights,
 }
 
 /// One item in the toolbar capsule: a status dot, text in one or more roles, the feed's trend line; what a click on it
@@ -1396,6 +1412,11 @@ const BAR_PAD_L: f32 = 20.0;
 const BAR_PAD_R: f32 = 12.0;
 /// Between the title and the line beside it.
 const BAR_LINE_GAP: f32 = 12.0;
+/// What the line beside the title counts as when the bar picks one row or two, whatever it says now. Wide enough for
+/// the lines the pages with tabs write ("Exobiologist: Elite V", "26 engineers unlocked", Exploration's "1,234 systems
+/// explored · 12 with unsold data, 45.2M"); Exploration's longest ("… · all sold, the last on 03 Dec for 120.5M")
+/// ends in an ellipsis where the room is that tight.
+const BAR_LINE_ROOM: f32 = 340.0;
 /// Around the hairline before the tabs on a bar of one row.
 const BAR_SEP_BEFORE: f32 = 16.0;
 const BAR_SEP_AFTER: f32 = 12.0;
@@ -1421,6 +1442,12 @@ impl BarMetrics {
 /// tooltip, always.
 fn title_line<'a>(line: &'a str, about: &'a str) -> (&'a str, &'a str) {
     (if line == about { "" } else { line }, about)
+}
+
+/// How wide the header bar's first row has to be for everything on one row: the title, the line's room (`line`: 0 or
+/// `BAR_LINE_GAP + BAR_LINE_ROOM`), the tabs with their hairline, the capsule's room and the round buttons.
+fn bar_need(title: f32, line: f32, tabs: f32, capsule: f32, buttons: f32) -> f32 {
+    BAR_PAD_L + title + line + tabs + space::S16 + capsule + space::S8 + buttons + BAR_PAD_R
 }
 
 /// How wide the capsule holding `items` is.
@@ -2055,6 +2082,44 @@ mod tests {
             assert_eq!(widest_count(-5, 99_999), 99_999);
             let richer = capsule_width(ui, &[item("276,256,800,570"), feed_item(true, 4_821, &trend, 0), state()]);
             assert!(richer <= room, "{richer} > room {room}");
+        });
+        out.textures_delta.clear();
+    }
+
+    /// The line beside the title counts as `BAR_LINE_ROOM` whatever it says: Exploration's line changing when its data
+    /// is sold keeps the bar's rows, at every window width. The room holds the lines the pages with tabs usually write.
+    #[test]
+    fn the_header_bar_keeps_its_rows_whatever_the_line_says() {
+        use super::{bar_need, BAR_LINE_GAP, BAR_LINE_ROOM};
+        use crate::theme::role;
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let width = |t: &str| ui.painter().layout_no_wrap(t.to_owned(), role::SECONDARY.font(), role::SECONDARY.color).size().x;
+            let short = "1,234 systems explored · 12 with unsold data, 45.2M";
+            let long = "12,345 systems explored · all sold, the last on 03 Dec for 120.5M";
+            for fits in ["Exobiologist: Elite V", "26 engineers unlocked", "12 ships", "Combat rank: Elite V", short] {
+                assert!(width(fits) <= BAR_LINE_ROOM, "{fits}: {}", width(fits));
+            }
+            assert!(width(long) > BAR_LINE_ROOM, "the long line: {}", width(long));
+            // The page asks the same of the bar whichever line it shows (the line's room, not its width) ...
+            let line = BAR_LINE_GAP + BAR_LINE_ROOM;
+            let need = bar_need(110.0, line, 520.0, 380.0, 80.0);
+            // ... so at every width, through a sale and back, its rows hold still.
+            for room in [need - 30.0, need - 1.0, need, need + 10.0, need + 30.0] {
+                let mut was = None;
+                let mut rows = Vec::new();
+                for _shown in [short, long, short, long] {
+                    let one = crate::widgets::bar_one_row(need, room, was);
+                    was = Some(one);
+                    rows.push(one);
+                }
+                assert!(rows.iter().all(|r| *r == rows[0]), "at {room}: {rows:?}");
+            }
+            // Counted at its width it would flip: one row with the short line, two with the long one.
+            let at = |t: &str| bar_need(110.0, BAR_LINE_GAP + width(t), 520.0, 380.0, 80.0);
+            let room = at(short) + 1.0;
+            assert!(crate::widgets::bar_one_row(at(short), room, None) && !crate::widgets::bar_one_row(at(long), room, Some(true)));
         });
         out.textures_delta.clear();
     }
