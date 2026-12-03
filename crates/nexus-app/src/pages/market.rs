@@ -1149,22 +1149,42 @@ fn legend_lines(ui: &Ui, width: f32) -> Vec<Vec<usize>> {
     lines
 }
 
-/// The height of a table card's foot `width` wide: the legend's lines.
+/// The freshness legend's close state, one for every Market table and the Station tab (an explanation: Hide explanations
+/// closes it, Show closed texts again brings it back). Every dot's tooltip says what its colour means, so nothing is
+/// left in its place.
+const FRESHNESS_KEY: &str = "market.freshness";
+/// Room at the legend's right end for its close mark.
+const FOOT_MARK: f32 = 24.0;
+
+/// The height of a table card's foot `width` wide: the legend's lines, eased down to 0 while it closes and 0 closed.
 fn foot_height(ui: &Ui, width: f32) -> f32 {
-    let n = legend_lines(ui, width).len().max(1) as f32;
+    (foot_full(ui, width) * crate::widgets::closable(ui, FRESHNESS_KEY)).round()
+}
+
+/// The legend's height open.
+fn foot_full(ui: &Ui, width: f32) -> f32 {
+    let n = legend_lines(ui, width - FOOT_MARK).len().max(1) as f32;
     FOOT_TOP + n * FOOT.line + (n - 1.0) * FOOT_GAP + FOOT_BOTTOM
 }
 
-/// A table card's foot, for a table with an Updated column: a hairline, then what its dots mean, small, at the left.
-/// (The live feed's state is the toolbar's and Database & feed's, not every table's.)
-fn legend_footer(ui: &mut Ui) {
+/// A table card's foot, for a table with an Updated column: a hairline, then what its dots mean, small, at the left, and
+/// at the right the X that closes it for good. Closed it takes `least` (a table card's bottom padding, 0 for the
+/// Station tab's bar) and draws nothing, and the table gets the room. (The live feed's state is the toolbar's and
+/// Database & feed's, not every table's.)
+fn legend_footer(ui: &mut Ui, least: f32) {
     let width = ui.available_width();
-    let lines = legend_lines(ui, width);
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, foot_height(ui, width)), egui::Sense::hover());
-    let p = ui.painter().clone();
-    // As far out as the rows' hairlines, half a column gap past the cells.
+    let t = crate::widgets::closable(ui, FRESHNESS_KEY);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, foot_height(ui, width).max(least)), egui::Sense::hover());
+    if t <= 0.0 {
+        return;
+    }
+    let lines = legend_lines(ui, width - FOOT_MARK);
+    // As far out as the rows' hairlines, half a column gap past the cells; faded and cut to its height while it goes.
+    let mut p = ui.painter().with_clip_rect(rect.expand2(egui::vec2(COL_GAP / 2.0, 0.5)).intersect(ui.clip_rect()));
+    p.multiply_opacity(t);
     p.hline(egui::Rangef::new(rect.left() - COL_GAP / 2.0, rect.right() + COL_GAP / 2.0), rect.top(), egui::Stroke::new(1.0, pal::CARD_HI));
     let mut y = rect.top() + FOOT_TOP + FOOT.line / 2.0;
+    let first = y;
     for line in lines {
         let mut x = rect.left();
         for i in line {
@@ -1177,6 +1197,12 @@ fn legend_footer(ui: &mut Ui) {
             x += gw + 14.0;
         }
         y += FOOT.line + FOOT_GAP;
+    }
+    let mark_w = crate::widgets::close_mark_width(ui);
+    let glyph = egui::Rect::from_center_size(egui::pos2(rect.right() - mark_w / 2.0 - 4.0, first), egui::vec2(mark_w, FOOT.line));
+    let tip = "Hide what the dots' colours mean, under every Market table. Each dot's tooltip still says it; Settings › Display › Show closed texts again brings this back.";
+    if crate::widgets::close_mark(ui, &p, glyph, egui::Id::new("market-freshness-close"), t, "Hide the freshness legend", tip) {
+        crate::texts::set_closed(ui.ctx(), FRESHNESS_KEY, true);
     }
 }
 
@@ -1199,7 +1225,8 @@ fn table_card<R>(ui: &mut Ui, room: Option<f32>, legend: bool, add: impl FnOnce(
             // The notes' height, as tall as the frame before drew them (open or closed).
             let notes_key = ui.id().with("table-card-notes");
             let notes_h = if notes.is_some() { ui.data(|d| d.get_temp::<f32>(notes_key)).unwrap_or(40.0) } else { 0.0 };
-            let foot_h = if legend { foot_height(ui, ui.available_width()) } else { f32::from(bottom) } + notes_h;
+            // A closed legend leaves the card's usual 6 under the rows.
+            let foot_h = if legend { foot_height(ui, ui.available_width()).max(6.0) } else { f32::from(bottom) } + notes_h;
             let rows = room.map(|room| (room - 6.0 - HEAD_H - foot_h).max(ROW_H));
             let r = add(ui, rows);
             if let Some((id, notes)) = notes {
@@ -1215,7 +1242,7 @@ fn table_card<R>(ui: &mut Ui, room: Option<f32>, legend: bool, add: impl FnOnce(
                 }
             }
             if legend {
-                legend_footer(ui);
+                legend_footer(ui, 6.0);
             }
             r
         })
@@ -1469,15 +1496,16 @@ pub fn show(ui: &mut Ui, gs: &GameState, svc: &mut MarketService, st: &mut Marke
     ui.add_space(BLOCK_GAP - ui.spacing().item_spacing.y);
     // The Station tab, whose markets fill the window, has what its freshness dots mean along the page's bottom, as a table
     // card's foot, and gets everything above it.
-    let bar = st.tab == Tab::Docked;
     let full = ui.available_rect_before_wrap();
     let bar_h = foot_height(ui, full.width() - COL_GAP);
+    // Closed, no bar at all: the markets take the whole height.
+    let bar = st.tab == Tab::Docked && bar_h > 0.0;
     let bar_rect = egui::Rect::from_min_max(egui::pos2(full.left() + COL_GAP / 2.0, full.bottom() - bar_h), egui::pos2(full.right() - COL_GAP / 2.0, full.bottom()));
     let body_rect = if bar { egui::Rect::from_min_max(full.min, egui::pos2(full.right(), bar_rect.top())) } else { full };
     ui.advance_cursor_after_rect(full);
     if bar {
         let mut foot = ui.new_child(egui::UiBuilder::new().id_salt("market-feed-bar").max_rect(bar_rect).layout(egui::Layout::top_down(egui::Align::Min)));
-        legend_footer(&mut foot);
+        legend_footer(&mut foot, 0.0);
     }
     let mut body = ui.new_child(egui::UiBuilder::new().id_salt("market-body").max_rect(body_rect).layout(egui::Layout::top_down(egui::Align::Min)));
     // Nothing the tab draws runs over the bar.
@@ -1725,11 +1753,14 @@ fn commodity_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, 
     if n > 0 {
         what.push_str(" Click a row for that market's details and price history.");
     }
-    if n >= PAGE_LIMIT {
-        what.push_str(&if sorted { format!(" The first {PAGE_LIMIT}, {order}, are listed.") } else { format!(" The first {PAGE_LIMIT} are listed.") });
-    }
+    // A cap is a fact about this result: it stays when the explanation is closed.
+    let fact = match (n >= PAGE_LIMIT, sorted) {
+        (false, _) => String::new(),
+        (true, true) => format!("The first {PAGE_LIMIT}, {order}, are listed."),
+        (true, false) => format!("The first {PAGE_LIMIT} are listed."),
+    };
     let count = if busy { String::new() } else { took_text(n, st.page.took) };
-    widgets::results_line(ui, &what, &count);
+    widgets::results_note(ui, "market.find", &what, &fact, &count);
     let mut note = String::new();
     if p.carriers {
         note.push_str("Fleet carrier owners set their own prices and can change them at any time, and a carrier marked Docking unknown may not let you land.");
@@ -2824,18 +2855,22 @@ fn abnormal_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, h
     // The scan's own order, until a heading sorts the table: what the price is worth to one hold.
     let capped = deals.len() >= ABN_LIMIT;
     let gain = if sell { "earns over" } else { "saves on" };
+    // A cap is a fact about this result: it stays when the explanation is closed.
+    let mut fact = String::new();
     if TableSort::load(ui, ABN_TABLE).column.is_none() && !deals.is_empty() {
-        what.push_str(&format!(" Best first, by what one hold of {cargo} t {gain} the average"));
-        what.push_str(&if capped { format!(": the best {ABN_LIMIT} are listed.") } else { ".".to_string() });
+        what.push_str(&format!(" Best first, by what one hold of {cargo} t {gain} the average."));
+        if capped {
+            fact = format!("The best {ABN_LIMIT} are listed.");
+        }
     } else if capped {
-        what.push_str(&format!(" The best {ABN_LIMIT} for one hold of {cargo} t are listed."));
+        fact = format!("The best {ABN_LIMIT} for one hold of {cargo} t are listed.");
     }
     let count = if found && placed && !busy { took_text(deals.len(), st.abn.took) } else { String::new() };
     let scanning = match p.abn_radius {
         Some(r) => format!("Scanning the markets within {r:.0} ly"),
         None => "Scanning every market".to_string(),
     };
-    widgets::results_line(ui, &what, &count);
+    widgets::results_note(ui, "market.abnormal", &what, &fact, &count);
     if let Some(Err(e)) = &st.abn.last {
         widgets::banner(ui, widgets::Tone::Danger, "The scan failed", e);
     }
@@ -3226,7 +3261,7 @@ fn pins_panel(ui: &mut Ui, gs: &GameState, st: &mut MarketUi) -> Option<Nav> {
                                 } else if in_system {
                                     widgets::status_dot(ui, pal::GOOD, "In this system");
                                 } else if let Some(Some(x)) = &now {
-                                    widgets::freshness(ui, age_secs(x.updated)).on_hover_text("When its market was last reported");
+                                    widgets::freshness_about(ui, age_secs(x.updated), "When its market was last reported");
                                 }
                             });
                             row.col(|ui| {
@@ -3447,7 +3482,7 @@ fn plan_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, heigh
     let here = if gs.location.system.is_empty() { "where you are".to_string() } else { gs.location.system.clone() };
     let what = format!("A run from {here} that fills the pinned orders: everything is bought before it's sold, on the shortest straight-line trip.");
     let count = if busy { String::new() } else { took_words(plan.stops.len(), "stop", "stops", st.plan.took) };
-    widgets::results_line(ui, &what, &count);
+    widgets::results_note(ui, "market.run", &what, "", &count);
     let stops: Vec<StopRow> = plan
         .stops
         .iter()
@@ -3724,7 +3759,7 @@ fn trip_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, marke
     let here = if gs.location.system.is_empty() { "where you are".to_string() } else { gs.location.system.clone() };
     let what = format!("The shortest trip from {here} that buys every good on the list; a station that sells several of them is one stop.");
     let count = if fresh && !busy { took_words(trip.stops.len(), "stop", "stops", st.trip.took) } else { String::new() };
-    widgets::results_line(ui, &what, &count);
+    widgets::results_note(ui, "market.trip", &what, "", &count);
     let spend: i64 = trip.stops.iter().flat_map(|s| &s.buys).filter(|b| amount(&b.symbol)).map(|b| b.tonnes * b.price).sum();
     // What the hold allows.
     let free = gs.fleet.current().map(|s| i64::from(s.cargo_capacity)).filter(|c| *c > 0).map(|c| (c - gs.inventory.cargo.items.iter().map(|c| c.count).sum::<i64>()).max(0));
@@ -4075,7 +4110,7 @@ fn routes_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, hei
         Some(Ok(routes)) => routes,
     };
     let count = if busy { String::new() } else { took_words(routes.len(), "route", "routes", st.routes.took) };
-    widgets::results_line(ui, &st.routes_what, &count);
+    widgets::results_note(ui, "market.routes", &st.routes_what, "", &count);
     if routes.is_empty() {
         let text = match &st.routes_from {
             Some(station) => format!("Nothing you can buy at {station} sells for more within reach, with the prices Elite Nexus knows. A longer reach or older prices may find some."),
@@ -4278,7 +4313,7 @@ fn routes_table(ui: &mut Ui, routes: &[TradeRoute], here: bool, prefs: &MarketPr
                 });
                 if updated {
                     row.col(|ui| {
-                        widgets::freshness(ui, age_secs(older(r))).on_hover_text(format!("Prices reported {bought} where you buy, {sold} where you sell."));
+                        widgets::freshness_about(ui, age_secs(older(r)), &format!("Prices reported {bought} where you buy, {sold} where you sell; the dot is the older"));
                     });
                 }
             });
@@ -4600,7 +4635,7 @@ fn hotspots_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, h
         Some(Ok(list)) => list,
     };
     let count = if busy { String::new() } else { took_words(rings.len(), "ring", "rings", st.hotspots.took) };
-    widgets::results_line(ui, &st.hotspots_what, &count);
+    widgets::results_note(ui, "market.hotspots", &st.hotspots_what, "", &count);
     let signal = st.hotspots_for.as_str();
     let mut nav = None;
     ui.scope(|ui| {
@@ -5973,7 +6008,7 @@ fn database_tab(ui: &mut Ui, svc: &mut MarketService, st: &mut MarketUi, rt: &to
     let digits = |n: u64| group(n as i64);
     let stats = svc.db_stats().cloned();
     // No counts here (the card under it has them): a sentence that grew with them rewrapped as the feed ran.
-    widgets::results_line(ui, "Elite Nexus's own galaxy database: every Market tab searches it, and the live feed keeps it current.", "");
+    widgets::results_note(ui, "market.database", "Elite Nexus's own galaxy database: every Market tab searches it, and the live feed keeps it current.", "", "");
     widgets::cards(ui, 2, 420.0, |c| {
         c.add(|ui| {
             widgets::panel(ui, "Local galaxy database", "What it holds now, from the live feed, your journal and the Spansh import.", |_| {}, |ui| match &stats {
@@ -6264,7 +6299,7 @@ fn sell_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, heigh
         group(st.prefs.sell_radius.round() as i64)
     );
     let count = if busy { String::new() } else { took_words(plan.stops.len(), "station", "stations", st.sell.took) };
-    widgets::results_line(ui, &what, &count);
+    widgets::results_note(ui, "market.sell", &what, "", &count);
     if plan.stops.is_empty() {
         widgets::loading(ui, busy, "Planning again", "", |ui| {
             message_card(ui, icon::STOREFRONT, "No known buyer in range", "Widen Buyers within, or fill the database: Database & feed imports every station from Spansh.");
@@ -6659,9 +6694,11 @@ fn alerts_tab(ui: &mut Ui, gs: &GameState, svc: &MarketService, db: &GalaxyDb, s
     }
     let on = watches.iter().filter(|w| w.enabled).count();
     let count = if watches.is_empty() { String::new() } else { format!("{} · {on} on", took_words(watches.len(), "alert", "alerts", None)) };
-    widgets::results_line(
+    widgets::results_note(
         ui,
+        "market.alerts",
         "Every market update from the live feed, and every market you open, is checked against your alerts the moment it arrives, usually seconds after a commander docks.",
+        "",
         &count,
     );
     let notes = ["An alert fires at most once per station an hour, as a toast and, with voice on, spoken. Distances are from where you are when the report arrives.".to_string()];
@@ -6785,6 +6822,60 @@ mod tests {
             info("Goliath Spider Silk", "goliathspidersilk", "Textiles", true),
             info("Painite", "painite", "Minerals", false),
         ]
+    }
+
+    /// One frame 900 wide with the texts as `prefs` say: a table card with a legend (or without, `legend`) around a
+    /// 30-pt block, and the Station bar's height. Returns the card's height, the rows' room it handed the table, and the
+    /// bar's height.
+    fn legend_frame(ctx: &egui::Context, legend: bool) -> (f32, f32, f32) {
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0))), ..Default::default() };
+        let (mut card, mut rows, mut bar) = (0.0, 0.0, 0.0);
+        let mut out = ctx.run_ui(input, |ui| {
+            let top = ui.cursor().top();
+            rows = table_card(ui, Some(400.0), legend, |ui, rows| {
+                ui.allocate_exact_size(egui::vec2(10.0, 30.0), egui::Sense::hover());
+                rows.unwrap_or(0.0)
+            });
+            card = ui.min_rect().bottom() - top;
+            bar = foot_height(ui, 900.0 - COL_GAP);
+        });
+        out.textures_delta.clear();
+        (card, rows, bar)
+    }
+
+    fn texts_ctx(prefs: crate::texts::TextPrefs) -> egui::Context {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        crate::texts::install(&ctx, prefs);
+        ctx
+    }
+
+    /// The freshness legend closed (by its X or by Hide explanations) takes no height at either place it's drawn: a table
+    /// card ends as one without a legend and hands its rows the room, and the Station tab's bar is gone.
+    #[test]
+    fn a_closed_freshness_legend_gives_its_room_back() {
+        let open = texts_ctx(Default::default());
+        let (open_card, open_rows, open_bar) = legend_frame(&open, true);
+        assert!(open_bar > 30.0, "open, the bar has the legend's lines: {open_bar}");
+        let mut closed = crate::texts::TextPrefs::default();
+        closed.set_closed(FRESHNESS_KEY, true);
+        for prefs in [closed, crate::texts::TextPrefs { hide_explanations: true, ..Default::default() }] {
+            let ctx = texts_ctx(prefs);
+            let (card, rows, bar) = legend_frame(&ctx, true);
+            let bare = legend_frame(&texts_ctx(Default::default()), false);
+            assert_eq!(bar, 0.0, "no bar");
+            assert!((card - bare.0).abs() < 0.5, "a card with its legend closed ends as one without: {card} vs {}", bare.0);
+            assert!((rows - bare.1).abs() < 0.5 && rows > open_rows, "the rows get the room: {rows} vs {open_rows}");
+            assert!(card < open_card);
+        }
+    }
+
+    /// With the legend closed, each dot says what its colour means.
+    #[test]
+    fn a_freshness_dot_says_what_its_colour_means() {
+        assert_eq!(crate::widgets::freshness_says(28 * 3600), "28 h ago. Yellow: older than 12 h, check before you fly.");
+        assert!(crate::widgets::freshness_says(5 * 60).contains("Green: under 1 h old"));
+        assert!(crate::widgets::freshness_says(3 * 3600).contains("Grey: 1 to 12 h old"));
     }
 
     fn names(all: &[CommodityInfo], typed: &str) -> Vec<String> {

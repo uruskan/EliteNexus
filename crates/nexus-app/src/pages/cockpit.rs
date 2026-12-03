@@ -276,7 +276,7 @@ fn banners(ui: &mut Ui, st: &CockpitUi, playing: bool) {
         shown = true;
     }
     if playing && st.confirm_install && matches!(st.status, Some(Status::None) | None) && st.folder.is_some() {
-        widgets::banner(ui, Tone::Info, "The game is running:", "calibrating starts with its next start, so quit it after installing.");
+        widgets::state_banner(ui, "cockpit.game-running", "The game is running:", "calibrating starts with its next start, so quit it after installing.");
         shown = true;
     }
     if shown {

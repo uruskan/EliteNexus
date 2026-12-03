@@ -567,7 +567,7 @@ fn sites(ui: &mut Ui, gs: &GameState, prefs: &mut MiningPrefs, action: &mut Opti
     };
     let count = if shown.len() == 1 { "1 location".to_string() } else { format!("{} locations", shown.len()) };
     if commodities.len() > 1 {
-        widgets::results_line(ui, &what, &count);
+        widgets::results_note(ui, "mining.sites", &what, "", &count);
         ui.add_space(space::S12);
     }
     let note = if commodities.len() > 1 { "What the refinery made at each, by-products included, and a note of your own.".to_string() } else { what };

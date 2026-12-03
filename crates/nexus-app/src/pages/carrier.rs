@@ -213,8 +213,8 @@ fn scrapped(ui: &mut Ui, c: &Carrier, alone: bool) {
             &format!("{text} If your squadron has a carrier, it shows here once the game writes its data: open its carrier management screen."),
         );
     } else {
-        widgets::banner(ui, Tone::Info, "Fleet carrier decommissioned.", &text);
-        ui.add_space(GAP);
+        // News: closable for good, for this carrier (another one's decommissioning would be news again).
+        widgets::info_banner(ui, &format!("carrier.decommissioned.{}", c.callsign), "Fleet carrier decommissioned.", &text, GAP);
     }
 }
 

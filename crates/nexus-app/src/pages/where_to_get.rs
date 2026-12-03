@@ -597,7 +597,7 @@ fn table(ui: &mut Ui, rows: &[Place]) {
                             ui.add(egui::Label::new(role::BODY.text(p.from)).truncate());
                             match p.seen {
                                 Some(t) => {
-                                    widgets::freshness(ui, now - t).on_hover_text("When Elite Nexus's database last heard of it");
+                                    widgets::freshness_about(ui, now - t, "When Elite Nexus's database last heard of it");
                                 }
                                 None => {
                                     ui.add(egui::Label::new(role::SECONDARY.text("Shared scans")).truncate());
@@ -639,7 +639,7 @@ fn narrow_table(ui: &mut Ui, id: &str, rows: &[Place], now: i64) {
                                 None => ui.label(role::BODY.with_color(pal::DIM).text("—")),
                             };
                             match p.seen {
-                                Some(t) => widgets::freshness(ui, now - t).on_hover_text(format!("{}: when Elite Nexus's database last heard of it", p.from)),
+                                Some(t) => widgets::freshness_about(ui, now - t, &format!("{}: when Elite Nexus's database last heard of it", p.from)),
                                 None => ui.label(role::SECONDARY.text(p.from)).on_hover_text("Shared scans"),
                             };
                         });

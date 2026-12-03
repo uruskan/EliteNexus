@@ -63,6 +63,15 @@ pub struct SettingsUi {
     shots_msg: Option<String>,
     /// The pass the page was last drawn in: a gap means it has just been opened.
     shown_pass: Option<u64>,
+    /// The `display` screenshot run: scroll the Display card into view on the first frame.
+    reveal_display: bool,
+}
+
+impl SettingsUi {
+    /// `reveal_display`: the `display` screenshot run, which opens on the Display card.
+    pub fn new(reveal_display: bool) -> Self {
+        SettingsUi { reveal_display, ..Default::default() }
+    }
 }
 
 const UI_SCALES: [(f32, &str); 6] = [(0.9, "90 %"), (1.0, "100 %"), (1.1, "110 %"), (1.25, "125 %"), (1.5, "150 %"), (1.75, "175 %")];
@@ -116,7 +125,12 @@ pub fn show(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
             match s {
                 Section::Journal => journal(&mut col, cx),
                 Section::Voice => voice(&mut col, cx),
-                Section::Display => display(&mut col, cx),
+                Section::Display => {
+                    let card = col.scope(|ui| display(ui, cx)).response.rect;
+                    if std::mem::take(&mut cx.ui.reveal_display) {
+                        col.scroll_to_rect(card, Some(egui::Align::TOP));
+                    }
+                }
                 Section::Exploration => exploration(&mut col, cx),
                 Section::Overlay => overlay(&mut col, cx),
                 Section::Game => game_folder(&mut col, cx),
@@ -256,10 +270,13 @@ fn exploration(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
     cx.changed |= changed;
 }
 
-/// Settings › Display: the size of text and controls, in fixed steps.
+/// Settings › Display: the size of text and controls, in fixed steps; explanations hidden, and what was closed brought
+/// back (texts.rs keeps both, and saves them in a live run only).
 fn display(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
     let s = &mut *cx.settings;
     let mut changed = false;
+    let ctx = ui.ctx().clone();
+    let (mut hide, any_closed) = crate::texts::read(&ctx, |t| (t.hide_explanations, t.any_closed()));
     widgets::settings_card(ui, "Display", |_| {}, |g| {
         // Fixed steps, not a slider: zooming while dragging rescales the slider under the pointer, which runs the value
         // off to either end.
@@ -277,6 +294,17 @@ fn display(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
         );
         g.stacked("Header and tabs", &detail, |ui| {
             changed |= widgets::segmented(ui, &mut s.header, &[(H::Automatic, "Automatic"), (H::Compact, "Compact"), (H::Roomy, "Roomy")]);
+        });
+        let tip ="The sentence under a page's filters that says what the view shows starts closed, leaving an info icon beside the results: hover it to read the sentence, click it to bring that one back. Facts about the results, such as how far a search was widened, always show; so do banners.";
+        if g.row("Hide explanations", "Sentences that only describe a page start closed; the info icon beside the results still has them.", |ui| widgets::switch(ui, &mut hide).on_hover_text(tip).changed()) {
+            crate::texts::update(&ctx, |t| t.hide_explanations = hide);
+        }
+        g.row("Closed texts", "Explanations and blue banners you closed with their X stay closed, also after a restart.", |ui| {
+            let tip = if any_closed { "Every explanation and banner you closed shows again (with Hide explanations on, explanations come back as their info icon)." } else { "Nothing is closed." };
+            let r = ui.add_enabled_ui(any_closed, |ui| widgets::button(ui, "Show closed texts again")).inner.on_hover_text(tip).on_disabled_hover_text(tip);
+            if r.clicked() {
+                crate::texts::update(&ctx, crate::texts::TextPrefs::forget_all);
+            }
         });
     });
     cx.changed |= changed;

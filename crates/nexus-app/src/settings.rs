@@ -69,6 +69,8 @@ pub struct Settings {
     pub screenshots: crate::screenshots::ScreenshotPrefs,
     /// Settings › About › Updates: the checks (on by default), a skipped version, the version that ran last.
     pub updates: crate::update::UpdatePrefs,
+    /// Explanations and info banners closed, and Settings › Display › Hide explanations (texts.rs).
+    pub texts: crate::texts::TextPrefs,
 }
 
 /// A named HUD colour matrix.
@@ -287,6 +289,7 @@ impl Default for Settings {
             overlay: Default::default(),
             screenshots: Default::default(),
             updates: Default::default(),
+            texts: Default::default(),
         }
     }
 }

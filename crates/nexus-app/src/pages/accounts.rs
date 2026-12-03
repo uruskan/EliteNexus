@@ -152,13 +152,14 @@ pub fn show(ui: &mut Ui, acc: &mut Accounts, st: &mut AccountsUi, cmdr_name: &st
     // Clear of the page's scroll bar.
     let avail = ui.available_width() - space::S12;
     ui.set_max_width(avail);
-    widgets::banner(
+    // The promise, closable for good: each card's Never sends still says it, service by service.
+    widgets::info_banner(
         ui,
-        Tone::Info,
+        "accounts.promise",
         "Connect your commander to the community services.",
         &format!("Everything is off until you switch it on, keys are {}, and history is never uploaded: only what happens while Elite Nexus is running.", secrets::KEPT),
+        space::S16,
     );
-    ui.add_space(space::S16);
     let gap = widgets::GAP;
     let two = avail >= 2.0 * CARD_MIN + gap;
     let width = if two { (avail - gap) / 2.0 } else { avail };

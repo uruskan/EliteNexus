@@ -279,7 +279,7 @@ fn list(ui: &mut Ui, gs: &GameState, scan: &ConflictScan, prefs: CombatPrefs, fe
             format!("{} {} in {} {}", hits.len(), if hits.len() == 1 { one } else { many }, systems, if systems == 1 { "system" } else { "systems" })
         };
         let kinds = if prefs.elections { "Wars, civil wars and elections" } else { "Wars and civil wars" };
-        widgets::results_line(ui, &format!("{kinds} {within} reported in {}, nearest first.", prefs.fresh.words()), &count);
+        widgets::results_note(ui, "combat.fights", &format!("{kinds} {within} reported in {}, nearest first.", prefs.fresh.words()), "", &count);
         ui.add_space(space::S12);
         widgets::card(ui, "", |ui| {
             if let Some(a) = fights_table(ui, "combat-fights", &hits, false) {

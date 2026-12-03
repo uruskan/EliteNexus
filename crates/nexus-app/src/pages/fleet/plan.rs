@@ -738,7 +738,7 @@ fn compare_panel(ui: &mut Ui, hull: &Hull, figures: &Figures, with: &CompareWith
             }
         });
     });
-    widgets::results_line(ui, "Put the plan beside your ship as it is, the hull as a shipyard sells it, a saved build or another of your ships.", "");
+    widgets::results_note(ui, "fleet.plan-compare", "Put the plan beside your ship as it is, the hull as a shipyard sells it, a saved build or another of your ships.", "", "");
     gap(ui);
     let theirs_hull = fitting::hull(&with.plan.hull);
     match fitting::figures_with(&with.plan, setup) {

@@ -1736,18 +1736,16 @@ fn all_tab(ui: &mut Ui, gs: &GameState) {
         }
     }
     let when = as_of(gs);
-    let what = format!(
-        "Every figure the game keeps about your career{}, in plain words. The game updates them only at login, so today's play shows from your next one.",
-        if when.is_empty() { String::new() } else { format!(", as it wrote them at your last login ({when})") }
-    );
-    let mut what = what;
+    let what = "Every figure the game keeps about your career, in plain words. The game updates them only at login, so today's play shows from your next one.";
+    // When they were written, and which are all at zero, are facts that stay when the explanation is closed.
+    let mut fact = if when.is_empty() { String::new() } else { format!("As the game wrote them at your last login ({when}).") };
     if !quiet.is_empty() {
         let lead = if needle.is_empty() { "All at zero" } else { "Matching, but all at zero" };
-        what.push_str(&format!(" {lead}: {}. Show zeros lists them.", quiet.join(", ")));
+        fact.push_str(&format!("{}{lead}: {}. Show zeros lists them.", if fact.is_empty() { "" } else { " " }, quiet.join(", ")));
     }
     let shown: usize = groups.iter().map(|(_, f, zero)| if zeros { f.len() } else { f.len() - zero }).sum();
     ui.add_space(space::S12 - ui.spacing().item_spacing.y);
-    widgets::results_line(ui, &what, &plural(shown, "figure", "figures"));
+    widgets::results_note(ui, "stats.all", what, &fact, &plural(shown, "figure", "figures"));
     next_block(ui);
     if groups.is_empty() {
         let hint = match (needle.is_empty(), quiet.is_empty()) {
