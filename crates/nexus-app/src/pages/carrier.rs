@@ -214,9 +214,7 @@ fn scrapped(ui: &mut Ui, c: &Carrier, alone: bool) {
         );
     } else {
         // News: closable for good, for this carrier (another one's decommissioning would be news again).
-        if widgets::info_banner(ui, &format!("carrier.decommissioned.{}", c.callsign), "Fleet carrier decommissioned.", &text) {
-            ui.add_space(GAP);
-        }
+        widgets::info_banner(ui, &format!("carrier.decommissioned.{}", c.callsign), "Fleet carrier decommissioned.", &text, GAP);
     }
 }
 

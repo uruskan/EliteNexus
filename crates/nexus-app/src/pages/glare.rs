@@ -66,7 +66,7 @@ pub fn show(ui: &mut Ui, st: &mut GlareUi, file: &mut Option<Result<OverrideFile
         ui.add_space(widgets::GAP);
     }
     if playing {
-        widgets::banner(ui, widgets::Tone::Info, "The game is running:", "it reads these values only when it starts, so quit to the desktop and start it again.");
+        widgets::state_banner(ui, "glare.game-running", "The game is running:", "it reads these values only when it starts, so quit to the desktop and start it again.");
         ui.add_space(widgets::GAP);
     }
     let from = st.defaults_from.clone();

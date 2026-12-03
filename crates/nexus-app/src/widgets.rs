@@ -1013,28 +1013,28 @@ const CLOSE_EASE: f32 = 0.15;
 /// An information banner the commander may close for good, with an X at its top right: news or a promise worth
 /// reading once ("Nothing leaves this PC unless you ask"), never what to do now. `key` names it for good (texts.rs,
 /// "accounts.promise"; not its words, which may carry figures); a closed banner stays closed across starts until
-/// Settings › Display › Show closed texts again. Returns whether it's shown (or still going), for the space after it.
-pub fn info_banner(ui: &mut Ui, key: &str, title: &str, detail: &str) -> bool {
-    closable_banner(ui, key, title, detail, None)
+/// Settings › Display › Show closed texts again. `gap`: the space under it, which goes with it.
+pub fn info_banner(ui: &mut Ui, key: &str, title: &str, detail: &str, gap: f32) {
+    closable_banner(ui, key, title, detail, gap, None);
 }
 
 /// [`info_banner`] held open or closed (the UI kit), whatever the commander closed.
-pub fn info_banner_as(ui: &mut Ui, key: &str, title: &str, detail: &str, closed: bool) -> bool {
-    closable_banner(ui, key, title, detail, Some(closed))
+pub fn info_banner_as(ui: &mut Ui, key: &str, title: &str, detail: &str, gap: f32, closed: bool) {
+    closable_banner(ui, key, title, detail, gap, Some(closed));
 }
 
-fn closable_banner(ui: &mut Ui, key: &str, title: &str, detail: &str, force: Option<bool>) -> bool {
+fn closable_banner(ui: &mut Ui, key: &str, title: &str, detail: &str, gap: f32, force: Option<bool>) {
     let closed = force.unwrap_or_else(|| crate::texts::is_closed(ui.ctx(), key, crate::texts::Kind::Banner));
     let t = ease(ui, egui::Id::new(("banner", key)), !closed, force.is_some());
     if t <= 0.0 {
-        return false;
+        return;
     }
     collapse(ui, egui::Id::new(("banner", key)), t, |ui| {
         if banner_impl(ui, Tone::Info, title, detail, None::<fn(&mut Ui)>, Some((egui::Id::new(("banner-close", key)), "Close for good. Settings › Display › Show closed texts again brings it back."))) {
             crate::texts::set_closed(ui.ctx(), key, true);
         }
+        ui.add_space(gap);
     });
-    true
 }
 
 /// An information banner about work in progress ("Preparing the price index"): the commander may close it, but while
@@ -1043,28 +1043,46 @@ fn closable_banner(ui: &mut Ui, key: &str, title: &str, detail: &str, force: Opt
 /// as [`info_banner`].
 #[allow(dead_code)] // No work on main needs it yet; the price index's banner will (the kit shows it).
 pub fn progress_banner(ui: &mut Ui, key: &str, title: &str, detail: &str) {
-    progress_impl(ui, key, title, detail, None);
+    progress_impl(ui, key, title, detail, None, Sign::Working);
 }
 
 /// [`progress_banner`] held open or closed (the UI kit).
 pub fn progress_banner_as(ui: &mut Ui, key: &str, title: &str, detail: &str, closed: bool) {
-    progress_impl(ui, key, title, detail, Some(closed));
+    progress_impl(ui, key, title, detail, Some(closed), Sign::Working);
 }
 
-fn progress_impl(ui: &mut Ui, key: &str, title: &str, detail: &str, force: Option<bool>) {
+/// An information banner about a state that holds for now and changes what you see ("The game is running: these
+/// colours show after a restart"): closes as a [`progress_banner`] does, to a small sign (an info icon and its title)
+/// that stays while the caller shows it, since hiding it altogether would leave a page that seems not to work.
+pub fn state_banner(ui: &mut Ui, key: &str, title: &str, detail: &str) {
+    progress_impl(ui, key, title, detail, None, Sign::State);
+}
+
+/// What a closed [`progress_banner`] or [`state_banner`] leaves: an hourglass while work runs, an info icon for a state.
+#[derive(Clone, Copy, PartialEq)]
+enum Sign {
+    Working,
+    State,
+}
+
+fn progress_impl(ui: &mut Ui, key: &str, title: &str, detail: &str, force: Option<bool>, sign: Sign) {
     use egui_phosphor::regular as icon;
+    let (glyph, close_tip) = match sign {
+        Sign::Working => (icon::HOURGLASS_MEDIUM, "Make it small: a sign stays here while this runs"),
+        Sign::State => (icon::INFO, "Make it small: a sign stays here while this holds"),
+    };
     let closed = force.unwrap_or_else(|| crate::texts::is_closed(ui.ctx(), key, crate::texts::Kind::Banner));
     let t = ease(ui, egui::Id::new(("progress", key)), !closed, force.is_some());
     if t > 0.0 {
         collapse(ui, egui::Id::new(("progress", key)), t, |ui| {
-            if banner_impl(ui, Tone::Info, title, detail, None::<fn(&mut Ui)>, Some((egui::Id::new(("progress-close", key)), "Make it small: a sign stays here while this runs"))) {
+            if banner_impl(ui, Tone::Info, title, detail, None::<fn(&mut Ui)>, Some((egui::Id::new(("progress-close", key)), close_tip))) {
                 crate::texts::set_closed(ui.ctx(), key, true);
             }
         });
     }
     if t < 1.0 {
         collapse(ui, egui::Id::new(("progress-sign", key)), 1.0 - t, |ui| {
-            // An hourglass and the title on one line, quiet; still (no spinner), so it costs no frames while it waits.
+            // Its icon and the title on one line, quiet; still (no spinner), so it costs no frames while it waits.
             let words = ui.painter().layout_no_wrap(title.trim_end_matches([':', '.']).to_owned(), role::SECONDARY.font(), pal::DIM);
             let size = Vec2::new(16.0 + space::S8 + words.size().x, role::SECONDARY.line.max(18.0));
             let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
@@ -1072,7 +1090,7 @@ fn progress_impl(ui: &mut Ui, key: &str, title: &str, detail: &str, force: Optio
             let ink = if resp.hovered() { pal::TEXT } else { pal::DIM };
             if ui.is_rect_visible(rect) {
                 let p = ui.painter();
-                p.text(Pos2::new(rect.left() + 8.0, rect.center().y), Align2::CENTER_CENTER, icon::HOURGLASS_MEDIUM, FontId::proportional(14.0), pal::BLUE_TEXT);
+                p.text(Pos2::new(rect.left() + 8.0, rect.center().y), Align2::CENTER_CENTER, glyph, FontId::proportional(14.0), pal::BLUE_TEXT);
                 p.galley(Pos2::new(rect.left() + 16.0 + space::S8, rect.center().y - words.size().y / 2.0), words, ink);
             }
             let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_ui(|ui| {
@@ -1097,8 +1115,9 @@ fn ease(ui: &Ui, id: egui::Id, open: bool, still: bool) -> f32 {
     ui.ctx().animate_bool_with_time(id.with("ease"), open, CLOSE_EASE)
 }
 
-/// Draws `add` at `t` (0 to 1) of its height, faded as much, so what's under it moves up smoothly while it goes; at 1 as
-/// it is. Its full height is remembered from the frames it was drawn.
+/// Draws `add` at `t` (0 to 1) of its height, faded as much, so what's under it moves up smoothly while it goes, the
+/// item spacing after it too, down to nothing at 0; at 1 as it is. Its full height is remembered from the frames it was
+/// drawn.
 fn collapse(ui: &mut Ui, id: egui::Id, t: f32, add: impl FnOnce(&mut Ui)) {
     let hid = id.with("height");
     if t >= 1.0 {
@@ -1107,7 +1126,10 @@ fn collapse(ui: &mut Ui, id: egui::Id, t: f32, add: impl FnOnce(&mut Ui)) {
         return;
     }
     let full = ui.data(|d| d.get_temp::<f32>(hid)).unwrap_or(0.0);
-    let shown = (full * t).round();
+    // What it takes with the spacing after it, eased: (full + spacing) at 1, nothing at 0.
+    let spacing = ui.spacing().item_spacing.y;
+    let room = ((full + spacing) * t).round() - spacing;
+    let shown = room.max(0.0);
     let at = ui.cursor().min;
     let w = ui.available_width();
     let mut child = ui.new_child(egui::UiBuilder::new().id_salt(hid).max_rect(Rect::from_min_size(at, Vec2::new(w, f32::INFINITY))).layout(*ui.layout()));
@@ -1117,6 +1139,10 @@ fn collapse(ui: &mut Ui, id: egui::Id, t: f32, add: impl FnOnce(&mut Ui)) {
     let h = child.min_rect().height();
     ui.data_mut(|d| d.insert_temp(hid, h));
     ui.allocate_exact_size(Vec2::new(w, shown), Sense::hover());
+    if room < 0.0 {
+        // Less than the spacing that follows: take that back too.
+        ui.add_space(room);
+    }
 }
 
 /// The banner's close button: an X, quiet until hovered, centred on the first line, taking no more height than it.
@@ -3769,7 +3795,7 @@ pub fn labelled<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> 
 }
 
 /// Under a [`filter_card`]: a fact about this result in a `DIM` sentence at the left (wrapping, 820 wide at most) that
-/// stays ("Of the 2,000 nearest, out to 162 ly"; "The first 500 are listed"), and how many results it found and how fast
+/// stays ("Of the 2,000 nearest, out to 162 ly"; "The first 100 are listed"), and how many results it found and how fast
 /// at the right ([`results_count`]: "12 results in 160.3 ms"; empty for none). A sentence that only describes the view
 /// is a [`results_note`], which the commander may close.
 pub fn results_line(ui: &mut Ui, fact: &str, count: &str) {
@@ -4444,6 +4470,72 @@ mod tests {
         note_frame(&ctx, 0.3, vec![press(false)], "");
         assert!(!crate::texts::is_closed(&ctx, "test.note", crate::texts::Kind::Explanation));
         assert_eq!(crate::texts::changed(&ctx, &mut seen).and_then(|t| t.closed.get("test.note").copied()), Some(false));
+    }
+
+    /// A press and release of the primary button at the centre of the widget `id` drew last frame, as three frames of
+    /// `draw` (move, press, release), from `time` on.
+    fn click(ctx: &egui::Context, id: egui::Id, time: f64, mut draw: impl FnMut(&egui::Context, f64, Vec<egui::Event>)) {
+        let at = ctx.read_response(id).expect("the widget was drawn").rect.center();
+        let press = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        draw(ctx, time, vec![egui::Event::PointerMoved(at)]);
+        draw(ctx, time + 0.016, vec![press(true)]);
+        draw(ctx, time + 0.032, vec![press(false)]);
+    }
+
+    #[test]
+    fn the_x_after_a_note_closes_it() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        crate::texts::install(&ctx, crate::texts::TextPrefs::default());
+        note_frame(&ctx, 0.0, vec![], "12 results");
+        click(&ctx, egui::Id::new(("results-note-close", "test.note")), 0.1, |ctx, t, e| {
+            note_frame(ctx, t, e, "12 results");
+        });
+        assert!(crate::texts::is_closed(&ctx, "test.note", crate::texts::Kind::Explanation));
+    }
+
+    #[test]
+    fn a_closed_banner_goes_smoothly_with_its_gap() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        crate::texts::install(&ctx, crate::texts::TextPrefs::default());
+        // Where the line under the banner starts, each frame.
+        let frame = |ctx: &egui::Context, time: f64, events: Vec<egui::Event>| -> f32 {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 400.0))), time: Some(time), events, ..Default::default() };
+            let mut under = 0.0;
+            let mut out = ctx.run_ui(input, |ui| {
+                info_banner(ui, "test.banner", "Something worth reading once.", "It says more after its title, enough for a line or two.", space::S16);
+                under = ui.cursor().min.y;
+                ui.label("under");
+            });
+            out.textures_delta.clear();
+            under
+        };
+        let open = frame(&ctx, 0.0, vec![]);
+        frame(&ctx, 0.016, vec![]);
+        click(&ctx, egui::Id::new(("banner-close", "test.banner")), 0.05, |ctx, t, e| {
+            frame(ctx, t, e);
+        });
+        assert!(crate::texts::is_closed(&ctx, "test.banner", crate::texts::Kind::Banner));
+        // Step through the ease: always up, never by more than a third of the way in one frame, ending where a page
+        // without the banner starts.
+        let mut last = open;
+        let mut time = 0.1;
+        for _ in 0..30 {
+            time += 0.016;
+            let y = frame(&ctx, time, vec![]);
+            assert!(y <= last + 0.5, "moved down: {last} to {y}");
+            assert!(last - y <= (open - 0.0) / 3.0, "jumped {last} to {y}");
+            last = y;
+        }
+        let bare = egui::Context::default();
+        crate::theme::install(&bare);
+        let mut start = 0.0;
+        let mut out = bare.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 400.0))), ..Default::default() }, |ui| {
+            start = ui.cursor().min.y;
+        });
+        out.textures_delta.clear();
+        assert!((last - start).abs() < 0.5, "closed: {last}, a page without it: {start}");
     }
 
     #[test]

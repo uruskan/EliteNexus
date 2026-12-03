@@ -300,7 +300,7 @@ fn colours(ui: &mut Ui, st: &mut HudUi, themes: &mut Vec<HudTheme>, playing: boo
         ui.add_space(widgets::GAP);
     }
     if playing {
-        widgets::banner(ui, Tone::Info, "The game is running:", "it reads these colours only when it starts, so they appear after you quit to the desktop and start it again.");
+        widgets::state_banner(ui, "hud.game-running", "The game is running:", "it reads these colours only when it starts, so they appear after you quit to the desktop and start it again.");
         ui.add_space(widgets::GAP);
     }
     let edit = st.edit();

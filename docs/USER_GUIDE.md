@@ -65,10 +65,11 @@ routing algorithm and neutron or injection choices. Elsewhere, advanced settings
 Texts you've read can go, to give the page room. The sentence under a page's filters that says what the view shows has
 a small **×** after its last word: click it and the sentence closes, leaving an **info icon** beside the result count
 (hover it to read the sentence, click it to bring it back). A blue banner with news, such as the promise on Accounts &
-sync, has an **×** at its top right that closes it for good; a banner about work still running closes to a small sign
-that stays until the work is done. What you close stays closed after a restart. Settings › Display › **Hide
+sync, has an **×** at its top right that closes it for good; a banner about something still going on (work running,
+or the game running while you change its colours) closes to a small sign that stays until it's over: hover it to read
+the banner, click it to open it again. What you close stays closed after a restart. Settings › Display › **Hide
 explanations** starts every such sentence closed, and **Show closed texts again** brings back everything you closed.
-Warnings, what to do now and facts about the results (a search widened to a larger radius, only the first 500 shown,
+Warnings, what to do now and facts about the results (a search widened to a larger radius, only the first 100 listed,
 how far a search reached) can't be closed.
 
 ## Pages

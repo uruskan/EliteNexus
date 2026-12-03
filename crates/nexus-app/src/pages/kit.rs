@@ -884,8 +884,7 @@ fn table(ui: &mut Ui) {
 fn messages(ui: &mut Ui) {
     heading(ui, "Telling you things", "Say what happened, what it means and what to do; name where data comes from and what it can't show.");
     // Held open, so screenshots compare; on a page its X closes it for good.
-    widgets::info_banner_as(ui, "kit.banner", "Nothing leaves this PC unless you ask.", "Uploads to EDDN, EDSM and Inara are off until you switch each one on in Accounts & sync, and they only ever send what happens from then on.", false);
-    ui.add_space(space::S8);
+    widgets::info_banner_as(ui, "kit.banner", "Nothing leaves this PC unless you ask.", "Uploads to EDDN, EDSM and Inara are off until you switch each one on in Accounts & sync, and they only ever send what happens from then on.", space::S8, false);
     widgets::progress_banner_as(ui, "kit.progress", "Preparing the price index.", "Price searches take longer until it's ready, a few minutes after the first start with a new database.", false);
     ui.add_space(space::S8);
     label(ui, "The same, closed while the work runs");
