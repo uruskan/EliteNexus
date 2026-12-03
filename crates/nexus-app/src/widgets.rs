@@ -1033,7 +1033,8 @@ fn closable_banner(ui: &mut Ui, key: &str, title: &str, detail: &str, gap: f32, 
         if banner_impl(ui, Tone::Info, title, detail, None::<fn(&mut Ui)>, Some((egui::Id::new(("banner-close", key)), "Close for good. Settings › Display › Show closed texts again brings it back."))) {
             crate::texts::set_closed(ui.ctx(), key, true);
         }
-        ui.add_space(gap);
+        // The spacing after the whole follows it: the gap as the caller would have added it under a banner.
+        ui.add_space(gap - ui.spacing().item_spacing.y);
     });
 }
 
