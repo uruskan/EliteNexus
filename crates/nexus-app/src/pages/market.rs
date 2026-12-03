@@ -4454,7 +4454,7 @@ fn services_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, k
         format!("The {} nearest stations with {}, {} to {} from you.", list.len(), with_article(name), ly(near), ly(far))
     };
     let count = if busy { String::new() } else { took_words(list.len(), "station", "stations", st.stations.took) };
-    widgets::results_line(ui, &what, &count);
+    widgets::results_line(ui, "market.services", &what, &count);
     let notes = [services_reach(name, known, limit)];
     // A full page may have more behind it.
     let more_room = list.len() >= limit;

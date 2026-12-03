@@ -295,7 +295,7 @@ fn page(ui: &mut Ui, st: &mut BindsUi, data_dir: &std::path::Path, game_dir: &mu
         })
         .collect();
     ui.add_space(space::S12);
-    widgets::results_line(ui, st.last_export.as_deref().unwrap_or(""), &widgets::results_count(rows.len(), None));
+    widgets::results_line_open(ui, st.last_export.as_deref().unwrap_or(""), &widgets::results_count(rows.len(), None));
     ui.add_space(space::S12);
     widgets::card(ui, "", |ui| {
         let narrow = ui.available_width() < 900.0;

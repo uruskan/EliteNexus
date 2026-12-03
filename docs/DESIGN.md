@@ -166,12 +166,17 @@ Inter, bundled, in its static weights. The canvas's 550 is Medium and its 650 is
 4. **Content:** cards in a responsive row (`widgets::cards`), 16 apart; one hero figure per view at most.
 5. **Notes:** sources and caveats inside the card they explain, at its end, as an `explain` row (closed until clicked); a one-line credit or source as a `footnote` in that card. Nothing lies loose under the last card.
 
-**Texts that close.** Room is what a page is shortest of, and a commander reads a page's explanation once. So a sentence
-that only says what a view shows or how to read it (`results_note`) and blue news (`info_banner`, `progress_banner`, `state_banner`) can
-be closed, and stay closed across starts; Settings › Display hides every explanation at once, or brings back all that
-was closed. What may not close: a warning or danger (it stays while it applies), what to do now, and a fact about the
-result shown (a cap, a widened search, how far it reached), because the page would then say less than is true. A closed
-explanation is never gone: its info icon holds it, one hover away. A legend a page draws itself (Market's freshness
+**Texts that close.** Room is what a page is shortest of, and a commander reads a page's explanation once. The rule: a
+text that takes a row can be closed, and closing it gives the row back. So the sentences under the filters
+(`results_note`: what a view shows, then its `fact` on a line of its own; `results_line`: a fact alone) end in one
+close mark that closes all of it, and blue news (`info_banner`, `progress_banner`, `state_banner`) closes too; closed
+stays closed across starts, Settings › Display hides them all at once or brings back all that was closed. Closed, the
+info icon and the count go to the right end of the filter card's last row, measured in the same frame, the same place
+on every page (the count sits at the right in the open row too, so it doesn't jump sideways); a row of the icon and
+the count stays only when that card row has no room or no card sits right above. A fact closed this way is still
+there: the icon's tooltip gives the sentence and then the fact, live, and AGENTS.md's honesty rule allows a cap to be
+told in a tooltip. What may not close: a warning or danger (it stays while it applies) and a line that says what to do
+now or answers a click (`results_line_open`). A legend a page draws itself (Market's freshness
 dots) closes with the same `close_mark` and `closable` state and leaves nothing behind, because each thing it explains
 says it in its own tooltip (`freshness_says`). Closing eases over 150 ms (what's under it moves up, never jumps), and
 nothing repaints once it's still.
@@ -258,7 +263,7 @@ sidebar) shows each one in each of its states with sample data.
 - [ ] Names you might paste into the game have a copy button.
 - [ ] The data says where it comes from and how fresh it is; the empty and loading states are written.
 - [ ] No loose text under the cards: each note is in the card it explains (`explain`, or a one-line `footnote`).
-- [ ] The sentence under the filters is a `results_note` with a key of its own when it only explains (it closes), and a `results_line` or the note's `fact` when it states a fact about the result (it stays); a blue banner is an `info_banner` only when it's news, never when it says what to do.
+- [ ] The sentence under the filters has a key of its own and closes, row and all: a `results_note` when it explains (a fact about the result goes in its `fact`), a `results_line` when it is only a fact; `results_line_open` only for what to do now or the answer to a click; a blue banner is an `info_banner` only when it's news, never when it says what to do.
 - [ ] The page scrolls through `widgets::page_scroll`: nothing reaches into the scroll bar's gutter (a card's right edge, a selected row's ring, a table's last column).
 - [ ] Checked at 1000 px and at 1600×1000 with `tools\dev\shot.ps1`.
 - [ ] `docs/USER_GUIDE.md` and `CHANGELOG.md` updated when behaviour changes.

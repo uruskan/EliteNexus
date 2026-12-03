@@ -1145,13 +1145,14 @@ fn filters(ui: &mut Ui, st: &mut KitUi) {
     ui.add_space(space::S12);
     let count = widgets::results_count(12, Some(std::time::Duration::from_micros(160_300)));
     const NOTE: &str = "Stations that buy Gold within 100 ly of Orrere, with prices seen in the last day. Carriers last: their markets change without notice.";
-    widgets::results_note_as(ui, "kit.note", NOTE, "", &count, false);
+    const FACT: &str = "The first 100 are listed.";
+    widgets::results_note_as(ui, "kit.note", NOTE, FACT, &count, false);
     ui.add_space(space::S8);
-    label(ui, "Closed: the info icon holds it; a fact that stays; a closed note with nothing else on its row");
+    label(ui, "Closed with no room in a card right above: the icon and the count, their tooltip the note and the fact; a line that says what to do keeps its row; a closed note with no count");
     ui.add_space(space::S4);
-    widgets::results_note_as(ui, "kit.note-closed", NOTE, "", &count, true);
+    widgets::results_note_as(ui, "kit.note-closed", NOTE, FACT, &count, true);
     ui.add_space(space::S8);
-    widgets::results_line(ui, "Of the 2,000 nearest, out to 162 ly.", &count);
+    widgets::results_line_open(ui, "Nothing ticked to buy: tick what you need on the shopping list.", "");
     ui.add_space(space::S8);
     widgets::results_note_as(ui, "kit.note-alone", "Pick a commodity and a range, then Search.", "", "", true);
     ui.add_space(space::S8);
@@ -1160,13 +1161,13 @@ fn filters(ui: &mut Ui, st: &mut KitUi) {
         widgets::note_icon(ui, "kit.note-icon", NOTE);
     });
     ui.add_space(space::S12);
-    label(ui, "Closed right under a filter card: the icon and the count move into its last row, and the note's row goes");
+    label(ui, "Closed right under a filter card, a fact and all: the icon and the count move to the right end of its last row, and the row goes");
     ui.add_space(space::S4);
     widgets::filter_card(ui, |f| {
         f.field("Commodity", "", |ui| widgets::search_field(ui, &mut st.commodity, "Find a commodity", 220.0));
     });
     ui.add_space(space::S12);
-    widgets::results_note_as(ui, "kit.note-card", NOTE, "", &count, true);
+    widgets::results_note_as(ui, "kit.note-card", NOTE, FACT, &count, true);
     ui.add_space(space::S12);
     widgets::panel(ui, "Name cells, ratio bars, states", "Each name over its system with a copy button; a factor with a bar to compare; a state as a dot and a word", |_| {}, name_table);
     ui.add_space(space::S16);

@@ -391,7 +391,7 @@ fn history(ui: &mut Ui, gs: &GameState, st: &mut ExplorationUi) {
         1 => format!("1 sale has earned {}", short_credits(ex.sold_total)),
         n => format!("{} sales have earned {}", group(n), short_credits(ex.sold_total)),
     };
-    widgets::results_line(ui, &format!("{} scanned, the last visited first; {sold}.", count(all.len(), "system", "systems")), &count(list.len(), "system", "systems"));
+    widgets::results_line(ui, "exploration.history", &format!("{} scanned, the last visited first; {sold}.", count(all.len(), "system", "systems")), &count(list.len(), "system", "systems"));
     ui.add_space(space::S12);
     widgets::panel(ui, "Systems", "What became of each one's data. Pick one to see its bodies.", |_| {}, |ui| {
         if list.is_empty() {

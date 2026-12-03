@@ -4085,21 +4085,29 @@ pub fn labelled<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> 
     .inner
 }
 
-/// Under a [`filter_card`]: a fact about this result in a `DIM` sentence at the left (wrapping, 820 wide at most) that
-/// stays ("Of the 2,000 nearest, out to 162 ly"; "The first 100 are listed"), and how many results it found and how fast
-/// at the right ([`results_count`]: "12 results in 160.3 ms"; empty for none). A sentence that only describes the view
-/// is a [`results_note`], which the commander may close.
-pub fn results_line(ui: &mut Ui, fact: &str, count: &str) {
+/// Under a [`filter_card`]: a fact about this result in a `DIM` sentence at the left (wrapping, 820 wide at most: "Of
+/// the 2,000 nearest, out to 162 ly"; "The first 100 are listed") with a small close mark after its last word, and how
+/// many results it found and how fast at the right ([`results_count`]: "12 results in 160.3 ms"; empty for none).
+/// Closed, it goes as a [`results_note`] does: the fact into the info icon's tooltip, the icon and the count into the
+/// card. `key` names it for good ("bgs.counting"); Hide explanations starts it closed. A line the commander must read
+/// before acting is a [`results_line_open`].
+pub fn results_line(ui: &mut Ui, key: &str, fact: &str, count: &str) {
+    results_row(ui, Some(key), "", fact, count, None);
+}
+
+/// [`results_line`] with no close mark, for the rare line that says what to do or answers a click ("Nothing ticked"):
+/// it keeps its row.
+pub fn results_line_open(ui: &mut Ui, fact: &str, count: &str) {
     results_row(ui, None, "", fact, count, None);
 }
 
-/// Under a [`filter_card`]: what the view shows or how to read it (`note`, an explanation) with a small close mark after
-/// its last word, a fact that stays (`fact`, may be empty) on a line of its own under it, and the count at the right as
-/// [`results_line`]. Closed, a [`note_icon`] whose tooltip is the note and whose click brings it back sits just left of
-/// the count (alone without one): with no fact, both move into the right end of the filter card's last row right above
-/// (measured in the same frame), and the note's row goes; with a fact, or no room there, or no card right above, the row
-/// keeps the fact, the icon and the count. `key` names the note for good ("market.find"), so it stays closed across
-/// starts; Settings › Display › Hide explanations starts every note closed.
+/// Under a [`filter_card`]: what the view shows or how to read it (`note`, an explanation), then a fact about this
+/// result (`fact`, may be empty) on a line of its own, a small close mark after the last word, and the count at the
+/// right as [`results_line`]. The mark closes both: a [`note_icon`] whose tooltip holds the note and then the fact, and
+/// whose click brings them back, sits just left of the count, and both move into the right end of the filter card's
+/// last row right above (measured in the same frame), so the row goes. Only with no room in that row, or no card right
+/// above, does a row of the icon and the count stay. `key` names it for good ("market.find"), so it stays closed
+/// across starts; Settings › Display › Hide explanations starts every one closed.
 pub fn results_note(ui: &mut Ui, key: &str, note: &str, fact: &str, count: &str) {
     results_row(ui, Some(key), note, fact, count, None);
 }
@@ -4116,7 +4124,8 @@ const NOTE_ICON: Vec2 = Vec2::new(18.0, 20.0);
 
 fn results_row(ui: &mut Ui, key: Option<&str>, note: &str, fact: &str, count: &str, force: Option<bool>) {
     use egui_phosphor::regular as icon;
-    let key = key.filter(|_| !note.trim().is_empty());
+    // Nothing to close without a sentence (an export not made yet): the count alone, as a line.
+    let key = key.filter(|_| !note.trim().is_empty() || !fact.trim().is_empty());
     if note.is_empty() && fact.is_empty() && count.is_empty() {
         return;
     }
@@ -4141,29 +4150,33 @@ fn results_row(ui: &mut Ui, key: Option<&str>, note: &str, fact: &str, count: &s
     let count_w = count_g.as_ref().map_or(0.0, |g| g.size().x);
     let count_h = count_g.as_ref().map_or(0.0, |g| g.size().y);
     let beside = if count_w > 0.0 { count_w + space::S24 } else { 0.0 };
-    // Open: the note with its close mark after its last word (drawn on its own, so it can light up); a fact that stays
-    // starts a line of its own under it, so the mark plainly ends the note.
+    // Open: the note, then a fact on a line of its own, with the close mark after the last word (drawn on its own, so it
+    // can light up): it closes all of it.
     let mark = icon::X;
     let mark_font = FontId::proportional(13.0);
     let mut job = egui::text::LayoutJob::default();
     let mut mark_at = None;
+    let note = note.trim_end();
+    let fact = fact.trim_end();
+    if !note.is_empty() {
+        job.append(note, 0.0, body.clone());
+    }
+    if !fact.is_empty() {
+        if !note.is_empty() {
+            job.append("\n", 0.0, body.clone());
+        }
+        job.append(fact, 0.0, body.clone());
+    }
     if key.is_some() {
-        job.append(note.trim_end(), 0.0, body.clone());
         mark_at = Some(job.text.chars().count() + 1);
         // A no-break space: the mark wraps with the last word, never alone onto a line of its own.
         job.append("\u{a0}", 0.0, body.clone());
         job.append(mark, 0.0, egui::TextFormat { font_id: mark_font.clone(), color: Color32::TRANSPARENT, line_height: Some(role::BODY.line), valign: Align::Center, ..Default::default() });
-        if !fact.is_empty() {
-            job.append("\n", 0.0, body.clone());
-        }
-    }
-    if !fact.is_empty() {
-        job.append(fact, 0.0, body.clone());
     }
     let open_g = wrapped(job, (w - beside).min(NOTE_MAX_W));
     let open_h = open_g.size().y.max(count_h);
-    // Closed with no fact to keep a row: the icon and the count go into the filter card above, if its last row has room.
-    let slot = key.filter(|_| fact.is_empty()).and_then(|k| card_slot(ui, k, count_w));
+    // Closed: the icon and the count go into the filter card above, if its last row has room, and the row goes.
+    let slot = key.and_then(|k| card_slot(ui, k, count_w));
     let (rect, count_at) = match slot {
         Some(s) => {
             // From the open row down to nothing, the spacing after it included, so what's under it moves up smoothly and
@@ -4177,25 +4190,16 @@ fn results_row(ui: &mut Ui, key: Option<&str>, note: &str, fact: &str, count: &s
             (rect, Some(s))
         }
         None => {
-            let icon_room = if key.is_some() { NOTE_ICON.x + space::S8 } else { 0.0 };
-            let fact_g = (key.is_some() && !fact.is_empty()).then(|| {
-                let mut job = egui::text::LayoutJob::default();
-                job.append(fact, 0.0, body.clone());
-                wrapped(job, (w - beside - icon_room).min(NOTE_MAX_W))
-            });
-            let closed_h = fact_g.as_ref().map_or(0.0, |g| g.size().y).max(count_h).max(if key.is_some() { NOTE_ICON.y } else { 0.0 });
+            // No room in a card right above: a row of the icon and the count alone.
+            let closed_h = count_h.max(if key.is_some() { NOTE_ICON.y } else { 0.0 });
             let h = egui::lerp(closed_h..=open_h, t).round();
             let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
-            // Closed in its own row: the fact at the left, the icon just left of the count.
             if t < 1.0 && let Some(k) = key {
                 let mut p = ui.painter_at(rect);
                 p.multiply_opacity(1.0 - t);
-                if let Some(g) = fact_g {
-                    p.galley(rect.min, g, pal::DIM);
-                }
                 let line = if count_h > 0.0 { count_h } else { NOTE_ICON.y };
                 let at = Rect::from_min_size(Pos2::new(rect.right() - count_w, rect.top()), Vec2::new(count_w, line));
-                closed_icon(ui, &p, at, k, note, t, force);
+                closed_icon(ui, &p, at, k, note, fact, t, force);
             }
             (rect, None)
         }
@@ -4217,7 +4221,7 @@ fn results_row(ui: &mut Ui, key: Option<&str>, note: &str, fact: &str, count: &s
         if let Some(g) = count_g {
             p.galley(Pos2::new(at.left(), at.center().y - count_h / 2.0), g, pal::DIM);
         }
-        closed_icon(ui, &p, at, k, note, t, force);
+        closed_icon(ui, &p, at, k, note, fact, t, force);
     }
     if t > 0.0 && rect.height() > 0.0 {
         let mut p = ui.painter_at(rect);
@@ -4228,8 +4232,8 @@ fn results_row(ui: &mut Ui, key: Option<&str>, note: &str, fact: &str, count: &s
             let c = open_g.pos_from_cursor(egui::text::CCursor { prefer_next_row: true, ..egui::text::CCursor::new(i) });
             let mark_w = close_mark_width(ui);
             let glyph = Rect::from_min_size(at + c.min.to_vec2(), Vec2::new(mark_w, c.height()));
-            let tip = "Hide this explanation. The info icon left in its place shows it again; Settings › Display can hide them all.";
-            if close_mark(ui, &p, glyph, egui::Id::new(("results-note-close", k)), t, "Hide this explanation", tip) && force.is_none() {
+            let tip = "Hide this text and give its row to the list. The info icon left by the count shows it in its tooltip, and a click on it brings it back; Settings › Display can hide them all.";
+            if close_mark(ui, &p, glyph, egui::Id::new(("results-note-close", k)), t, "Hide this text", tip) && force.is_none() {
                 crate::texts::set_closed(ui.ctx(), k, true);
             }
         }
@@ -4267,11 +4271,12 @@ pub fn closable(ui: &Ui, key: &str) -> f32 {
 }
 
 /// The info icon of a closed note, just left of the count's box `count` (at its right end without a count), level with
-/// it; clickable once the note is all the way closed.
-fn closed_icon(ui: &Ui, p: &egui::Painter, count: Rect, key: &str, note: &str, t: f32, force: Option<bool>) {
+/// it, its tooltip the note and then the fact; clickable once the note is all the way closed.
+#[allow(clippy::too_many_arguments)]
+fn closed_icon(ui: &Ui, p: &egui::Painter, count: Rect, key: &str, note: &str, fact: &str, t: f32, force: Option<bool>) {
     let right = if count.width() > 0.0 { count.left() - space::S8 } else { count.right() };
     let icon_rect = Rect::from_min_size(Pos2::new(right - NOTE_ICON.x, count.center().y - NOTE_ICON.y / 2.0), NOTE_ICON);
-    let resp = note_icon_at(ui, p, icon_rect, egui::Id::new(("results-note-open", key)), note, t <= 0.0);
+    let resp = note_icon_at(ui, p, icon_rect, egui::Id::new(("results-note-open", key)), note, fact, t <= 0.0);
     if resp.clicked() && force.is_none() {
         crate::texts::set_closed(ui.ctx(), key, false);
     }
@@ -4286,14 +4291,13 @@ fn card_slot(ui: &Ui, key: &str, count_w: f32) -> Option<Rect> {
     let was = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
     let need = NOTE_ICON.x + if count_w > 0.0 { space::S8 + count_w } else { 0.0 };
     let here = ui.cursor().min.y;
-    let row_right = ui.available_rect_before_wrap().right();
+    // Any card right above counts, as wide as its own column or narrower than the row: its last row's free end is
+    // measured, not assumed.
     let fits = ui.data(|d| d.get_temp::<CardSlot>(card_slot_id())).is_some_and(|s| {
         s.pass == ui.ctx().cumulative_pass_nr()
             && s.layer == ui.layer_id()
             && here >= s.card_bottom - 0.5
             && here - s.card_bottom <= SLOT_REACH
-            // The card spans the row: its inner edge sits its padding in from the row's right end.
-            && (s.free.right() + space::S20 - row_right).abs() < 2.0
             && s.free.width() - SLOT_GAP >= need + if was { 0.0 } else { SLOT_HYSTERESIS }
     });
     if fits != was {
@@ -4309,14 +4313,14 @@ fn card_slot(ui: &Ui, key: &str, count_w: f32) -> Option<Rect> {
 pub fn note_icon(ui: &mut Ui, key: &str, note: &str) -> Response {
     let (rect, _) = ui.allocate_exact_size(NOTE_ICON, Sense::hover());
     let p = ui.painter().clone();
-    let resp = note_icon_at(ui, &p, rect, egui::Id::new(("results-note-open", key)), note, true);
+    let resp = note_icon_at(ui, &p, rect, egui::Id::new(("results-note-open", key)), note, "", true);
     if resp.clicked() {
         crate::texts::set_closed(ui.ctx(), key, false);
     }
     resp
 }
 
-fn note_icon_at(ui: &Ui, p: &egui::Painter, rect: Rect, id: egui::Id, note: &str, active: bool) -> Response {
+fn note_icon_at(ui: &Ui, p: &egui::Painter, rect: Rect, id: egui::Id, note: &str, fact: &str, active: bool) -> Response {
     let resp = ui.interact(rect.expand(3.0), id, if active { Sense::click() } else { Sense::hover() });
     resp.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Show the explanation"));
     let ink = if resp.hovered() { pal::TEXT } else { pal::DIM };
@@ -4326,7 +4330,9 @@ fn note_icon_at(ui: &Ui, p: &egui::Painter, rect: Rect, id: egui::Id, note: &str
     }
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_ui(|ui| {
         ui.set_max_width(380.0);
-        ui.add(egui::Label::new(role::BODY.paragraph(note)).wrap());
+        for text in [note, fact].into_iter().filter(|t| !t.trim().is_empty()) {
+            ui.add(egui::Label::new(role::BODY.paragraph(text)).wrap());
+        }
         ui.add(egui::Label::new(CAPTION.text("Click to show it here again.")));
     })
 }
@@ -4868,15 +4874,32 @@ mod tests {
     /// `fact`) and its count, then a line, as the pages lay them out. Returns whether the note's icon sat in the card,
     /// where the line under the note started, and where it starts with no note at all.
     fn slot_frame(ctx: &egui::Context, time: f64, width: f32, control: f32, fact: &str) -> (bool, f32, f32) {
+        slot_frame_with(ctx, time, width, control, None, "Markets selling Gold within 100 ly, cheapest first.", fact)
+    }
+
+    /// [`slot_frame`] with the card `card_w` wide (the row's width for `None`) and any note (empty: a [`results_line`]).
+    fn slot_frame_with(ctx: &egui::Context, time: f64, width: f32, control: f32, card_w: Option<f32>, note: &str, fact: &str) -> (bool, f32, f32) {
         let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 400.0))), time: Some(time), ..Default::default() };
         let (mut under, mut bare) = (0.0, 0.0);
         let mut out = ctx.run_ui(input, |ui| {
-            filter_card(ui, |f| {
-                f.field("Commodity", "", |ui| ui.add_sized([control, FIELD_H], egui::Label::new("Gold")));
-            });
+            let card = |ui: &mut Ui| {
+                filter_card(ui, |f| {
+                    f.field("Commodity", "", |ui| ui.add_sized([control, FIELD_H], egui::Label::new("Gold")));
+                });
+            };
+            match card_w {
+                Some(w) => {
+                    ui.allocate_ui_with_layout(egui::vec2(w, 0.0), Layout::top_down(Align::Min), card);
+                }
+                None => card(ui),
+            }
             ui.add_space(space::S12);
             bare = ui.cursor().min.y;
-            results_note(ui, "test.slot", "Markets selling Gold within 100 ly, cheapest first.", fact, "28 results in 1.1 ms");
+            if note.is_empty() {
+                results_line(ui, "test.slot", fact, "28 results in 1.1 ms");
+            } else {
+                results_note(ui, "test.slot", note, fact, "28 results in 1.1 ms");
+            }
             under = ui.cursor().min.y;
             ui.label("under");
         });
@@ -4912,12 +4935,39 @@ mod tests {
         }
         assert!(!last.0, "no room in the card");
         assert!(last.1 > last.2 + NOTE_ICON.y - 0.5);
-        // A fact that stays keeps its row, with the icon by the count.
+        // One mark closes a note and its fact together: no row either.
         let ctx = closed_ctx();
         for i in 0..4 {
             last = slot_frame(&ctx, f64::from(i) * 0.016, 900.0, 200.0, "The best 200 are listed.");
         }
-        assert!(!last.0, "a fact keeps the row");
+        assert!(last.0, "a note with a fact left a row: {last:?}");
+        // A line that is only a fact closes the same way.
+        let ctx = closed_ctx();
+        for i in 0..4 {
+            last = slot_frame_with(&ctx, f64::from(i) * 0.016, 900.0, 200.0, None, "", "The latest 22 lines, back to 26 Oct 2026.");
+        }
+        assert!(last.0, "a closed fact line left a row: {last:?}");
+        // A card narrower than the row (in a column of its own): its last row is measured, and the row goes too.
+        let ctx = closed_ctx();
+        for i in 0..4 {
+            last = slot_frame_with(&ctx, f64::from(i) * 0.016, 1300.0, 200.0, Some(750.0), "Markets buying Tritium within 50 ly.", "");
+        }
+        assert!(last.0, "a narrower card left a row: {last:?}");
+    }
+
+    #[test]
+    fn a_line_without_a_key_keeps_its_row_and_has_no_mark() {
+        let ctx = closed_ctx();
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 300.0))), ..Default::default() };
+        let mut h = 0.0;
+        let mut out = ctx.run_ui(input, |ui| {
+            let top = ui.cursor().min.y;
+            results_line_open(ui, "Nothing ticked to buy: tick what you need on the shopping list.", "");
+            h = ui.cursor().min.y - top;
+        });
+        out.textures_delta.clear();
+        assert!(h >= role::BODY.line - 0.5, "kept: {h}");
+        assert!(ctx.read_response(egui::Id::new(("results-note-close", ""))).is_none());
     }
 
     #[test]

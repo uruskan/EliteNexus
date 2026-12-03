@@ -211,16 +211,16 @@ or discussions). Smaller releases follow this one; faster market searches and a 
   own.
 
 ### Added
-- **Texts you've read can go.** The sentence under a page's filters that says what the view shows has a small × after
-  it: closed, the line goes, and an info icon beside the result count (which moves up into the filters' card) shows the
-  sentence when you hover it and brings it back when you click it. Blue banners with news (Accounts & sync's promise,
+- **Texts you've read can go.** The sentences under a page's filters (what the view shows, and facts about the result
+  such as "The best 200 are listed") end in a small ×: closed, they go together with their line, and an info icon
+  moves up with the result count into the filters' card, showing them when you hover it and bringing them back when you
+  click it. Blue banners with news (Accounts & sync's promise,
   a decommissioned carrier) close for good with an × at their top right; "The game is running" on HUD & cockpit
   closes to a small sign while you play. The legend under Market's lists of what the price dots' colours mean closes
   too, under every list at once, and gives the lists its row; each dot's tooltip says what its colour means. Closed
   stays closed after a restart. Settings › Display has **Hide explanations**, to start every such sentence closed (a
   line under a page's title that only says what the page is then moves into the title's tooltip), and **Show closed
-  texts again**. Warnings, what to do now and facts about the results (a widened search, only the first
-  100 listed) stay.
+  texts again**. Warnings and lines that say what to do now stay.
 - **Exploration › Current system** can show bodies in system-map order or newest activity first. Automatic, basic,
   FSS and DSS activity has badges and dates in Newest First, where mapping moves the same body back to the top.
 

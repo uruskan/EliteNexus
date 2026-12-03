@@ -797,7 +797,7 @@ fn one_view(ui: &mut Ui, gs: &GameState, st: &mut BuyUi, spansh: &Spansh, rt: &t
     }
     let idle = match st.item {
         Some(item) => {
-            widgets::results_line(ui, &format!("{} · {}", item.name(), item.kind()), &found_count(&st.one_job));
+            widgets::results_line(ui, "fleet.buy-one", &format!("{} · {}", item.name(), item.kind()), &found_count(&st.one_job));
             if let Some(u) = item.need().unlock {
                 ui.add_space(space::S8);
                 widgets::banner(ui, Tone::Warn, &format!("{}:", u.label()), u.explain());
@@ -842,7 +842,7 @@ fn build_view(ui: &mut Ui, gs: &GameState, st: &mut BuyUi, spansh: &Spansh, rt: 
     };
     // Nothing ticked says what to do now, so it stays; the view's description may be closed.
     if wanted == 0 {
-        widgets::results_line(ui, what, &found_count(&st.job));
+        widgets::results_line_open(ui, what, &found_count(&st.job));
     } else {
         widgets::results_note(ui, "fleet.buy-build", what, "", &found_count(&st.job));
     }
