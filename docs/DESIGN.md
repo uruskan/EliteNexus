@@ -166,6 +166,18 @@ Inter, bundled, in its static weights. The canvas's 550 is Medium and its 650 is
 4. **Content:** cards in a responsive row (`widgets::cards`), 16 apart; one hero figure per view at most.
 5. **Notes:** sources and caveats inside the card they explain, at its end, as an `explain` row (closed until clicked); a one-line credit or source as a `footnote` in that card. Nothing lies loose under the last card.
 
+**The sidebar** floats 10 from the window's edges on `SIDEBAR`: 248 wide with the pages' names under their group
+labels, or a 68-pt rail of icons (`App::sidebar`, `wide`). The rail loses nothing but room: each icon's tooltip names
+its page, the current page keeps its `CARD_HI` row and turns its icon `ACCENT`, the app's tile says the version, a newer
+version is an `ACCENT` arrow under the tile, and the commander's initials keep their tooltip and click. Which one shows
+is Settings › Display › Sidebar (`settings::SidebarSize`: Automatic, Full, Icons; Automatic is the rail under 1180 pt,
+`ICONS_BELOW_WIDTH`). A handle on the sidebar's edge (`sidebar_handle`) switches it by hand: a 14-pt caret halfway
+down, in the gap between sidebar and page so it never covers the page, `DIM` at rest and `TEXT` on a 16 by 40
+`CARD_HI` chip under the pointer or with keyboard focus (an `ACCENT` ring then), pointing the way the sidebar will
+go; the whole gap, 64 high, takes the click. A click sets Full or Icons, the opposite of what shows, so it works in a
+window of any size, and the choice is saved; Automatic comes back only through Settings. No animation: the panel
+changes width in one frame. The page's side margins follow the window (28, or 24 under 1180 pt), not the sidebar.
+
 **Texts that close.** Room is what a page is shortest of, and a commander reads a page's explanation once. So a sentence
 that only says what a view shows or how to read it (`results_note`) and blue news (`info_banner`, `progress_banner`, `state_banner`) can
 be closed, and stay closed across starts; Settings › Display hides every explanation at once, or brings back all that

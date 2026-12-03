@@ -17,10 +17,15 @@ coffee. Settings › About links GitHub Sponsors too.
 
 ## The window
 
-The **sidebar** on the left lists every page; on narrow windows it shrinks to icons (hover for names). In a short
-window its rows close up, and the list scrolls only when even that isn't enough. At its foot is your commander: name,
-**In game** or **Offline**, and the current system (hover for ship and situation, click for the Dashboard). Your fuel
-is on the Dashboard's ship card.
+The **sidebar** on the left lists every page; on narrow windows (under 1180 pt) it shrinks to icons. The small arrow
+on its edge, halfway down, folds it to icons or opens it to page names whenever you like, in any size of window, and
+Elite Nexus remembers your choice; **Settings › Display › Sidebar** shows it as Page names or Icons only, and is the
+only way back to Automatic (icons in a narrow window, names in a wide one). The arrow can also be reached with Tab and
+pressed with Enter. With icons only, nothing is lost: hover an icon for its page's name, the page you're on keeps its
+highlight, the app's tile says the version, a newer version shows as a blue arrow under it, and the commander at the
+foot is a circle with your initials (hover for name, ship and system). In a short window its rows close up, and the
+list scrolls only when even that isn't enough. At its foot is your commander: name, **In game** or **Offline**, and
+the current system (hover for ship and situation, click for the Dashboard). Your fuel is on the Dashboard's ship card.
 
 Each page has a large title with a line under it saying where you are or where the page's data comes from, and the
 **toolbar** at the top right shows, left to right: your credits, the live market feed (**EDDN n/min**, messages in

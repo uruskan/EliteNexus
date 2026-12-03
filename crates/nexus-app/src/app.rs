@@ -73,6 +73,9 @@ pub struct NexusApp {
     notices: Vec<crate::notices::Notice>,
     /// settings.json couldn't be read (or copied aside), so it isn't saved over this run.
     settings_read_only: bool,
+    /// `--tab sidebar-full` / `sidebar-icons` (`-hover`: the edge's arrow drawn hovered): the sidebar for a screenshot,
+    /// never saved.
+    sidebar_shot: Option<(crate::settings::SidebarSize, bool)>,
     data_dir: PathBuf,
     page: Page,
     toasts: Vec<Toast>,
@@ -243,11 +246,21 @@ impl NexusApp {
         // Test runs never check for updates; `--tab update` and its siblings show the update's states.
         let update = crate::update::Updater::new(live_run, &mut settings.updates, ov.updated_from.clone(), &data_dir, rt.handle().clone(), shot_tab.as_deref());
         let restarted = ov.updated_from.is_some();
+        let sidebar_shot = shot.as_ref().and(ov.tab.as_deref()).and_then(|t| {
+            use crate::settings::SidebarSize as S;
+            let (name, hover) = t.strip_suffix("-hover").map_or((t, false), |n| (n, true));
+            match name {
+                "sidebar-full" => Some((S::Full, hover)),
+                "sidebar-icons" => Some((S::Icons, hover)),
+                _ => None,
+            }
+        });
         NexusApp {
             core,
             settings,
             notices,
             settings_read_only,
+            sidebar_shot,
             data_dir,
             page,
             // `--demo` screenshots show one banner so its design can be checked.
@@ -509,10 +522,8 @@ impl NexusApp {
         let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)));
         let ui = &mut ui;
         sidebar_app(ui, wide);
-        if wide {
-            // A newer version, under the app's name; a click brings its banner back (update.rs).
-            self.update.sidebar_line(ui, &self.settings.updates, SIDEBAR_NAME_X);
-        }
+        // A newer version, under the app's name (on the rail its icon alone); a click brings its banner back (update.rs).
+        self.update.sidebar_line(ui, &self.settings.updates, if wide { Some(SIDEBAR_NAME_X) } else { None });
         // The status first and let go: the core thread locks the model, then the status.
         let (phase_live, last_live) = {
             let status = self.core.status.read();
@@ -1396,7 +1407,11 @@ const SIDEBAR_NAME_X: f32 = 8.0 + 32.0 + 11.0;
 
 fn sidebar_app(ui: &mut Ui, wide: bool) {
     const TILE: f32 = 32.0;
-    let (row, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 2.0 + TILE + 10.0), Sense::hover());
+    let (row, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 2.0 + TILE + 10.0), Sense::hover());
+    if !wide {
+        // The rail has no room for the name and version: the tile says them.
+        resp.on_hover_text(format!("Elite Nexus {}", env!("CARGO_PKG_VERSION")));
+    }
     let left = if wide { row.left() + 8.0 } else { row.center().x - TILE / 2.0 };
     let tile = Rect::from_min_size(egui::pos2(left, row.top() + 2.0), Vec2::splat(TILE));
     let p = ui.painter();
@@ -1507,6 +1522,35 @@ fn nav_item(ui: &mut Ui, page: Page, selected: bool, wide: bool, height: f32) ->
         p.text(rect.center(), Align2::CENTER_CENTER, page.icon(), glyph, if selected { pal::ACCENT } else { pal::DIM });
         resp.on_hover_text(page.label()).clicked()
     }
+}
+
+/// The arrow on the sidebar's edge, halfway down, in the gap (`gap` wide) between the sidebar (`panel`) and the page, so
+/// it never covers the page: a `DIM` chevron at rest, `TEXT` on a chip under the pointer, pointing the way the sidebar
+/// goes. Reachable with Tab; Enter or Space clicks it. `hover`: drawn hovered, for screenshots. True when clicked.
+fn sidebar_handle(ctx: &egui::Context, panel: Rect, gap: f32, full: bool, hover: bool) -> bool {
+    // The chip 16 by 40, 3 from the sidebar; the pointer catches the whole gap 64 high.
+    const CHIP: Vec2 = Vec2::new(16.0, 40.0);
+    let hit = Rect::from_center_size(egui::pos2(panel.right() + gap / 2.0, panel.center().y), Vec2::new(gap, 64.0));
+    egui::Area::new(egui::Id::new("sidebar-handle"))
+        .fixed_pos(hit.min)
+        .order(egui::Order::Middle)
+        .show(ctx, |ui| {
+            let (rect, resp) = ui.allocate_exact_size(hit.size(), Sense::click());
+            let (label, tip) = if full { (icon::CARET_LEFT, "Show icons only") } else { (icon::CARET_RIGHT, "Show page names") };
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
+            let chip = Rect::from_min_size(egui::pos2(rect.left() + 3.0, rect.center().y - CHIP.y / 2.0), CHIP);
+            let lit = hover || resp.hovered() || resp.has_focus();
+            let p = ui.painter();
+            if lit {
+                p.rect_filled(chip, corner::CONTROL, pal::CARD_HI);
+            }
+            if resp.has_focus() {
+                p.rect_stroke(chip, corner::CONTROL, Stroke::new(2.0, pal::ACCENT), egui::StrokeKind::Inside);
+            }
+            p.text(chip.center(), Align2::CENTER_CENTER, label, egui::FontId::proportional(14.0), if lit { pal::TEXT } else { pal::DIM });
+            resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+        })
+        .inner
 }
 
 /// A page's title and the line under it: where you are, or where its data comes from.
@@ -1700,16 +1744,23 @@ impl NexusApp {
         if ctx.input(|i| i.viewport().minimized == Some(true)) {
             return;
         }
-        // Responsive: a full sidebar on wide windows, an icon rail on narrow ones.
-        let wide = ui.ctx().content_rect().width() >= 1180.0;
+        // The sidebar with the pages' names or an icon rail: Settings › Display › Sidebar and the arrow on its edge
+        // choose; Automatic gives the rail in a narrow window. The page's margins follow the window, not the sidebar.
+        let window_w = ui.ctx().content_rect().width();
+        let (sidebar, shot_hover) = self.sidebar_shot.unwrap_or((self.settings.sidebar, false));
+        let wide = sidebar.full(window_w);
         // The sidebar 248 wide (a 68-pt rail), 10 from the window's edges; the page 28 from it and the window's top.
-        egui::Panel::left("nav")
+        let nav = egui::Panel::left("nav")
             .exact_size(if wide { 258.0 } else { 78.0 })
             .resizable(false)
             .show_separator_line(false)
             .frame(Frame::new().fill(pal::WINDOW).inner_margin(Margin { left: 10, right: 0, top: 10, bottom: 10 }))
             .show(ui, |ui| self.sidebar(ui, wide));
-        let side = if wide { 28 } else { 24 };
+        let side = if window_w >= crate::settings::SidebarSize::ICONS_BELOW_WIDTH { 28 } else { 24 };
+        if sidebar_handle(&ctx, nav.response.rect, side as f32, wide, shot_hover) && self.sidebar_shot.is_none() {
+            self.settings.sidebar = crate::settings::SidebarSize::toggled(wide);
+            self.settings_dirty = Some(Instant::now());
+        }
         // Compact header and tabs (Settings › Display › Header and tabs): the window's size in points decides
         // Automatic; pages and widgets::tabs read it from the context this frame. Compact, the page starts 12 higher.
         let compact = self.settings.header.compact(ctx.content_rect().size());

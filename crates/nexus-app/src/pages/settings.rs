@@ -295,6 +295,14 @@ fn display(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
         g.stacked("Header and tabs", &detail, |ui| {
             changed |= widgets::segmented(ui, &mut s.header, &[(H::Automatic, "Automatic"), (H::Compact, "Compact"), (H::Roomy, "Roomy")]);
         });
+        use crate::settings::SidebarSize as Sb;
+        let detail = format!(
+            "The arrow on the sidebar's edge switches between page names and icons only, and the choice stays. Automatic, icons only in a window narrower than {} pt, comes back only here.",
+            Sb::ICONS_BELOW_WIDTH
+        );
+        g.stacked("Sidebar", &detail, |ui| {
+            changed |= widgets::segmented(ui, &mut s.sidebar, &[(Sb::Automatic, "Automatic"), (Sb::Full, "Page names"), (Sb::Icons, "Icons only")]);
+        });
         let tip ="The sentence under a page's filters that says what the view shows starts closed, leaving an info icon beside the results: hover it to read the sentence, click it to bring that one back. Facts about the results, such as how far a search was widened, always show; so do banners.";
         if g.row("Hide explanations", "Sentences that only describe a page start closed; the info icon beside the results still has them.", |ui| widgets::switch(ui, &mut hide).on_hover_text(tip).changed()) {
             crate::texts::update(&ctx, |t| t.hide_explanations = hide);

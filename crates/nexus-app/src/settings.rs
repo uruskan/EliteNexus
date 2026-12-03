@@ -24,6 +24,8 @@ pub struct Settings {
     pub ui_scale: f32,
     /// Settings › Display › Header and tabs: compact in a small window (Automatic), always, or never.
     pub header: HeaderSize,
+    /// Settings › Display › Sidebar, and the arrow on the sidebar's edge: page names, icons only, or by the window.
+    pub sidebar: SidebarSize,
     /// Exploration: bodies worth at least this (mapped) are highlighted.
     pub high_value_threshold: i64,
     /// Copy the next route system to the clipboard after each jump.
@@ -136,6 +138,39 @@ impl HeaderSize {
             HeaderSize::Roomy => false,
             HeaderSize::Automatic => window.x < Self::COMPACT_BELOW_WIDTH || window.y < Self::COMPACT_BELOW_HEIGHT,
         }
+    }
+}
+
+/// The sidebar: the pages with their names (Full, 248 pt) or a rail of icons (Icons, 68 pt). Automatic shows the rail in
+/// a narrow window ([`SidebarSize::full`]). The arrow on the sidebar's edge picks Full or Icons; Automatic comes back
+/// only through Settings › Display.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SidebarSize {
+    Full,
+    Icons,
+    /// Last, so that a value this version doesn't know reads as Automatic.
+    #[default]
+    #[serde(other)]
+    Automatic,
+}
+
+impl SidebarSize {
+    /// Automatic shows the icon rail in a window less than this many points wide.
+    pub const ICONS_BELOW_WIDTH: f32 = 1180.0;
+
+    /// Whether the sidebar shows the pages' names in a window `width` points wide.
+    pub fn full(self, width: f32) -> bool {
+        match self {
+            SidebarSize::Full => true,
+            SidebarSize::Icons => false,
+            SidebarSize::Automatic => width >= Self::ICONS_BELOW_WIDTH,
+        }
+    }
+
+    /// What the arrow on the sidebar's edge sets: the opposite of what shows (`full`), whatever the window's size.
+    pub fn toggled(full: bool) -> SidebarSize {
+        if full { SidebarSize::Icons } else { SidebarSize::Full }
     }
 }
 
@@ -268,6 +303,7 @@ impl Default for Settings {
             toast_seconds: 7.0,
             ui_scale: 1.0,
             header: HeaderSize::Automatic,
+            sidebar: SidebarSize::Automatic,
             high_value_threshold: 1_000_000,
             auto_copy_next_system: true,
             auto_page: false,
@@ -647,6 +683,39 @@ mod tests {
         // Forced, the window doesn't matter.
         assert!(HeaderSize::Compact.compact(egui::vec2(3840.0, 2160.0)));
         assert!(!HeaderSize::Roomy.compact(egui::vec2(800.0, 600.0)));
+    }
+
+    #[test]
+    fn sidebar_arrow_picks_the_opposite_and_it_survives_a_restart() {
+        // Automatic: today's rule, the rail under 1180 pt.
+        assert!(SidebarSize::Automatic.full(1600.0));
+        assert!(SidebarSize::Automatic.full(SidebarSize::ICONS_BELOW_WIDTH));
+        assert!(!SidebarSize::Automatic.full(1179.0));
+        assert!(!SidebarSize::Automatic.full(1000.0));
+        // Chosen, the window doesn't matter: names in a narrow window, icons in a wide one.
+        assert!(SidebarSize::Full.full(800.0));
+        assert!(!SidebarSize::Icons.full(3840.0));
+        // The arrow sets the opposite of what shows, so it works from Automatic at any size; twice is back where it was.
+        for (start, width) in [(SidebarSize::Automatic, 1600.0), (SidebarSize::Automatic, 1000.0), (SidebarSize::Full, 1000.0), (SidebarSize::Icons, 1600.0)] {
+            let shown = start.full(width);
+            let once = SidebarSize::toggled(shown);
+            assert_eq!(once.full(width), !shown);
+            assert_eq!(SidebarSize::toggled(once.full(width)).full(width), shown);
+        }
+        // Old files and values this version doesn't know read as Automatic.
+        let read = |json: &str| serde_json::from_str::<Settings>(json).map(|s| s.sidebar).ok();
+        assert_eq!(read("{}"), Some(SidebarSize::Automatic));
+        assert_eq!(read(r#"{"sidebar":"icons"}"#), Some(SidebarSize::Icons));
+        assert_eq!(read(r#"{"sidebar":"full"}"#), Some(SidebarSize::Full));
+        assert_eq!(read(r#"{"sidebar":"floating"}"#), Some(SidebarSize::Automatic));
+        // Saved and read back: the choice is there after a restart.
+        let d = Dir::new("sidebar");
+        for choice in [SidebarSize::Icons, SidebarSize::Full, SidebarSize::Automatic] {
+            Settings { sidebar: choice, ..Settings::default() }.save(&d.0);
+            let (back, problem) = Settings::load(&d.0);
+            assert!(problem.is_none());
+            assert_eq!(back.sidebar, choice);
+        }
     }
 
     /// The Frontier Forums case: a network folder typed in by hand with single backslashes, which JSON can't read.

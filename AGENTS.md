@@ -125,7 +125,8 @@ a layout changes.
   `journal-open`, `journal-search:Sol`, `travel`, `docking`, `ledger` (Logbook: that tab; `journal-open`: Every event
   with the newest event's JSON open; `journal-search:Sol`: with a search of every line for those words, run on the
   first frame), `sync` (Accounts & sync with every service on and sample states, from a copy never saved or
-  applied), `welcome` (any page: the first-run welcome sheet), `support`, `support-close` (any page: the support card shown at
+  applied), `welcome` (any page: the first-run welcome sheet), `sidebar-full`, `sidebar-icons` (any page: the sidebar with page
+names or as the icon rail whatever the window's size, never saved; add `-hover` for its edge's arrow drawn hovered), `support`, `support-close` (any page: the support card shown at
   each start, which screenshot runs otherwise never show; its countdown running, or over with Close showing), `update`,
   `update-blocked`, `update-download`, `update-ready`, `update-failed`, `update-notes`, `updated` (any page: the update
   banner's states, a next version made up, the notes from CHANGELOG.md; with `-Page Settings`, About's Updates row too), `display` (Settings scrolled to its Display card: Hide explanations, Show closed texts again), `glare`, `cockpit` or a preset name such as `mocha` (Hud: that tab, or HUD colours starting from that
