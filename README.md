@@ -121,12 +121,15 @@ else's report, idea or help. Thank you, commanders.
 * **[Za-Pa-Al](https://github.com/Za-Pa-Al)**: Windows speech (SAPI) as a second voice engine, with a voice picker
   ([PR #15](https://github.com/uruskan/EliteNexus/pull/15)), and browsing Find commodity by category, with rare
   goods as one entry ([PR #16](https://github.com/uruskan/EliteNexus/pull/16)).
+* **[MrProSpectrumPT](https://github.com/MrProSpectrumPT)**: Exploration › Current system in Newest First order
+  ([PR #25](https://github.com/uruskan/EliteNexus/pull/25)), and the fix for the window that grew and closed when
+  moved between screens with different display scales ([PR #27](https://github.com/uruskan/EliteNexus/pull/27)).
 
 **Sponsors**
 
 * **[sjgarth](https://github.com/sjgarth)** (Alvarrune on the Frontier Forums),
-  **[mkulicke](https://github.com/mkulicke)** and **[Joseph-Davila](https://github.com/Joseph-Davila)** on GitHub
-  Sponsors, and the sponsors who chose to stay anonymous.
+  **[mkulicke](https://github.com/mkulicke)**, **[Joseph-Davila](https://github.com/Joseph-Davila)** and
+  **[ejms07](https://github.com/ejms07)** on GitHub Sponsors, and the sponsors who chose to stay anonymous.
 * **yazcamapp** ([yazcam.com](https://yazcam.com/))
 * **NK**
 * **NetworX**
@@ -135,6 +138,9 @@ else's report, idea or help. Thank you, commanders.
 * **Quwartos Grimmbart**
 * **Matt**
 * **CMDR Suganami**
+* **Ollie**
+* **CMDR Alter Drac**
+* **Turbospark**
 
   They bought a coffee, and so did others who left no name: thank you too.
 
@@ -157,13 +163,16 @@ else's report, idea or help. Thank you, commanders.
   ([issue #19](https://github.com/uruskan/EliteNexus/issues/19)).
 * **[WadRail](https://github.com/WadRail)**: sold exobiology data that stayed listed as unsold, and the journal lines
   that showed the game logging sales without their samples
-  ([issue #20](https://github.com/uruskan/EliteNexus/issues/20)).
+  ([issue #20](https://github.com/uruskan/EliteNexus/issues/20)); the long sample list and the cut-off genus chips
+  on Exobiology › This system ([discussion #21](https://github.com/uruskan/EliteNexus/discussions/21)).
 * **[chrisvfritz](https://github.com/chrisvfritz)**: the Merc blueprints that were missing from Engineering
   ([issue #10](https://github.com/uruskan/EliteNexus/issues/10)).
 * **[nEo-1664](https://github.com/nEo-1664)**: a long unsold exobiology list that pushed the rest of the page down,
   which now scrolls inside its card ([issue #24](https://github.com/uruskan/EliteNexus/issues/24)).
 * **[yqol](https://github.com/yqol)**: the crash log of a graphics card that reset under Elite Nexus
   ([issue #22](https://github.com/uruskan/EliteNexus/issues/22)).
+* **[MightyHalfGinger](https://github.com/MightyHalfGinger)**: the tiny module lists in Fleet › Plan a loadout
+  ([issue #30](https://github.com/uruskan/EliteNexus/issues/30)).
 
 **Bug reports and ideas on the Frontier Forums**
 
