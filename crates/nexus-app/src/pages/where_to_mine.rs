@@ -388,7 +388,7 @@ fn near_you(ui: &mut Ui, gs: &GameState, st: &mut WhereUi, spansh: &nexus_spansh
 /// The bodies found near you: the results line, then a panel with Tour and the table, sorted as asked.
 #[allow(clippy::too_many_arguments)]
 fn near_results(ui: &mut Ui, gs: &GameState, found: &Found, q: &Query, order: Order, shown: &mut usize, took: Option<std::time::Duration>, action: &mut Option<Action>) {
-    widgets::results_line(ui, &found_line(found, q), &took_words(found.list.len(), "body", "bodies", took));
+    widgets::results_line(ui, "mining.where", &found_line(found, q), &took_words(found.list.len(), "body", "bodies", took));
     ui.add_space(space::S12);
     if found.list.is_empty() {
         widgets::card(ui, "", |ui| {
@@ -738,7 +738,7 @@ fn route_results(ui: &mut Ui, gs: &GameState, found: &Found, q: &Query, stops_as
     if empty > 0 {
         line.push_str(&format!(" {empty} stretch{} had none.", if empty == 1 { "" } else { "es" }));
     }
-    widgets::results_line(ui, &line, &took_words(stops.len(), "stop", "stops", took));
+    widgets::results_line(ui, "mining.route", &line, &took_words(stops.len(), "stop", "stops", took));
     ui.add_space(space::S12);
     let mut follow = false;
     widgets::panel(

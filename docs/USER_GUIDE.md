@@ -78,17 +78,18 @@ comma works too (19,6). Every Market tab, Exploration › Find valuable
 bodies and the Navigation planners work this way, including everything the original tools offer, such as Spansh's
 routing algorithm and neutron or injection choices. Elsewhere, advanced settings are one click away under **› Options**.
 
-Texts you've read can go, to give the page room. The sentence under a page's filters that says what the view shows has
-a small **×** after its last word: click it and the sentence closes, leaving an **info icon** beside the result count
-(hover it to read the sentence, click it to bring it back); when nothing else was on that line, the icon and the count
-move up into the filters' card and the line goes. A blue banner with news, such as the promise on Accounts &
+Texts you've read can go, to give the page room. The sentences under a page's filters, what the view shows and facts
+about the result (how far a search reached, that only the first 100 are listed), end in a small **×**: click it and
+they close together, the line goes, and an **info icon** moves up with the result count into the right end of the
+filters' card (hover it to read the sentences, click it to bring them back). Only when the card has no room left do
+the icon and the count keep a line of their own. One line stays open: one that tells you what to do
+(Fleet › Where to buy's "Nothing ticked to buy") or answers a click (Bindings' last export). A blue banner with news, such as the promise on Accounts &
 sync, has an **×** at its top right that closes it for good; a banner about something still going on (work running,
 or the game running while you change its colours) closes to a small sign that stays until it's over: hover it to read
 the banner, click it to open it again. What you close stays closed after a restart. Settings › Display › **Hide
-explanations** starts every such sentence closed (what a page is for is always in its title's tooltip), and **Show
-closed texts again** brings back everything you closed.
-Warnings, what to do now and facts about the results (a search widened to a larger radius, only the first 100 listed,
-how far a search reached) can't be closed.
+explanations** starts every such sentence closed, the facts with them (what a page is for is always in its title's
+tooltip), and **Show closed texts again** brings back everything you closed.
+Warnings and what to do now can't be closed.
 
 ## Pages
 

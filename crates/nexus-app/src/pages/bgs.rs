@@ -84,7 +84,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut BgsPrefs) -> bool {
         (0, _) => String::new(),
         (s, f) => format!("{s} {}, {f} {}", if s == 1 { "system" } else { "systems" }, if f == 1 { "faction" } else { "factions" }),
     };
-    widgets::results_line(ui, &format!("{}.", counting(st.period, since, first)), &count);
+    widgets::results_line(ui, "bgs.counting", &format!("{}.", counting(st.period, since, first)), &count);
     ui.add_space(space::S12);
 
     powerplay(ui, gs, since);

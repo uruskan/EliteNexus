@@ -347,6 +347,7 @@ fn bonus_results(ui: &mut Ui, gs: &GameState, found: &Found, filters: &Filters, 
     let matched = if s.matched >= 10_000 { "10,000+".to_string() } else { group(s.matched as usize) };
     widgets::results_line(
         ui,
+        "exobio.untouched",
         &format!(
             "Within {} ly, Spansh lists {matched} planets where {} can grow. Of the {} nearest (out to {:.0} ly):",
             group(found.radius as usize),
