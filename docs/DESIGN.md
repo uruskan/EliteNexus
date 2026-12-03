@@ -306,7 +306,7 @@ order, each step its own change:
      open markets on a green capsule with a tick, prices otherwise neutral; price columns as wide as their figures over
      every open market, so tiles of one width show the same columns and line up; Avg only while every name fits whole
      beside it, Stock and Demand only while they fit too with at least 180 pt for the name; the tiles in a balanced
-     grid, four as 2 × 2). A tile never shows fewer than five goods rows: lower, the tiles scroll.
+     grid, four as 2 × 2, a column fewer while names would get under 110 pt: no name ever breaks inside a word). A tile never shows fewer than five goods rows: lower, the tiles scroll.
      When a row of tiles would be too low for five rows under the labelled filter card, the tab turns compact: the
      filter card folds into one slim row (Page anatomy 3) and the goods tables take dense rows (24 pt, a 28-pt heading,
      the green capsule still fitting); it's decided from the tab's height, so a window dragged to some size doesn't

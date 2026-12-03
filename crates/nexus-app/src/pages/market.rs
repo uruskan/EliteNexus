@@ -4754,10 +4754,10 @@ fn tile_row_h(dense: bool, two_line: bool) -> (f32, f32) {
     }
 }
 
-/// The lowest a tile `w` wide gets: its head, the table's heading and [`TILE_ROWS`] rows, `gap` apart (the theme's
-/// spacing; dense rows have [`DENSE_GAP`]).
-fn tile_floor(dense: bool, w: f32, gap: f32) -> f32 {
-    let (head, row) = tile_row_h(dense, w < TILE_TWO_LINE_W);
+/// The lowest a tile gets: its head, the table's heading and [`TILE_ROWS`] rows (two-line ones when its names wrap),
+/// `gap` apart (the theme's spacing; dense rows have [`DENSE_GAP`]).
+fn tile_floor(dense: bool, two_line: bool, gap: f32) -> f32 {
+    let (head, row) = tile_row_h(dense, two_line);
     let gap = if dense { DENSE_GAP } else { gap };
     TILE_CHROME_H + head + gap + TILE_ROWS * (row + gap)
 }
@@ -4774,7 +4774,7 @@ fn station_compact(n: usize, w: f32, h: f32, gap: f32, row_gap: f32) -> bool {
     let cols = tile_columns(n, w, area, gap);
     let rows = n.div_ceil(cols) as f32;
     let tile_w = (w - gap * (cols as f32 - 1.0)) / cols as f32;
-    (area - gap * (rows - 1.0)) / rows < tile_floor(false, tile_w, row_gap)
+    (area - gap * (rows - 1.0)) / rows < tile_floor(false, tile_w < TILE_TWO_LINE_W, row_gap)
 }
 
 /// The least room a commodity's name keeps beside Avg, and below which names take two lines.
@@ -4798,6 +4798,10 @@ struct TileCols {
     qty: bool,
     /// The name's column is too narrow for most names on one line: they wrap.
     two_line: bool,
+    /// The price columns: as wide as their figures, narrower only where a single column of tiles is too narrow for a
+    /// name's longest word otherwise (a word is never split).
+    buy_w: f32,
+    sell_w: f32,
 }
 
 /// The widths a goods table's columns need: each as wide as its widest figure or its heading ([`goods_widths`]).
@@ -4810,14 +4814,17 @@ struct TileWidths {
     avg: f32,
     /// The longest name.
     name: f32,
+    /// The longest single word of a name: the narrowest a name's column gets.
+    word: f32,
     /// Between columns.
     gap: f32,
 }
 
 /// A goods table's columns in `w`: the prices always; Avg only while every name still fits whole beside it (its
 /// figure stays in the prices' tooltips); Stock and Demand only while they fit too, with at least [`NAME_ROOM`] for
-/// the name; and names on two lines when the name is left less than [`NAME_MIN`]. A name is cut only when nothing else
-/// can give way.
+/// the name; and names on two lines when the name is left less than [`NAME_MIN`] (only in a single column of tiles:
+/// [`fit_columns`] takes a column fewer first). Even then the name keeps its longest word whole, the prices giving
+/// way. A name is cut only when nothing else can give way.
 fn tile_cols(w: f32, c: TileWidths) -> TileCols {
     let gap = c.gap;
     let whole = c.name.max(NAME_MIN);
@@ -4827,7 +4834,24 @@ fn tile_cols(w: f32, c: TileWidths) -> TileCols {
     let with_qty = name - c.stock - c.demand - gap * 2.0;
     let qty = avg && with_qty >= whole.max(NAME_ROOM);
     let name_w = if qty { with_qty } else { name };
-    TileCols { name_w: name_w.max(60.0), avg, qty, two_line: name_w < NAME_MIN }
+    // Short of a name's longest word: the prices give up what it lacks, half each.
+    let short = (c.word - name_w).max(0.0);
+    TileCols { name_w: name_w.max(c.word), avg, qty, two_line: name_w < NAME_MIN, buy_w: c.buy - short / 2.0, sell_w: c.sell - short / 2.0 }
+}
+
+/// The tiles' padding beside their goods table: the card's margins (16 and 8).
+const TILE_PAD_W: f32 = 16.0 + 8.0;
+
+/// How many columns `n` tiles take in a `w`-wide area, from [`tile_columns`]' `cols`: one fewer while the shared column
+/// widths would leave a tile's names less than [`NAME_MIN`] (names on two lines), down to one; balanced again after.
+/// Wide tiles in fewer columns that scroll beat narrow ones whose names break. `beside` is what a goods table loses to
+/// its tile's padding and scroll bar. Decided from the room and the widths, never from the result.
+fn fit_columns(n: usize, cols: usize, w: f32, gap: f32, beside: f32, widths: TileWidths) -> usize {
+    let mut cols = cols.max(1);
+    while cols > 1 && tile_cols((w - gap * (cols as f32 - 1.0)) / cols as f32 - beside, widths).two_line {
+        cols -= 1;
+    }
+    n.max(1).div_ceil(n.max(1).div_ceil(cols))
 }
 /// How often the open markets are read again from the database while the Station tab shows.
 const TILES_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
@@ -5442,11 +5466,15 @@ fn market_tiles(ui: &mut Ui, gs: &GameState, st: &mut MarketUi) -> Option<Nav> {
     let cx = TileCtx { origin: gs.location.star_pos, prefs: &st.prefs, filter: &filter, best: &best, docked: st.docked_market, flash, dense: compact, widths };
     let area = ui.available_rect_before_wrap();
     let gap = widgets::GAP;
-    let cols = tile_columns(n, area.width(), area.height(), gap);
+    // The tiles' width inside the scroll area's gutter; a goods table loses the tile's padding and its scroll bar.
+    let inner_w = area.width() - widgets::GUTTER;
+    let beside = TILE_PAD_W + ui.spacing().scroll.allocated_width();
+    let cols = fit_columns(n, tile_columns(n, area.width(), area.height(), gap), inner_w, gap, beside, widths);
     let rows = n.div_ceil(cols);
     // The narrowest tile sets the floor (its names may take two lines): every tile shows its five rows.
-    let narrowest = (area.width() - widgets::GUTTER - gap * (cols as f32 - 1.0)) / cols as f32;
-    let tile_h = ((area.height() - gap * (rows as f32 - 1.0)) / rows as f32).max(tile_floor(compact, narrowest, row_gap));
+    let narrowest = (inner_w - gap * (cols as f32 - 1.0)) / cols as f32;
+    let two_line = tile_cols(narrowest - beside, widths).two_line;
+    let tile_h = ((area.height() - gap * (rows as f32 - 1.0)) / rows as f32).max(tile_floor(compact, two_line, row_gap));
     let content_h = tile_h * rows as f32 + gap * (rows as f32 - 1.0);
     let mut sort = TableSort::load(ui, "db-market");
     let mut acted: Option<(u64, TileAction)> = None;
@@ -5727,6 +5755,8 @@ fn goods_widths(ui: &Ui, rows: &[&nexus_galaxy::MarketRow], best: &FxHashMap<Str
         demand: qty_w(|i| trades(i).1.then_some(i.demand), "Demand"),
         avg: text_width(ui, "+999%", NUM).ceil().max(heading_w("Avg")),
         name: rows.iter().map(|i| text_width(ui, &i.name, NAME).ceil()).fold(0.0, f32::max),
+        // A hyphen may end a line too, but a whole word, hyphens and all, is the safe width.
+        word: rows.iter().flat_map(|i| i.name.split_whitespace()).map(|w| text_width(ui, w, NAME).ceil() + 1.0).fold(0.0, f32::max),
         gap: ui.spacing().item_spacing.x,
     }
 }
@@ -5751,6 +5781,7 @@ impl TileWidths {
             demand: self.demand.max(o.demand),
             avg: self.avg.max(o.avg),
             name: self.name.max(o.name),
+            word: self.word.max(o.word),
             gap: self.gap.max(o.gap),
         }
     }
@@ -5782,8 +5813,8 @@ fn tile_table(ui: &mut Ui, m: &StationMarket, cx: &TileCtx, sort: &mut TableSort
         ui.spacing_mut().item_spacing.y = DENSE_GAP;
     }
     let widths = TileWidths { gap: ui.spacing().item_spacing.x, ..cx.widths };
-    let (buy_w, sell_w, stock_w, demand_w, avg_w) = (widths.buy, widths.sell, widths.stock, widths.demand, widths.avg);
     let c = tile_cols(w, widths);
+    let (buy_w, sell_w, stock_w, demand_w, avg_w) = (c.buy_w, c.sell_w, widths.stock, widths.demand, widths.avg);
     let (head_h, row_h) = tile_row_h(cx.dense, c.two_line);
     // Keyed by market and the columns shown: where it was scrolled stays with it when the tiles move.
     widgets::table(ui, &format!("market-tile/{}/{}{}{}", m.station.market_id, u8::from(c.avg), u8::from(c.qty), u8::from(c.two_line)), |t| {
@@ -7072,11 +7103,11 @@ mod tests {
         assert_eq!(tile_columns(5, 1290.0, 698.0, 16.0), 3);
         // A tile never gets lower than its head, its heading and five rows; dense rows let it be lower, two-line names
         // make it taller.
-        let roomy = tile_floor(false, 420.0, 8.0);
+        let roomy = tile_floor(false, false, 8.0);
         assert_eq!(roomy, TILE_CHROME_H + 36.0 + 8.0 + 5.0 * (34.0 + 8.0));
-        assert_eq!(tile_floor(true, 420.0, 8.0), TILE_CHROME_H + 28.0 + DENSE_GAP + 5.0 * (24.0 + DENSE_GAP));
-        assert!(tile_floor(true, 420.0, 8.0) < roomy);
-        assert!(tile_floor(false, 300.0, 8.0) > roomy);
+        assert_eq!(tile_floor(true, false, 8.0), TILE_CHROME_H + 28.0 + DENSE_GAP + 5.0 * (24.0 + DENSE_GAP));
+        assert!(tile_floor(true, false, 8.0) < roomy);
+        assert!(tile_floor(false, true, 8.0) > roomy);
     }
 
     #[test]
@@ -7102,7 +7133,7 @@ mod tests {
     #[test]
     fn goods_columns_give_names_the_room() {
         // A narrow tile keeps the prices, at their own width; the name takes the rest, on two lines when that's little.
-        let widths = TileWidths { buy: 60.0, sell: 60.0, stock: 50.0, demand: 50.0, avg: 46.0, name: 100.0, gap: 8.0 };
+        let widths = TileWidths { buy: 60.0, sell: 60.0, stock: 50.0, demand: 50.0, avg: 46.0, name: 100.0, word: 80.0, gap: 8.0 };
         // Avg gives way before a name is cut: with names 160 wide, a tile that would cut them shows none.
         let long = tile_cols(360.0, TileWidths { name: 160.0, ..widths });
         assert!(!long.avg && !long.two_line && long.name_w >= 160.0);
@@ -7120,6 +7151,29 @@ mod tests {
         // Wide prices (a market with figures in the hundreds of thousands) cost Stock and Demand before the name.
         let dear = tile_cols(560.0, TileWidths { buy: 90.0, sell: 90.0, stock: 70.0, demand: 70.0, ..widths });
         assert!(dear.avg && !dear.qty && dear.name_w >= NAME_ROOM);
+        // Too narrow even for a name's longest word (only in a single column): the prices give way, never the word.
+        let tight = tile_cols(200.0, TileWidths { buy: 84.0, sell: 84.0, word: 90.0, ..widths });
+        assert!(tight.two_line && tight.name_w >= 90.0);
+        assert_eq!(PIN_W + tight.name_w + tight.buy_w + tight.sell_w + 8.0 * 3.0, 200.0);
+    }
+
+    #[test]
+    fn station_takes_fewer_columns_before_names_break() {
+        // Four markets at 1280 × 800 with the list open: two columns of 310-pt tiles would leave the names under
+        // NAME_MIN with wide best-price capsules, so one column of wide tiles that scrolls instead.
+        let wide_prices = TileWidths { buy: 84.0, sell: 92.0, stock: 70.0, demand: 70.0, avg: 46.0, name: 150.0, word: 80.0, gap: 8.0 };
+        let cols = tile_columns(4, 640.0, 470.0, 16.0);
+        assert_eq!(cols, 2);
+        assert_eq!(fit_columns(4, cols, 628.0, 16.0, 36.0, wide_prices), 1);
+        // With narrow prices the same tiles keep names on one line: two columns stay.
+        let cheap = TileWidths { buy: 48.0, sell: 50.0, ..wide_prices };
+        assert_eq!(fit_columns(4, cols, 628.0, 16.0, 36.0, cheap), 2);
+        // Four at 1480 × 920 keep two columns; eight in three columns at 1700 × 1000 go to two, balanced as four rows.
+        assert_eq!(fit_columns(4, 2, 850.0, 16.0, 36.0, wide_prices), 2);
+        assert_eq!(fit_columns(8, 3, 1020.0, 16.0, 36.0, wide_prices), 2);
+        // Never fewer than one, and nothing loaded yet (no widths) changes nothing.
+        assert_eq!(fit_columns(3, 1, 200.0, 16.0, 36.0, wide_prices), 1);
+        assert_eq!(fit_columns(4, 2, 628.0, 16.0, 36.0, TileWidths::default()), 2);
     }
 
     #[test]
