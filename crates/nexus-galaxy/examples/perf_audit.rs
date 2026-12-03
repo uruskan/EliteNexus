@@ -4,7 +4,7 @@
 //! cargo run -p nexus-galaxy --release --example perf_audit -- <db path> --list
 //! cargo run -p nexus-galaxy --release --example perf_audit -- <db path> [--only <part of a name>] [--exact <name>] [--runs 3]
 //! cargo run -p nexus-galaxy --release --example perf_audit -- <db path> --writes [n=2000]   (live-feed write speed, with a reader timed beside it)
-//! cargo run -p nexus-galaxy --release --example perf_audit -- <db path> --stall [hours=720]  (a small search beside a long scan and a write)
+//! cargo run -p nexus-galaxy --release --example perf_audit -- <db path> --stall [hours=720] [--galaxy]  (a small search beside a long scan, 100 ly or the whole galaxy, and a write)
 //! cargo run -p nexus-galaxy --release --example perf_audit -- <db path> --explain <file>     (the plan of each statement in the file)
 //! cargo run -p nexus-galaxy --release --example perf_audit -- <db path> --counts             (rows walked: the same on a busy PC and a quiet one)
 //! ```
@@ -251,11 +251,12 @@ fn writes(db: &GalaxyDb, n: usize, path: &str) {
 /// Does a long scan hold up everything else? An Abnormal prices scan runs on one thread; 100 ms in, one market
 /// report is written (the writer then wants the station index for itself), and this thread times a small search
 /// every 20 ms until the scan ends.
-fn stall(db: &GalaxyDb, hours: f64) {
+/// `radius` `None` scans the whole galaxy (Abnormal prices' default, read through the anomaly indexes).
+fn stall(db: &GalaxyDb, hours: f64, radius: Option<f64>) {
     let scan = {
         let db = db.clone();
         std::thread::spawn(move || {
-            let q = DealQuery { mode: TradeMode::BuyFromStation, origin: Some(ORRERE), max_distance_ly: Some(100.0), min_ratio: 2.0, min_pad: None, include_carriers: true, max_age_hours: Some(hours), cargo_capacity: 720, limit: 200 };
+            let q = DealQuery { mode: TradeMode::BuyFromStation, origin: Some(ORRERE), max_distance_ly: radius, min_ratio: 2.0, min_pad: None, include_carriers: true, max_age_hours: Some(hours), cargo_capacity: 720, limit: 200 };
             let t = Instant::now();
             let n = db.price_deals(&q).map_or(0, |v| v.len());
             (ms(t), n)
@@ -424,7 +425,8 @@ fn main() {
         return;
     }
     if args.iter().any(|a| a == "--stall") {
-        stall(&db, arg("--stall").and_then(|s| s.parse().ok()).unwrap_or(720.0));
+        let radius = if args.iter().any(|a| a == "--galaxy") { None } else { Some(100.0) };
+        stall(&db, arg("--stall").and_then(|s| s.parse().ok()).unwrap_or(720.0), radius);
         return;
     }
     let all = tests(&db);
