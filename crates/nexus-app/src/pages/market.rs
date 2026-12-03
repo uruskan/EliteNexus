@@ -4982,13 +4982,14 @@ fn market_list(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi) {
         egui::ScrollArea::vertical().id_salt("station-list-scroll").auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             let tiles = &st.prefs.tiles;
-            // The station you're docked at, or else the last market the game showed you.
+            // The station you're docked at (one row, the line under its name saying so: no heading of its own, so the
+            // list starts a line higher), or else the last market the game showed you.
             let docked = gs.location.station.as_ref().filter(|s| gs.location.docked && s.market_id != 0);
             match (docked, &gs.market) {
                 (Some(s), _) => {
-                    list_heading(ui, "Docked at", |_| {});
                     let carrier = s.station_type.eq_ignore_ascii_case("FleetCarrier");
-                    if list_row(ui, &s.name, list_icon(carrier, Some(&s.station_type)), None, &plain(&gs.location.system), tiles.contains(&s.market_id), true).clicked() {
+                    let line = plain(&format!("Docked here · {}", gs.location.system));
+                    if list_row(ui, &s.name, list_icon(carrier, Some(&s.station_type)), None, &line, tiles.contains(&s.market_id), true).clicked() {
                         open.push(s.market_id);
                     }
                 }

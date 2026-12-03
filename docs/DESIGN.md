@@ -299,7 +299,8 @@ order, each step its own change:
      notes as an `explain` row and, under a table with an Updated column, what its dots mean (the live feed's state is
      the toolbar's and Database & feed's, not every table's); the Station tab, whose markets fill the window, has that
      legend along the page's bottom.
-     Station: a Markets card (search, sections under `role::LABEL` headings, rows with an icon tile and a freshness dot)
+     Station: a Markets card (search, the station you're docked at as one row whose second line says so, sections under
+     `role::LABEL` headings, rows with an icon tile and a freshness dot)
      beside the markets as cards without borders (an icon tile, the name with its tags on one line and the facts line
      under it: a head of two lines whatever the tile's width, shortening rather than wrapping; the best price among the
      open markets on a green capsule with a tick, prices otherwise neutral; price columns as wide as their figures, Stock
