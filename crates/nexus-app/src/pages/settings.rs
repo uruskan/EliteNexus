@@ -63,6 +63,15 @@ pub struct SettingsUi {
     shots_msg: Option<String>,
     /// The pass the page was last drawn in: a gap means it has just been opened.
     shown_pass: Option<u64>,
+    /// The `display` screenshot run: scroll the Display card into view on the first frame.
+    reveal_display: bool,
+}
+
+impl SettingsUi {
+    /// `reveal_display`: the `display` screenshot run, which opens on the Display card.
+    pub fn new(reveal_display: bool) -> Self {
+        SettingsUi { reveal_display, ..Default::default() }
+    }
 }
 
 const UI_SCALES: [(f32, &str); 6] = [(0.9, "90 %"), (1.0, "100 %"), (1.1, "110 %"), (1.25, "125 %"), (1.5, "150 %"), (1.75, "175 %")];
@@ -116,7 +125,12 @@ pub fn show(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
             match s {
                 Section::Journal => journal(&mut col, cx),
                 Section::Voice => voice(&mut col, cx),
-                Section::Display => display(&mut col, cx),
+                Section::Display => {
+                    let card = col.scope(|ui| display(ui, cx)).response.rect;
+                    if std::mem::take(&mut cx.ui.reveal_display) {
+                        col.scroll_to_rect(card, Some(egui::Align::TOP));
+                    }
+                }
                 Section::Exploration => exploration(&mut col, cx),
                 Section::Overlay => overlay(&mut col, cx),
                 Section::Game => game_folder(&mut col, cx),

@@ -128,7 +128,7 @@ a layout changes.
   applied), `welcome` (any page: the first-run welcome sheet), `support`, `support-close` (any page: the support card shown at
   each start, which screenshot runs otherwise never show; its countdown running, or over with Close showing), `update`,
   `update-blocked`, `update-download`, `update-ready`, `update-failed`, `update-notes`, `updated` (any page: the update
-  banner's states, a next version made up, the notes from CHANGELOG.md; with `-Page Settings`, About's Updates row too), `glare`, `cockpit` or a preset name such as `mocha` (Hud: that tab, or HUD colours starting from that
+  banner's states, a next version made up, the notes from CHANGELOG.md; with `-Page Settings`, About's Updates row too), `display` (Settings scrolled to its Display card: Hide explanations, Show closed texts again), `glare`, `cockpit` or a preset name such as `mocha` (Hud: that tab, or HUD colours starting from that
   theme; add `,options` to open the protection's options, `,hue:120` to set the Colour slider to 120° on top of
   the theme, `,matrix` for the nine numbers, `,share` for the pasted-theme box or `,bottom` for the page scrolled to its end; `cockpit,install` and
   `cockpit,remove` show what Install and Remove ask first; nothing is written). `find`, `untouched`, `known`, `buy`,

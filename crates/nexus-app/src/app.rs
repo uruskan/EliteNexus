@@ -272,7 +272,8 @@ impl NexusApp {
             map,
             binds: Default::default(),
             hud: pages::hud::HudUi::new(ov.tab.as_deref()),
-            settings_ui: Default::default(),
+            // The `display` screenshot run shows Settings' Display card (Hide explanations, Show closed texts again).
+            settings_ui: pages::settings::SettingsUi::new(shot_tab.as_deref() == Some("display")),
             nav: pages::navigation::NavUi::new(ov.tab.as_deref()),
             rt,
             spansh: nexus_spansh::Spansh::new(),
