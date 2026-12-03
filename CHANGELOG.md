@@ -1,14 +1,30 @@
 # Changelog
 
 What changed in each release, newest first. Add user-visible changes under "Unreleased" as you make them; at
-release time that section becomes the new version and the release workflow publishes it as the release notes.
+release time that section becomes the new version. The release page shows a short section whole and, of a long one,
+the summary it opens with (the lines before its first group), with a link to the rest here.
 
 ## Unreleased
 
 **The whole interface is rebuilt.** Every page, the sidebar, the toolbar and the charts now follow one design
 (`docs/DESIGN.md`): the same cards, tables, tags and meters everywhere, the figure that matters most set largest, a
 copy button beside system names, and the notes on where a figure comes from folded into the card they belong to. What
-each page does is the same; how it is laid out is new. Changed lists it page by page.
+each page does is the same; how it is laid out is new. In short:
+
+- **The window's frame**: a flat sidebar with your commander at its foot, a quieter toolbar, and under every page's
+  title a line saying where you are or where its data comes from.
+- **The Dashboard**: your balance is the one big figure; ranks, ship, system and station sit in clear blocks, each
+  with a link to where there is more.
+- **Navigation**: the planners are cards to pick from, and a route is a ribbon of its stops over a table of
+  waypoints.
+- **Every other page** (Market, Fleet, Engineering, Exploration, Exobiology, Mining, Combat, BGS & Powerplay,
+  Missions, Fleet carrier, Colonisation, Statistics, the Logbook, HUD & cockpit, Bindings, Settings, Accounts & sync,
+  Ask) is rebuilt the same way: figures first, lists as tables with tags, a copy button beside system names.
+- **Charts** are drawn one way, each with a Chart / Table switch for its figures.
+- **New**: Exploration › Current system can list bodies newest activity first.
+- **Fixed**: the window that grew and closed when moved between screens with different display scales, the tiny
+  module lists in Fleet › Plan a loadout, and a long list of unsold samples pushing Exobiology's signals off the
+  screen.
 
 It is a big change to something you look at every day, so tell me where a page reads worse than it did (GitHub issues
 or discussions). Smaller releases follow this one; faster market searches and a quicker start come first.

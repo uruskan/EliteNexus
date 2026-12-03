@@ -193,7 +193,11 @@ egui 0.36 layout lessons learned here:
 
 1. Bump `version` under `[workspace.package]` in `Cargo.toml` (the only place it lives; the app shows it), then
    `cargo check --workspace` to refresh `Cargo.lock`.
-2. In `CHANGELOG.md`, turn "Unreleased" into `## [x.y.z] - YYYY-MM-DD` and start a new empty "Unreleased".
+2. In `CHANGELOG.md`, turn "Unreleased" into `## [x.y.z] - YYYY-MM-DD` and start a new empty "Unreleased". A
+   release with more than a few entries opens with a short summary (a paragraph or two, a few bullets) before its
+   first `###` group: that summary is the release page. Update README › Thanks (and the website's copy,
+   `tools/site/content/thanks.html`) with the new sponsors, pull requests and reporters, then read the page before
+   tagging: `powershell -File tools\release-notes.ps1 -Tag vx.y.z -Target main -Out target\notes.md`.
 3. Commit as `Elite Nexus x.y.z`, push `main` and wait for CI.
 4. Tag `vx.y.z` and push the tag (`git push origin vx.y.z`; GitHub Desktop users create the tag in Desktop, which
    doesn't push tags made on the command line).
@@ -202,7 +206,9 @@ egui 0.36 layout lessons learned here:
    packs the exe and the Linux binary with the licence and its additional terms (`LICENSE-ADDITIONAL-TERMS.md`,
    `NAME-POLICY.md`), the README, NOTICE, user guide and Inter licence (a zip and a tar.gz) and
    the Mac app with `tools/macos/build-app.sh` (a zip of the ad-hoc signed `Elite Nexus.app`), and publishes the
-   GitHub Release with that version's CHANGELOG section as notes, GitHub's list of merged pull requests under it,
+   GitHub Release with notes written by `tools/release-notes.ps1`: that version's CHANGELOG section if it is short,
+   else only its summary with a link to the whole section (the releases page folds a body after 10,000 characters,
+   and 0.8.2's page lost its sponsors that way), GitHub's list of merged pull requests under it,
    and the support buttons and supporters at the end: the public GitHub sponsors, read from GitHub's API, and
    README › Thanks, where Buy Me a Coffee supporters are added by hand under **Sponsors**. If the run's own token
    can't read sponsors (the log warns), a `SPONSORS_TOKEN` secret holding a classic token with no scopes can.
