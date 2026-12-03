@@ -128,13 +128,15 @@ pub enum CombatAction {
 /// How often the list is asked again while the page is open: the live feed keeps adding reports.
 const REFRESH: Duration = Duration::from_secs(60);
 
+/// The page's tabs, drawn in its header bar (`widgets::page_tabs`).
+pub const TABS: [(Tab, &str); 2] = [(Tab::Fights, "Fights near you"), (Tab::Guide, "How to fight legally")];
+
 /// `feed`: the live EDDN feed is switched on (Accounts & sync), so the database fills while the app runs.
 pub fn show(ui: &mut Ui, gs: &GameState, db: Option<&GalaxyDb>, feed: bool, st: &mut CombatUi) -> Option<CombatAction> {
     st.scan.tick();
-    if let Some(t) = widgets::tabs(ui, st.tab, &[(Tab::Fights, "Fights near you"), (Tab::Guide, "How to fight legally")]) {
+    if let Some(t) = widgets::page_tabs(ui, st.tab, &TABS) {
         st.tab = t;
     }
-    ui.add_space(space::S16);
     match st.tab {
         Tab::Fights => fights(ui, gs, db, feed, st),
         Tab::Guide => {

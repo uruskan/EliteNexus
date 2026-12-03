@@ -110,8 +110,8 @@ pub fn show(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
         cx.refresh_voices = true;
     }
     cx.ui.shown_pass = Some(pass);
-    // Clear of the page's scroll bar.
-    let avail = ui.available_width() - space::S12;
+    // The page's scroll (`widgets::page_scroll`) already keeps clear of its bar: the cards end where the header bar does.
+    let avail = ui.available_width();
     let gap = widgets::GAP;
     let n = (((avail + gap) / (CARD_MIN + gap)).floor() as usize).clamp(1, 2);
     let width = (avail - gap * (n as f32 - 1.0)) / n as f32;
@@ -289,11 +289,19 @@ fn display(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
         });
         use crate::settings::HeaderSize as H;
         let detail = format!(
-            "Compact: the page's title on one line, its tabs on one row with the rest under More. Automatic is compact in a window narrower than {} pt or lower than {} pt.",
+            "Compact: a tighter header bar, its tabs on one row with the rest under More. Automatic is compact in a window narrower than {} pt or lower than {} pt.",
             H::COMPACT_BELOW_WIDTH, H::COMPACT_BELOW_HEIGHT
         );
         g.stacked("Header and tabs", &detail, |ui| {
             changed |= widgets::segmented(ui, &mut s.header, &[(H::Automatic, "Automatic"), (H::Compact, "Compact"), (H::Roomy, "Roomy")]);
+        });
+        use crate::settings::SidebarSize as Sb;
+        let detail = format!(
+            "The arrow on the sidebar's edge switches between page names and icons only, and the choice stays. Automatic, icons only in a window narrower than {} pt, comes back only here.",
+            Sb::ICONS_BELOW_WIDTH
+        );
+        g.stacked("Sidebar", &detail, |ui| {
+            changed |= widgets::segmented(ui, &mut s.sidebar, &[(Sb::Automatic, "Automatic"), (Sb::Full, "Page names"), (Sb::Icons, "Icons only")]);
         });
         let tip ="The sentence under a page's filters that says what the view shows starts closed, leaving an info icon beside the results: hover it to read the sentence, click it to bring that one back. Facts about the results, such as how far a search was widened, always show; so do banners.";
         if g.row("Hide explanations", "Sentences that only describe a page start closed; the info icon beside the results still has them.", |ui| widgets::switch(ui, &mut hide).on_hover_text(tip).changed()) {

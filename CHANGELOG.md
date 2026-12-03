@@ -31,6 +31,16 @@ or discussions). Smaller releases follow this one; faster market searches and a 
 
 ### Changed
 
+- **The page's header is one bar**: the title, your figures beside it, the page's tabs and the toolbar sit in one
+  panel level with the top of the sidebar, so the page starts much higher (at 1600x1000, Market 58 pt and the
+  Dashboard 38 pt higher). The tabs are pills, the one you're on highlighted as the sidebar highlights your page; when
+  everything fits they share the title's line, otherwise they take a second line inside the bar. What a page is for
+  is now in its title's tooltip. In a small window the bar is tighter and tabs that don't fit go under **More**, as
+  before.
+- **Fold the sidebar by hand**: a small arrow on the sidebar's edge, halfway down, folds it to icons or opens it to
+  page names, in any size of window, and the choice is remembered. Folded in a wide window, the page gets about
+  180 pt more width. **Settings › Display › Sidebar** chooses Automatic (icons in a window narrower than 1180 pt, as
+  before), Page names or Icons only. With icons only, the app's version and a newer version's arrow are there too.
 - **More room for the page in a small window**: in a window narrower than 1200 pt or lower than 900 pt (a laptop,
   or larger text) the page's title and its tabs take one line each. The title is smaller, the line under it moves into
   its tooltip, and tabs that don't fit go under **More** at the end of the row; the tab you're on always stays in

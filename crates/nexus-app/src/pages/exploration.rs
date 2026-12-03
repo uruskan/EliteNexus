@@ -167,16 +167,18 @@ impl ExplorationUi {
     }
 }
 
+/// The page's tabs, drawn in its header bar (`widgets::page_tabs`).
+pub const TABS: [(Tab, &str); 5] = [(Tab::Current, "Current system"), (Tab::Find, "Find valuable bodies"), (Tab::Unsold, "Unsold data"), (Tab::History, "History"), (Tab::Codex, "Codex")];
+
 /// Returns a route to follow when the commander picks one.
 pub fn show(ui: &mut Ui, gs: &GameState, st: &mut ExplorationUi, high_value: i64, spansh: &nexus_spansh::Spansh, rt: &tokio::runtime::Handle) -> Option<PlannedRoute> {
     let mut follow = None;
-    if let Some(t) = widgets::tabs(ui, st.tab, &[(Tab::Current, "Current system"), (Tab::Find, "Find valuable bodies"), (Tab::Unsold, "Unsold data"), (Tab::History, "History"), (Tab::Codex, "Codex")]) {
+    if let Some(t) = widgets::page_tabs(ui, st.tab, &TABS) {
         st.tab = t;
         if t == Tab::Current {
             st.system = None;
         }
     }
-    ui.add_space(GAP);
     match st.tab {
         Tab::Current => {
             let addr = st.system.or(gs.exploration.current);

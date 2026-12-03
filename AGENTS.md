@@ -125,7 +125,8 @@ a layout changes.
   `journal-open`, `journal-search:Sol`, `travel`, `docking`, `ledger` (Logbook: that tab; `journal-open`: Every event
   with the newest event's JSON open; `journal-search:Sol`: with a search of every line for those words, run on the
   first frame), `sync` (Accounts & sync with every service on and sample states, from a copy never saved or
-  applied), `welcome` (any page: the first-run welcome sheet), `support`, `support-close` (any page: the support card shown at
+  applied), `welcome` (any page: the first-run welcome sheet), `sidebar-full`, `sidebar-icons` (any page: the sidebar with page
+names or as the icon rail whatever the window's size, never saved; add `-hover` for its edge's arrow drawn hovered), `support`, `support-close` (any page: the support card shown at
   each start, which screenshot runs otherwise never show; its countdown running, or over with Close showing), `update`,
   `update-blocked`, `update-download`, `update-ready`, `update-failed`, `update-notes`, `updated` (any page: the update
   banner's states, a next version made up, the notes from CHANGELOG.md; with `-Page Settings`, About's Updates row too), `display` (Settings scrolled to its Display card: Hide explanations, Show closed texts again), `glare`, `cockpit` or a preset name such as `mocha` (Hud: that tab, or HUD colours starting from that
@@ -144,8 +145,12 @@ a layout changes.
   the installed state. For README shots, also point `LOCALAPPDATA` at a demo folder holding
   `Frontier Developments\Elite Dangerous\Options\Graphics\GraphicsConfigurationOverride.xml` (a theme, glare values):
   the tabs then show an applied state, and no real paths or capture leftovers. Delete the demo folders afterwards.
-* `-Tab more` (any page with tabs): the first compact row of tabs opens its More menu. It shows only where the tabs
-  are compact: a small window, or `"header": "compact"` in the data folder's `settings.json`.
+* `-Tab more` (any page with tabs): the first compact row of tabs with a More menu opens it (the header bar's own tabs
+  on a page that has them). It shows only where the tabs are compact: a small window, or `"header": "compact"` in the
+  data folder's `settings.json`.
+* The header bar: a page's tabs sit in it, on its first row when everything fits there and on a second row otherwise
+  (Market at 1600x1000 takes two, Engineering at 1920x1080 one). Check a header change at 1600x1000, at 1000x760 (the
+  compact bar), at 125 % and with `-Tab sidebar-icons`; the content starts 16 under the bar (12 compact).
 * `-Demo` adds a sample Ask conversation, an alert banner, sample alerts in the alert history and ten minutes of the
   toolbar's EDDN trend line; `-Tab bell` with it opens the history (the list under the toolbar's bell).
 * `-Overlay <moment>` shows an overlay moment compact and expanded, see-through, as its own window (see-through off) and in VR's panel (`jump`, `hyperspace`, `arrival`, `approach`, `sampling`, `close`, `mining`, `trade`, `docking`, `docked`, `carrier`, `two`, `alert`, `quiet`).

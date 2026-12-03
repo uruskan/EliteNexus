@@ -66,6 +66,8 @@ pub struct KitUi {
     stats_tab: u8,
     /// The compact tabs' sample, one from its More menu to begin with.
     compact_tab: u8,
+    /// The header bar's tabs' sample.
+    bar_tab: usize,
     steps: u32,
     overlay: bool,
     upload: bool,
@@ -97,6 +99,7 @@ impl KitUi {
             period: 30,
             stats_tab: 1,
             compact_tab: 5,
+            bar_tab: 1,
             steps: 3,
             overlay: true,
             upload: false,
@@ -120,11 +123,15 @@ impl KitUi {
     }
 }
 
+/// The kit's tabs and the one open, for the header bar (`widgets::page_tabs`).
+pub fn bar_tabs(st: &KitUi) -> widgets::BarTabs {
+    widgets::bar_tabs(&Tab::ALL, st.tab)
+}
+
 pub fn show(ui: &mut Ui, st: &mut KitUi) {
-    if let Some(t) = widgets::tabs(ui, st.tab, &Tab::ALL) {
+    if let Some(t) = widgets::page_tabs(ui, st.tab, &Tab::ALL) {
         st.tab = t;
     }
-    ui.add_space(space::S16);
     match st.tab {
         Tab::Colour => colour(ui),
         Tab::Type => type_roles(ui),
@@ -535,6 +542,17 @@ fn choosing(ui: &mut Ui, st: &mut KitUi) {
                         st.compact_tab = t;
                     }
                 });
+                ui.add_space(space::S16);
+                label(ui, "A page's own tabs, in its header bar: pills on the sidebar's material, the current one marked as the sidebar marks its page");
+                let tabs = widgets::BarTabs { labels: vec!["Blueprint planner", "Materials", "Engineers", "Suits & weapons", "Synthesis"], selected: st.bar_tab };
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), widgets::BAR_TAB_H + 2.0 * space::S8), Sense::hover());
+                ui.painter().rect_filled(rect, corner::SIDEBAR, pal::SIDEBAR);
+                let inner = rect.shrink2(Vec2::new(space::S8, space::S8));
+                // Too narrow for all five: one row with the rest under More, as a compact bar has it.
+                let compact = widgets::bar_tabs_width(ui, &tabs.labels) > inner.width();
+                if let Some(i) = widgets::bar_tab_row(ui, ui.id().with("kit-bar-tabs"), inner, &tabs, compact) {
+                    st.bar_tab = i;
+                }
                 ui.add_space(space::S16);
                 label(ui, "Stepper: the one number field, here stepping a count by 1 (number_field, whole_field)");
                 widgets::stepper(ui, &mut st.steps, 1..=5);

@@ -252,6 +252,14 @@ impl HudUi {
     }
 }
 
+/// The page's tabs, drawn in its header bar (`widgets::page_tabs`).
+const TABS: [(Tab, &str); 3] = [(Tab::Colours, "HUD colours"), (Tab::Glare, "Glare and exposure"), (Tab::Cockpit, "Cockpit lights")];
+
+/// The page's tabs and the one open, for the header bar.
+pub fn bar_tabs(st: &HudUi) -> widgets::BarTabs {
+    widgets::bar_tabs(&TABS, st.tab)
+}
+
 /// Returns true when the saved themes or the game folder changed (settings to save).
 pub fn show(ui: &mut Ui, st: &mut HudUi, themes: &mut Vec<HudTheme>, game_dir: &mut Option<PathBuf>, playing: bool, game: super::cockpit::GameBuild, rt: &tokio::runtime::Handle) -> bool {
     if st.file.is_none() {
@@ -260,7 +268,7 @@ pub fn show(ui: &mut Ui, st: &mut HudUi, themes: &mut Vec<HudTheme>, game_dir: &
         // Chosen in Settings or on one of these tabs.
         st.find_game();
     }
-    if let Some(t) = widgets::tabs(ui, st.tab, &[(Tab::Colours, "HUD colours"), (Tab::Glare, "Glare and exposure"), (Tab::Cockpit, "Cockpit lights")]) {
+    if let Some(t) = widgets::page_tabs(ui, st.tab, &TABS) {
         if t != st.tab {
             // HUD colours and Cockpit lights share the graphics hook: each shows what the other did.
             st.read_hook();
@@ -268,7 +276,6 @@ pub fn show(ui: &mut Ui, st: &mut HudUi, themes: &mut Vec<HudTheme>, game_dir: &
         }
         st.tab = t;
     }
-    ui.add_space(widgets::GAP);
     let mut changed = match st.tab {
         Tab::Colours => colours(ui, st, themes, playing),
         Tab::Glare => {

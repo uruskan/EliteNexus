@@ -92,12 +92,14 @@ const NAME: Role = Role { weight: Weight::Medium, ..role::BODY };
 /// its When and Event columns); under it, one above the other.
 const SIDE_BY_SIDE: f32 = 760.0;
 
+/// The page's tabs, drawn in its header bar (`widgets::page_tabs`).
+pub const TABS: [(Tab, &str); 5] = [(Tab::Activity, "Activity"), (Tab::Journal, "Every event"), (Tab::Jumps, "Travel"), (Tab::Docks, "Docking"), (Tab::Ledger, "Credits ledger")];
+
 pub fn show(ui: &mut Ui, gs: &GameState, st: &mut LogbookUi, index: &Arc<RwLock<JournalIndex>>) {
     st.search_hits.tick();
-    if let Some(t) = widgets::tabs(ui, st.tab, &[(Tab::Activity, "Activity"), (Tab::Journal, "Every event"), (Tab::Jumps, "Travel"), (Tab::Docks, "Docking"), (Tab::Ledger, "Credits ledger")]) {
+    if let Some(t) = widgets::page_tabs(ui, st.tab, &TABS) {
         st.tab = t;
     }
-    ui.add_space(GAP);
     match st.tab {
         Tab::Activity => activity(ui, gs, st),
         Tab::Journal => journal(ui, st, index),

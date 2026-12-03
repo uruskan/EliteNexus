@@ -185,13 +185,15 @@ fn inventory_map(gs: &GameState) -> HashMap<String, i64> {
 
 /// Returns true when settings changed (the wishlist, the rolls at each grade), so they get saved, and what a "where to
 /// get it" panel asks the Market page to open.
+/// The page's tabs, drawn in its header bar (`widgets::page_tabs`).
+pub const TABS: [(Tab, &str); 5] = [(Tab::Planner, "Blueprint planner"), (Tab::Materials, "Materials"), (Tab::Engineers, "Engineers"), (Tab::Odyssey, "Suits & weapons"), (Tab::Synthesis, "Synthesis")];
+
 pub fn show(ui: &mut Ui, gs: &GameState, st: &mut EngineeringUi, wishlist: &mut Vec<WishItem>, prefs: &mut EngineeringPrefs, src: &Sources) -> (bool, Option<Goto>) {
     let mut changed = false;
     let mut goto = None;
-    if let Some(t) = widgets::tabs(ui, st.tab, &[(Tab::Planner, "Blueprint planner"), (Tab::Materials, "Materials"), (Tab::Engineers, "Engineers"), (Tab::Odyssey, "Suits & weapons"), (Tab::Synthesis, "Synthesis")]) {
+    if let Some(t) = widgets::page_tabs(ui, st.tab, &TABS) {
         st.tab = t;
     }
-    ui.add_space(widgets::GAP);
     match st.tab {
         Tab::Planner => (changed, goto) = planner(ui, gs, st, wishlist, prefs, src),
         Tab::Materials => materials(ui, gs, st),

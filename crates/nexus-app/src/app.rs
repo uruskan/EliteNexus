@@ -73,6 +73,11 @@ pub struct NexusApp {
     notices: Vec<crate::notices::Notice>,
     /// settings.json couldn't be read (or copied aside), so it isn't saved over this run.
     settings_read_only: bool,
+    /// A click in the header bar's capsule, done once the page has drawn.
+    cap_action: Option<CapAction>,
+    /// `--tab sidebar-full` / `sidebar-icons` (`-hover`: the edge's arrow drawn hovered): the sidebar for a screenshot,
+    /// never saved.
+    sidebar_shot: Option<(crate::settings::SidebarSize, bool)>,
     data_dir: PathBuf,
     page: Page,
     toasts: Vec<Toast>,
@@ -243,11 +248,22 @@ impl NexusApp {
         // Test runs never check for updates; `--tab update` and its siblings show the update's states.
         let update = crate::update::Updater::new(live_run, &mut settings.updates, ov.updated_from.clone(), &data_dir, rt.handle().clone(), shot_tab.as_deref());
         let restarted = ov.updated_from.is_some();
+        let sidebar_shot = shot.as_ref().and(ov.tab.as_deref()).and_then(|t| {
+            use crate::settings::SidebarSize as S;
+            let (name, hover) = t.strip_suffix("-hover").map_or((t, false), |n| (n, true));
+            match name {
+                "sidebar-full" => Some((S::Full, hover)),
+                "sidebar-icons" => Some((S::Icons, hover)),
+                _ => None,
+            }
+        });
         NexusApp {
             core,
             settings,
             notices,
             settings_read_only,
+            cap_action: None,
+            sidebar_shot,
             data_dir,
             page,
             // `--demo` screenshots show one banner so its design can be checked.
@@ -509,10 +525,8 @@ impl NexusApp {
         let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)));
         let ui = &mut ui;
         sidebar_app(ui, wide);
-        if wide {
-            // A newer version, under the app's name; a click brings its banner back (update.rs).
-            self.update.sidebar_line(ui, &self.settings.updates, SIDEBAR_NAME_X);
-        }
+        // A newer version, under the app's name (on the rail its icon alone); a click brings its banner back (update.rs).
+        self.update.sidebar_line(ui, &self.settings.updates, if wide { Some(SIDEBAR_NAME_X) } else { None });
         // The status first and let go: the core thread locks the model, then the status.
         let (phase_live, last_live) = {
             let status = self.core.status.read();
@@ -555,42 +569,38 @@ impl NexusApp {
         if self.settings_read_only { "Changes aren't saved this run, so your settings file stays as it was" } else { page_about(Page::Settings) }
     }
 
+    /// The page's title's tooltip: what the page is. Settings that can't save says so beside its title instead, and its
+    /// tooltip doesn't contradict it.
+    fn page_tip(&self) -> &'static str {
+        if self.page == Page::Settings && self.settings_read_only { "" } else { page_about(self.page) }
+    }
+
     /// The toolbar capsule's items, left to right: credits, the EDDN feed, uploads sent this session, their pause, the
     /// live state. `short` 1 gives the credits in short and leaves out the feed's trend line; 2 also the feed's name,
-    /// the uploads still queued and what the pause is for (their tooltips still say).
-    fn toolbar_items(&self, status: &crate::core::CoreStatus, short: u8) -> Vec<CapItem> {
+    /// the uploads still queued and what the pause is for (their tooltips still say). `widest`: the items as wide as
+    /// they can grow with the current settings, for [`capsule_room`] (see there); `short` is then 0.
+    fn toolbar_items(&self, status: &crate::core::CoreStatus, short: u8, widest: bool) -> Vec<CapItem> {
         let mut items = Vec::new();
         let model = self.core.model.read();
         let gs = model.active();
         if let Some(gs) = gs {
-            let cr = gs.cmdr.credits;
+            let cr = if widest { widest_count(gs.cmdr.credits, 99_999_999_999) } else { gs.cmdr.credits };
             let figure = if short > 0 { nexus_data::names::compact_credits(cr) } else { nexus_data::names::group_digits(cr) };
             items.push(CapItem::new(&[(&figure, CAP_FIGURE), (" Cr", CAP_UNIT)]).tip("Credit balance"));
         }
         if let Some((connected, per_min)) = self.market.feed_state() {
             // `--demo` screenshots: the rate where the sample line ends, not the few seconds the run has been connected.
             let per_min = if self.overrides.demo && self.shot.is_some() { self.eddn_trend.back().map_or(per_min, |v| *v as u64) } else { per_min };
-            let mut tip = "Live market feed from EDDN: messages received in the last minute.".to_string();
-            let item = if connected {
-                let rate = format!("{per_min}/min");
-                let mut item = if short > 1 { CapItem::new(&[(&rate, CAP_FIGURE)]) } else { CapItem::new(&[("EDDN ", CAP_DIM), (&rate, CAP_FIGURE)]) };
-                if short == 0 && self.eddn_trend.len() >= 2 {
-                    item.trend = self.eddn_trend.iter().copied().collect();
-                    tip += " The line shows how that went over the last ten minutes (since Elite Nexus started, if that's less).";
-                }
-                item.dot(pal::GOOD)
-            } else {
-                tip = "Connecting to EDDN's live market feed.".to_string();
-                CapItem::new(&[("EDDN…", CAP_DIM)]).dot(pal::WARN)
-            };
-            items.push(item.action(CapAction::MarketDb).tip(tip + " Click for the market database."));
+            let item = if widest { widest_feed_item() } else { feed_item(connected, per_min, &self.eddn_trend, short) };
+            items.push(item);
         }
         if self.sync.any_enabled() {
             let st = self.sync.status();
             let all = [&st.eddn, &st.edsm, &st.inara, &st.edastro];
             let sent: u64 = all.iter().map(|x| x.sent).sum();
             let queued: usize = all.iter().map(|x| x.queued).sum();
-            let trouble = all.iter().any(|x| x.paused.is_some() || (x.last_error.is_some() && x.last_success.is_none()));
+            let (sent, queued) = if widest { (widest_count(i64::try_from(sent).unwrap_or(i64::MAX), 99_999) as u64, queued.max(999)) } else { (sent, queued) };
+            let trouble = widest || all.iter().any(|x| x.paused.is_some() || (x.last_error.is_some() && x.last_success.is_none()));
             let sent = nexus_data::names::group_digits(i64::try_from(sent).unwrap_or(i64::MAX));
             let waiting = format!(" · {queued} queued");
             let mut parts = vec![("Sent ", CAP_DIM), (sent.as_str(), CAP_FIGURE)];
@@ -641,24 +651,60 @@ impl NexusApp {
         items
     }
 
-    /// The page's header as docs/DESIGN.md draws it: the title and one line under it on the left; on the right the
-    /// toolbar capsule and the round buttons (the overlay, its lock, the alert history). The capsule shortens when the
-    /// title needs the room, and the line under the title gives way before the title does. Compact
-    /// ([`widgets::compact`]): one line, the title smaller with the line under it in its tooltip, and less space under.
-    /// With explanations hidden (texts.rs), a line that only describes the page (`explains`) is in the tooltip in the
-    /// roomy header too.
-    fn page_header(&mut self, ui: &mut Ui, title: &str, subtitle: &str, explains: bool) {
+    /// The page's header bar as docs/DESIGN.md draws it (Page anatomy): one panel in the sidebar's material, its top
+    /// level with the sidebar's, as wide as the cards under it. Row 1: the title, the line with the commander's own
+    /// figures beside it (`line`; one that only says what the page is, `about`, is in the title's tooltip), and at the
+    /// right the toolbar capsule and the round buttons (the overlay, its lock, the alert history). The page's own tabs
+    /// (`tabs`) are pills on row 1 after a hairline when everything fits there at its natural width
+    /// ([`widgets::bar_one_row`]), otherwise on a second row; roomy they wrap there, compact
+    /// ([`widgets::compact`]) the ones that don't fit go under More. The tab clicked goes to the page's
+    /// `widgets::page_tabs` this frame. The bar's height comes from the tabs' labels, known before the page draws, so it
+    /// is right in the frame a page or tab changes.
+    fn page_header(&mut self, ui: &mut Ui, title: &str, line: &str, about: &str, tabs: Option<widgets::BarTabs>) {
         let status = self.core.status.read().clone();
-        let compact = widgets::compact(ui.ctx());
-        let title_role = if compact { role::PAGE_TITLE_COMPACT } else { role::PAGE_TITLE };
-        let tip = subtitle;
-        // Settings › Display › Hide explanations takes a line that only says what the page is (`explains`); it stays in
-        // the title's tooltip, as when compact. A line with the commander's own figures stays.
-        let in_tip = compact || (explains && crate::texts::read(ui.ctx(), |t| t.hide_explanations));
-        let subtitle = if in_tip { "" } else { subtitle };
-        let lines = if subtitle.is_empty() { title_role.line } else { title_role.line + 2.0 + role::BODY.line };
-        let mut action = None;
-        ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), lines.max(CAP_H)), Layout::right_to_left(Align::Center), |ui| {
+        let ctx = ui.ctx().clone();
+        let compact = widgets::compact(&ctx);
+        let (line, tip) = title_line(line, about);
+        let m = BarMetrics::new(compact);
+        let bar_w = (ui.available_width() - widgets::GUTTER).max(0.0);
+        let width = |text: &str, look: Role| ui.painter().layout_job(LayoutJob::single_section(text.to_owned(), look.format())).size().x;
+        let title_w = width(title, role::HEADING);
+        let line_w = if line.is_empty() { 0.0 } else { BAR_LINE_GAP + width(line, role::SECONDARY) };
+        let tabs_w = tabs.as_ref().map_or(0.0, |t| widgets::bar_tabs_width(ui, &t.labels));
+        let buttons = if self.settings.overlay.enabled { 3.0 } else { 2.0 };
+        let buttons_w = buttons * CAP_H + (buttons - 1.0) * space::S8;
+        // The capsule at its widest for the current settings, not as it is now: the feed connecting and then showing its
+        // rate, or the credits gaining a digit, must not move the page under the bar.
+        let cap_w = capsule_room(ui, self.toolbar_items(&status, 0, true));
+        let tabs_need = if tabs.is_some() { BAR_SEP_BEFORE + 1.0 + BAR_SEP_AFTER + tabs_w } else { 0.0 };
+        let need = BAR_PAD_L + title_w + line_w + tabs_need + space::S16 + cap_w + space::S8 + buttons_w + BAR_PAD_R;
+        // One row or two: remembered per page, so a window dragged across the edge, or a figure that grows by a digit,
+        // doesn't make the bar flap.
+        let key = egui::Id::new(("header-bar-one-row", title));
+        let one_row = match &tabs {
+            None => true,
+            Some(_) => {
+                let was = ctx.data(|d| d.get_temp::<bool>(key));
+                let one = widgets::bar_one_row(need, bar_w, was);
+                ctx.data_mut(|d| d.insert_temp(key, one));
+                one
+            }
+        };
+        let tabs_left = BAR_TABS_LEFT;
+        let row2_w = bar_w - tabs_left - BAR_PAD_R;
+        let lines = match &tabs {
+            Some(t) if !one_row => widgets::bar_tab_lines(ui, &t.labels, row2_w, compact) as f32,
+            _ => 0.0,
+        };
+        let row2_h = if lines > 0.0 { BAR_ROW_GAP + lines * widgets::BAR_TAB_H + (lines - 1.0) * widgets::BAR_TAB_ROW_GAP } else { 0.0 };
+        let (bar, _) = ui.allocate_exact_size(Vec2::new(bar_w, 2.0 * m.pad_y + BAR_ROW_H + row2_h), Sense::hover());
+        ui.painter().rect_filled(bar, corner::SIDEBAR, pal::SIDEBAR);
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("header-bar-bottom"), bar.bottom()));
+        let row1 = Rect::from_min_size(bar.min + Vec2::new(BAR_PAD_L, m.pad_y), Vec2::new(bar_w - BAR_PAD_L - BAR_PAD_R, BAR_ROW_H));
+        let action;
+        let mut right = ui.new_child(egui::UiBuilder::new().max_rect(row1).layout(Layout::right_to_left(Align::Center)));
+        {
+            let ui = &mut right;
             ui.spacing_mut().item_spacing.x = space::S8;
             {
                 // The alert history, at the far right as macOS keeps its notifications.
@@ -699,36 +745,57 @@ impl NexusApp {
                     }
                 }
             }
-            // The capsule as long as the room beside the title lets it be: shorter credits to keep the line under the
-            // title whole, and shorter still to keep the title whole.
-            let width = |text: &str, look: Role| ui.painter().layout_job(LayoutJob::single_section(text.to_owned(), look.format())).size().x;
-            let title_w = width(title, title_role);
-            let lines_w = title_w.max(width(subtitle, role::BODY));
+            // The capsule as long as the room beside the title lets it be: shorter credits to keep the line beside the
+            // title whole, and shorter still to keep the title whole. On one row everything fits at its natural width.
+            let beside_one = title_w + line_w + if one_row { tabs_need } else { 0.0 };
             let fits = |items: &[CapItem], beside: f32| capsule_width(ui, items) <= ui.available_width() - beside - space::S16;
-            let mut items = self.toolbar_items(&status, 0);
-            if !fits(&items, lines_w) {
-                items = self.toolbar_items(&status, 1);
+            let mut items = self.toolbar_items(&status, 0, false);
+            if !fits(&items, beside_one) {
+                items = self.toolbar_items(&status, 1, false);
             }
             if !fits(&items, title_w) {
-                items = self.toolbar_items(&status, 2);
+                items = self.toolbar_items(&status, 2, false);
             }
             action = toolbar_capsule(ui, &items);
-            ui.add_space(space::S16 - space::S8);
-            // The title and the line under it, in the room that's left.
-            // Compact, the title alone, level with the capsule.
-            ui.with_layout(if compact { Layout::left_to_right(Align::Center) } else { Layout::top_down(Align::Min) }, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                let title = ui.add(egui::Label::new(title_role.text(title)).truncate());
-                if in_tip && !tip.is_empty() {
-                    title.on_hover_text(tip);
-                }
-                if !subtitle.is_empty() {
-                    ui.add(egui::Label::new(role::BODY.with_color(pal::DIM).text(subtitle)).truncate());
-                }
-            });
-        });
-        ui.add_space(if compact { space::S12 } else { space::S24 });
-        match action {
+        }
+        // The title, the line beside it and, on one row, the tabs after a hairline, in the room the capsule leaves.
+        let room = Rect::from_min_max(row1.min, egui::pos2((right.min_rect().left() - space::S16).max(row1.left()), row1.bottom()));
+        let mut left = ui.new_child(egui::UiBuilder::new().max_rect(room).layout(Layout::left_to_right(Align::Center)));
+        let mut tabs_rect = None;
+        {
+            let ui = &mut left;
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let t = ui.add(egui::Label::new(role::HEADING.text(title)).truncate());
+            if !tip.is_empty() {
+                t.on_hover_text(tip);
+            }
+            if !line.is_empty() {
+                ui.add_space(BAR_LINE_GAP);
+                // Too long for its room it ends in an ellipsis; the label's own tooltip has it whole.
+                ui.add(egui::Label::new(role::SECONDARY.text(line)).truncate());
+            }
+            if tabs.is_some() && one_row {
+                ui.add_space(BAR_SEP_BEFORE);
+                let (sep, _) = ui.allocate_exact_size(Vec2::new(1.0, BAR_ROW_H), Sense::hover());
+                ui.painter().vline(sep.center().x, (sep.center().y - 10.0)..=(sep.center().y + 10.0), Stroke::new(1.0, pal::SEPARATOR));
+                let x = sep.right() + BAR_SEP_AFTER;
+                tabs_rect = Some(Rect::from_min_size(egui::pos2(x, row1.center().y - widgets::BAR_TAB_H / 2.0), Vec2::new(tabs_w, widgets::BAR_TAB_H)));
+            }
+        }
+        if let Some(t) = &tabs {
+            let rect = tabs_rect.unwrap_or_else(|| Rect::from_min_size(egui::pos2(bar.left() + tabs_left, row1.bottom() + BAR_ROW_GAP), Vec2::new(row2_w, row2_h - BAR_ROW_GAP)));
+            let clicked = widgets::bar_tab_row(ui, egui::Id::new(("header-bar-tabs", title)), rect, t, compact);
+            widgets::set_bar_click(&ctx, clicked);
+        }
+        ui.add_space(m.gap_under - ui.spacing().item_spacing.y);
+        // Done once the page has drawn ([`Self::apply_cap_action`]): opening another page here would draw its body
+        // under this page's bar for a frame.
+        self.cap_action = action;
+    }
+
+    /// What a click in the header bar's capsule asked for, done after the page has drawn this frame.
+    fn apply_cap_action(&mut self) {
+        match self.cap_action.take() {
             Some(CapAction::MarketDb) => {
                 self.page = Page::Market;
                 self.market_ui.tab = pages::market::Tab::Database;
@@ -767,16 +834,57 @@ impl NexusApp {
         }
     }
 
+    /// The page's own tabs, for the header bar to draw ([`Self::page_header`]); `None` for a page without.
+    fn bar_tabs(&self, ctx: &egui::Context) -> Option<widgets::BarTabs> {
+        use widgets::bar_tabs as of;
+        Some(match self.page {
+            Page::Market => of(&pages::market::TABS, self.market_ui.tab),
+            Page::Engineering => of(&pages::engineering::TABS, self.eng.tab),
+            Page::Exploration => of(&pages::exploration::TABS, self.explo.tab),
+            Page::Exobiology => of(&pages::exobio::TABS, self.exo.tab),
+            Page::Fleet => of(&pages::fleet::TABS, self.fleet.tab),
+            Page::Mining => of(&pages::mining::TABS, self.mining_ui.tab),
+            Page::Combat => of(&pages::combat::TABS, self.combat.tab),
+            Page::Logbook => of(&pages::logbook::TABS, self.log.tab),
+            Page::Hud => pages::hud::bar_tabs(&self.hud),
+            Page::Kit => pages::kit::bar_tabs(&self.kit),
+            Page::Statistics => pages::stats::bar_tabs(ctx),
+            _ => return None,
+        })
+    }
+
+    /// The notices and the update banner: under the header bar, so the bar's top stays level with the sidebar's.
+    /// They end where the bar and the cards end, `GUTTER` short of the page's right edge.
+    fn banners(&mut self, ui: &mut Ui) {
+        let shown = ui.scope(|ui| {
+            ui.set_max_width((ui.available_width() - widgets::GUTTER).max(0.0));
+            self.notices(ui);
+            self.update.banner(ui, &self.settings.updates);
+        });
+        // Nothing to show: the scope took no room, and gives back the spacing it added after itself.
+        if shown.response.rect.height() <= 0.0 {
+            ui.add_space(-ui.spacing().item_spacing.y);
+        }
+    }
+
     fn content(&mut self, ui: &mut Ui) {
-        self.notices(ui);
-        self.update.banner(ui, &self.settings.updates);
+        widgets::clear_bar_click(ui.ctx());
         if self.page == Page::Kit {
             // Sample data only: the kit needs no commander, nor journals read.
-            self.page_header(ui, Page::Kit.label(), page_about(Page::Kit), true);
+            let tabs = self.bar_tabs(ui.ctx());
+            self.page_header(ui, Page::Kit.label(), page_about(Page::Kit), page_about(Page::Kit), tabs);
+            self.banners(ui);
             widgets::page_scroll(ui, ("page", Page::Kit as u8), |ui| pages::kit::show(ui, &mut self.kit));
             return;
         }
         let status = self.core.status.read().clone();
+        // Settings with a journal problem draws its header bar (`before_commander`), and the banners under it.
+        let settings_bar = self.page == Page::Settings && matches!(status.phase, Phase::Error(_));
+        if !matches!(status.phase, Phase::Live) && !settings_bar {
+            // No header bar here: the page keeps the room the bar's top would leave.
+            ui.add_space(NO_BAR_TOP);
+            self.banners(ui);
+        }
         match &status.phase {
             Phase::Loading { done, total } => {
                 ui.add_space(80.0);
@@ -802,6 +910,10 @@ impl NexusApp {
         let model = self.core.model.read();
         let Some(gs) = model.active() else {
             drop(model);
+            if self.page != Page::Settings {
+                ui.add_space(NO_BAR_TOP);
+                self.banners(ui);
+            }
             let hint = "Start Elite Dangerous: Elite Nexus picks everything up live. If the game runs on another computer, share its journal folder and pick it here.";
             self.before_commander(ui, &status, icon::USER, "No commander found", hint);
             return;
@@ -817,9 +929,9 @@ impl NexusApp {
         if self.page == Page::Settings {
             subtitle = self.settings_about().to_string();
         }
-        // A line that only says what the page is (not one with the commander's own figures) is an explanation.
-        let explains = !subtitle.is_empty() && subtitle == page_about(self.page);
-        self.page_header(ui, &title, &subtitle, explains);
+        let tabs = self.bar_tabs(ui.ctx());
+        self.page_header(ui, &title, &subtitle, self.page_tip(), tabs);
+        self.banners(ui);
         let model = self.core.model.read();
         let Some(gs) = model.active() else { return };
         // Whose unsold exobiology list a Clear on the Exobiology page clears, as the model keys its commanders.
@@ -1062,7 +1174,8 @@ impl NexusApp {
         let settings_page = self.page == Page::Settings;
         if settings_page {
             let about = self.settings_about();
-            self.page_header(ui, Page::Settings.label(), about, about == page_about(Page::Settings));
+            self.page_header(ui, Page::Settings.label(), about, self.page_tip(), None);
+            self.banners(ui);
         }
         let mut cx = pages::settings::SettingsCtx {
             settings: &mut self.settings,
@@ -1139,10 +1252,11 @@ impl NexusApp {
             return;
         }
         ctx.request_repaint_after(Duration::from_millis(100));
-        // Under the toolbar, lined up with the bell (the page's margin from the window's right).
-        let right = if ctx.content_rect().width() >= 1180.0 { 28.0 } else { 24.0 };
+        // Under the header bar, lined up with its right edge (the page's margin and the gutter from the window's right).
+        let right = if ctx.content_rect().width() >= 1180.0 { 28.0 } else { 24.0 } + widgets::GUTTER;
+        let below = ctx.data(|d| d.get_temp::<f32>(egui::Id::new("header-bar-bottom"))).unwrap_or(80.0) + space::S12;
         egui::Area::new(egui::Id::new("toasts"))
-            .anchor(Align2::RIGHT_TOP, [-right, 92.0])
+            .anchor(Align2::RIGHT_TOP, [-right, below])
             .order(egui::Order::Foreground)
             .interactable(false)
             .show(ctx, |ui| {
@@ -1267,10 +1381,91 @@ const CAP_DIM: Role = role::SECONDARY;
 const CAP_FIGURE: Role = CAP_TEXT.semibold().tabular();
 const CAP_UNIT: Role = Role { weight: Weight::Medium, ..role::SECONDARY };
 
+/// The page's top margin is the header bar's (10, level with the sidebar's top); a view without the bar (reading the
+/// journals, no commander yet) starts this much lower, where the page started before the bar.
+const NO_BAR_TOP: f32 = 18.0;
+
+/// The header bar's first row, as tall as the capsule and the round buttons in it.
+const BAR_ROW_H: f32 = 36.0;
+/// From the bar's left edge to the title: the text inside the cards under it starts there too.
+const BAR_PAD_L: f32 = 20.0;
+const BAR_PAD_R: f32 = 12.0;
+/// Between the title and the line beside it.
+const BAR_LINE_GAP: f32 = 12.0;
+/// Around the hairline before the tabs on a bar of one row.
+const BAR_SEP_BEFORE: f32 = 16.0;
+const BAR_SEP_AFTER: f32 = 12.0;
+/// Between the bar's first row and the row of tabs under it.
+const BAR_ROW_GAP: f32 = 4.0;
+/// Where the second row of tabs starts: a pill's own room left of the title, so the first pill's text lines up under it.
+const BAR_TABS_LEFT: f32 = BAR_PAD_L - 12.0;
+
+/// What differs between the roomy and the compact bar: the room above and below its rows, and the gap under it.
+struct BarMetrics {
+    pad_y: f32,
+    gap_under: f32,
+}
+
+impl BarMetrics {
+    fn new(compact: bool) -> Self {
+        if compact { BarMetrics { pad_y: 6.0, gap_under: space::S12 } } else { BarMetrics { pad_y: 8.0, gap_under: space::S16 } }
+    }
+}
+
+/// What the header bar shows beside a page's title, and what the title's tooltip says. A line with the commander's own
+/// figures (`line`) shows; one that only says what the page is (`about`, from [`page_about`]) never does: it is the
+/// tooltip, always.
+fn title_line<'a>(line: &'a str, about: &'a str) -> (&'a str, &'a str) {
+    (if line == about { "" } else { line }, about)
+}
+
 /// How wide the capsule holding `items` is.
 fn capsule_width(ui: &Ui, items: &[CapItem]) -> f32 {
     let widths: f32 = items.iter().map(|it| it.width(ui.painter().layout_job(it.text.clone()).size().x)).sum();
     2.0 * CAP_PAD + widths + items.len().saturating_sub(1) as f32 * (2.0 * CAP_GAP + 1.0)
+}
+
+/// The room the header bar keeps for the capsule when it decides one row or two: the capsule of `widest` items
+/// (`toolbar_items(.., widest: true)`, whose last item is the live state) with the widest state label. So the bar's
+/// height changes only with the window, the page or a setting, never with what the feed or the game is doing.
+fn capsule_room(ui: &Ui, mut items: Vec<CapItem>) -> f32 {
+    let mut room: f32 = 0.0;
+    for label in ["Live", "Offline", "Loading", "Error"] {
+        if let Some(last) = items.last_mut() {
+            *last = CapItem::new(&[(label, CAP_TEXT)]).dot(pal::GOOD);
+        }
+        room = room.max(capsule_width(ui, &items));
+    }
+    room
+}
+
+/// A count for the widest capsule: one digit more than `n`, and never under `floor`, so it holds still while `n` grows.
+fn widest_count(n: i64, floor: i64) -> i64 {
+    n.max(0).saturating_mul(10).saturating_add(9).max(floor)
+}
+
+/// The EDDN feed's item in the capsule: `connected` with its rate per minute (`short` 0 adds the `trend` line, 2 drops
+/// the feed's name), or still connecting.
+fn feed_item(connected: bool, per_min: u64, trend: &VecDeque<f64>, short: u8) -> CapItem {
+    let mut tip = "Live market feed from EDDN: messages received in the last minute.".to_string();
+    let item = if connected {
+        let rate = format!("{per_min}/min");
+        let mut item = if short > 1 { CapItem::new(&[(&rate, CAP_FIGURE)]) } else { CapItem::new(&[("EDDN ", CAP_DIM), (&rate, CAP_FIGURE)]) };
+        if short == 0 && trend.len() >= 2 {
+            item.trend = trend.iter().copied().collect();
+            tip += " The line shows how that went over the last ten minutes (since Elite Nexus started, if that's less).";
+        }
+        item.dot(pal::GOOD)
+    } else {
+        tip = "Connecting to EDDN's live market feed.".to_string();
+        CapItem::new(&[("EDDN…", CAP_DIM)]).dot(pal::WARN)
+    };
+    item.action(CapAction::MarketDb).tip(tip + " Click for the market database.")
+}
+
+/// The feed's item at its widest: connected, five figures a minute and the trend line.
+fn widest_feed_item() -> CapItem {
+    feed_item(true, 99_999, &VecDeque::from([0.0, 0.0]), 0)
 }
 
 /// The toolbar capsule as docs/DESIGN.md draws it: its items in a row with hairlines between them, those that do
@@ -1396,7 +1591,11 @@ const SIDEBAR_NAME_X: f32 = 8.0 + 32.0 + 11.0;
 
 fn sidebar_app(ui: &mut Ui, wide: bool) {
     const TILE: f32 = 32.0;
-    let (row, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 2.0 + TILE + 10.0), Sense::hover());
+    let (row, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 2.0 + TILE + 10.0), Sense::hover());
+    if !wide {
+        // The rail has no room for the name and version: the tile says them.
+        resp.on_hover_text(format!("Elite Nexus {}", env!("CARGO_PKG_VERSION")));
+    }
     let left = if wide { row.left() + 8.0 } else { row.center().x - TILE / 2.0 };
     let tile = Rect::from_min_size(egui::pos2(left, row.top() + 2.0), Vec2::splat(TILE));
     let p = ui.painter();
@@ -1507,6 +1706,35 @@ fn nav_item(ui: &mut Ui, page: Page, selected: bool, wide: bool, height: f32) ->
         p.text(rect.center(), Align2::CENTER_CENTER, page.icon(), glyph, if selected { pal::ACCENT } else { pal::DIM });
         resp.on_hover_text(page.label()).clicked()
     }
+}
+
+/// The arrow on the sidebar's edge, halfway down, in the gap (`gap` wide) between the sidebar (`panel`) and the page, so
+/// it never covers the page: a `DIM` chevron at rest, `TEXT` on a chip under the pointer, pointing the way the sidebar
+/// goes. Reachable with Tab; Enter or Space clicks it. `hover`: drawn hovered, for screenshots. True when clicked.
+fn sidebar_handle(ctx: &egui::Context, panel: Rect, gap: f32, full: bool, hover: bool) -> bool {
+    // The chip 16 by 40, 3 from the sidebar; the pointer catches the whole gap 64 high.
+    const CHIP: Vec2 = Vec2::new(16.0, 40.0);
+    let hit = Rect::from_center_size(egui::pos2(panel.right() + gap / 2.0, panel.center().y), Vec2::new(gap, 64.0));
+    egui::Area::new(egui::Id::new("sidebar-handle"))
+        .fixed_pos(hit.min)
+        .order(egui::Order::Middle)
+        .show(ctx, |ui| {
+            let (rect, resp) = ui.allocate_exact_size(hit.size(), Sense::click());
+            let (label, tip) = if full { (icon::CARET_LEFT, "Show icons only") } else { (icon::CARET_RIGHT, "Show page names") };
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
+            let chip = Rect::from_min_size(egui::pos2(rect.left() + 3.0, rect.center().y - CHIP.y / 2.0), CHIP);
+            let lit = hover || resp.hovered() || resp.has_focus();
+            let p = ui.painter();
+            if lit {
+                p.rect_filled(chip, corner::CONTROL, pal::CARD_HI);
+            }
+            if resp.has_focus() {
+                p.rect_stroke(chip, corner::CONTROL, Stroke::new(2.0, pal::ACCENT), egui::StrokeKind::Inside);
+            }
+            p.text(chip.center(), Align2::CENTER_CENTER, label, egui::FontId::proportional(14.0), if lit { pal::TEXT } else { pal::DIM });
+            resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+        })
+        .inner
 }
 
 /// A page's title and the line under it: where you are, or where its data comes from.
@@ -1700,24 +1928,32 @@ impl NexusApp {
         if ctx.input(|i| i.viewport().minimized == Some(true)) {
             return;
         }
-        // Responsive: a full sidebar on wide windows, an icon rail on narrow ones.
-        let wide = ui.ctx().content_rect().width() >= 1180.0;
+        // The sidebar with the pages' names or an icon rail: Settings › Display › Sidebar and the arrow on its edge
+        // choose; Automatic gives the rail in a narrow window. The page's margins follow the window, not the sidebar.
+        let window_w = ui.ctx().content_rect().width();
+        let (sidebar, shot_hover) = self.sidebar_shot.unwrap_or((self.settings.sidebar, false));
+        let wide = sidebar.full(window_w);
         // The sidebar 248 wide (a 68-pt rail), 10 from the window's edges; the page 28 from it and the window's top.
-        egui::Panel::left("nav")
+        let nav = egui::Panel::left("nav")
             .exact_size(if wide { 258.0 } else { 78.0 })
             .resizable(false)
             .show_separator_line(false)
             .frame(Frame::new().fill(pal::WINDOW).inner_margin(Margin { left: 10, right: 0, top: 10, bottom: 10 }))
             .show(ui, |ui| self.sidebar(ui, wide));
-        let side = if wide { 28 } else { 24 };
+        let side = if window_w >= crate::settings::SidebarSize::ICONS_BELOW_WIDTH { 28 } else { 24 };
+        if sidebar_handle(&ctx, nav.response.rect, side as f32, wide, shot_hover) && self.sidebar_shot.is_none() {
+            self.settings.sidebar = crate::settings::SidebarSize::toggled(wide);
+            self.settings_dirty = Some(Instant::now());
+        }
         // Compact header and tabs (Settings › Display › Header and tabs): the window's size in points decides
-        // Automatic; pages and widgets::tabs read it from the context this frame. Compact, the page starts 12 higher.
+        // Automatic; the header bar and widgets::tabs read it from the context this frame. The header bar's top is level
+        // with the sidebar's, 10 from the window's top.
         let compact = self.settings.header.compact(ctx.content_rect().size());
         widgets::set_compact(&ctx, compact);
-        let top = if compact { 16 } else { 28 };
         egui::CentralPanel::default()
-            .frame(Frame::new().fill(pal::WINDOW).inner_margin(Margin { left: side, right: side, top, bottom: 16 }))
+            .frame(Frame::new().fill(pal::WINDOW).inner_margin(Margin { left: side, right: side, top: 10, bottom: 16 }))
             .show(ui, |ui| self.content(ui));
+        self.apply_cap_action();
         if !self.settings.welcomed && (self.shot.is_none() || self.overrides.tab.as_deref() == Some("welcome")) && matches!(self.core.status.read().phase, Phase::Live) {
             let files = self.core.status.read().files;
             let ctx = ui.ctx().clone();
@@ -1756,6 +1992,68 @@ impl NexusApp {
 #[cfg(test)]
 mod tests {
     use super::jumped;
+
+    /// The header bar shows a line with the commander's own figures beside the title, never one that only says what
+    /// the page is: that one is the title's tooltip, always, also on a page that shows figures.
+    #[test]
+    fn a_title_line_that_only_says_what_the_page_is_lives_in_its_tooltip() {
+        use super::{page_about, title_line, Page};
+        let about = page_about(Page::Market);
+        assert_eq!(title_line(about, about), ("", about));
+        // Navigation following a route: the route beside the title, what the page is in the tooltip.
+        let nav = page_about(Page::Navigation);
+        assert_eq!(title_line("To Colonia · 12 jumps", nav), ("To Colonia · 12 jumps", nav));
+        // The Dashboard has figures and nothing to explain: no tooltip.
+        assert_eq!(title_line("Docked at TCG BARBAROS in Orrere", page_about(Page::Dashboard)), ("Docked at TCG BARBAROS in Orrere", ""));
+        // Settings that can't save says so beside its title (the app passes no tooltip then).
+        assert_eq!(title_line("Changes aren't saved this run", ""), ("Changes aren't saved this run", ""));
+        assert_eq!(title_line("", ""), ("", ""));
+    }
+
+    /// One row or two is decided with the capsule at its widest, so the feed connecting ("EDDN…") and then showing its
+    /// rate and trend line, or the credits and uploads gaining a digit, never changes the bar's height. The case: a page
+    /// whose bar fits on one row while the feed connects and wouldn't once the rate shows.
+    #[test]
+    fn the_header_bar_keeps_its_rows_whatever_the_feed_is_doing() {
+        use super::{capsule_room, capsule_width, feed_item, widest_count, widest_feed_item, CapItem, CAP_FIGURE, CAP_TEXT, CAP_UNIT};
+        use std::collections::VecDeque;
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let item = |text: &str| CapItem::new(&[(text, CAP_FIGURE), (" Cr", CAP_UNIT)]);
+        let state = || CapItem::new(&[("Live", CAP_TEXT)]).dot(crate::theme::pal::GOOD);
+        let trend: VecDeque<f64> = (0..20).map(|i| f64::from(i % 7) * 10.0).collect();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let now = |feed: CapItem| capsule_width(ui, &[item("27,625,680,057"), feed, state()]);
+            let connecting = now(feed_item(false, 0, &trend, 0));
+            let busy = now(feed_item(true, 4_821, &trend, 0));
+            let quiet = now(feed_item(true, 7, &VecDeque::new(), 0));
+            let room = capsule_room(ui, vec![item(&nexus_data::names::group_digits(widest_count(27_625_680_057, 99_999_999_999))), widest_feed_item(), state()]);
+            assert!(busy > connecting + 40.0, "the edge case: connecting {connecting}, busy {busy}");
+            for w in [connecting, busy, quiet] {
+                assert!(w <= room, "{w} > room {room}");
+            }
+            // Room for everything else plus the capsule, in a window where the capsule as it is now flips the answer.
+            let rest = 1_200.0;
+            let bar = rest + connecting + 10.0;
+            assert!(crate::widgets::bar_one_row(rest + connecting, bar, None));
+            assert!(!crate::widgets::bar_one_row(rest + busy, bar, None));
+            let mut rows = Vec::new();
+            let mut was = None;
+            for _feed in [connecting, busy, connecting, quiet, busy] {
+                let one = crate::widgets::bar_one_row(rest + room, bar, was);
+                was = Some(one);
+                rows.push(one);
+            }
+            assert!(rows.iter().all(|r| *r == rows[0]), "{rows:?}");
+            // A credit balance that gains a digit stays inside the room too.
+            assert_eq!(widest_count(27_625_680_057, 99_999_999_999), 276_256_800_579);
+            assert_eq!(widest_count(1_000, 99_999_999_999), 99_999_999_999);
+            assert_eq!(widest_count(-5, 99_999), 99_999);
+            let richer = capsule_width(ui, &[item("276,256,800,570"), feed_item(true, 4_821, &trend, 0), state()]);
+            assert!(richer <= room, "{richer} > room {room}");
+        });
+        out.textures_delta.clear();
+    }
 
     /// The next system goes on the clipboard after a jump: not after the journals are read again, nor when another
     /// commander with more jumps is loaded.

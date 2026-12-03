@@ -695,6 +695,70 @@ mod component_tests {
         assert_eq!(tab_pad(&[], 100.0, 2.0), TAB_PAD);
     }
 
+    /// The header bar's tabs sit on its first row while everything fits there; on two rows they come back only with
+    /// room to spare, so neither a resize across the edge nor a figure that grows and shrinks makes the bar flap.
+    #[test]
+    fn header_bar_takes_one_row_or_two_without_flapping() {
+        use super::{bar_one_row, BAR_ROW_HYSTERESIS as H};
+        // The first look: fits or not.
+        assert!(bar_one_row(1200.0, 1274.0, None));
+        assert!(bar_one_row(1274.0, 1274.0, None), "exactly full fits");
+        assert!(!bar_one_row(1275.0, 1274.0, None));
+        // On one row it stays while it fits.
+        assert!(bar_one_row(1274.0, 1274.0, Some(true)));
+        assert!(!bar_one_row(1274.5, 1274.0, Some(true)));
+        // On two rows it goes back only with the margin to spare.
+        assert!(!bar_one_row(1274.0, 1274.0, Some(false)));
+        assert!(!bar_one_row(1274.0 - H + 1.0, 1274.0, Some(false)));
+        assert!(bar_one_row(1274.0 - H, 1274.0, Some(false)));
+        // A capsule whose figure drifts by a few points around the edge: one change, then it holds.
+        let room = 1274.0;
+        let mut one = None;
+        let mut changes = 0;
+        for need in [1270.0, 1276.0, 1271.0, 1277.0, 1269.0, 1275.0, 1272.0] {
+            let now = bar_one_row(need, room, one);
+            if one.is_some_and(|was| was != now) {
+                changes += 1;
+            }
+            one = Some(now);
+        }
+        assert_eq!(changes, 1, "flipped back and forth");
+        assert_eq!(one, Some(false));
+        // A window dragged wider and narrower across the edge: one row only once well past it.
+        let mut one = Some(false);
+        for room in [1270.0, 1280.0, 1290.0] {
+            one = Some(bar_one_row(1274.0, room, one));
+            assert_eq!(one, Some(false));
+        }
+        assert!(bar_one_row(1274.0, 1274.0 + H, one));
+    }
+
+    /// The page's tabs hand-off: what the header bar drew and had clicked reaches the page's own `page_tabs` call in
+    /// the same frame, which then takes no room; with no bar, the page draws its tabs itself.
+    #[test]
+    fn page_tabs_get_the_click_the_header_bar_had() {
+        use super::{clear_bar_click, page_tabs, set_bar_click};
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let opts = [('a', "Alpha"), ('b', "Beta"), ('c', "Gamma")];
+        let mut got = Vec::new();
+        for click in [Some(Some(2)), Some(None), None] {
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                clear_bar_click(ui.ctx());
+                if let Some(c) = click {
+                    set_bar_click(ui.ctx(), c);
+                }
+                let before = ui.cursor().top();
+                got.push((page_tabs(ui, 'a', &opts), ui.cursor().top() > before));
+                // Only the first call each frame gets the bar's click.
+                assert_eq!(page_tabs(ui, 'a', &opts), None);
+            });
+            // Nothing is painted here: the font atlas egui would upload is dropped.
+            out.textures_delta.clear();
+        }
+        assert_eq!(got, vec![(Some('c'), false), (None, false), (None, true)]);
+    }
+
     /// A compact row of tabs: which show, which go into More (`tab_overflow`). Tabs 100 wide, 2 apart, More 60.
     #[test]
     fn compact_tabs_overflow_into_more() {
@@ -2117,7 +2181,7 @@ pub fn tabs<T: PartialEq + Copy>(ui: &mut Ui, value: T, options: &[(T, &str)]) -
                 let (v, label) = options[i];
                 let tab = Rect::from_min_size(Pos2::new(x, rect.top()), Vec2::new(widths[i], H));
                 x += widths[i] + TAB_GAP;
-                if tab_item(ui, tab, id.with(i), label, v == value, pad, visible).clicked() {
+                if tab_item(ui, tab, id.with(i), label, v == value, pad, visible, false).clicked() {
                     clicked = Some(v);
                 }
             }
@@ -2131,9 +2195,21 @@ pub fn tabs<T: PartialEq + Copy>(ui: &mut Ui, value: T, options: &[(T, &str)]) -
 /// The selected tab always shows: if it would be in the menu, it takes the last place in the row. Choosing a tab in the
 /// menu returns it as a click would. The Kit calls this directly to show the compact state in any window.
 pub fn tabs_compact<T: PartialEq + Copy>(ui: &mut Ui, value: T, options: &[(T, &str)]) -> Option<T> {
-    const H: f32 = 32.0;
-    let texts = tab_texts(ui, options);
+    let id = ui.id().with(("tabs", ui.next_auto_id()));
     let avail = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(avail, 32.0), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, pal::SEPARATOR));
+    }
+    more_row(ui, id, rect, value, options, false)
+}
+
+/// One row of tabs in `rect` that never wraps, with a "More N" menu for the ones that don't fit ([`tabs_compact`]);
+/// `pill`: drawn as the header bar's pills ([`bar_tab_row`]).
+fn more_row<T: PartialEq + Copy>(ui: &Ui, id: egui::Id, rect: Rect, value: T, options: &[(T, &str)], pill: bool) -> Option<T> {
+    let h = rect.height();
+    let texts = tab_texts(ui, options);
+    let avail = rect.width();
     let more_font = BUTTON_LABEL.font();
     let more_text = |n: usize| format!("More {n} {}", egui_phosphor::regular::CARET_DOWN);
     // Room for the most the menu could hold, so More doesn't change the row as its count changes.
@@ -2148,20 +2224,15 @@ pub fn tabs_compact<T: PartialEq + Copy>(ui: &mut Ui, value: T, options: &[(T, &
     if shown_texts.iter().map(|t| t + 2.0 * pad).sum::<f32>() + TAB_GAP * shown.len().saturating_sub(1) as f32 > room {
         pad = TAB_PAD_MIN;
     }
-    let id = ui.id().with(("tabs", ui.next_auto_id()));
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(avail, H), Sense::hover());
     let visible = ui.is_rect_visible(rect);
-    if visible {
-        ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, pal::SEPARATOR));
-    }
     let mut clicked = None;
     let mut x = rect.left();
     for &i in &shown {
         let (v, label) = options[i];
         let w = texts[i] + 2.0 * pad;
-        let tab = Rect::from_min_size(Pos2::new(x, rect.top()), Vec2::new(w, H));
+        let tab = Rect::from_min_size(Pos2::new(x, rect.top()), Vec2::new(w, h));
         x += w + TAB_GAP;
-        if tab_item(ui, tab, id.with(i), label, v == value, pad, visible).clicked() {
+        if tab_item(ui, tab, id.with(i), label, v == value, pad, visible, pill).clicked() {
             clicked = Some(v);
         }
     }
@@ -2169,7 +2240,7 @@ pub fn tabs_compact<T: PartialEq + Copy>(ui: &mut Ui, value: T, options: &[(T, &
         return clicked;
     }
     // More, at the right end of the row.
-    let more = Rect::from_min_size(Pos2::new(rect.right() - more_w, rect.top()), Vec2::new(more_w, H));
+    let more = Rect::from_min_size(Pos2::new(rect.right() - more_w, rect.top()), Vec2::new(more_w, h));
     let resp = ui.interact(more, id.with("more"), Sense::click());
     let text = more_text(hidden.len());
     resp.widget_info(|| WidgetInfo::labeled(WidgetType::ComboBox, true, format!("{} more tabs", hidden.len())));
@@ -2184,6 +2255,9 @@ pub fn tabs_compact<T: PartialEq + Copy>(ui: &mut Ui, value: T, options: &[(T, &
     if visible {
         let p = ui.painter();
         let col = if resp.hovered() || was_open { pal::TEXT } else { pal::DIM };
+        if pill && (resp.hovered() || was_open) {
+            p.rect_filled(more, corner::CONTROL, row_hover());
+        }
         p.text(more.center() - Vec2::new(0.0, 1.0), Align2::CENTER_CENTER, &text, more_font, col);
         if resp.has_focus() {
             p.rect_stroke(more.shrink(2.0), corner::CHIP, Stroke::new(2.0, pal::ACCENT), egui::StrokeKind::Inside);
@@ -2226,8 +2300,10 @@ fn tab_texts<T>(ui: &Ui, options: &[(T, &str)]) -> Vec<f32> {
 }
 
 /// One of [`tabs`] in `tab`: its label, `TEXT` when selected or hovered and `DIM` otherwise, the accent bar under the
-/// selected one `pad` in from its sides, and the focus ring. Drawn only when `visible`.
-fn tab_item(ui: &Ui, tab: Rect, id: egui::Id, label: &str, selected: bool, pad: f32, visible: bool) -> Response {
+/// selected one `pad` in from its sides, and the focus ring. Drawn only when `visible`. `pill`: the header bar's tabs
+/// instead, marked as the sidebar marks its rows: the selected one on `CARD_HI`, a hovered one on [`row_hover`], no bar.
+#[allow(clippy::too_many_arguments)]
+fn tab_item(ui: &Ui, tab: Rect, id: egui::Id, label: &str, selected: bool, pad: f32, visible: bool, pill: bool) -> Response {
     let r = ui.interact(tab, id, Sense::click());
     r.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, label));
     if !visible {
@@ -2235,6 +2311,19 @@ fn tab_item(ui: &Ui, tab: Rect, id: egui::Id, label: &str, selected: bool, pad: 
     }
     let p = ui.painter();
     let col = if selected || r.hovered() { pal::TEXT } else { pal::DIM };
+    if pill {
+        if selected {
+            p.rect_filled(tab, corner::CONTROL, pal::CARD_HI);
+        } else if r.hovered() {
+            p.rect_filled(tab, corner::CONTROL, row_hover());
+        }
+        let font = if selected { role::BODY.semibold().font() } else { role::BODY.font() };
+        p.text(tab.center(), Align2::CENTER_CENTER, label, font, col);
+        if r.has_focus() {
+            p.rect_stroke(tab, corner::CONTROL, Stroke::new(2.0, pal::ACCENT), egui::StrokeKind::Inside);
+        }
+        return r;
+    }
     let font = if selected { role::BODY.semibold().font() } else { BUTTON_LABEL.font() };
     p.text(tab.center() - Vec2::new(0.0, 1.0), Align2::CENTER_CENTER, label, font, col);
     if selected {
@@ -2306,6 +2395,128 @@ pub fn open_more_menu(ctx: &egui::Context) {
 
 fn open_more_id() -> egui::Id {
     egui::Id::new("widgets-open-more")
+}
+
+/// A sidebar row or a header bar pill under the pointer: halfway from a card to `CARD_HI`.
+pub fn row_hover() -> Color32 {
+    pal::CARD.lerp_to_gamma(pal::CARD_HI, 0.5)
+}
+
+/// A page's own tabs as the header bar draws them (docs/DESIGN.md, Page anatomy): their labels, and which is selected.
+/// Each page with tabs keeps them as a `TABS` constant, so the bar knows them, and its height, before the page draws.
+pub struct BarTabs {
+    pub labels: Vec<&'static str>,
+    pub selected: usize,
+}
+
+/// [`BarTabs`] from a page's `TABS` and its current tab.
+pub fn bar_tabs<T: PartialEq + Copy>(tabs: &[(T, &'static str)], value: T) -> BarTabs {
+    BarTabs { labels: tabs.iter().map(|t| t.1).collect(), selected: tabs.iter().position(|t| t.0 == value).unwrap_or(0) }
+}
+
+/// One row of the bar's pills, and the room between two rows when they wrap.
+pub const BAR_TAB_H: f32 = 32.0;
+pub const BAR_TAB_ROW_GAP: f32 = 4.0;
+/// Between two pills: none, as the sidebar's rows touch; only the selected and the hovered one have a fill.
+const BAR_TAB_GAP: f32 = 0.0;
+
+fn bar_options<'a>(labels: &[&'a str]) -> Vec<(usize, &'a str)> {
+    labels.iter().copied().enumerate().collect()
+}
+
+/// The bar's tabs at their natural width: each label with [`TAB_PAD`] each side.
+pub fn bar_tabs_width(ui: &Ui, labels: &[&str]) -> f32 {
+    let texts = tab_texts(ui, &bar_options(labels));
+    texts.iter().map(|t| t + 2.0 * TAB_PAD).sum::<f32>() + BAR_TAB_GAP * texts.len().saturating_sub(1) as f32
+}
+
+/// How many rows the bar's tabs take in `width`: compact, one (with a More menu); otherwise they close up as [`tabs`]
+/// do, then wrap.
+pub fn bar_tab_lines(ui: &Ui, labels: &[&str], width: f32, compact: bool) -> usize {
+    if compact || labels.is_empty() {
+        return 1;
+    }
+    let texts = tab_texts(ui, &bar_options(labels));
+    let pad = tab_pad(&texts, width, BAR_TAB_GAP);
+    let widths: Vec<f32> = texts.iter().map(|t| t + 2.0 * pad).collect();
+    wrap_lines(&widths, width, BAR_TAB_GAP).len()
+}
+
+/// The bar's tabs as pills in `rect` (its height from [`bar_tab_lines`]): compact on one row with More, otherwise
+/// closed up and wrapped. Returns the index of the one clicked, the selected one included.
+pub fn bar_tab_row(ui: &Ui, id: egui::Id, rect: Rect, tabs: &BarTabs, compact: bool) -> Option<usize> {
+    let options = bar_options(&tabs.labels);
+    if compact {
+        return more_row(ui, id, Rect::from_min_size(rect.min, Vec2::new(rect.width(), BAR_TAB_H)), tabs.selected, &options, true);
+    }
+    let texts = tab_texts(ui, &options);
+    let pad = tab_pad(&texts, rect.width(), BAR_TAB_GAP);
+    let widths: Vec<f32> = texts.iter().map(|t| t + 2.0 * pad).collect();
+    let visible = ui.is_rect_visible(rect);
+    let mut clicked = None;
+    for (n, line) in wrap_lines(&widths, rect.width(), BAR_TAB_GAP).iter().enumerate() {
+        let mut x = rect.left();
+        let y = rect.top() + n as f32 * (BAR_TAB_H + BAR_TAB_ROW_GAP);
+        for &i in line {
+            let tab = Rect::from_min_size(Pos2::new(x, y), Vec2::new(widths[i], BAR_TAB_H));
+            x += widths[i] + BAR_TAB_GAP;
+            if tab_item(ui, tab, id.with(i), options[i].1, i == tabs.selected, pad, visible, true).clicked() {
+                clicked = Some(i);
+            }
+        }
+    }
+    clicked
+}
+
+/// What the header bar did with the page's tabs this frame: it drew them, and this one was clicked.
+#[derive(Clone, Copy)]
+struct BarClick(Option<usize>);
+
+fn bar_click_id() -> egui::Id {
+    egui::Id::new("widgets-bar-click")
+}
+
+/// Called by the header bar each frame it draws the page's tabs, with the one clicked; [`page_tabs`] hands it on.
+pub fn set_bar_click(ctx: &egui::Context, clicked: Option<usize>) {
+    ctx.data_mut(|d| d.insert_temp(bar_click_id(), BarClick(clicked)));
+}
+
+/// Forgets what [`set_bar_click`] left, at the start of each frame's page.
+pub fn clear_bar_click(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove::<BarClick>(bar_click_id()));
+}
+
+/// A page's own tabs, at the top of the page: the header bar has drawn them already this frame, so this only returns
+/// the one clicked there (the selected one included, which pages use to reset a drill-down) and takes no room. Where no
+/// bar drew them, they are [`tabs`] here, with the gap under them.
+pub fn page_tabs<T: PartialEq + Copy>(ui: &mut Ui, value: T, options: &[(T, &str)]) -> Option<T> {
+    let drawn = ui.ctx().data_mut(|d| {
+        let drawn = d.get_temp::<BarClick>(bar_click_id());
+        d.remove::<BarClick>(bar_click_id());
+        drawn
+    });
+    match drawn {
+        Some(BarClick(clicked)) => clicked.and_then(|i| options.get(i)).map(|o| o.0),
+        None => {
+            let clicked = tabs(ui, value, options);
+            ui.add_space(GAP);
+            clicked
+        }
+    }
+}
+
+/// How much more room than it needs a header bar on two rows wants before it goes back to one: the capsule's figures
+/// and the line beside the title change width as the game goes on, and a window is dragged across the edge.
+pub const BAR_ROW_HYSTERESIS: f32 = 24.0;
+
+/// Whether the header bar's tabs sit on its first row: everything on it needs `need` of `room`. `was_one`: what the bar
+/// did last frame on this page (`None` the first time). One row stays while it fits; two rows go back to one only with
+/// [`BAR_ROW_HYSTERESIS`] to spare, so the bar doesn't flap at the edge.
+pub fn bar_one_row(need: f32, room: f32, was_one: Option<bool>) -> bool {
+    match was_one {
+        Some(false) => need + BAR_ROW_HYSTERESIS <= room,
+        Some(true) | None => need <= room,
+    }
 }
 
 /// The room each side of a [`tabs`] label: [`TAB_PAD`], or less (not under [`TAB_PAD_MIN`], in half points) when that

@@ -681,13 +681,24 @@ impl Updater {
     // The sidebar and Settings
 
     /// Under the app's name in the sidebar, `indent` in: a newer version, which opens its banner again. Nothing, and no
-    /// room taken, when there's none.
-    pub fn sidebar_line(&mut self, ui: &mut Ui, prefs: &UpdatePrefs, indent: f32) {
+    /// room taken, when there's none. `None`: the icon rail, where the arrow stands alone and its tooltip names the
+    /// version.
+    pub fn sidebar_line(&mut self, ui: &mut Ui, prefs: &UpdatePrefs, indent: Option<f32>) {
         let text = if let Some(v) = &self.ready {
             format!("{} {v} ready", icon::ARROW_CIRCLE_UP)
         } else if let Some(f) = self.offered(prefs) {
             format!("{} {} available", icon::ARROW_CIRCLE_UP, f.version)
         } else {
+            return;
+        };
+        let Some(indent) = indent else {
+            let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), egui::Sense::click());
+            let tip = format!("Elite Nexus {}: show the update banner", text.trim_start_matches(icon::ARROW_CIRCLE_UP).trim());
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &tip));
+            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, icon::ARROW_CIRCLE_UP, egui::FontId::proportional(18.0), pal::ACCENT);
+            if resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.banner_closed = false;
+            }
             return;
         };
         let r = ui.horizontal(|ui| {
