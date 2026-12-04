@@ -11,8 +11,9 @@ the summary it opens with (the lines before its first group), with a link to the
 copy button beside system names, and the notes on where a figure comes from folded into the card they belong to. What
 each page does is the same; how it is laid out is new. In short:
 
-- **The window's frame**: a flat sidebar with your commander at its foot, a quieter toolbar, and under every page's
-  title a line saying where you are or where its data comes from.
+- **The window's frame**: a flat sidebar with your commander at its foot, which an arrow on its edge folds to icons,
+  and one bar at the top of every page holding its title, your figures, its tabs and the toolbar, so the page itself
+  starts higher.
 - **The Dashboard**: your balance is the one big figure; ranks, ship, system and station sit in clear blocks, each
   with a link to where there is more.
 - **Navigation**: the planners are cards to pick from, and a route is a ribbon of its stops over a table of
@@ -27,8 +28,9 @@ each page does is the same; how it is laid out is new. In short:
   module lists in Fleet › Plan a loadout, and a long list of unsold samples pushing Exobiology's signals off the
   screen.
 
-It is a big change to something you look at every day, so tell me where a page reads worse than it did (GitHub issues
-or discussions). Smaller releases follow this one; faster market searches and a quicker start come first.
+This is a beta of that rebuild: text sizes and the use of colour are still being tuned, and some cards still take more
+room than their figures need. It is a big change to something you look at every day, so tell me where a page reads
+worse than it did (GitHub issues or discussions). Smaller releases follow this one; faster market searches and a quicker start come first.
 
 ### Changed
 
@@ -36,17 +38,15 @@ or discussions). Smaller releases follow this one; faster market searches and a 
   panel level with the top of the sidebar, so the page starts much higher (at 1600x1000, Market 58 pt and the
   Dashboard 38 pt higher). The tabs are pills, the one you're on highlighted as the sidebar highlights your page; when
   everything fits they share the title's line, otherwise they take a second line inside the bar. What a page is for
-  is now in its title's tooltip. In a small window the bar is tighter and tabs that don't fit go under **More**, as
-  before.
+  is now in its title's tooltip.
 - **Fold the sidebar by hand**: a small arrow on the sidebar's edge, halfway down, folds it to icons or opens it to
   page names, in any size of window, and the choice is remembered. Folded in a wide window, the page gets about
   180 pt more width. **Settings › Display › Sidebar** chooses Automatic (icons in a window narrower than 1180 pt, as
   before), Page names or Icons only. With icons only, the app's version and a newer version's arrow are there too.
 - **More room for the page in a small window**: in a window narrower than 1200 pt or lower than 900 pt (a laptop,
-  or larger text) the page's title and its tabs take one line each. The title is smaller, the line under it moves into
-  its tooltip, and tabs that don't fit go under **More** at the end of the row; the tab you're on always stays in
-  view. At 1000x760 Market's content starts about 90 pt higher. **Settings › Display › Header and tabs** chooses Automatic,
-  always Compact or always Roomy; full HD and larger windows look as before.
+  or larger text) the bar is tighter, and tabs that don't fit go under **More** at the end of their row; the tab
+  you're on always stays in view. **Settings › Display › Header and tabs** chooses Automatic, always Compact or
+  always Roomy.
 - **Explanations fold into their cards**: where a card's figures come from, what it can't show and how it works now
   sit at the end of that card as a line with an info icon and a short title ("Where these figures come from"); a click
   opens the whole text, and the app remembers what you opened. Nothing was cut. Warnings that change what to do now
@@ -60,16 +60,14 @@ or discussions). Smaller releases follow this one; faster market searches and a 
   (`19.6 ly`, `35.5 M Cr`); meters are slim, with an amount beside them instead of inside; badges are small rounded
   tiles, tinted only when the colour means something; buttons have rounded corners, a delete button says so in red,
   and keyboard focus shows a ring. Cards sit a little further apart, and source notes start with an info icon.
-  A page's tabs are words with an orange line under the one you're on (in a narrow window they close up, and only then
-  wrap onto a second row instead of running off the edge); in a switch between views, the highlight slides to the one you pick. The
+  In a switch between views, the highlight slides to the one you pick. The
   tables on Market and Fleet › Plan a loadout draw a hairline between rows instead of stripes, under small grey
   headings, and outline the selected row. The notices at the top of the window (a settings file that couldn't be
   read, an unclean exit, running from the zip, an old cockpit-light dimmer) are yellow banners: what happened and
   what to do in one paragraph, their buttons at the right.
 - **The window's frame, redrawn**: the sidebar is a flat panel with grey group names, roomier rows that close up in
   a short window before the list has to scroll, and at its foot your commander with **In game** or **Offline** and
-  the current system. The fuel gauge that was there has gone; your fuel is on the Dashboard's ship card. Every page
-  has a line under its title saying where you are or where its data comes from.
+  the current system. The fuel gauge that was there has gone; your fuel is on the Dashboard's ship card.
   The toolbar is quieter: credits in white, the EDDN rate with a small line showing how it went over the last ten
   minutes, uploads as **Sent n** with an amber dot when a service is paused or rejecting, and flat round buttons; the
   bell shows an orange dot for alerts you haven't seen instead of a number (hover it for how many).
