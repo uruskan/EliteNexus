@@ -180,7 +180,7 @@ fn fights(ui: &mut Ui, gs: &GameState, db: Option<&GalaxyDb>, feed: bool, st: &m
     }
     ui.ctx().request_repaint_after(REFRESH);
 
-    ui.add_space(space::S12);
+    widgets::page_gap(ui);
     match &st.scan.last {
         None if gs.location.system.is_empty() => empty(ui, icon::CROSSHAIR, "Where are you?", "Elite Nexus finds the fights nearest to you once the game says where you are: start the game, or jump once."),
         None => {
@@ -282,7 +282,7 @@ fn list(ui: &mut Ui, gs: &GameState, scan: &ConflictScan, prefs: CombatPrefs, fe
         };
         let kinds = if prefs.elections { "Wars, civil wars and elections" } else { "Wars and civil wars" };
         widgets::results_note(ui, "combat.fights", &format!("{kinds} {within} reported in {}, nearest first.", prefs.fresh.words()), "", &count);
-        ui.add_space(space::S12);
+        widgets::page_gap(ui);
         widgets::card(ui, "", |ui| {
             if let Some(a) = fights_table(ui, "combat-fights", &hits, false) {
                 action = Some(a);
@@ -636,14 +636,11 @@ fn here(ui: &mut Ui, gs: &GameState) {
     }
     for (tone, title, detail) in &banners {
         widgets::banner(ui, *tone, title, detail);
-        ui.add_space(space::S8);
+        widgets::page_gap(ui);
     }
+    // Each banner, and the card under them, ends with the page's gap before what follows.
     if conflicts.is_empty() && signals.is_empty() {
-        ui.add_space(space::S8);
         return;
-    }
-    if !banners.is_empty() {
-        ui.add_space(space::S8);
     }
     widgets::card(ui, "Where you are", |ui| {
         // Five or six facts: one line that wraps whole pieces, not one fact per row.
@@ -681,7 +678,7 @@ fn here(ui: &mut Ui, gs: &GameState) {
             fights_table(ui, "combat-here", &refs, true);
         });
     });
-    ui.add_space(space::S16);
+    widgets::page_gap(ui);
 }
 
 /// How a banner about your legal state reads: danger where you may be attacked, information when you're allied, a
@@ -973,7 +970,7 @@ const RULES_CHANGE: &str = "This is how the game works now (version 4.4). Fronti
 
 fn guide(ui: &mut Ui, gs: &GameState) {
     widgets::banner(ui, Tone::Warn, "These rules change in December 2026.", RULES_CHANGE);
-    ui.add_space(widgets::GAP);
+    widgets::page_gap(ui);
     widgets::card(ui, "The short version", |ui| {
         for (i, (glyph, text)) in SHORT.iter().enumerate() {
             if i > 0 {

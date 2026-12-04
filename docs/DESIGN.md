@@ -144,6 +144,14 @@ Inter, bundled, in its static weights. The canvas's 550 is Medium and its 650 is
 - Spacing on a 4-pt base: 4, 8, 12, 16, 20, 24, 32, 48 (`theme::space`, `S4` to `S48`, each named for its value).
 - Cards pad 20 and sit 16 apart (`space::CARD_PAD`, `CARD_GAP`). Rows inside a card are 9 to 12 apart with a hairline
   between them.
+- **One gap between page-level blocks: 16.** Any two blocks stacked on a page are `CARD_GAP` apart, whatever they are:
+  cards, a filter card and its results line, a banner, a row of tabs inside the page, a row of painted choices, an empty
+  state. A page writes no number there: `widgets::page_gap` moves down to the next block, whatever the item spacing
+  (`add_space(GAP)` alone gives 24). The components end the same way: a banner keeps nothing extra under it, an empty
+  state at page level has no room of its own around it (inside a card it keeps 32 above and 24 under), and a closed
+  results line takes no room and no gap, so the card above keeps one gap under it. Section headings are the exception
+  on purpose: 18 above and 10 under, nearer what they head. Inside a card nothing changes: `block_gap` (18), `divider`,
+  rows. `tools\dev\spacing-check.ps1` measures this.
 - Corners (`theme::corner`): chips 6, controls 8, callouts and banners 10, cards 14, sidebar 16, pills and toolbar
   buttons fully round (`corner::ROUND`).
 
@@ -258,7 +266,7 @@ sidebar) shows each one in each of its states with sample data.
 | Long list in a card | `capped_list` | Capped in height, scrolling inside with its scroll bar showing, so the cards beside it keep their height; a short list takes only the room it needs |
 | Banner | `banner`, `banner_with` (`Tone`), `info_banner`, `progress_banner`, `state_banner` | Info, warning or danger: what happened, what it means, what to do, in one paragraph; buttons at the right. Blue news or a promise worth reading once is an `info_banner`, with an X at its top right that closes it for good (by a key, never its words); work in progress is a `progress_banner`, which closes to a small hourglass and its title while the work runs (hover for the text, click for the banner) and leaves nothing once it's done; a state that holds for now and changes what you see ("The game is running: these colours show after a restart") is a `state_banner`, which closes the same way to an info icon and its title. A yellow or red banner, and a blue one that says what to do now or states a fact about the result under it ("so the search was widened to 250 ly"), stays a plain `banner` with no close |
 | Toast, tooltip | `toast`, `on_hover_ui` | Short; a toast says something happened (at the bottom, clear of the alerts); a tooltip explains a column or a control |
-| Empty state | `empty`, `empty_with` | Icon in a circle, a title, one line saying how to fill it, an optional action |
+| Empty state | `empty`, `empty_with` | Icon in a circle, a title, one line saying how to fill it, an optional action; inside a card 32 above and 24 under, on the page only the page's gap |
 | Loading | `loading` | Keep the last results, dimmed, with a thin progress bar; never blank the page |
 | Source note | `footnote` | Info icon, one short line inside a card: where its data comes from, a credit ("Body data © Spansh") |
 | Explanation | `explain`, `explain_with` | Anything longer about where a card's figures come from, what it can't show or how it works: an info icon and a short title ("Where these figures come from") at the end of the card it explains, closed until clicked and remembered, the whole text inside. Never loose under the last card, never a long paragraph on top of a card. What changes what to do right now is not an explanation: that stays a visible `callout` or `banner` |
@@ -311,7 +319,8 @@ sidebar) shows each one in each of its states with sample data.
 - [ ] No loose text under the cards: each note is in the card it explains (`explain`, or a one-line `footnote`).
 - [ ] The sentence under the filters has a key of its own and closes, row and all: a `results_note` when it explains (a fact about the result goes in its `fact`), a `results_line` when it is only a fact; `results_line_open` only for what to do now or the answer to a click; a blue banner is an `info_banner` only when it's news, never when it says what to do.
 - [ ] The page scrolls through `widgets::page_scroll`: nothing reaches into the scroll bar's gutter (a card's right edge, a selected row's ring, a table's last column).
-- [ ] Checked at 1000 px and at 1600×1000 with `tools\dev\shot.ps1`.
+- [ ] Blocks stacked on the page are 16 apart through `widgets::page_gap`, never a number of the page's own; every card ends with the header bar's right edge.
+- [ ] Checked at 1000 px and at 1600×1000 with `tools\dev\shot.ps1`, and with `tools\dev\spacing-check.ps1`.
 - [ ] `docs/USER_GUIDE.md` and `CHANGELOG.md` updated when behaviour changes.
 
 ## Moving the app to this design

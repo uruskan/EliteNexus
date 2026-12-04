@@ -44,11 +44,6 @@ const ROW_H: f32 = 48.0;
 /// A one-line table row.
 pub const LINE_ROW_H: f32 = 36.0;
 
-/// Cards one above the other, 16 apart (docs/DESIGN.md), whatever the item spacing.
-fn gap(ui: &mut Ui) {
-    ui.add_space(widgets::GAP - ui.spacing().item_spacing.y);
-}
-
 /// A note in a card, wrapping: `look` is `role::SECONDARY` (or `BODY` for a figure's sentence), in a colour that means
 /// something when it isn't `DIM`.
 fn note(ui: &mut Ui, look: Role, text: &str) {
@@ -400,11 +395,13 @@ fn armour_card(ui: &mut Ui, f: &Figures) {
 /// Damage type, resistance, and what it takes of that type (`what` heads its column), as a table: a resistance below
 /// zero, a weakness, in `BAD_TEXT` with its minus sign.
 fn damage_table(ui: &mut Ui, id: &str, rows: &[(&str, f64, f64)], what: &str) {
+    // The last column as wide as its heading, so the table fits the card of a narrow window's column.
+    let head_w = widgets::th_width(ui, what);
     widgets::table(ui, id, |t| {
         t.vscroll(false)
             .column(widgets::flex_column(90.0))
-            .column(Column::exact(96.0))
-            .column(Column::exact(210.0))
+            .column(Column::exact(84.0))
+            .column(Column::exact((head_w + space::S8).ceil().max(96.0)))
             .header(HEAD_H, |mut h| {
                 h.col(|ui| widgets::th(ui, "Damage"));
                 h.col(|ui| widgets::right(ui, |ui| widgets::th(ui, "Resistance")));
@@ -483,7 +480,7 @@ pub fn weapons(ui: &mut Ui, f: &Figures, target: &mut String, chosen: Option<(&s
             });
         });
     });
-    gap(ui);
+    widgets::page_gap(ui);
     widgets::panel(ui, "Each weapon", "Damage over time, draw and heat while firing, range, and ammunition", |_| {}, |ui| {
         let rows = &f.weapons;
         // A narrow window keeps four columns: the range goes under the weapon, the heat under its draw.
@@ -567,7 +564,7 @@ pub fn weapons(ui: &mut Ui, f: &Figures, target: &mut String, chosen: Option<(&s
         });
         footnote(ui, "DPS over time, reloads included; draw on the weapons capacitor in MJ a second and heat a second, while firing; the range it reaches and how far its damage stays full; clip and reserve, how long they last firing, and the reload.");
     });
-    gap(ui);
+    widgets::page_gap(ui);
     against_card(ui, f, target, chosen, options)
 }
 
@@ -702,7 +699,7 @@ pub fn power(ui: &mut Ui, plan: &Plan, f: &Figures) -> Option<PowerEdit> {
             widgets::callout(ui, Tone::Danger, "Deployed, the ship draws more than the plant makes:", &format!("groups {first_off} to 5 switch off."), "");
         }
     });
-    gap(ui);
+    widgets::page_gap(ui);
     widgets::panel(ui, "Modules", "What each draws, its priority group, and whether it's on", |_| {}, |ui| {
         let lives: Vec<(String, String, f64, u8, bool)> = std::iter::once(("CargoHatch".to_string(), "Cargo hatch".to_string(), 0.6, plan.hatch_priority, plan.hatch))
             .chain(plan.fitted.iter().filter_map(|m| {
@@ -713,7 +710,8 @@ pub fn power(ui: &mut Ui, plan: &Plan, f: &Figures) -> Option<PowerEdit> {
             .collect();
         widgets::table(ui, "plan-power", |t| {
             t.vscroll(false)
-                .column(widgets::flex_column(120.0))
+                // The module's name gives way first (it truncates): the table fits a narrow window's column.
+                .column(widgets::flex_column(96.0))
                 .column(Column::exact(60.0))
                 .column(Column::exact(136.0))
                 .column(Column::exact(58.0))
@@ -764,7 +762,7 @@ pub fn power(ui: &mut Ui, plan: &Plan, f: &Figures) -> Option<PowerEdit> {
                 });
         });
     });
-    gap(ui);
+    widgets::page_gap(ui);
     heat_card(ui, f);
     edit
 }

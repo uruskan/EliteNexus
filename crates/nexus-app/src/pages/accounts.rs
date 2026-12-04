@@ -149,16 +149,15 @@ pub fn show(ui: &mut Ui, acc: &mut Accounts, st: &mut AccountsUi, cmdr_name: &st
         acc.edsm_commander = cmdr_name.to_string();
         changed = true;
     }
-    // Clear of the page's scroll bar.
-    let avail = ui.available_width() - space::S12;
-    ui.set_max_width(avail);
+    // `page_scroll` keeps the page clear of its scroll bar already: the cards end with the header bar.
+    let avail = ui.available_width();
     // The promise, closable for good: each card's Never sends still says it, service by service.
     widgets::info_banner(
         ui,
         "accounts.promise",
         "Connect your commander to the community services.",
         &format!("Everything is off until you switch it on, keys are {}, and history is never uploaded: only what happens while Elite Nexus is running.", secrets::KEPT),
-        space::S16,
+        widgets::GAP,
     );
     let gap = widgets::GAP;
     let two = avail >= 2.0 * CARD_MIN + gap;

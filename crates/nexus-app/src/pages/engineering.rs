@@ -218,18 +218,13 @@ const NAME: Role = Role { weight: Weight::Medium, ..role::BODY };
 /// The narrowest pane of the planner: below two of these side by side, the panes stack.
 const PANE: f32 = 470.0;
 
-/// Moves down to where the next card starts.
-fn gap(ui: &mut Ui) {
-    ui.add_space(widgets::GAP - ui.spacing().item_spacing.y);
-}
-
 /// Two panes side by side, each a stack of cards, when the page is wide enough for two [`PANE`]s; one under the other
 /// when it isn't. `pane` draws pane 0, then pane 1.
 fn panes(ui: &mut Ui, mut pane: impl FnMut(&mut Ui, usize)) {
     let avail = ui.available_width();
     if avail < 2.0 * PANE + widgets::GAP {
         pane(ui, 0);
-        gap(ui);
+        widgets::page_gap(ui);
         pane(ui, 1);
         return;
     }
@@ -365,6 +360,7 @@ fn planner(ui: &mut Ui, gs: &GameState, st: &mut EngineeringUi, wishlist: &mut V
         wishlist.push(wish_item(label, b, &st.module, st.from, st.to, rolls, st.modules, st.experimental.clone()));
         changed = true;
     }
+    widgets::page_gap(ui);
     match bp {
         Some(b) => {
             let one = rolls_in(&rolls, st.from, st.to);
@@ -373,7 +369,7 @@ fn planner(ui: &mut Ui, gs: &GameState, st: &mut EngineeringUi, wishlist: &mut V
         }
         None => widgets::results_note(ui, "engineering.plan-start", "Pick a blueprint to see what it needs and who can do it.", "", ""),
     }
-    gap(ui);
+    widgets::page_gap(ui);
     panes(ui, |ui, i| {
         if i == 0 {
             match bp {
@@ -525,7 +521,7 @@ fn blueprint_pane(ui: &mut Ui, gs: &GameState, st: &mut EngineeringUi, inv: &Has
         widgets::divider(ui);
         changed = rolls_editor(ui, gs, st, prefs, bp);
     });
-    gap(ui);
+    widgets::page_gap(ui);
 
     // What it needs, against what you have.
     let rolls = prefs.rolls();
@@ -542,9 +538,9 @@ fn blueprint_pane(ui: &mut Ui, gs: &GameState, st: &mut EngineeringUi, inv: &Has
     let note = format!("G{} to G{}{modules}, against what you hold", st.from, st.to);
     let get = Get { what: &mut st.get_blueprint, reveal };
     let goto = widgets::panel(ui, "What it needs", &note, |_| {}, |ui| needs(ui, gs, inv, &need, coins, &mut st.show_have, get, src, "eng-needs"));
-    gap(ui);
+    widgets::page_gap(ui);
     where_to_engineer(ui, gs, bp, st.to, &mut st.show_engineers);
-    gap(ui);
+    widgets::page_gap(ui);
     recipes(ui, bp);
     (changed, goto)
 }
@@ -940,7 +936,7 @@ fn unlocked(gs: &GameState, e: &eng::Engineer) -> bool {
 /// wishlist changed, and what a "where to get it" panel asks the Market page to open.
 fn plan_pane(ui: &mut Ui, gs: &GameState, st: &mut EngineeringUi, inv: &HashMap<String, i64>, wishlist: &mut Vec<WishItem>, rolls: [u32; 5], src: &Sources) -> (bool, Option<Goto>) {
     let mut changed = from_your_ship(ui, gs, wishlist, rolls);
-    gap(ui);
+    widgets::page_gap(ui);
     let count = match wishlist.len() {
         // The empty state says it.
         0 => String::new(),
@@ -950,7 +946,7 @@ fn plan_pane(ui: &mut Ui, gs: &GameState, st: &mut EngineeringUi, inv: &HashMap<
     widgets::panel(ui, "Wishlist", &count, |_| {}, |ui| changed |= wishlist_rows(ui, wishlist));
     let mut goto = None;
     if !wishlist.is_empty() {
-        gap(ui);
+        widgets::page_gap(ui);
         goto = shopping_list(ui, gs, st, inv, wishlist, src);
     }
     (changed, goto)
@@ -1204,8 +1200,9 @@ fn materials(ui: &mut Ui, gs: &GameState, st: &mut EngineeringUi) {
         format!("Materials whose name has \u{201c}{}\u{201d}, against the most you can hold of each.", st.filter.trim())
     };
     let count = if shown == 1 { "1 material".to_string() } else { format!("{shown} materials") };
+    widgets::page_gap(ui);
     widgets::results_note(ui, "engineering.materials", &what, "", &count);
-    gap(ui);
+    widgets::page_gap(ui);
     widgets::cards(ui, 3, 340.0, |c| {
         for (i, ((cat, _), items)) in kinds.iter().zip(&lists).enumerate() {
             c.add(|ui| {
@@ -1374,7 +1371,7 @@ fn engineers(ui: &mut Ui, gs: &GameState, st: &mut EngineeringUi) {
         widgets::block_gap(ui);
         widgets::footnote(ui, "From your journal. Click an engineer for the whole way to them, how to rank up and what they work on.");
     });
-    gap(ui);
+    widgets::page_gap(ui);
     let selected = st.engineer.and_then(eng::engineer_by_id);
     const DETAIL: f32 = 390.0;
     match selected {
@@ -1404,7 +1401,7 @@ fn engineers(ui: &mut Ui, gs: &GameState, st: &mut EngineeringUi) {
             if std::mem::take(&mut st.reveal) {
                 ui.scroll_to_rect(card, Some(Align::TOP));
             }
-            gap(ui);
+            widgets::page_gap(ui);
             engineers_panel(ui, gs, &list, st);
         }
         None => engineers_panel(ui, gs, &list, st),
@@ -1714,7 +1711,7 @@ fn synthesis(ui: &mut Ui, gs: &GameState) {
     let ready = eng::synthesis_recipes().iter().filter(|r| r.cost.iter().all(|i| have(&i.symbol) >= i64::from(i.count))).count();
     let what = "Each family's recipes at the synthesis menu, against the materials you hold.";
     widgets::results_note(ui, "engineering.synthesis", what, "", &format!("{ready} of {} ready", eng::synthesis_recipes().len()));
-    gap(ui);
+    widgets::page_gap(ui);
     // Two columns where there's room: a family's three rows don't need the whole width.
     widgets::cards(ui, 2, 460.0, |c| {
         for fam in families {

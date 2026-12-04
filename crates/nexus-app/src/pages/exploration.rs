@@ -382,10 +382,10 @@ fn history(ui: &mut Ui, gs: &GameState, st: &mut ExplorationUi) {
         });
     });
     if st.history == HistoryFilter::NotSellable {
-        ui.add_space(space::S12);
+        widgets::page_gap(ui);
         footnote(ui, "Data scanned before a sale that Universal Cartographics didn't buy. The game keeps refusing it, so it's left out of unsold totals.");
     }
-    ui.add_space(space::S12);
+    widgets::page_gap(ui);
     let mut list: Vec<&SystemScan> = all.iter().copied().filter(|s| keep(st.history, s.status())).collect();
     list.sort_by_key(|s| std::cmp::Reverse(s.last_visit));
     let sold = match ex.sales.len() {
@@ -394,7 +394,7 @@ fn history(ui: &mut Ui, gs: &GameState, st: &mut ExplorationUi) {
         n => format!("{} sales have earned {}", group(n), short_credits(ex.sold_total)),
     };
     widgets::results_line(ui, "exploration.history", &format!("{} scanned, the last visited first; {sold}.", count(all.len(), "system", "systems")), &count(list.len(), "system", "systems"));
-    ui.add_space(space::S12);
+    widgets::page_gap(ui);
     widgets::panel(ui, "Systems", "What became of each one's data. Pick one to see its bodies.", |_| {}, |ui| {
         if list.is_empty() {
             empty(ui, icon::CHECK_CIRCLE, "Nothing here", "Show All for every system you've scanned.");
@@ -482,7 +482,7 @@ fn find_bodies(ui: &mut Ui, gs: &GameState, f: &mut FindBodies, spansh: &nexus_s
         let sp = spansh.clone();
         f.job.run_async(ui.ctx(), rt, async move { tours::riches(&sp, req).await });
     }
-    ui.add_space(space::S12);
+    widgets::page_gap(ui);
     let busy = f.job.busy();
     let looking = "Asking Spansh for a tour";
     let mut follow = None;
@@ -511,10 +511,10 @@ fn tour_results(ui: &mut Ui, t: &Tour, mapping: bool) -> Option<PlannedRoute> {
     let stops: Vec<&nexus_spansh::ScanSystem> = t.route.systems.iter().filter(|s| !s.bodies.is_empty()).collect();
     widgets::results_note(ui, "exploration.find", &format!("Systems within {} ly with bodies worth scanning, in the order to fly them.", group(t.radius as usize)), "", &count(stops.len(), "system", "systems"));
     if let Some(asked) = t.widened_from {
-        ui.add_space(space::S12);
+        widgets::page_gap(ui);
         widgets::banner(ui, Tone::Info, &format!("Nothing within {asked} ly (Spansh skips populated systems), so the search was widened to {} ly.", t.radius), "");
     }
-    ui.add_space(space::S12);
+    widgets::page_gap(ui);
     let (mut follow, mut open) = (false, false);
     widgets::panel(
         ui,
@@ -683,7 +683,7 @@ fn unsold_view(ui: &mut Ui, gs: &GameState, st: &mut ExplorationUi) {
     if list.is_empty() {
         return;
     }
-    ui.add_space(GAP);
+    widgets::page_gap(ui);
     widgets::panel(ui, "Systems with unsold data", "The most valuable first. Pick one to see its bodies.", |_| {}, |ui| {
         systems_table(ui, "exploration-unsold", &list, st, true);
         if list.iter().any(|s| s.sold_at.is_some()) {
@@ -831,7 +831,7 @@ fn system_view(ui: &mut Ui, gs: &GameState, sys: &SystemScan, st: &mut Explorati
         c.add(|ui| worth_card(ui, sys, &bodies));
     });
     go(st, to);
-    ui.add_space(GAP);
+    widgets::page_gap(ui);
 
     // The order, and in Newest First its filters after it, in a card above the bodies (so the switch stays where it is
     // when the filters appear); the cards above count every body.
@@ -842,11 +842,11 @@ fn system_view(ui: &mut Ui, gs: &GameState, sys: &SystemScan, st: &mut Explorati
         bodies.retain(|b| st.recent_filters.matches(b));
         // The latest scan or mapping first (journal order within a second); bodies never scanned last, in map order.
         bodies.sort_by_cached_key(|b| (std::cmp::Reverse(b.recent_scan.map(ScanActivity::order_key)), b.recent_scan.is_none().then(|| tree_key(b))));
-        ui.add_space(space::S12);
+        widgets::page_gap(ui);
         let shown = if bodies.len() == all { count(all, "body", "bodies") } else { format!("{} of {all} bodies", group(bodies.len())) };
         widgets::results_note(ui, "exploration.recent", "Each body by its latest scan or mapping, from this visit and earlier ones; mapping a body brings it back to the top.", "", &shown);
     }
-    ui.add_space(GAP);
+    widgets::page_gap(ui);
 
     let selected = st.selected_body.and_then(|id| sys.bodies.get(&id)).filter(|b| !recent || bodies.iter().any(|row| row.id == b.id));
     match selected {
@@ -882,7 +882,7 @@ fn system_view(ui: &mut Ui, gs: &GameState, sys: &SystemScan, st: &mut Explorati
             if std::mem::take(&mut st.reveal) {
                 ui.scroll_to_rect(card, Some(Align::TOP));
             }
-            ui.add_space(GAP);
+            widgets::page_gap(ui);
             bodies_panel(ui, sys, &bodies, st, high_value);
         }
         None => bodies_panel(ui, sys, &bodies, st, high_value),
@@ -1224,7 +1224,7 @@ fn signals_panel(ui: &mut Ui, sys: &SystemScan, here: bool) {
     } else {
         String::new()
     };
-    ui.add_space(GAP);
+    widgets::page_gap(ui);
     widgets::panel(ui, &format!("Signals in {}", sys.name), &note, |_| {}, |ui| {
         // The few of a kind side by side; a long list (the carriers of a busy system) across the panel.
         let groups: Vec<(SignalKind, Vec<&FssSignal>)> = groups.into_iter().collect();
@@ -1775,7 +1775,7 @@ fn codex(ui: &mut Ui, gs: &GameState, st: &mut ExplorationUi) {
         n => format!("{} entries were new to it.", group(n)),
     };
     widgets::results_note(ui, "exploration.codex", "What your codex logged, the latest first.", &new, &count(list.len(), "entry", "entries"));
-    ui.add_space(space::S12);
+    widgets::page_gap(ui);
     let mut open = None;
     widgets::panel(ui, "Codex entries", "New marks an entry your codex didn't have yet. Pick one to see where it was logged.", |_| {}, |ui| {
         widgets::table(ui, "exploration-codex", |t| {

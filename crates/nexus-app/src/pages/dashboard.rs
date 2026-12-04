@@ -4,7 +4,7 @@
 use crate::charts;
 use crate::pages::carrier::{carrier_name, decommission_line, jump_timer_line, PERSONAL_TANK_T};
 use crate::theme::{corner, pal, role, space, Role, Weight};
-use crate::widgets::{self, signed_credits, Figure, FeedRow, Tone, GAP};
+use crate::widgets::{self, signed_credits, Figure, FeedRow, Tone};
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{Align, Color32, Layout, Pos2, Rect, RichText, Sense, Ui, Vec2};
 use egui_phosphor::regular as icon;
@@ -55,7 +55,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, hidden_depots: &[u64]) -> Option<Goto> 
         c.add(|ui| system(ui, gs, &mut goto));
         c.add(|ui| holdings(ui, gs, hidden_depots, now, &mut goto));
     });
-    ui.add_space(GAP);
+    widgets::page_gap(ui);
     if activity(ui, gs, now) {
         goto = Some(Goto::Logbook);
     }

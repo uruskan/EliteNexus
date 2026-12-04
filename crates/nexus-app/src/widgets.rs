@@ -89,7 +89,7 @@ fn framed<R>(ui: &mut Ui, frame: Frame, add: impl FnOnce(&mut Ui) -> R) -> R {
     });
     // The row's bottom, as a height from this card's top: only for the cell's last card (as the last frame counted them).
     let fill = cell.filter(|c| c.seen == c.cards).map(|c| (c.bottom - top).max(0.0));
-    let (inner, natural) = frame
+    let shown = frame
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             // Left-aligned and never justified (columns justify by default, which spreads words apart).
@@ -107,11 +107,12 @@ fn framed<R>(ui: &mut Ui, frame: Frame, add: impl FnOnce(&mut Ui) -> R) -> R {
                     ui.expand_to_include_rect(Rect::from_min_size(top, Vec2::new(0.0, h)));
                 }
                 // The space that put a block at the bottom isn't the card's own: counted, the row could never shrink.
-                (inner, height - pushed)
+                (inner, height - pushed, ui.min_rect())
             })
             .inner
-        })
-        .inner;
+        });
+    let (inner, natural, content) = shown.inner;
+    crate::layout_dump::frame(ui, "card", shown.response.rect, content);
     if let (Some(c), Some(_)) = (cell, fill) {
         // The cell's own height: the cards above this one, and this one's content.
         ui.ctx().data_mut(|d| d.insert_temp(ui.id().with(ROW_NATURAL), top - c.top + natural));
@@ -142,6 +143,13 @@ struct CardBottom {
 }
 /// Space between cards.
 pub const GAP: f32 = space::CARD_GAP;
+
+/// Moves down to where the page's next block starts: [`GAP`] under the last one, whatever the item spacing. Every two
+/// blocks stacked on a page (cards, a filter card, its results line, a banner, a row of tabs or choices, an empty state)
+/// are this far apart (docs/DESIGN.md › Space and shape); a page writes no other number between them.
+pub fn page_gap(ui: &mut Ui) {
+    ui.add_space(GAP - ui.spacing().item_spacing.y);
+}
 
 /// Cards in a responsive grid: up to `max_cols` per row, each at least `min_width` wide, wrapping to
 /// fewer columns as the window narrows. Cards in a row share the height of the tallest.
@@ -220,6 +228,7 @@ pub fn page_scroll<R>(ui: &mut Ui, id: impl egui::AsIdSalt, add: impl FnOnce(&mu
                 ui.spacing_mut().scroll.floating_allocated_width = inner_bar;
                 let w = (ui.available_width() - GUTTER).max(0.0);
                 ui.set_max_width(w);
+                crate::layout_dump::mark(ui, "scroll", ui.clip_rect());
                 add(ui)
             })
             .inner
@@ -327,7 +336,7 @@ pub fn split(ui: &mut Ui, left_frac: f32, min_width: f32, left: impl FnOnce(&mut
     let avail = ui.available_width();
     if avail < min_width * 2.0 + GAP {
         left(ui);
-        ui.add_space(GAP - ui.spacing().item_spacing.y);
+        page_gap(ui);
         right(ui);
         return;
     }
@@ -381,7 +390,7 @@ pub fn beside(ui: &mut Ui, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut U
 
 /// A grouped list. Add rows through the `Group`; hairlines go between them.
 pub fn group<R>(ui: &mut Ui, add: impl FnOnce(&mut Group) -> R) -> R {
-    Frame::new()
+    let shown = Frame::new()
         .fill(pal::CARD)
         .corner_radius(corner::CARD)
         .inner_margin(Margin::symmetric(16, 4))
@@ -390,11 +399,12 @@ pub fn group<R>(ui: &mut Ui, add: impl FnOnce(&mut Group) -> R) -> R {
             ui.with_layout(Layout::top_down(Align::Min), |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let mut g = Group { ui, rows: 0 };
-                add(&mut g)
+                (add(&mut g), ui.min_rect())
             })
             .inner
-        })
-        .inner
+        });
+    crate::layout_dump::frame(ui, "group", shown.response.rect, shown.inner.1);
+    shown.inner.0
 }
 
 pub struct Group<'a> {
@@ -541,6 +551,7 @@ impl ColorIfDefault for RichText {
 pub fn section(ui: &mut Ui, title: &str) {
     ui.add_space(10.0);
     let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 18.0), Sense::hover());
+    crate::layout_dump::mark(ui, "section", r);
     ui.painter().text(r.left_center() + Vec2::new(4.0, 0.0), Align2::LEFT_CENTER, title, role::CARD_TITLE.font(), pal::DIM);
     ui.add_space(2.0);
 }
@@ -1149,8 +1160,13 @@ pub fn empty(ui: &mut Ui, icon: &str, title: &str, hint: &str) {
 /// [`empty`] with an action under it; true when it's clicked.
 pub fn empty_with(ui: &mut Ui, icon: &str, title: &str, hint: &str, action: Option<&str>) -> bool {
     let mut clicked = false;
-    ui.add_space(space::S32);
-    ui.vertical_centered(|ui| {
+    // In a card it sits 32 below what's above it and leaves 24 under it; on the page itself it is a block like any other,
+    // [`page_gap`] from its neighbours, which the page writes.
+    let in_card = ui.stack().iter().any(|s| s.frame().fill == pal::CARD);
+    if in_card {
+        ui.add_space(space::S32);
+    }
+    let shown = ui.vertical_centered(|ui| {
         let (r, _) = ui.allocate_exact_size(Vec2::splat(48.0), Sense::hover());
         ui.painter().circle_filled(r.center(), 24.0, pal::CARD_HI);
         ui.painter().text(r.center(), Align2::CENTER_CENTER, icon, FontId::proportional(22.0), pal::DIM);
@@ -1167,7 +1183,10 @@ pub fn empty_with(ui: &mut Ui, icon: &str, title: &str, hint: &str, action: Opti
             clicked = button(ui, a).clicked();
         }
     });
-    ui.add_space(space::S24);
+    crate::layout_dump::mark(ui, "empty", shown.response.rect);
+    if in_card {
+        ui.add_space(space::S24);
+    }
     clicked
 }
 
@@ -1223,8 +1242,8 @@ fn closable_banner(ui: &mut Ui, key: &str, title: &str, detail: &str, gap: f32, 
         if banner_impl(ui, Tone::Info, title, detail, None::<fn(&mut Ui)>, Some((egui::Id::new(("banner-close", key)), "Close for good. Settings › Display › Show closed texts again brings it back."))) {
             crate::texts::set_closed(ui.ctx(), key, true);
         }
-        // The spacing after the whole follows it: the gap as the caller would have added it under a banner.
-        ui.add_space(gap - ui.spacing().item_spacing.y);
+        // The gap under it, `gap` in all: the banner's item spacing is in this scope, and the scope's own follows it.
+        ui.add_space(gap - 2.0 * ui.spacing().item_spacing.y);
     });
 }
 
@@ -1385,7 +1404,7 @@ fn banner_impl(ui: &mut Ui, tone: Tone, title: &str, detail: &str, actions: Opti
         Margin::symmetric(16, 14)
     };
     let mut closed = false;
-    egui::Frame::new().fill(tint.gamma_multiply(strength)).corner_radius(corner::CALLOUT).inner_margin(margin).show(ui, |ui| {
+    let shown = egui::Frame::new().fill(tint.gamma_multiply(strength)).corner_radius(corner::CALLOUT).inner_margin(margin).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = space::S12;
@@ -1415,6 +1434,7 @@ fn banner_impl(ui: &mut Ui, tone: Tone, title: &str, detail: &str, actions: Opti
             });
         });
     });
+    crate::layout_dump::frame(ui, "banner", shown.response.rect, shown.response.rect - margin);
     closed
 }
 
@@ -1612,6 +1632,13 @@ pub fn th(ui: &mut Ui, text: &str) {
 
 const TH: Role = role::LABEL.semibold();
 
+/// How wide [`th`] sets `text`: for a column sized to its heading.
+pub fn th_width(ui: &Ui, text: &str) -> f32 {
+    let mut job = egui::text::LayoutJob::default();
+    job.append(text, 0.0, TH.format());
+    ui.painter().layout_job(job).size().x
+}
+
 /// A cell's content against its right edge: a column of numbers, and its heading.
 pub fn right<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     ui.with_layout(Layout::right_to_left(Align::Center), add).inner
@@ -1634,7 +1661,7 @@ pub fn td_num(ui: &mut Ui, text: impl Into<RichText>) -> Response {
 /// `TableRow`'s.
 pub fn table<R>(ui: &mut Ui, id: &str, build: impl FnOnce(Table<'_>) -> R) -> R {
     // An id of its own, so the table doesn't depend on what the page shows above it.
-    ui.scope_builder(egui::UiBuilder::new().id(egui::Id::new(("nexus-table", id))), |ui| {
+    let shown = ui.scope_builder(egui::UiBuilder::new().id(egui::Id::new(("nexus-table", id))), |ui| {
         // Within the table: a selected row on the accent's tint with its text left `TEXT` (egui_extras would colour
         // it), a hovered row one step lighter than the card, and every digit tabular.
         let v = ui.visuals_mut();
@@ -1648,8 +1675,9 @@ pub fn table<R>(ui: &mut Ui, id: &str, build: impl FnOnce(Table<'_>) -> R) -> R 
         // A table scrolls in whatever height is left (egui_extras would take at least 200 points, past what's below).
         let inner = egui_extras::TableBuilder::new(ui).id_salt(id).striped(false).min_scrolled_height(0.0).cell_layout(Layout::left_to_right(Align::Center));
         build(Table { inner, clicks: false })
-    })
-    .inner
+    });
+    crate::layout_dump::mark(ui, "table", shown.response.rect);
+    shown.inner
 }
 
 /// A [`table`] being set up: egui_extras' `TableBuilder`, whose stripes give way to hairlines. It takes the
@@ -2220,7 +2248,7 @@ pub fn tabs<T: PartialEq + Copy>(ui: &mut Ui, value: T, options: &[(T, &str)]) -
     let lines = wrap_lines(&widths, avail, TAB_GAP);
     let id = ui.id().with(("tabs", ui.next_auto_id()));
     let mut clicked = None;
-    ui.scope(|ui| {
+    let shown = ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         for line in &lines {
             let used: f32 = line.iter().map(|i| widths[*i]).sum::<f32>() + TAB_GAP * line.len().saturating_sub(1) as f32;
@@ -2240,6 +2268,7 @@ pub fn tabs<T: PartialEq + Copy>(ui: &mut Ui, value: T, options: &[(T, &str)]) -
             }
         }
     });
+    crate::layout_dump::mark(ui, if alone { "tabs" } else { "tabs_inline" }, shown.response.rect);
     clicked
 }
 
@@ -2251,6 +2280,7 @@ pub fn tabs_compact<T: PartialEq + Copy>(ui: &mut Ui, value: T, options: &[(T, &
     let id = ui.id().with(("tabs", ui.next_auto_id()));
     let avail = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(Vec2::new(avail, 32.0), Sense::hover());
+    crate::layout_dump::mark(ui, "tabs", rect);
     if ui.is_rect_visible(rect) {
         ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, pal::SEPARATOR));
     }
@@ -2994,6 +3024,7 @@ pub fn choices<T: PartialEq + Copy>(ui: &mut Ui, value: T, options: &[Choice<'_,
     for (row, cells) in text.chunks(cols).enumerate() {
         let h = cells.iter().map(|(t, d)| 2.0 * PAD + t.size().y + 5.0 + d.size().y).fold(0.0, f32::max);
         let (band, _) = ui.allocate_exact_size(Vec2::new(avail, h), Sense::hover());
+        crate::layout_dump::mark(ui, "choices", band);
         for (j, (title, detail)) in cells.iter().enumerate() {
             let i = row * cols + j;
             let o = &options[i];
@@ -4039,7 +4070,7 @@ fn strip_layout(width: f32, lead: f32, figures: f32, note_w: f32, note_lines_at:
 
 fn stat_strip(ui: &mut Ui, s: &StatStrip<'_>) {
     let pad = Margin::symmetric(space::CARD_PAD as i8, STRIP_PAD_Y as i8);
-    card_frame().inner_margin(pad).show(ui, |ui| {
+    let shown = card_frame().inner_margin(pad).show(ui, |ui| {
         ui.set_width(ui.available_width());
         let width = ui.available_width();
         let title = ui.painter().layout_no_wrap(s.title.to_owned(), role::HEADING.font(), pal::TEXT);
@@ -4145,7 +4176,9 @@ fn stat_strip(ui: &mut Ui, s: &StatStrip<'_>) {
                 });
             }
         }
+        rect
     });
+    crate::layout_dump::frame(ui, "strip", shown.response.rect, shown.inner);
 }
 
 /// A [`facts`] grid's value: 13 pt Medium.
@@ -4181,7 +4214,9 @@ pub const BLOCK: f32 = 18.0;
 
 /// Moves down to where a card's next block starts: [`BLOCK`] below the last item, whatever the item spacing.
 pub fn block_gap(ui: &mut Ui) {
+    let top = ui.cursor().top();
     ui.add_space(BLOCK - ui.spacing().item_spacing.y);
+    crate::layout_dump::mark(ui, "block_gap", Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.cursor().top()));
 }
 
 /// A hairline across the room at the cursor (`CARD_HI`, as between [`kv_list`] rows), taking no room itself.
@@ -4257,7 +4292,7 @@ pub fn callout(ui: &mut Ui, tone: Tone, lead: &str, detail: &str, link_text: &st
         job.append(detail, 0.0, para(role::SECONDARY));
     }
     let mut clicked = false;
-    Frame::new().fill(pal::FIELD).corner_radius(corner::CALLOUT).inner_margin(Margin::same(14)).show(ui, |ui| {
+    let shown = Frame::new().fill(pal::FIELD).corner_radius(corner::CALLOUT).inner_margin(Margin::same(14)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = space::S12;
@@ -4272,6 +4307,7 @@ pub fn callout(ui: &mut Ui, tone: Tone, lead: &str, detail: &str, link_text: &st
             });
         });
     });
+    crate::layout_dump::frame(ui, "callout", shown.response.rect, shown.response.rect - Margin::same(14));
     clicked
 }
 
@@ -4450,6 +4486,7 @@ pub fn filter_card<R>(ui: &mut Ui, add: impl FnOnce(&mut Filters) -> R) -> R {
             .inner
         });
     let (r, free, labels) = shown.inner;
+    crate::layout_dump::frame(ui, "filters", shown.response.rect, shown.response.rect - Margin::symmetric(space::S20 as i8, space::S16 as i8));
     let slot = CardSlot { free, labels, card_bottom: shown.response.rect.bottom(), pass: ui.ctx().cumulative_pass_nr(), layer: ui.layer_id() };
     ui.data_mut(|d| d.insert_temp(card_slot_id(), slot));
     r
@@ -4654,10 +4691,12 @@ fn results_row(ui: &mut Ui, key: Option<&str>, note: &str, fact: &str, count: &s
     let slot = key.and_then(|k| card_slot(ui, k, count_w));
     let (rect, count_at) = match slot {
         Some(s) => {
-            // From the open row down to nothing, the spacing after it included, so what's under it moves up smoothly and
-            // ends where the row started: the card's usual gap under it stays.
+            // From the open row down to nothing, the spacing after it and the page's gap above it included, so what's
+            // under it moves up smoothly and ends where the gap above the row started: closed, the row takes no room and
+            // no gap, and the card above keeps only the page's one gap ([`page_gap`]) under it.
             let spacing = ui.spacing().item_spacing.y;
-            let room = ((open_h + spacing) * t).round() - spacing;
+            let above = ui.data(|d| d.get_temp::<CardSlot>(card_slot_id())).map_or(0.0, |c| (ui.cursor().min.y - c.card_bottom - spacing).max(0.0));
+            let room = ((open_h + spacing + above) * t).round() - spacing - above;
             let (rect, _) = ui.allocate_exact_size(Vec2::new(w, room.max(0.0)), Sense::hover());
             if room < 0.0 {
                 ui.add_space(room);
@@ -4679,6 +4718,9 @@ fn results_row(ui: &mut Ui, key: Option<&str>, note: &str, fact: &str, count: &s
             (rect, None)
         }
     };
+    if rect.height() > 0.0 {
+        crate::layout_dump::mark(ui, "results", rect);
+    }
     // The count: at the open row's right, or fading over to the card while the note closes into it.
     if let Some(g) = count_g.clone() {
         let mut p = ui.painter().clone();
@@ -5352,9 +5394,10 @@ mod tests {
         draw(ctx, time + 0.032, vec![press(false)]);
     }
 
-    /// One frame of a page `width` wide: a filter card with one control `control` wide, 12 under it a closed note (with
-    /// `fact`) and its count, then a line, as the pages lay them out. Returns whether the note's icon sat in the card,
-    /// where the line under the note started, and where it starts with no note at all.
+    /// One frame of a page `width` wide: a filter card with one control `control` wide, the page's gap under it a closed
+    /// note (with `fact`) and its count, then a line, as the pages lay them out. Returns whether the note's icon sat in
+    /// the card (the note then took no room and gave back the gap above it), where the line under the note started, and
+    /// where the note started.
     fn slot_frame(ctx: &egui::Context, time: f64, width: f32, control: f32, fact: &str) -> (bool, f32, f32) {
         slot_frame_with(ctx, time, width, control, "Commodity", None, "Markets selling Gold within 100 ly, cheapest first.", fact)
     }
@@ -5364,7 +5407,7 @@ mod tests {
     #[allow(clippy::too_many_arguments)]
     fn slot_frame_with(ctx: &egui::Context, time: f64, width: f32, control: f32, label: &str, card_w: Option<f32>, note: &str, fact: &str) -> (bool, f32, f32) {
         let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 400.0))), time: Some(time), ..Default::default() };
-        let (mut under, mut bare) = (0.0, 0.0);
+        let (mut under, mut bare, mut card_end) = (0.0, 0.0, 0.0);
         let mut out = ctx.run_ui(input, |ui| {
             let card = |ui: &mut Ui| {
                 filter_card(ui, |f| {
@@ -5377,7 +5420,8 @@ mod tests {
                 }
                 None => card(ui),
             }
-            ui.add_space(space::S12);
+            card_end = ui.cursor().min.y;
+            page_gap(ui);
             bare = ui.cursor().min.y;
             if note.is_empty() {
                 results_line(ui, "test.slot", fact, "28 results in 1.1 ms");
@@ -5388,8 +5432,9 @@ mod tests {
             ui.label("under");
         });
         out.textures_delta.clear();
-        // In the card when the note left no row (read from this frame's layout: a widget's response is the pass before).
-        ((under - bare).abs() < 0.5, under, bare)
+        // In the card when the note left no row and no gap: what follows is the page's one gap under the card (read from
+        // this frame's layout: a widget's response is the pass before).
+        ((under - card_end).abs() < 0.5, under, bare)
     }
 
     fn closed_ctx() -> egui::Context {
@@ -5406,10 +5451,10 @@ mod tests {
         for i in 0..4 {
             last = slot_frame(&ctx, f64::from(i) * 0.016, 900.0, 200.0, "");
         }
-        // No row left: what follows stands where it would with no note, the card's gap under it kept.
+        // No row and no gap left: what follows the page's gap stands where it would with no note at all.
         let (in_card, under, bare) = last;
-        assert!(in_card, "the note left no row: under {under}, with no note {bare}");
-        let bottom = bare - space::S12 - ctx.global_style().spacing.item_spacing.y;
+        assert!(in_card, "the note left a row or a gap: under {under}, the note started at {bare}");
+        let bottom = bare - GAP;
         let icon = ctx.read_response(egui::Id::new(("results-note-open", "test.slot"))).expect("the icon").rect;
         assert!(icon.bottom() < bottom - space::S16 && icon.center().y > bottom - space::S16 - FIELD_H, "the icon in the card's last row: {icon:?}, card bottom {bottom}");
         // Controls filling their line: the icon and the count go up to the labels' line, past the last label.
@@ -5419,7 +5464,7 @@ mod tests {
         }
         assert!(last.0, "the labels' line had room: {last:?}");
         let icon = ctx.read_response(egui::Id::new(("results-note-open", "test.slot"))).expect("the icon").rect;
-        let bottom = last.2 - space::S12 - ctx.global_style().spacing.item_spacing.y;
+        let bottom = last.2 - GAP;
         assert!(icon.center().y < bottom - space::S16 - FIELD_H, "on the labels' line, above the controls: {icon:?}, card bottom {bottom}");
         // Both lines full (a label as long as the control): the closed row of its own, as before.
         let ctx = closed_ctx();
@@ -5462,10 +5507,10 @@ mod tests {
                     f.field("Commodity", "", |ui| ui.add_sized([700.0, FIELD_H], egui::Label::new("Gold")));
                     f.action(|ui| ui.add_sized([120.0, FIELD_H], egui::Button::new("Reset")));
                 });
-                ui.add_space(space::S12);
-                let bare = ui.cursor().min.y;
+                let card_end = ui.cursor().min.y;
+                page_gap(ui);
                 results_note(ui, "test.action", "Markets selling Gold.", "", "28 results in 1.1 ms");
-                row = ((ui.cursor().min.y - bare).abs() < 0.5, ui.cursor().min.y, bare);
+                row = ((ui.cursor().min.y - card_end).abs() < 0.5, ui.cursor().min.y, card_end);
             });
             out.textures_delta.clear();
         }

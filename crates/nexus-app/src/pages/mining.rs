@@ -10,7 +10,7 @@ use crate::pages::galaxy_map::MapAction;
 use crate::pages::navigation::PlannedRoute;
 use crate::pages::where_to_mine::{self, WhereUi};
 use crate::theme::{Role, Weight, pal, role, space};
-use crate::widgets::{self, Figure, GAP, duration, footnote, th};
+use crate::widgets::{self, Figure, duration, footnote, th};
 use egui::{Align, Align2, Color32, Layout, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use egui_extras::Column;
 use egui_phosphor::regular as icon;
@@ -246,11 +246,6 @@ pub fn show(
     }
 }
 
-/// [`GAP`] between two cards, whatever the item spacing.
-fn card_gap(ui: &mut Ui) {
-    ui.add_space(GAP - ui.spacing().item_spacing.y);
-}
-
 /// A table's heading row; a row with a two-line name cell ([`widgets::NameCell`]) needs 58, one of single lines 44.
 const HEAD: f32 = 44.0;
 const ROW: f32 = 58.0;
@@ -282,19 +277,19 @@ fn sessions_and_sites(ui: &mut Ui, gs: &GameState, prefs: &mut MiningPrefs) -> (
         }),
     }
     if let Some(v) = radar_view(gs, prefs) {
-        card_gap(ui);
+        widgets::page_gap(ui);
         widgets::panel(ui, "Surface radar", "Up is the way you're facing; turn until your heading shows the bearing.", |_| {}, |ui| changed |= surface_radar(ui, &v, prefs));
     } else if in_rhino(gs) {
         // Before the first deposit: how to place the rigs.
-        card_gap(ui);
+        widgets::page_gap(ui);
         widgets::panel(ui, "Placing rigs", "", |_| {}, |ui| rig_guide(ui, false));
     }
     if !gs.mining.sites.is_empty() {
-        card_gap(ui);
+        widgets::page_gap(ui);
         changed |= sites(ui, gs, prefs, &mut action);
     }
     if !gs.mining.history.is_empty() {
-        card_gap(ui);
+        widgets::page_gap(ui);
         previous_sessions(ui, gs);
     }
     (changed, action)

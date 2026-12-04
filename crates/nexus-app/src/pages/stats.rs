@@ -234,11 +234,6 @@ fn compared(now: f64, before: f64, period: &str) -> Option<(String, Option<bool>
     Some((text, Some(pct >= 0.0)))
 }
 
-/// Space between two blocks of a tab: [`GAP`], whatever the item spacing.
-fn next_block(ui: &mut Ui) {
-    ui.add_space(GAP - ui.spacing().item_spacing.y);
-}
-
 pub(super) fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{} {}", group_digits(n as i64), if n == 1 { one } else { many })
 }
@@ -274,8 +269,9 @@ fn career_tab(ui: &mut Ui, gs: &GameState) {
     } else {
         format!("Your whole career, as the game counts it: from its own statistics, written when you last logged in ({when})")
     };
-    ui.add(egui::Label::new(role::SECONDARY.paragraph(source)).wrap());
-    next_block(ui);
+    let line = ui.add(egui::Label::new(role::SECONDARY.paragraph(source)).wrap());
+    crate::layout_dump::mark(ui, "line", line.rect);
+    widgets::page_gap(ui);
     let tile = plain_tile;
     tile_row(ui, |cs| {
         cs.add(|ui| {
@@ -293,7 +289,7 @@ fn career_tab(ui: &mut Ui, gs: &GameState) {
             tile(ui, "Systems visited", &group_digits(get("Exploration", "Systems_Visited") as i64), &note);
         });
     });
-    next_block(ui);
+    widgets::page_gap(ui);
     career_money(ui, &c);
     section(ui, "Activities");
     career_activities(ui, gs, &c);
@@ -575,8 +571,9 @@ fn career_activities(ui: &mut Ui, gs: &GameState, c: &Career) {
 
 /// What a grid of cards leaves out (nothing counted for it), in a `DIM` line above the cards.
 fn quiet_line(ui: &mut Ui, text: &str) {
-    ui.add(egui::Label::new(role::SECONDARY.paragraph(text)).wrap());
-    ui.add_space(space::S8);
+    let line = ui.add(egui::Label::new(role::SECONDARY.paragraph(text)).wrap());
+    crate::layout_dump::mark(ui, "line", line.rect);
+    widgets::page_gap(ui);
 }
 
 /// An activity's card: its headline figure with what it is under it, the rank that goes with it as a meter, its figures
@@ -805,7 +802,7 @@ fn none_in(gs: &GameState, w: Window, what: &str) -> String {
 fn pick_period(ui: &mut Ui, gs: &GameState, now: Timestamp) -> (u32, Window) {
     let id = range_id();
     let mut days: u32 = ui.data_mut(|d| *d.get_persisted_mut_or(id, 30u32));
-    ui.horizontal_wrapped(|ui| {
+    let row = ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::new(space::S16, 10.0);
         if widgets::segmented(ui, &mut days, &RANGES) {
             ui.data_mut(|d| d.insert_persisted(id, days));
@@ -813,6 +810,7 @@ fn pick_period(ui: &mut Ui, gs: &GameState, now: Timestamp) -> (u32, Window) {
         // Whole, beside the picker or under it.
         ui.add(egui::Label::new(role::SECONDARY.text(covers(days, range_start(days, now, gs.history.first()), now))).extend());
     });
+    crate::layout_dump::mark(ui, "choices", row.response.rect);
     (days, Window { start: range_start(days, now, gs.history.first()), end: Timestamp(now.0 + 1) })
 }
 
@@ -848,7 +846,7 @@ fn activity_tab(ui: &mut Ui, gs: &GameState) {
     });
     let s = &p.now;
     let span = span_words(days);
-    next_block(ui);
+    widgets::page_gap(ui);
 
     let period = format!("{days} days");
     let before = |f: fn(&Summary) -> f64| p.before.as_ref().and_then(|b| compared(f(s), f(b), &period));
@@ -892,12 +890,12 @@ fn activity_tab(ui: &mut Ui, gs: &GameState) {
         (_, None) => format!(" The tiles have nothing to compare with: your journals don't cover the {days} days before."),
     };
     let sources = format!("{coverage}{compare}");
-    next_block(ui);
+    widgets::page_gap(ui);
     cards(ui, 2, 360.0, |cs| {
         cs.add(|ui| balance_panel(ui, &b, &sources));
         cs.add(|ui| money_panel(ui, gs, &p, &span));
     });
-    next_block(ui);
+    widgets::page_gap(ui);
     by_day(ui, gs, &p);
     section(ui, "What you did");
     period_activities(ui, gs, &p, &span);
@@ -1448,7 +1446,7 @@ fn ships_tab(ui: &mut Ui, gs: &GameState) {
         widgets::empty(ui, icon::ROCKET_LAUNCH, &format!("No ship flown in {span}"), &why);
         return;
     }
-    next_block(ui);
+    widgets::page_gap(ui);
     let ships: Vec<&ShipRow> = rows.iter().filter(|r| r.s.ship.is_some()).collect();
     // The ship that did most by a measure, and how much.
     let top = |f: &dyn Fn(&ShipSummary) -> f64| ships.iter().copied().filter(|r| f(&r.s) > 0.0).max_by(|a, b| f(&a.s).total_cmp(&f(&b.s)));
@@ -1471,7 +1469,7 @@ fn ships_tab(ui: &mut Ui, gs: &GameState) {
             plain_tile(ui, "Ships flown", &group_digits(ships.len() as i64), &note);
         });
     });
-    next_block(ui);
+    widgets::page_gap(ui);
     // The ship picked in the table, or the one with the most time.
     let sel_id = egui::Id::new("stats-ship");
     let picked: Option<Option<u64>> = ui.data(|d| d.get_temp::<Option<u64>>(sel_id));
@@ -1490,7 +1488,7 @@ fn ships_tab(ui: &mut Ui, gs: &GameState) {
     if let Some(c) = clicked {
         ui.data_mut(|d| d.insert_temp(sel_id, c));
     }
-    next_block(ui);
+    widgets::page_gap(ui);
     if let Some(r) = rows.iter().find(|r| r.s.ship == clicked.unwrap_or(selected)) {
         ship_detail(ui, gs, r);
     }
@@ -1748,9 +1746,9 @@ fn all_tab(ui: &mut Ui, gs: &GameState) {
         fact.push_str(&format!("{}{lead}: {}. Show zeros lists them.", if fact.is_empty() { "" } else { " " }, quiet.join(", ")));
     }
     let shown: usize = groups.iter().map(|(_, f, zero)| if zeros { f.len() } else { f.len() - zero }).sum();
-    ui.add_space(space::S12 - ui.spacing().item_spacing.y);
+    widgets::page_gap(ui);
     widgets::results_note(ui, "stats.all", what, &fact, &plural(shown, "figure", "figures"));
-    next_block(ui);
+    widgets::page_gap(ui);
     if groups.is_empty() {
         let hint = match (needle.is_empty(), quiet.is_empty()) {
             (true, _) => "Every figure the game wrote is zero so far: turn on Show zeros to list them.".to_string(),

@@ -493,6 +493,19 @@ impl NexusApp {
         });
         if let Some(img) = img {
             save_png(&job.path, &img);
+            // The last frame drawn, as the PNG shows it.
+            let window = ctx.content_rect();
+            let meta = serde_json::json!({
+                "page": format!("{:?}", self.page),
+                "tab": self.overrides.tab,
+                "window": [window.width(), window.height()],
+                "zoom": ctx.zoom_factor(),
+                "pixels_per_point": ctx.pixels_per_point(),
+                "compact": widgets::compact(ctx),
+                "sidebar": format!("{:?}", self.sidebar_shot.map_or(self.settings.sidebar, |s| s.0)),
+                "sidebar_wide": self.sidebar_shot.map_or(self.settings.sidebar, |s| s.0).full(window.width()),
+            });
+            crate::layout_dump::write(&job.path, meta);
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         ctx.request_repaint();
@@ -708,6 +721,7 @@ impl NexusApp {
         let row2_h = if lines > 0.0 { BAR_ROW_GAP + lines * widgets::BAR_TAB_H + (lines - 1.0) * widgets::BAR_TAB_ROW_GAP } else { 0.0 };
         let (bar, _) = ui.allocate_exact_size(Vec2::new(bar_w, 2.0 * m.pad_y + BAR_ROW_H + row2_h), Sense::hover());
         ui.painter().rect_filled(bar, corner::SIDEBAR, pal::SIDEBAR);
+        crate::layout_dump::mark(ui, "header", bar);
         ctx.data_mut(|d| d.insert_temp(egui::Id::new("header-bar-bottom"), bar.bottom()));
         let row1 = Rect::from_min_size(bar.min + Vec2::new(BAR_PAD_L, m.pad_y), Vec2::new(bar_w - BAR_PAD_L - BAR_PAD_R, BAR_ROW_H));
         let action;
@@ -883,6 +897,8 @@ impl NexusApp {
         // Nothing to show: the scope took no room, and gives back the spacing it added after itself.
         if shown.response.rect.height() <= 0.0 {
             ui.add_space(-ui.spacing().item_spacing.y);
+        } else {
+            crate::layout_dump::mark(ui, "banners", shown.response.rect);
         }
     }
 
@@ -1958,6 +1974,7 @@ impl NexusApp {
 
     /// The whole window: the sidebar and the page, the welcome, the banners; and the overlay's window beside it.
     fn draw(&mut self, ui: &mut Ui) {
+        crate::layout_dump::begin_frame();
         let ctx = ui.ctx().clone();
         self.overlay.show(&ctx, &self.settings.overlay);
         // `--overlay <moment>`: the moment compact and expanded, for screenshots.
@@ -1985,7 +2002,8 @@ impl NexusApp {
             .show_separator_line(false)
             .frame(Frame::new().fill(pal::WINDOW).inner_margin(Margin { left: 10, right: 0, top: 10, bottom: 10 }))
             .show(ui, |ui| self.sidebar(ui, wide));
-        let side = if window_w >= crate::settings::SidebarSize::ICONS_BELOW_WIDTH { 28 } else { 24 };
+        crate::layout_dump::mark(ui, "sidebar", nav.response.rect.shrink2(Vec2::new(0.0, 10.0)).with_min_x(nav.response.rect.left() + 10.0));
+        let side =if window_w >= crate::settings::SidebarSize::ICONS_BELOW_WIDTH { 28 } else { 24 };
         if sidebar_handle(&ctx, nav.response.rect, side as f32, wide, shot_hover) && self.sidebar_shot.is_none() {
             self.settings.sidebar = crate::settings::SidebarSize::toggled(wide);
             self.settings_dirty = Some(Instant::now());
@@ -1997,7 +2015,10 @@ impl NexusApp {
         widgets::set_compact(&ctx, compact);
         egui::CentralPanel::default()
             .frame(Frame::new().fill(pal::WINDOW).inner_margin(Margin { left: side, right: side, top: 10, bottom: 16 }))
-            .show(ui, |ui| self.content(ui));
+            .show(ui, |ui| {
+                crate::layout_dump::mark(ui, "page", ui.max_rect());
+                self.content(ui)
+            });
         self.apply_cap_action();
         if !self.settings.welcomed && (self.shot.is_none() || self.overrides.tab.as_deref() == Some("welcome")) && matches!(self.core.status.read().phase, Phase::Live) {
             let files = self.core.status.read().files;

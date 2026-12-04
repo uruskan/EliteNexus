@@ -649,7 +649,7 @@ fn data(ui: &mut Ui) {
         c.add(|ui| widgets::StatTile::new("Spent", "386 M Cr").change("+18% on the 30 days before", false).trend(&SPENT).trend_at_bottom().show(ui));
         c.add(|ui| widgets::StatTile::new("Balance", "27.63 B Cr").change("+2.1 B Cr in the last 30 days", true).trend(&BALANCE).trend_at_bottom().show(ui));
     });
-    ui.add_space(widgets::GAP);
+    widgets::page_gap(ui);
     widgets::cards(ui, 3, 340.0, |c| {
         c.add(|ui| {
             widgets::card(ui, "Meters", |ui| {
@@ -748,7 +748,7 @@ fn data(ui: &mut Ui) {
 fn tables(ui: &mut Ui) {
     heading(ui, "Tables and lists", "Hairlines between rows instead of stripes; headings 12 pt DIM with the sort arrow; numbers right-aligned with tabular figures; a name over its system in a two-line cell.");
     widgets::panel(ui, "Table", "Rows at rest, hovered and selected; the amount sorted, biggest first", |_| {}, table);
-    ui.add_space(widgets::GAP);
+    widgets::page_gap(ui);
     widgets::cards(ui, 3, 340.0, |c| {
         c.add(|ui| {
             widgets::card(ui, "A long list in a card", |ui| {
@@ -916,19 +916,19 @@ fn table(ui: &mut Ui) {
 fn messages(ui: &mut Ui) {
     heading(ui, "Telling you things", "Say what happened, what it means and what to do; name where data comes from and what it can't show.");
     // Held open, so screenshots compare; on a page its X closes it for good.
-    widgets::info_banner_as(ui, "kit.banner", "Nothing leaves this PC unless you ask.", "Uploads to EDDN, EDSM and Inara are off until you switch each one on in Accounts & sync, and they only ever send what happens from then on.", space::S8, false);
+    widgets::info_banner_as(ui, "kit.banner", "Nothing leaves this PC unless you ask.", "Uploads to EDDN, EDSM and Inara are off until you switch each one on in Accounts & sync, and they only ever send what happens from then on.", widgets::GAP, false);
     widgets::progress_banner_as(ui, "kit.progress", "Preparing the price index.", "Price searches take longer until it's ready, a few minutes after the first start with a new database.", false);
     ui.add_space(space::S8);
     label(ui, "The same, closed while the work runs");
     ui.add_space(space::S4);
     widgets::progress_banner_as(ui, "kit.progress-closed", "Preparing the price index.", "Price searches take longer until it's ready, a few minutes after the first start with a new database.", true);
-    ui.add_space(space::S8);
+    widgets::page_gap(ui);
     widgets::banner_with(ui, widgets::Tone::Warn, "EDDN isn't connected.", "Prices stop updating until it reconnects; what you see is from 18 h ago.", |ui| {
         widgets::button(ui, "Reconnect");
     });
-    ui.add_space(space::S8);
+    widgets::page_gap(ui);
     widgets::banner(ui, widgets::Tone::Danger, "Hull at 18%.", "One more hard landing could destroy the ship; your rebuy is 1.8 M Cr. Repair before you jump.");
-    ui.add_space(space::S16);
+    widgets::page_gap(ui);
     widgets::cards(ui, 3, 340.0, |c| {
         c.add(|ui| {
             widgets::card(ui, "", |ui| {
@@ -1057,7 +1057,7 @@ fn patterns(ui: &mut Ui) {
             });
         });
     });
-    ui.add_space(widgets::GAP);
+    widgets::page_gap(ui);
     widgets::cards(ui, 2, 460.0, |c| {
         c.add(|ui| {
             widgets::card(ui, "Callouts, links, icon tiles", |ui| {
@@ -1103,7 +1103,7 @@ fn patterns(ui: &mut Ui) {
             );
         });
     });
-    ui.add_space(widgets::GAP);
+    widgets::page_gap(ui);
     label(ui, "A stat strip heads a list with a few figures in one slim row; its note goes behind an info icon when the row is full");
     ui.add_space(space::S8);
     let strip = [
@@ -1116,7 +1116,7 @@ fn patterns(ui: &mut Ui) {
         .chip("Chemicals", "")
         .note("Whole database: cheapest anywhere 2,565 Cr · best price anywhere 128,606 Cr · newest price 2 min ago.")
         .show(ui);
-    ui.add_space(widgets::GAP);
+    widgets::page_gap(ui);
     widgets::card(ui, "Summary beside a table", |ui| {
         widgets::beside(
             ui,
@@ -1174,7 +1174,7 @@ fn filters(ui: &mut Ui, st: &mut KitUi) {
             }
         });
     });
-    ui.add_space(space::S12);
+    widgets::page_gap(ui);
     let count = widgets::results_count(12, Some(std::time::Duration::from_micros(160_300)));
     const NOTE: &str = "Stations that buy Gold within 100 ly of Orrere, with prices seen in the last day. Carriers last: their markets change without notice.";
     const FACT: &str = "The first 100 are listed.";
@@ -1198,9 +1198,9 @@ fn filters(ui: &mut Ui, st: &mut KitUi) {
     widgets::filter_card(ui, |f| {
         f.field("Commodity", "", |ui| widgets::search_field(ui, &mut st.commodity, "Find a commodity", 220.0));
     });
-    ui.add_space(space::S12);
+    widgets::page_gap(ui);
     widgets::results_note_as(ui, "kit.note-card", NOTE, FACT, &count, true);
-    ui.add_space(space::S12);
+    widgets::page_gap(ui);
     widgets::panel(ui, "Name cells, ratio bars, states", "Each name over its system with a copy button; a factor with a bar to compare; a state as a dot and a word", |_| {}, name_table);
     ui.add_space(space::S16);
     label(ui, "A control under its label, outside a filter card");

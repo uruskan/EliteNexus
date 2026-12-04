@@ -280,7 +280,7 @@ fn banners(ui: &mut Ui, st: &CockpitUi, playing: bool) {
         shown = true;
     }
     if shown {
-        ui.add_space(widgets::GAP);
+        widgets::page_gap(ui);
     }
 }
 
@@ -360,7 +360,7 @@ fn not_installed(ui: &mut Ui, st: &mut CockpitUi, folder: &Path, rt: &tokio::run
     if !st.confirm_install {
         return;
     }
-    ui.add_space(widgets::GAP);
+    widgets::page_gap(ui);
     card(ui, "Before you install", |ui| {
         let mut list = vec![
             format!("Elite Nexus downloads 3Dmigoto {} (4.7 MB) from its official GitHub release and checks it against a pinned checksum. 3Dmigoto is an open-source (GPL-3.0) graphics modding tool; Elite Nexus uses it to load its own fixes, nothing else.", dimmer::MIGOTO_VERSION),
@@ -555,7 +555,7 @@ fn installed(ui: &mut Ui, st: &mut CockpitUi, folder: &Path, installs: &[GameIns
     let urgent = st.recording() || st.calibration.is_none() || outdated(st, game);
     if urgent {
         calibration(ui, st, folder, installs, playing, game);
-        ui.add_space(widgets::GAP);
+        widgets::page_gap(ui);
     }
     // An earlier version's keys count as unsaved too: saving writes the current ones.
     let saved = matches!(&st.status, Some(Status::Installed { config }) if config.dimmer == st.edit) && !st.keys_outdated;
@@ -654,10 +654,10 @@ fn installed(ui: &mut Ui, st: &mut CockpitUi, folder: &Path, installs: &[GameIns
         }
     });
     if !urgent {
-        ui.add_space(widgets::GAP);
+        widgets::page_gap(ui);
         calibration(ui, st, folder, installs, playing, game);
     }
-    ui.add_space(widgets::GAP);
+    widgets::page_gap(ui);
     keys(ui, st);
 }
 

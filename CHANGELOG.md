@@ -16,6 +16,15 @@ the summary it opens with (the lines before its first group), with a link to the
 - **Elite Nexus could open as a tiny window in the screen's corner**: closed while minimised, it saved a window with
   no size, and every start after that opened it 64 points square until it was dragged bigger. A minimised window now
   keeps the size and place it had before, and a copy that saved the tiny one opens at the usual size.
+- **The same gap between cards on every page**: cards, the filters and the line under them, banners, rows of tabs and
+  choices are now 16 points apart everywhere. Some pages had 24 between their cards (Dashboard, Exploration › Current
+  system, Exobiology › This system, HUD colours, Mining › Where to mine, Missions, Fleet carrier, Combat, Bindings,
+  Logbook, Engineering, Market › Database and Station), and the line under a page's filters sat 8 to 20 points under
+  them depending on the page. A closed explanation no longer leaves a double gap where it was, and Navigation's and
+  Exobiology › Find planets' choice cards sit 16 apart too.
+- **Cards past the header's right edge**: Accounts & sync's cards stopped 12 points short of it; in a narrow window
+  Fleet › Plan a loadout's Defence, Power & heat and Compare cards and HUD colours' Adjust card ran past it. They all
+  end with the header bar now.
 
 ## [0.9.0-beta.1] - 2026-12-04
 

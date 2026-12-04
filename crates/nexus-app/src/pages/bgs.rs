@@ -84,11 +84,12 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut BgsPrefs) -> bool {
         (0, _) => String::new(),
         (s, f) => format!("{s} {}, {f} {}", if s == 1 { "system" } else { "systems" }, if f == 1 { "faction" } else { "factions" }),
     };
+    widgets::page_gap(ui);
     widgets::results_line(ui, "bgs.counting", &format!("{}.", counting(st.period, since, first)), &count);
-    ui.add_space(space::S12);
+    widgets::page_gap(ui);
 
     powerplay(ui, gs, since);
-    ui.add_space(widgets::GAP);
+    widgets::page_gap(ui);
 
     if summary.is_empty() {
         empty(ui, icon::SCALES, "No BGS activity in this period", "Missions, bounties, bonds, trade and data sales are attributed to the factions they affect, and Powerplay merits to the system you were in.");
@@ -96,7 +97,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut BgsPrefs) -> bool {
     }
     for sys in &summary {
         system_card(ui, sys);
-        ui.add_space(widgets::GAP);
+        widgets::page_gap(ui);
     }
     changed
 }

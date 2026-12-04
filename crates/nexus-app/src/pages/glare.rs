@@ -63,11 +63,11 @@ impl GlareUi {
 pub fn show(ui: &mut Ui, st: &mut GlareUi, file: &mut Option<Result<OverrideFile, String>>, playing: bool) {
     if let Err(e) = &st.current {
         widgets::banner(ui, widgets::Tone::Danger, e, "");
-        ui.add_space(widgets::GAP);
+        widgets::page_gap(ui);
     }
     if playing {
         widgets::state_banner(ui, "glare.game-running", "The game is running:", "it reads these values only when it starts, so quit to the desktop and start it again.");
-        ui.add_space(widgets::GAP);
+        widgets::page_gap(ui);
     }
     let from = st.defaults_from.clone();
     widgets::split(ui, 0.5, PANE, |ui| controls(ui, st, file, playing), |ui| explain(ui, from.as_deref()));

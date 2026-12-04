@@ -139,7 +139,7 @@ fn page(ui: &mut Ui, st: &mut BindsUi, data_dir: &std::path::Path, game_dir: &mu
                 changed = true;
             }
         }
-        ui.add_space(widgets::GAP);
+        widgets::page_gap(ui);
     }
 
     // Four cards in a row from a wide window on (two and two narrower), so the actions table starts in view.
@@ -239,7 +239,7 @@ fn page(ui: &mut Ui, st: &mut BindsUi, data_dir: &std::path::Path, game_dir: &mu
             });
         });
     });
-    ui.add_space(widgets::GAP);
+    widgets::page_gap(ui);
 
     widgets::filter_card(ui, |f| {
         f.field("Search", "", |ui| widgets::search_field(ui, &mut st.filter, "Search actions or keys", 280.0));
@@ -294,9 +294,9 @@ fn page(ui: &mut Ui, st: &mut BindsUi, data_dir: &std::path::Path, game_dir: &mu
                 || a.inputs().any(|(_, inp)| inp.display().to_ascii_lowercase().contains(&f))
         })
         .collect();
-    ui.add_space(space::S12);
+    widgets::page_gap(ui);
     widgets::results_line_open(ui, st.last_export.as_deref().unwrap_or(""), &widgets::results_count(rows.len(), None));
-    ui.add_space(space::S12);
+    widgets::page_gap(ui);
     widgets::card(ui, "", |ui| {
         let narrow = ui.available_width() < 900.0;
         let (ctx_w, key_w, axis_w) = if narrow { (96.0, 140.0, 130.0) } else { (120.0, 190.0, 190.0) };

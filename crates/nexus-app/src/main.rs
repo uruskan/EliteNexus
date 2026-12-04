@@ -19,6 +19,7 @@ mod game_process;
 mod gpu;
 mod icon;
 mod jobs;
+mod layout_dump;
 mod market;
 mod mcp;
 mod notices;
@@ -208,6 +209,10 @@ fn main() -> eframe::Result {
     let delay = std::time::Duration::from_secs_f64(arg("--shot-delay").and_then(|s| s.parse().ok()).unwrap_or(0.0));
     let shot = arg("--screenshot").map(|p| app::ScreenshotJob::new(p.into(), delay));
     let screenshot_mode = shot.is_some();
+    if screenshot_mode {
+        // `<name>.layout.json` beside the PNG: every card's rectangle, to measure the spacing (layout_dump.rs).
+        layout_dump::enable();
+    }
     // The overlay's see-through window needs the renderer set up for it now (Settings › Overlay, after a restart).
     let see_through = !screenshot_mode && settings::Settings::overlay_see_through(&data_dir);
     let overrides = app::Overrides {
