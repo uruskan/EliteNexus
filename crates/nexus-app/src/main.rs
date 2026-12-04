@@ -41,6 +41,7 @@ mod tts;
 mod untouched;
 mod update;
 mod widgets;
+mod window_state;
 
 fn app_icon() -> egui::IconData {
     // macOS: an app bundle's own icon (Contents/Resources/EliteNexus.icns) is the one in the Dock. An empty icon
@@ -228,8 +229,8 @@ fn main() -> eframe::Result {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Elite Nexus")
         .with_app_id("elite-nexus")
-        .with_inner_size(size.unwrap_or([1480.0, 920.0]))
-        .with_min_inner_size([880.0, 600.0])
+        .with_inner_size(size.map_or(window_state::DEFAULT_SIZE, egui::Vec2::from))
+        .with_min_inner_size(window_state::MIN_SIZE)
         .with_icon(app_icon());
     if screenshot_mode {
         // Render far outside the desktop, unfocused and without a taskbar button: UI checks must
@@ -240,6 +241,11 @@ fn main() -> eframe::Result {
             viewport = viewport.with_position([-20_000.0, -20_000.0]);
         }
     }
+    let ui_state = data_dir.join(if screenshot_mode { "screenshot-ui-state.ron" } else { "ui-state.ron" });
+    // A window saved too small to restore (closed while minimised, by 0.9.0-beta.1) opens at the default size instead.
+    if !screenshot_mode && window_state::heal(&ui_state, settings::Settings::saved_ui_scale(&data_dir)) {
+        tracing::info!("the saved window was too small to restore: opening at the default size");
+    }
     #[allow(unused_mut)] // changed on Windows only
     let mut options = eframe::NativeOptions {
         // eframe sets every window's renderer up from this one flag; the main window itself stays opaque (below).
@@ -247,7 +253,7 @@ fn main() -> eframe::Result {
         // Screenshot runs keep their own state and never restore a window size (eframe would
         // otherwise fall back to a default folder on C: and reuse the last geometry).
         persist_window: !screenshot_mode,
-        persistence_path: Some(data_dir.join(if screenshot_mode { "screenshot-ui-state.ron" } else { "ui-state.ron" })),
+        persistence_path: Some(ui_state),
         window_builder: Some(Box::new(|builder: egui::ViewportBuilder| builder.with_transparent(false))),
         ..Default::default()
     };

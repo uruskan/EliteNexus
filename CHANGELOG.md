@@ -13,6 +13,9 @@ the summary it opens with (the lines before its first group), with a link to the
   header and the filters. It now ends with them.
 - **Logbook and the Galaxy map ran 12 points past the header**: their cards and the map now end where the header bar
   and every other page's cards end.
+- **Elite Nexus could open as a tiny window in the screen's corner**: closed while minimised, it saved a window with
+  no size, and every start after that opened it 64 points square until it was dragged bigger. A minimised window now
+  keeps the size and place it had before, and a copy that saved the tiny one opens at the usual size.
 
 ## [0.9.0-beta.1] - 2026-12-04
 
