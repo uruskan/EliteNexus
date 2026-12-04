@@ -6562,7 +6562,7 @@ fn sell_items_table(ui: &mut Ui, plan: &finder::SellPlan) -> Option<Nav> {
         });
         t.body(|body| {
             body.rows(ROW_H, plan.per_item.len(), |mut row| {
-                let (name, count, hits) = &plan.per_item[order[row.index()]];
+                let (name, count, hits, whole) = &plan.per_item[order[row.index()]];
                 row.col(|ui| {
                     if nav_label(ui, NAME.text(name), "Every buyer and the latest prices") {
                         nav = Some(Nav::Commodity { name: name.clone(), side: Some(Side::Sell) });
@@ -6606,12 +6606,34 @@ fn sell_items_table(ui: &mut Ui, plan: &finder::SellPlan) -> Option<Nav> {
                 });
                 row.col(|ui| distance_cell(ui, h.distance_ly, h.dist_ls));
                 row.col(|ui| {
-                    widgets::right(ui, |ui| ui.label(NUM_DIM.text(group(h.quantity))));
+                    // A buyer that wants less than the hold carries: the figure in WARN with its sign, and why.
+                    if demand_short(h.quantity, *count) {
+                        let text = format!("{} {}", icon::WARNING, group(h.quantity));
+                        widgets::right(ui, |ui| ui.label(NUM.with_color(pal::WARN).text(text))).on_hover_text(demand_short_says(h.quantity, *count, whole.as_ref()));
+                    } else {
+                        widgets::right(ui, |ui| ui.label(NUM_DIM.text(group(h.quantity))));
+                    }
                 });
             });
         });
     });
     nav
+}
+
+/// Whether a buyer's demand falls short of the tonnes carried. Only a demand the market reported can: the database lists
+/// a buyer only when its demand is above 0, so 0 or less means none was given, and that is no warning.
+fn demand_short(demand: i64, carried: i64) -> bool {
+    demand > 0 && demand < carried
+}
+
+/// A short Demand cell's tooltip: what the buyer wants of the hold, that selling past it pays less, and the best buyer
+/// that takes the whole lot, if any in range does.
+fn demand_short_says(demand: i64, carried: i64, whole: Option<&CommodityHit>) -> String {
+    let next = match whole {
+        Some(h) => format!("The best buyer in range that takes all {} t: {} in {}, at {} a tonne.", group(carried), h.station, h.system, cr(h.price)),
+        None => format!("No buyer in range wants all {} t.", group(carried)),
+    };
+    format!("This buyer wants {} t of your {} t. The price it pays falls once its demand is met, so selling the rest there pays less.\n\n{next}", group(demand), group(carried))
 }
 
 fn describe_watch(w: &PriceWatch) -> String {
@@ -7318,6 +7340,38 @@ mod tests {
         assert_eq!(tile_floor(true, false, 8.0), TILE_CHROME_H + 28.0 + DENSE_GAP + 5.0 * (24.0 + DENSE_GAP));
         assert!(tile_floor(true, false, 8.0) < roomy);
         assert!(tile_floor(false, true, 8.0) > roomy);
+    }
+
+    /// Sell my cargo warns when the best buyer wants less than the hold carries, and only then: a demand that is equal or
+    /// above is fine, and none reported (0) is no warning.
+    #[test]
+    fn a_buyer_wanting_less_than_the_hold_is_flagged() {
+        assert!(demand_short(80, 100), "below");
+        assert!(!demand_short(100, 100), "equal");
+        assert!(!demand_short(5_000, 100), "above");
+        assert!(!demand_short(0, 100) && !demand_short(-1, 100), "unknown");
+        let says = demand_short_says(80, 100, None);
+        assert!(says.starts_with("This buyer wants 80 t of your 100 t.") && says.ends_with("No buyer in range wants all 100 t."), "{says}");
+        let beta = CommodityHit {
+            system: "Beta".into(),
+            system_id64: None,
+            pos: None,
+            distance_ly: Some(10.0),
+            station: "Beta Hub".into(),
+            market_id: 2,
+            station_type: None,
+            dist_ls: None,
+            max_pad: Some('L'),
+            price: 55_000,
+            quantity: 1_000,
+            updated_unix: 0,
+            is_carrier: false,
+            is_planetary: false,
+            carrier_access: None,
+            commodity: None,
+        };
+        let says = demand_short_says(80, 100, Some(&beta));
+        assert!(says.contains("takes all 100 t: Beta Hub in Beta, at 55,000"), "{says}");
     }
 
     /// One row of tiles takes the height there is, down to a head and two goods rows, its tables scrolling inside; rows of

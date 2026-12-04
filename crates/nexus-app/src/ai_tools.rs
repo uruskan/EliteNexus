@@ -399,7 +399,7 @@ impl NexusTools {
                 "buys": s.lines.iter().map(|(n, t, p)| json!({ "name": n, "tonnes": t, "price": p })).collect::<Vec<_>>(),
                 "fleet_carrier": s.hit.is_carrier, "age_hours": hours_ago(s.hit.updated_unix),
             })).collect::<Vec<_>>(),
-            "best_buyer_per_item": plan.per_item.iter().map(|(n, t, hits)| json!({
+            "best_buyer_per_item": plan.per_item.iter().map(|(n, t, hits, _)| json!({
                 "name": n, "tonnes": t,
                 "best": hits.first().map(|h| json!({ "station": h.station, "system": h.system, "price": h.price, "demand": h.quantity, "distance_ly": h.distance_ly.map(r1) })),
             })).collect::<Vec<_>>(),
