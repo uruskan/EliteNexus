@@ -1257,6 +1257,12 @@ fn table_card<R>(ui: &mut Ui, room: Option<f32>, legend: bool, add: impl FnOnce(
         })
         .inner
 }
+/// The width a [`rows_scroll`] table's columns share: a table that scrolls keeps the scroll bar's room beside them
+/// (egui_extras adds it), so columns as wide as the card would push the card out past the cards above it.
+fn columns_width(ui: &Ui, rows: Option<f32>) -> f32 {
+    ui.available_width() - if rows.is_some() { ui.spacing().scroll.allocated_width() } else { 0.0 }
+}
+
 /// A table that scrolls its rows in `rows` (see [`table_card`]), or shows them all when that's `None`.
 fn rows_scroll(t: crate::widgets::Table<'_>, rows: Option<f32>) -> crate::widgets::Table<'_> {
     t.vscroll(rows.is_some()).max_scroll_height(rows.unwrap_or(f32::INFINITY)).auto_shrink([false, true])
@@ -2145,7 +2151,7 @@ fn hits_table(ui: &mut Ui, id: &str, hits: &[CommodityHit], mode: TradeMode, ave
     let buying = mode == TradeMode::BuyFromStation;
     // Only the Rare Goods page names a commodity on every row: a commodity's own page is about that one.
     let many = pins.is_some_and(|p| p.2);
-    let w = ui.available_width();
+    let w = columns_width(ui, rows);
     let pad = w >= 900.0;
     let vs = !many || pad;
     // Narrower, the figures take narrower columns: "19,457,200" and "41 min ago" still fit.
@@ -2302,7 +2308,7 @@ fn hits_table(ui: &mut Ui, id: &str, hits: &[CommodityHit], mode: TradeMode, ave
 #[allow(clippy::too_many_arguments)]
 fn latest_table(ui: &mut Ui, quotes: &[CommodityQuote], average: Option<i64>, selected: Option<&PickKey>, page_good: (&str, &str), prefs: &MarketPrefs, name_rows: bool, rows: Option<f32>) -> Option<RowAction> {
     const TABLE: &str = LATEST_TABLE;
-    let w = ui.available_width();
+    let w = columns_width(ui, rows);
     // Pin, station, both prices, distance, updated (and the commodity).
     let cols = if name_rows { 7.0 } else { 6.0 };
     let base = 32.0 + 104.0 + 104.0 + 84.0 + 104.0 + COL_GAP * (cols - 1.0);
@@ -2938,7 +2944,7 @@ fn abnormal_hint(p: &MarketPrefs) -> String {
 fn abnormal_table(ui: &mut Ui, deals: &[Deal], sell: bool, rows: Option<f32>, prefs: &MarketPrefs) -> (Option<Nav>, Option<Pin>) {
     const TABLE: &str = ABN_TABLE;
     let mut sort = TableSort::load(ui, TABLE);
-    let w = ui.available_width();
+    let w = columns_width(ui, rows);
     let wide = w >= ABN_NINE;
     // Narrower than the canvas's fixed columns, they still hold "19,457,200", "100.0×" and "41 min ago".
     let (pay_w, avg_w, ratio_w, qty_w, dist_w, upd_w) = if w >= ABN_WIDE { (120.0, 104.0, 128.0, 80.0, 84.0, 108.0) } else { (104.0, 96.0, 110.0, 72.0, 76.0, 96.0) };
@@ -3148,7 +3154,7 @@ fn pins_panel(ui: &mut Ui, gs: &GameState, st: &mut MarketUi) -> Option<Nav> {
             ui.add_space(space::S8);
             ui.spacing_mut().item_spacing = egui::vec2(COL_GAP, 0.0);
             widgets::hairline(ui);
-            let w = ui.available_width();
+            let w = columns_width(ui, Some(PIN_ROW_H * PIN_ROWS));
             // Fixed columns: in the run, the price, how far, where it stands, unpin. Commodity and station share the rest.
             let fixed = 28.0 + 150.0 + 72.0 + 150.0 + 30.0;
             let flex = (w - fixed - COL_GAP * 6.0).max(0.0);
@@ -3303,7 +3309,7 @@ struct StopRow<'a> {
 /// are. A row grows with its lines. Its rows scroll in `rows` (all of them shown when `None`). Returns the market whose
 /// station was clicked.
 fn stops_table(ui: &mut Ui, id: &str, what: &str, stops: &[StopRow], rows: Option<f32>) -> Option<u64> {
-    let w = ui.available_width();
+    let w = columns_width(ui, rows);
     let (leg_w, pad_w, upd_w) = (112.0, 44.0, 104.0);
     let flex = (w - 28.0 - leg_w - pad_w - upd_w - COL_GAP * 5.0).max(0.0);
     let station_w = (flex * 0.42).max(160.0);
@@ -4160,7 +4166,7 @@ fn route_end(s: &nexus_galaxy::TradeStation) -> Place<'_> {
 /// goes into the tooltips first, then (around you) the prices. From one station (`here`) there's no Buy at. Its rows
 /// scroll in `rows` (all of them shown when `None`). Returns where a click goes, and the route whose pin was clicked.
 fn routes_table(ui: &mut Ui, routes: &[TradeRoute], here: bool, prefs: &MarketPrefs, rows: Option<f32>) -> (Option<Nav>, Option<TradeRoute>) {
-    let w = ui.available_width();
+    let w = columns_width(ui, rows);
     let prices = here || w >= 1000.0;
     let updated = w >= 1100.0;
     let (trip_w, price_w, hop_w, upd_w) = (120.0, 104.0, 104.0, 104.0);
@@ -4473,7 +4479,7 @@ fn services_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, k
 /// and its economy. Its rows scroll in `rows` (all of them shown when `None`). Returns the station whose name was
 /// clicked: its whole market.
 fn services_table(ui: &mut Ui, list: &[StationHit], rows: Option<f32>) -> Option<Nav> {
-    let w = ui.available_width();
+    let w = columns_width(ui, rows);
     let (dist_w, pad_w) = (112.0, 44.0);
     let flex = (w - dist_w - pad_w - COL_GAP * 3.0).max(0.0);
     let economy_w = (flex * 0.32).clamp(140.0, 280.0);
@@ -4679,7 +4685,7 @@ fn hotspots_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, h
 /// Mining hotspots' rings (`Market.dc.html`'s table): the ring with its system (a click copies the system), how many
 /// hotspots of the commodity it has, its type and how far. Its rows scroll in `rows` (all of them shown when `None`).
 fn rings_table(ui: &mut Ui, rings: &[HotspotHit], rows: Option<f32>) {
-    let w = ui.available_width();
+    let w = columns_width(ui, rows);
     let (count_w, dist_w) = (96.0, 104.0);
     let flex = (w - count_w - dist_w - COL_GAP * 3.0).max(0.0);
     let type_w = (flex * 0.3).clamp(120.0, 220.0);
@@ -6414,7 +6420,7 @@ fn sell_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, heigh
 /// how many commodities the hold has. Its rows scroll in `rows` (all of them shown when `None`). Returns the station
 /// whose name was clicked.
 fn sell_stops_table(ui: &mut Ui, plan: &finder::SellPlan, goods: usize, rows: Option<f32>) -> Option<Nav> {
-    let w = ui.available_width();
+    let w = columns_width(ui, rows);
     let (dist_w, pays_w, buys_w, upd_w) = (112.0, 120.0, 140.0, 104.0);
     let station_w = (w - dist_w - pays_w - buys_w - upd_w - COL_GAP * 4.0).max(160.0);
     let mut nav = None;
@@ -6798,7 +6804,7 @@ fn alerts_tab(ui: &mut Ui, gs: &GameState, svc: &MarketService, db: &GalaxyDb, s
 /// it needs, whether carriers count, and a switch and a delete button. Its rows scroll in `rows` (all shown when
 /// `None`). Returns whether the rules changed.
 fn alerts_table(ui: &mut Ui, svc: &MarketService, watches: &mut Vec<PriceWatch>, rows: Option<f32>) -> bool {
-    let w = ui.available_width();
+    let w = columns_width(ui, rows);
     let (price_w, within_w, pad_w, qty_w, on_w, del_w) = (140.0, 104.0, 52.0, 120.0, 64.0, 36.0);
     let alert_w = (w - price_w - within_w - pad_w - qty_w - on_w - del_w - COL_GAP * 6.0).max(200.0);
     let mut sort = TableSort::load(ui, ALERTS_TABLE);

@@ -243,6 +243,9 @@ worse than it did (GitHub issues or discussions). Smaller releases follow this o
 
 ### Fixed
 
+- **Market's lists ran 11 points past the cards above them**: on Find commodity, Abnormal prices, Run planner,
+  Trade routes, Services, Mining hotspots, Sell my cargo and Price alerts, a list's card ended to the right of the
+  header and the filters. It now ends with them.
 - **The window grew and closed when moved between screens** (Windows 11): dragged between monitors set to different
   display scales, the window could get bigger with every move until Elite Nexus closed. It now takes the size and
   place Windows suggests. Older Windows versions keep the old behaviour.
