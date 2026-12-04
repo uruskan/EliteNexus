@@ -32,6 +32,10 @@ or discussions). Smaller releases follow this one; faster market searches and a 
 
 ### Changed
 
+- **Market › Find commodity's summary is one slim row**: the commodity's name, its galactic average, the cheapest and
+  best prices in range and how many markets sell and buy it sit side by side in about a third of the height they took,
+  so the list shows two more markets (at 1600 × 1000, seven rather than five). What the whole database knows sits
+  beside them, or behind an info icon at the row's end in a narrow window.
 - **The page's header is one bar**: the title, your figures beside it, the page's tabs and the toolbar sit in one
   panel level with the top of the sidebar, so the page starts much higher (at 1600x1000, Market 58 pt and the
   Dashboard 38 pt higher). The tabs are pills, the one you're on highlighted as the sidebar highlights your page; when

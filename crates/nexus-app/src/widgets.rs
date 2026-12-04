@@ -691,6 +691,28 @@ mod component_tests {
         assert_eq!(figure_columns(&[50.0, 50.0, 50.0, 50.0], 300.0, 12.0), 4);
     }
 
+    /// A stat strip keeps one row while its title, figures and info icon fit; its note goes beside the figures only
+    /// with room to wrap in two lines, else behind the icon; in two rows, by the title when it fits there whole.
+    #[test]
+    fn a_stat_strip_takes_one_row_while_it_fits() {
+        use super::{strip_layout, StripNote};
+        let two = |_: f32| 2;
+        let three = |_: f32| 3;
+        // 1,290 wide (1600 pt with the sidebar): title 165, figures 580, a 600 pt note wraps beside them.
+        assert_eq!(strip_layout(1290.0, 165.0, 580.0, 600.0, two), (true, StripNote::Beside(1290.0 - 165.0 - 580.0 - 64.0)));
+        // The same note needing three lines there: the icon.
+        assert_eq!(strip_layout(1290.0, 165.0, 580.0, 600.0, three), (true, StripNote::Icon));
+        // 830 wide: one row with no room for the note beside it.
+        assert_eq!(strip_layout(830.0, 165.0, 580.0, 600.0, two), (true, StripNote::Icon));
+        // 700 wide: two rows; the note doesn't fit by the title.
+        assert_eq!(strip_layout(700.0, 165.0, 580.0, 600.0, two), (false, StripNote::Icon));
+        // A short note by the title.
+        assert_eq!(strip_layout(700.0, 165.0, 580.0, 300.0, two), (false, StripNote::ByTitle));
+        // No note: no icon to make room for.
+        assert_eq!(strip_layout(780.0, 165.0, 580.0, 0.0, two), (true, StripNote::None));
+        assert_eq!(strip_layout(770.0, 165.0, 580.0, 0.0, two), (false, StripNote::None));
+    }
+
     #[test]
     fn results_count_says_how_many_and_how_fast() {
         assert_eq!(results_count(0, None), "0 results");
@@ -3938,6 +3960,192 @@ pub fn key_figures(ui: &mut Ui, figures: &[Figure<'_>]) {
 /// else fewer (one at least).
 fn figure_columns(widths: &[f32], width: f32, gap: f32) -> usize {
     (1..=widths.len()).rev().find(|&k| widths.iter().all(|w| *w <= (width - gap * (k as f32 - 1.0)) / k as f32)).unwrap_or(1)
+}
+
+/// A [`stat_strip`]'s figure: `role::PANEL_TITLE`, tabular, its unit as a [`stat`]'s.
+const STRIP_VALUE: Role = role::PANEL_TITLE.tabular();
+/// Between a strip's title, its figures and its note.
+const STRIP_GAP: f32 = space::S32;
+/// Up and down inside a strip: less than a card's, so the strip stays one slim row.
+const STRIP_PAD_Y: f32 = space::S12;
+/// The narrowest a strip's note may wrap to beside its figures; narrower, it goes behind an info icon.
+const STRIP_NOTE_MIN: f32 = 240.0;
+
+/// A slim card that heads a list with a few figures: what it's about (a title and its chips) at the left and the figures
+/// beside it on the same row, each its value (15 pt SemiBold, `role::PANEL_TITLE`) over its caption, then a note in
+/// `DIM` (what the figures leave out). Where the row is too narrow, the figures go on a second row under the title; a
+/// note with no room beside them wraps no further than the strip's height, else it waits behind an info icon at the
+/// strip's end. One row: 63 pt with its padding, where a [`card`] with a [`figure_row`] takes twice that.
+pub struct StatStrip<'a> {
+    title: &'a str,
+    chips: Vec<(&'a str, &'a str)>,
+    figures: &'a [Figure<'a>],
+    note: &'a str,
+}
+
+impl<'a> StatStrip<'a> {
+    pub fn new(title: &'a str, figures: &'a [Figure<'a>]) -> Self {
+        StatStrip { title, chips: Vec::new(), figures, note: "" }
+    }
+
+    /// A neutral [`badge`] after the title (a category, "★ Rare"), with what a hover over it says ("" for nothing).
+    pub fn chip(mut self, text: &'a str, tip: &'a str) -> Self {
+        if !text.is_empty() {
+            self.chips.push((text, tip));
+        }
+        self
+    }
+
+    /// What the figures leave out, in a sentence or two.
+    pub fn note(self, note: &'a str) -> Self {
+        StatStrip { note, ..self }
+    }
+
+    pub fn show(self, ui: &mut Ui) {
+        stat_strip(ui, &self);
+    }
+}
+
+/// Where a [`StatStrip`]'s parts go in `width`: whether the figures share the title's row, and how its note shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum StripNote {
+    None,
+    /// Beside the figures, wrapped to this width.
+    Beside(f32),
+    /// On the title's row, which the figures left (two rows).
+    ByTitle,
+    Icon,
+}
+
+/// A strip's layout: one row when the title, the figures and the info icon fit side by side; then the note beside the
+/// figures if it wraps into the row's height in at least [`STRIP_NOTE_MIN`], else behind the icon. Two rows: the note on
+/// the title's row when it fits there unwrapped, else behind the icon.
+fn strip_layout(width: f32, lead: f32, figures: f32, note_w: f32, note_lines_at: impl Fn(f32) -> usize) -> (bool, StripNote) {
+    let icon = NOTE_ICON.x + space::S12;
+    let has_note = note_w > 0.0;
+    let one_row = lead + STRIP_GAP + figures + if has_note { icon } else { 0.0 } <= width;
+    if !has_note {
+        return (one_row, StripNote::None);
+    }
+    if one_row {
+        let room = width - lead - STRIP_GAP - figures - STRIP_GAP;
+        let room = room.min(note_w);
+        let note = if room >= STRIP_NOTE_MIN && note_lines_at(room) <= 2 { StripNote::Beside(room) } else { StripNote::Icon };
+        return (true, note);
+    }
+    let note = if lead + STRIP_GAP + note_w <= width { StripNote::ByTitle } else { StripNote::Icon };
+    (false, note)
+}
+
+fn stat_strip(ui: &mut Ui, s: &StatStrip<'_>) {
+    let pad = Margin::symmetric(space::CARD_PAD as i8, STRIP_PAD_Y as i8);
+    card_frame().inner_margin(pad).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let width = ui.available_width();
+        let title = ui.painter().layout_no_wrap(s.title.to_owned(), role::HEADING.font(), pal::TEXT);
+        let chip_sizes: Vec<Vec2> = s.chips.iter().map(|(t, _)| badge_size(ui, t)).collect();
+        let lead_w = title.size().x + chip_sizes.iter().map(|c| space::S8 + c.x).sum::<f32>();
+        let lead_h = chip_sizes.iter().map(|c| c.y).fold(title.size().y, f32::max);
+        let laid: Vec<_> = s
+            .figures
+            .iter()
+            .map(|f| {
+                let (number, unit) = split_unit(f.value);
+                let mut job = egui::text::LayoutJob::default();
+                job.append(number, 0.0, STRIP_VALUE.with_color(f.color).format());
+                if !unit.is_empty() {
+                    job.append(unit, 4.0, unit_format(ui.ctx(), UNIT, STRIP_VALUE));
+                }
+                let v = ui.painter().layout_job(job);
+                let c = ui.painter().layout_no_wrap(f.label.to_owned(), CAPTION.font(), pal::DIM);
+                let size = stat_size(&v, &c);
+                (v, c, size, f)
+            })
+            .collect();
+        let fig_h = laid.iter().map(|l| l.2.y).fold(0.0, f32::max);
+        let figs_w = laid.iter().map(|l| l.2.x).sum::<f32>() + STRIP_GAP * (laid.len().saturating_sub(1)) as f32;
+        let note_font = role::SECONDARY.font();
+        let note_w = if s.note.is_empty() { 0.0 } else { ui.painter().layout_no_wrap(s.note.to_owned(), note_font.clone(), pal::DIM).size().x };
+        let lines_at = |w: f32| ui.painter().layout(s.note.to_owned(), note_font.clone(), pal::DIM, w).rows.len();
+        let (one_row, note) = strip_layout(width, lead_w, figs_w, note_w, lines_at);
+
+        // The figures: in one line from `x` when they fit, else in equal columns over as many lines as they need.
+        let base = ui.id().with(("strip", ui.next_auto_id()));
+        let figure_lines = if one_row || figs_w <= width {
+            1
+        } else {
+            let widths: Vec<f32> = laid.iter().map(|l| l.2.x).collect();
+            laid.len().div_ceil(figure_columns(&widths, width, FIGURE_GAP))
+        };
+        let row1_h = if one_row { fig_h.max(lead_h) } else { lead_h };
+        let figs_h = if one_row { 0.0 } else { fig_h * figure_lines as f32 + FIGURE_GAP * (figure_lines - 1) as f32 };
+        let height = row1_h + if one_row { 0.0 } else { space::S12 + figs_h };
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+        let row1 = Rect::from_min_size(rect.min, Vec2::new(width, row1_h));
+
+        // The title and its chips, centred on the first row.
+        let mut lead_ui = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(row1.min, Vec2::new(lead_w + 1.0, row1_h))).layout(Layout::left_to_right(Align::Center)));
+        lead_ui.spacing_mut().item_spacing.x = space::S8;
+        lead_ui.add(egui::Label::new(role::HEADING.text(s.title)).selectable(false));
+        for (text, tip) in &s.chips {
+            let r = badge(&mut lead_ui, text, pal::TEXT);
+            if !tip.is_empty() {
+                r.on_hover_text(*tip);
+            }
+        }
+
+        let painter = ui.painter().clone();
+        let paint = |ui: &Ui, cell: Rect, k: usize| {
+            let (v, c, _, f) = &laid[k];
+            if ui.is_rect_visible(cell) {
+                paint_stat(ui, cell.min, v.clone(), c.clone(), f.color);
+            }
+            if !f.tip.is_empty() {
+                ui.interact(cell, base.with(k), Sense::hover()).on_hover_text(f.tip);
+            }
+        };
+        let figs_end = if one_row || figure_lines == 1 {
+            let (mut x, top) = if one_row { (row1.left() + lead_w + STRIP_GAP, row1.center().y - fig_h / 2.0) } else { (rect.left(), row1.bottom() + space::S12) };
+            for (k, l) in laid.iter().enumerate() {
+                let w = l.2.x;
+                paint(ui, Rect::from_min_size(Pos2::new(x, top), Vec2::new(w, fig_h)), k);
+                x += w + STRIP_GAP;
+            }
+            x - STRIP_GAP
+        } else {
+            let widths: Vec<f32> = laid.iter().map(|l| l.2.x).collect();
+            let cols = figure_columns(&widths, width, FIGURE_GAP);
+            let col_w = (width - FIGURE_GAP * (cols as f32 - 1.0)) / cols as f32;
+            for k in 0..laid.len() {
+                let (r, j) = (k / cols, k % cols);
+                let at = Pos2::new(rect.left() + j as f32 * (col_w + FIGURE_GAP), row1.bottom() + space::S12 + r as f32 * (fig_h + FIGURE_GAP));
+                paint(ui, Rect::from_min_size(at, Vec2::new(col_w, fig_h)), k);
+            }
+            rect.right()
+        };
+
+        match note {
+            StripNote::None => {}
+            StripNote::Beside(w) => {
+                let g = painter.layout(s.note.to_owned(), note_font, pal::DIM, w);
+                painter.galley(Pos2::new(figs_end + STRIP_GAP, row1.center().y - g.size().y / 2.0), g, pal::DIM);
+            }
+            StripNote::ByTitle => {
+                let g = painter.layout_no_wrap(s.note.to_owned(), note_font, pal::DIM);
+                painter.galley(Pos2::new(row1.right() - g.size().x, row1.center().y - g.size().y / 2.0), g, pal::DIM);
+            }
+            StripNote::Icon => {
+                let at = Rect::from_center_size(Pos2::new(row1.right() - NOTE_ICON.x / 2.0, row1.center().y), NOTE_ICON);
+                let resp = ui.interact(at.expand(3.0), base.with("note"), Sense::hover());
+                let ink = if resp.hovered() { pal::TEXT } else { pal::DIM };
+                painter.text(at.center(), Align2::CENTER_CENTER, egui_phosphor::regular::INFO, FontId::proportional(16.0), ink);
+                resp.on_hover_ui(|ui| {
+                    ui.set_max_width(380.0);
+                    ui.add(egui::Label::new(role::BODY.paragraph(s.note)).wrap());
+                });
+            }
+        }
+    });
 }
 
 /// A [`facts`] grid's value: 13 pt Medium.
