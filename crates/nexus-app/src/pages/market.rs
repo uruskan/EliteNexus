@@ -1958,64 +1958,50 @@ fn load_page(db: &GalaxyDb, rare: bool, q: &CommodityQuery) -> nexus_galaxy::Res
     Ok(Some(CommodityPage { summary, buy, sell, latest, buy_hint, sell_hint }))
 }
 
-/// The commodity's card over its table: its name with its category and, for a rare good, a ★ Rare tag (both neutral);
+/// The commodity's strip over its table: its name with its category and, for a rare good, a ★ Rare tag (both neutral);
 /// its figures (the galactic average, the cheapest and the best sale in range, how many markets sell and buy it), and
-/// what the whole database knows of it.
+/// what the whole database knows of it as the strip's note. One slim row, so the table keeps the height.
 fn commodity_card(ui: &mut Ui, page: &CommodityPage, p: &MarketPrefs, have_origin: bool) {
     let s = &page.summary;
-    widgets::card_frame().show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(space::S8, space::S8);
-            ui.label(role::HEADING.text(&s.name));
-            if !s.category.is_empty() {
-                badge(ui, &s.category, pal::TEXT);
-            }
-            if s.is_rare {
-                badge(ui, "★ Rare", pal::TEXT).on_hover_text("Rare goods are sold only at their home station, in small allocations, and are worth more the farther you carry them.");
-            }
-        });
-        widgets::block_gap(ui);
-        let range = if have_origin { format!(" within {} ly", group(p.max_dist.round() as i64)) } else { String::new() };
-        let avg_tip = if s.symbol.is_empty() {
-            "Rare goods taken as one: the mean of their galactic averages, each good counted once. Each rare good's own price differs widely: each row compares with its own good's average."
-        } else {
-            "The average price the game reports for this commodity (the one most stations quote). Fleet carriers don't report one."
-        };
-        let cheapest = page.buy.iter().map(|h| h.price).min();
-        let best = page.sell.iter().map(|h| h.price).max();
-        let money = |v: Option<i64>| v.map_or_else(|| "—".to_string(), cr);
-        let (average, cheap, sale) = (money(s.average), money(cheapest), money(best));
-        let (cheap_label, sale_label) = (format!("Cheapest{range}"), format!("Best sale{range}"));
-        let markets = format!("{} · {}", group(i64::from(s.sellers)), group(i64::from(s.buyers)));
-        let markets_tip = format!(
-            "Across the whole database, prices up to {:.0} h old: {} markets sell it ({} of them fleet carriers), {} buy it ({} carriers).",
-            p.max_age_h, s.sellers, s.carrier_sellers, s.buyers, s.carrier_buyers
-        );
-        widgets::figure_row(
-            ui,
-            &[
-                widgets::Figure::new(&average, "Galactic average").zero(s.average.is_none()).tip(avg_tip),
-                widgets::Figure::new(&cheap, &cheap_label).zero(cheapest.is_none()),
-                widgets::Figure::new(&sale, &sale_label).zero(best.is_none()),
-                widgets::Figure::new(&markets, "Markets selling · buying").zero(s.sellers + s.buyers == 0).tip(&markets_tip),
-            ],
-        );
-        let mut facts = Vec::new();
-        if let Some(v) = s.lowest_buy {
-            facts.push(format!("cheapest anywhere {}", cr(v)));
-        }
-        if let Some(v) = s.highest_sell {
-            facts.push(format!("best price anywhere {}", cr(v)));
-        }
-        if let Some(t) = s.newest_unix {
-            facts.push(format!("newest price {} ago", age(t).0));
-        }
-        if !facts.is_empty() {
-            ui.add_space(space::S12);
-            ui.add(egui::Label::new(role::SECONDARY.paragraph(format!("Whole database: {}.", facts.join(" · ")))).wrap());
-        }
-    });
+    let range = if have_origin { format!(" within {} ly", group(p.max_dist.round() as i64)) } else { String::new() };
+    let avg_tip = if s.symbol.is_empty() {
+        "Rare goods taken as one: the mean of their galactic averages, each good counted once. Each rare good's own price differs widely: each row compares with its own good's average."
+    } else {
+        "The average price the game reports for this commodity (the one most stations quote). Fleet carriers don't report one."
+    };
+    let cheapest = page.buy.iter().map(|h| h.price).min();
+    let best = page.sell.iter().map(|h| h.price).max();
+    let money = |v: Option<i64>| v.map_or_else(|| "—".to_string(), cr);
+    let (average, cheap, sale) = (money(s.average), money(cheapest), money(best));
+    let (cheap_label, sale_label) = (format!("Cheapest{range}"), format!("Best sale{range}"));
+    let markets = format!("{} · {}", group(i64::from(s.sellers)), group(i64::from(s.buyers)));
+    let markets_tip = format!(
+        "Across the whole database, prices up to {:.0} h old: {} markets sell it ({} of them fleet carriers), {} buy it ({} carriers).",
+        p.max_age_h, s.sellers, s.carrier_sellers, s.buyers, s.carrier_buyers
+    );
+    let figures = [
+        widgets::Figure::new(&average, "Galactic average").zero(s.average.is_none()).tip(avg_tip),
+        widgets::Figure::new(&cheap, &cheap_label).zero(cheapest.is_none()),
+        widgets::Figure::new(&sale, &sale_label).zero(best.is_none()),
+        widgets::Figure::new(&markets, "Markets selling · buying").zero(s.sellers + s.buyers == 0).tip(&markets_tip),
+    ];
+    let mut facts = Vec::new();
+    if let Some(v) = s.lowest_buy {
+        facts.push(format!("cheapest anywhere {}", cr(v)));
+    }
+    if let Some(v) = s.highest_sell {
+        facts.push(format!("best price anywhere {}", cr(v)));
+    }
+    if let Some(t) = s.newest_unix {
+        facts.push(format!("newest price {} ago", age(t).0));
+    }
+    let note = if facts.is_empty() { String::new() } else { format!("Whole database: {}.", facts.join(" · ")) };
+    let rare = if s.is_rare { "★ Rare" } else { "" };
+    widgets::StatStrip::new(&s.name, &figures)
+        .chip(&s.category, "")
+        .chip(rare, "Rare goods are sold only at their home station, in small allocations, and are worth more the farther you carry them.")
+        .note(&note)
+        .show(ui);
 }
 
 /// Filters loosened so that a market outside them shows up.

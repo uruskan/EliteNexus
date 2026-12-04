@@ -1104,6 +1104,19 @@ fn patterns(ui: &mut Ui) {
         });
     });
     ui.add_space(widgets::GAP);
+    label(ui, "A stat strip heads a list with a few figures in one slim row; its note goes behind an info icon when the row is full");
+    ui.add_space(space::S8);
+    let strip = [
+        widgets::Figure::new("51,294 Cr", "Galactic average"),
+        widgets::Figure::new("2,586 Cr", "Cheapest within 100 ly"),
+        widgets::Figure::new("77,406 Cr", "Best sale within 100 ly"),
+        widgets::Figure::new("265 · 329", "Markets selling · buying"),
+    ];
+    widgets::StatStrip::new("Tritium", &strip)
+        .chip("Chemicals", "")
+        .note("Whole database: cheapest anywhere 2,565 Cr · best price anywhere 128,606 Cr · newest price 2 min ago.")
+        .show(ui);
+    ui.add_space(widgets::GAP);
     widgets::card(ui, "Summary beside a table", |ui| {
         widgets::beside(
             ui,
