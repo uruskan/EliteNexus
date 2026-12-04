@@ -949,7 +949,7 @@ const NAME: Role = Role { weight: Weight::Medium, ..role::BODY };
 /// while open, one step lighter while hovered.
 fn slot_block(ui: &mut Ui, open: bool, add: impl FnOnce(&mut Ui)) -> Response {
     pick_block(ui, open.then_some(pal::CARD_HI), corner::CALLOUT, Margin::symmetric(10, 9), |ui| {
-        // The caret at the right first, so the slot's text takes the rest and truncates in it. (In a row: a
+        // The caret at the right first, so the slot's text takes the rest and wraps or truncates in it. (In a row: a
         // right-to-left layout straight in a column centres in all the height left.)
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -991,10 +991,11 @@ fn slot_row(ui: &mut Ui, s: &SlotDef, fitted: Option<&Fitted>, before: Option<&F
         match fitted {
             Some(f) => {
                 let data = fitting::module(&f.item);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
+                // Its chips go under the name where the row has no room for them beside it.
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
                     let look = if f.on { NAME } else { NAME.with_color(pal::DIM) };
-                    ui.add(Label::new(look.text(outfitting::display_name(&f.item))).selectable(false));
+                    ui.add(Label::new(look.text(outfitting::display_name(&f.item))).truncate().selectable(false));
                     if !f.on {
                         ui.add(Label::new(role::SECONDARY.text("· switched off")).selectable(false));
                     }
@@ -1016,7 +1017,7 @@ fn slot_row(ui: &mut Ui, s: &SlotDef, fitted: Option<&Fitted>, before: Option<&F
                     }
                 });
                 if let Some(m) = data {
-                    ui.add(Label::new(role::SECONDARY.text(figure_line(&Live::new(f, m)))).truncate().selectable(false));
+                    ui.add(Label::new(role::SECONDARY.text(figure_line(&Live::new(f, m)))).wrap().selectable(false));
                 }
             }
             None => {
@@ -1032,18 +1033,18 @@ fn figure_line(live: &Live) -> String {
     let m = live.m;
     let g = |k: &str| live.get(k);
     let main = match m.grp.as_str() {
-        "fsd" => format!("optimal mass {:.0} t, {:.1} t of fuel a jump", g("optmass"), g("maxfuel")),
-        "pp" => format!("{:.1} MW", g("pgen")),
-        "t" => format!("optimal mass {:.0} t", g("optmass")),
-        "sg" | "bsg" | "psg" => format!("optimal mass {:.0} t", g("optmass")),
-        "pd" => format!("weapons {:.0} MJ, {:.1} MW", g("wepcap"), g("weprate")),
-        "ft" => format!("{:.0} t of fuel", g("fuel")),
-        "sb" => format!("+{:.1} % shields", g("shieldboost") * 100.0),
+        "fsd" => format!("optimal mass {:.0}\u{a0}t, {:.1}\u{a0}t of fuel a jump", g("optmass"), g("maxfuel")),
+        "pp" => format!("{:.1}\u{a0}MW", g("pgen")),
+        "t" => format!("optimal mass {:.0}\u{a0}t", g("optmass")),
+        "sg" | "bsg" | "psg" => format!("optimal mass {:.0}\u{a0}t", g("optmass")),
+        "pd" => format!("weapons {:.0}\u{a0}MJ, {:.1}\u{a0}MW", g("wepcap"), g("weprate")),
+        "ft" => format!("{:.0}\u{a0}t of fuel", g("fuel")),
+        "sb" => format!("+{:.1}\u{a0}% shields", g("shieldboost") * 100.0),
         "hr" | "ghrp" | "mahr" => format!("+{:.0} armour", g("hullreinforcement")),
-        "gfsb" => format!("+{:.2} ly a jump", g("jumpboost")),
-        "gsrp" => format!("+{:.0} MJ shields", g("shieldaddition")),
-        _ if m.figures.contains_key("cargo") => format!("{:.0} t of cargo", g("cargo")),
-        _ if m.figures.contains_key("fuel") => format!("{:.0} t of fuel", g("fuel")),
+        "gfsb" => format!("+{:.2}\u{a0}ly a jump", g("jumpboost")),
+        "gsrp" => format!("+{:.0}\u{a0}MJ shields", g("shieldaddition")),
+        _ if m.figures.contains_key("cargo") => format!("{:.0}\u{a0}t of cargo", g("cargo")),
+        _ if m.figures.contains_key("fuel") => format!("{:.0}\u{a0}t of fuel", g("fuel")),
         _ if m.figures.contains_key("passengers") => format!("{:.0} passengers", g("passengers")),
         // A weapon: damage a second over time, as the Weapons panel counts it.
         _ if m.figures.contains_key("damage") => fitting::weapon(live).map(|w| format!("{:.1} damage a second", w.sustained_dps)).unwrap_or_default(),
@@ -1051,7 +1052,7 @@ fn figure_line(live: &Live) -> String {
     };
     // Mass and power only where there are any (a power plant draws none, a fuel tank weighs nothing).
     let (mass, power) = (g("mass"), g("power"));
-    let parts = [main, if mass > 0.0 { format!("{mass:.1} t") } else { String::new() }, if power > 0.0 { format!("{power:.2} MW") } else { String::new() }];
+    let parts = [main, if mass > 0.0 { format!("{mass:.1}\u{a0}t") } else { String::new() }, if power > 0.0 { format!("{power:.2}\u{a0}MW") } else { String::new() }];
     parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · ")
 }
 
@@ -1108,9 +1109,15 @@ fn goal_picker(ui: &mut Ui, gs: &GameState, item: &str, goal: Option<&Goal>, don
             edit = Some(Some(Goal { grade, exact: Vec::new(), ..g.clone() }));
         }
         ui.add_space(space::S8);
-        ui.label(role::SECONDARY.text("Rolled")).on_hover_text("How far through the grade's range its rolls get: 100 % is a full roll, the most the grade gives");
+        // The caption goes to the next line with its field in a narrow column, not apart from it.
+        let (caption, range) = (role::SECONDARY.text("Rolled"), 0.0..=100.0);
+        let pair = ui.painter().layout_no_wrap("Rolled".into(), role::SECONDARY.font(), pal::TEXT).size().x + ui.spacing().item_spacing.x + widgets::number_field_width(ui, &range, 0, " %");
+        if ui.available_size_before_wrap().x < pair {
+            ui.end_row();
+        }
+        ui.label(caption).on_hover_text("How far through the grade's range its rolls get: 100 % is a full roll, the most the grade gives");
         let mut pct = (g.roll * 100.0).round();
-        if widgets::number_field(ui, &mut pct, 0.0..=100.0, widgets::Steps::Through(&[0.0, 25.0, 50.0, 75.0, 100.0]), 0, " %").changed() {
+        if widgets::number_field(ui, &mut pct, range, widgets::Steps::Through(&[0.0, 25.0, 50.0, 75.0, 100.0]), 0, " %").changed() {
             edit = Some(Some(Goal { roll: (pct / 100.0).clamp(0.0, 1.0), exact: Vec::new(), ..g.clone() }));
         }
     });
@@ -1207,30 +1214,77 @@ fn exact_figures(ui: &mut Ui, item: &str, g: &Goal) -> Option<Goal> {
     if figures.is_empty() {
         return None;
     }
-    let mut out = None;
     ui.add_space(space::S4);
     ui.label(role::SECONDARY.text("Its figures")).on_hover_text("As rolled. Type a module's real values, as the game shows them, to plan from it: a value typed replaces what the roll works out, until the blueprint, grade, roll or effect changes.");
-    // A form's fields in columns (a name, its field, what the roll gives), not a table of data.
-    egui::Grid::new(("plan-goal-figures", item)).num_columns(3).spacing([12.0, 4.0]).show(ui, |ui| {
-        for (k, v, base, (name, scale, decimals, unit)) in &figures {
-            let typed = g.exact.iter().any(|(x, _)| x == k);
-            // A value typed reads first: its name in `TEXT`, with the button that takes it back beside it.
-            ui.label(if typed { role::SECONDARY.with_color(pal::TEXT).semibold().text(*name) } else { role::SECONDARY.text(*name) });
-            let mut shown = v * scale;
-            if widgets::number_field(ui, &mut shown, -1e9..=1e9, widgets::Steps::By(10f64.powi(-(*decimals as i32))), *decimals, unit).changed() && shown.is_finite() {
-                let mut exact: Vec<(String, f64)> = g.exact.iter().filter(|(x, _)| x != k).cloned().collect();
-                exact.push((k.clone(), shown / scale));
-                out = Some(Goal { exact, ..g.clone() });
-            }
-            ui.horizontal(|ui| {
-                ui.label(role::SECONDARY.tabular().text(format!("from {:.*}{unit}", *decimals, base * scale)));
-                if typed && widgets::icon_button(ui, icon::ARROW_COUNTER_CLOCKWISE, "Back to the roll's value").clicked() {
-                    out = Some(Goal { exact: g.exact.iter().filter(|(x, _)| x != k).cloned().collect(), ..g.clone() });
-                }
-            });
-            ui.end_row();
+    // Any value can be typed, so each field is as wide as the widest it takes.
+    const RANGE: std::ops::RangeInclusive<f64> = -1e9..=1e9;
+    // `widgets::icon_button`'s square, beside a value typed.
+    const TAKE_BACK: f32 = 30.0;
+    const GAP: f32 = 12.0;
+    let typed = |k: &str| g.exact.iter().any(|(x, _)| x == k);
+    let name_role = |typed: bool| if typed { role::SECONDARY.with_color(pal::TEXT).semibold() } else { role::SECONDARY };
+    let from_text = |base: f64, scale: f64, decimals: usize, unit: &str| format!("from {:.*}{unit}", decimals, base * scale);
+    // A form's fields in columns (a name, its field, what the roll gives), not a table of data, as wide as they take:
+    // in a column too narrow for the three side by side what the roll gives goes under its field, and narrower still
+    // the name goes over it too, so nothing runs past the column.
+    let text_w = |ui: &Ui, text: String, r: Role| ui.painter().layout_no_wrap(text, r.font(), pal::TEXT).size().x;
+    let (mut name_w, mut field_w, mut from_w) = (0f32, 0f32, 0f32);
+    for (k, _, base, (name, scale, decimals, unit)) in &figures {
+        name_w = name_w.max(text_w(ui, name.to_string(), name_role(typed(k))));
+        field_w = field_w.max(widgets::number_field_width(ui, &RANGE, *decimals, unit));
+        let back = if typed(k) { ui.spacing().item_spacing.x + TAKE_BACK } else { 0.0 };
+        from_w = from_w.max(text_w(ui, from_text(*base, *scale, *decimals, unit), role::SECONDARY.tabular()) + back);
+    }
+    let avail = ui.available_width();
+    let (beside, field_beside) = (name_w + GAP + field_w + GAP + from_w <= avail, name_w + GAP + field_w <= avail);
+    let mut out = None;
+    let name_cell = |ui: &mut Ui, k: &str, name: &str| {
+        // A value typed reads first: its name in `TEXT`, with the button that takes it back beside it.
+        ui.label(name_role(typed(k)).text(name));
+    };
+    let field_cell = |ui: &mut Ui, out: &mut Option<Goal>, k: &String, v: f64, scale: f64, decimals: usize, unit: &str| {
+        let mut shown = v * scale;
+        if widgets::number_field(ui, &mut shown, RANGE, widgets::Steps::By(10f64.powi(-(decimals as i32))), decimals, unit).changed() && shown.is_finite() {
+            let mut exact: Vec<(String, f64)> = g.exact.iter().filter(|(x, _)| x != k).cloned().collect();
+            exact.push((k.clone(), shown / scale));
+            *out = Some(Goal { exact, ..g.clone() });
         }
-    });
+    };
+    let from_cell = |ui: &mut Ui, out: &mut Option<Goal>, k: &String, base: f64, scale: f64, decimals: usize, unit: &str| {
+        ui.horizontal(|ui| {
+            ui.label(role::SECONDARY.tabular().text(from_text(base, scale, decimals, unit)));
+            if typed(k) && widgets::icon_button(ui, icon::ARROW_COUNTER_CLOCKWISE, "Back to the roll's value").clicked() {
+                *out = Some(Goal { exact: g.exact.iter().filter(|(x, _)| x != k).cloned().collect(), ..g.clone() });
+            }
+        });
+    };
+    if field_beside {
+        egui::Grid::new(("plan-goal-figures", item)).num_columns(if beside { 3 } else { 2 }).spacing([GAP, 4.0]).show(ui, |ui| {
+            for (k, v, base, (name, scale, decimals, unit)) in &figures {
+                name_cell(ui, k, name);
+                field_cell(ui, &mut out, k, *v, *scale, *decimals, unit);
+                if !beside {
+                    // What the roll gives on a line of its own under the field, a little apart from the next figure.
+                    ui.end_row();
+                    ui.label("");
+                    ui.vertical(|ui| {
+                        from_cell(ui, &mut out, k, *base, *scale, *decimals, unit);
+                        ui.add_space(space::S4);
+                    });
+                } else {
+                    from_cell(ui, &mut out, k, *base, *scale, *decimals, unit);
+                }
+                ui.end_row();
+            }
+        });
+    } else {
+        for (k, v, base, (name, scale, decimals, unit)) in &figures {
+            ui.add_space(space::S4);
+            name_cell(ui, k, name);
+            field_cell(ui, &mut out, k, *v, *scale, *decimals, unit);
+            from_cell(ui, &mut out, k, *base, *scale, *decimals, unit);
+        }
+    }
     out
 }
 
@@ -1270,7 +1324,8 @@ fn engineers_line(ui: &mut Ui, gs: &GameState, bp: &nexus_data::engineering::Blu
                 _ => (String::new(), pal::TEXT, String::new()),
             };
             let text = format!("{mark}{}{below}{}", e.engineer, if i + 1 < who.len() { "," } else { "" });
-            ui.label(RichText::new(text).color(col)).on_hover_text(format!("{}{place}{how}", e.engineer));
+            // An engineer goes to the next line whole rather than split there.
+            ui.add(Label::new(RichText::new(text).color(col)).extend()).on_hover_text(format!("{}{place}{how}", e.engineer));
         }
     });
 }
@@ -1296,7 +1351,7 @@ fn module_list(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &Hull, plan: 
         ui.add_space(space::S4);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::splat(space::S8);
-            widgets::search_field(ui, &mut st.filter, "Filter: 5A, gimballed, scoop…", 260.0);
+            widgets::search_field(ui, &mut st.filter, "Filter: 5A, gimballed, scoop…", ui.available_width().min(260.0));
             if let Some(f) = fitted {
                 if s.kind != SlotKind::Core && widgets::button(ui, "Empty this slot").clicked() {
                     pick = Some(SlotEdit::Module(None));
@@ -1352,7 +1407,7 @@ fn module_list(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &Hull, plan: 
                         });
                     });
                     let plain = Fitted::new(&s.name, &m.symbol);
-                    ui.add(Label::new(role::SECONDARY.text(figure_line(&Live::new(&plain, m)))).truncate().selectable(false));
+                    ui.add(Label::new(role::SECONDARY.text(figure_line(&Live::new(&plain, m)))).wrap().selectable(false));
                 });
                 let r = match &m.description {
                     Some(d) => r.on_hover_text(d.as_str()),

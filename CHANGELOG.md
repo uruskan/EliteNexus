@@ -43,6 +43,11 @@ the summary it opens with (the lines before its first group), with a link to the
 - **Cards past the header's right edge**: Accounts & sync's cards stopped 12 points short of it; in a narrow window
   Fleet › Plan a loadout's Defence, Power & heat and Compare cards and HUD colours' Adjust card ran past it. They all
   end with the header bar now.
+- **Fleet › Plan a loadout: an open slot ran under the right column in a narrow window**: with a module's list open
+  and engineering planned for it, the slots card was laid out about 86 points wider than its column (in a 1000 × 760
+  window), so the roll's values beside Its figures, the modules' prices and Where to buy it went under the right
+  column. In a narrow column the roll's value now goes under its field, a slot's chips go under the module's name,
+  Rolled moves down with its field, and a module's figures wrap instead of being cut. A wide window looks as before.
 
 ## [0.9.0-beta.1] - 2026-12-04
 
