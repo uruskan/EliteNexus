@@ -6,6 +6,14 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+### Fixed
+
+- **Market's lists ran 11 points past the cards above them**: on Find commodity, Abnormal prices, Run planner,
+  Trade routes, Services, Mining hotspots, Sell my cargo and Price alerts, a list's card ended to the right of the
+  header and the filters. It now ends with them.
+- **Logbook and the Galaxy map ran 12 points past the header**: their cards and the map now end where the header bar
+  and every other page's cards end.
+
 ## [0.9.0-beta.1] - 2026-12-04
 
 **The whole interface is rebuilt.** Every page, the sidebar, the toolbar and the charts now follow one design

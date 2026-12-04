@@ -229,7 +229,8 @@ impl Mark {
 pub fn show(ui: &mut Ui, gs: &GameState, st: &mut MapUi, route: &[Waypoint]) -> Option<MapAction> {
     let mut action = None;
     let avail = ui.available_rect_before_wrap();
-    let rect = Rect::from_min_max(avail.min, pos2(avail.max.x, avail.max.y.max(avail.min.y + 420.0)));
+    // A gutter short of the page's edge, where the header bar ends.
+    let rect = Rect::from_min_max(avail.min, pos2(avail.max.x - widgets::GUTTER, avail.max.y.max(avail.min.y + 420.0)));
     let resp = ui.allocate_rect(rect, Sense::click_and_drag());
     let here = gs.location.star_pos;
     ensure_galaxy(ui.ctx(), st);
