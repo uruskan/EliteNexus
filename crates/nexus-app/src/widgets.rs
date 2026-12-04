@@ -1160,7 +1160,12 @@ pub fn empty(ui: &mut Ui, icon: &str, title: &str, hint: &str) {
 /// [`empty`] with an action under it; true when it's clicked.
 pub fn empty_with(ui: &mut Ui, icon: &str, title: &str, hint: &str, action: Option<&str>) -> bool {
     let mut clicked = false;
-    ui.add_space(space::S32);
+    // In a card it sits 32 below what's above it and leaves 24 under it; on the page itself it is a block like any other,
+    // [`page_gap`] from its neighbours, which the page writes.
+    let in_card = ui.stack().iter().any(|s| s.frame().fill == pal::CARD);
+    if in_card {
+        ui.add_space(space::S32);
+    }
     let shown = ui.vertical_centered(|ui| {
         let (r, _) = ui.allocate_exact_size(Vec2::splat(48.0), Sense::hover());
         ui.painter().circle_filled(r.center(), 24.0, pal::CARD_HI);
@@ -1179,7 +1184,9 @@ pub fn empty_with(ui: &mut Ui, icon: &str, title: &str, hint: &str, action: Opti
         }
     });
     crate::layout_dump::mark(ui, "empty", shown.response.rect);
-    ui.add_space(space::S24);
+    if in_card {
+        ui.add_space(space::S24);
+    }
     clicked
 }
 
@@ -1235,8 +1242,8 @@ fn closable_banner(ui: &mut Ui, key: &str, title: &str, detail: &str, gap: f32, 
         if banner_impl(ui, Tone::Info, title, detail, None::<fn(&mut Ui)>, Some((egui::Id::new(("banner-close", key)), "Close for good. Settings › Display › Show closed texts again brings it back."))) {
             crate::texts::set_closed(ui.ctx(), key, true);
         }
-        // The spacing after the whole follows it: the gap as the caller would have added it under a banner.
-        ui.add_space(gap - ui.spacing().item_spacing.y);
+        // The gap under it, `gap` in all: the banner's item spacing is in this scope, and the scope's own follows it.
+        ui.add_space(gap - 2.0 * ui.spacing().item_spacing.y);
     });
 }
 
@@ -4677,10 +4684,12 @@ fn results_row(ui: &mut Ui, key: Option<&str>, note: &str, fact: &str, count: &s
     let slot = key.and_then(|k| card_slot(ui, k, count_w));
     let (rect, count_at) = match slot {
         Some(s) => {
-            // From the open row down to nothing, the spacing after it included, so what's under it moves up smoothly and
-            // ends where the row started: the card's usual gap under it stays.
+            // From the open row down to nothing, the spacing after it and the page's gap above it included, so what's
+            // under it moves up smoothly and ends where the gap above the row started: closed, the row takes no room and
+            // no gap, and the card above keeps only the page's one gap ([`page_gap`]) under it.
             let spacing = ui.spacing().item_spacing.y;
-            let room = ((open_h + spacing) * t).round() - spacing;
+            let above = ui.data(|d| d.get_temp::<CardSlot>(card_slot_id())).map_or(0.0, |c| (ui.cursor().min.y - c.card_bottom - spacing).max(0.0));
+            let room = ((open_h + spacing + above) * t).round() - spacing - above;
             let (rect, _) = ui.allocate_exact_size(Vec2::new(w, room.max(0.0)), Sense::hover());
             if room < 0.0 {
                 ui.add_space(room);
@@ -5378,9 +5387,10 @@ mod tests {
         draw(ctx, time + 0.032, vec![press(false)]);
     }
 
-    /// One frame of a page `width` wide: a filter card with one control `control` wide, 12 under it a closed note (with
-    /// `fact`) and its count, then a line, as the pages lay them out. Returns whether the note's icon sat in the card,
-    /// where the line under the note started, and where it starts with no note at all.
+    /// One frame of a page `width` wide: a filter card with one control `control` wide, the page's gap under it a closed
+    /// note (with `fact`) and its count, then a line, as the pages lay them out. Returns whether the note's icon sat in
+    /// the card (the note then took no room and gave back the gap above it), where the line under the note started, and
+    /// where the note started.
     fn slot_frame(ctx: &egui::Context, time: f64, width: f32, control: f32, fact: &str) -> (bool, f32, f32) {
         slot_frame_with(ctx, time, width, control, "Commodity", None, "Markets selling Gold within 100 ly, cheapest first.", fact)
     }
@@ -5390,7 +5400,7 @@ mod tests {
     #[allow(clippy::too_many_arguments)]
     fn slot_frame_with(ctx: &egui::Context, time: f64, width: f32, control: f32, label: &str, card_w: Option<f32>, note: &str, fact: &str) -> (bool, f32, f32) {
         let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 400.0))), time: Some(time), ..Default::default() };
-        let (mut under, mut bare) = (0.0, 0.0);
+        let (mut under, mut bare, mut card_end) = (0.0, 0.0, 0.0);
         let mut out = ctx.run_ui(input, |ui| {
             let card = |ui: &mut Ui| {
                 filter_card(ui, |f| {
@@ -5403,7 +5413,8 @@ mod tests {
                 }
                 None => card(ui),
             }
-            ui.add_space(space::S12);
+            card_end = ui.cursor().min.y;
+            page_gap(ui);
             bare = ui.cursor().min.y;
             if note.is_empty() {
                 results_line(ui, "test.slot", fact, "28 results in 1.1 ms");
@@ -5414,8 +5425,9 @@ mod tests {
             ui.label("under");
         });
         out.textures_delta.clear();
-        // In the card when the note left no row (read from this frame's layout: a widget's response is the pass before).
-        ((under - bare).abs() < 0.5, under, bare)
+        // In the card when the note left no row and no gap: what follows is the page's one gap under the card (read from
+        // this frame's layout: a widget's response is the pass before).
+        ((under - card_end).abs() < 0.5, under, bare)
     }
 
     fn closed_ctx() -> egui::Context {
@@ -5432,10 +5444,10 @@ mod tests {
         for i in 0..4 {
             last = slot_frame(&ctx, f64::from(i) * 0.016, 900.0, 200.0, "");
         }
-        // No row left: what follows stands where it would with no note, the card's gap under it kept.
+        // No row and no gap left: what follows the page's gap stands where it would with no note at all.
         let (in_card, under, bare) = last;
-        assert!(in_card, "the note left no row: under {under}, with no note {bare}");
-        let bottom = bare - space::S12 - ctx.global_style().spacing.item_spacing.y;
+        assert!(in_card, "the note left a row or a gap: under {under}, the note started at {bare}");
+        let bottom = bare - GAP;
         let icon = ctx.read_response(egui::Id::new(("results-note-open", "test.slot"))).expect("the icon").rect;
         assert!(icon.bottom() < bottom - space::S16 && icon.center().y > bottom - space::S16 - FIELD_H, "the icon in the card's last row: {icon:?}, card bottom {bottom}");
         // Controls filling their line: the icon and the count go up to the labels' line, past the last label.
@@ -5445,7 +5457,7 @@ mod tests {
         }
         assert!(last.0, "the labels' line had room: {last:?}");
         let icon = ctx.read_response(egui::Id::new(("results-note-open", "test.slot"))).expect("the icon").rect;
-        let bottom = last.2 - space::S12 - ctx.global_style().spacing.item_spacing.y;
+        let bottom = last.2 - GAP;
         assert!(icon.center().y < bottom - space::S16 - FIELD_H, "on the labels' line, above the controls: {icon:?}, card bottom {bottom}");
         // Both lines full (a label as long as the control): the closed row of its own, as before.
         let ctx = closed_ctx();
@@ -5488,10 +5500,10 @@ mod tests {
                     f.field("Commodity", "", |ui| ui.add_sized([700.0, FIELD_H], egui::Label::new("Gold")));
                     f.action(|ui| ui.add_sized([120.0, FIELD_H], egui::Button::new("Reset")));
                 });
-                ui.add_space(space::S12);
-                let bare = ui.cursor().min.y;
+                let card_end = ui.cursor().min.y;
+                page_gap(ui);
                 results_note(ui, "test.action", "Markets selling Gold.", "", "28 results in 1.1 ms");
-                row = ((ui.cursor().min.y - bare).abs() < 0.5, ui.cursor().min.y, bare);
+                row = ((ui.cursor().min.y - card_end).abs() < 0.5, ui.cursor().min.y, card_end);
             });
             out.textures_delta.clear();
         }
