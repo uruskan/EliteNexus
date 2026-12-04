@@ -260,7 +260,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, choice: &mut CarrierKind) -> (bool, Opt
     };
     let changed = carrier_tabs(ui, gs, choice, now);
     if live.len() > 1 {
-        ui.add_space(GAP);
+        widgets::page_gap(ui);
     }
     let action = carrier_view(ui, gs, kind, gs.carrier_of(kind), now);
     (changed, action)
@@ -281,7 +281,7 @@ fn carrier_view(ui: &mut Ui, gs: &GameState, kind: CarrierKind, c: &Carrier, now
             });
         });
     });
-    ui.add_space(GAP);
+    widgets::page_gap(ui);
     if !stats {
         widgets::empty(
             ui,
@@ -297,12 +297,12 @@ fn carrier_view(ui: &mut Ui, gs: &GameState, kind: CarrierKind, c: &Carrier, now
         col.add(|ui| finance_card(ui, c));
         col.add(|ui| space_panel(ui, c));
     });
-    ui.add_space(GAP);
+    widgets::page_gap(ui);
     widgets::cards(ui, 2, 460.0, |col| {
         col.add(|ui| orders_panel(ui, kind, c));
         col.add(|ui| services_panel(ui, c));
     });
-    ui.add_space(GAP);
+    widgets::page_gap(ui);
     history_panel(ui, kind, c, now);
     action
 }

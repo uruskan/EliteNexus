@@ -144,6 +144,13 @@ struct CardBottom {
 /// Space between cards.
 pub const GAP: f32 = space::CARD_GAP;
 
+/// Moves down to where the page's next block starts: [`GAP`] under the last one, whatever the item spacing. Every two
+/// blocks stacked on a page (cards, a filter card, its results line, a banner, a row of tabs or choices, an empty state)
+/// are this far apart (docs/DESIGN.md › Space and shape); a page writes no other number between them.
+pub fn page_gap(ui: &mut Ui) {
+    ui.add_space(GAP - ui.spacing().item_spacing.y);
+}
+
 /// Cards in a responsive grid: up to `max_cols` per row, each at least `min_width` wide, wrapping to
 /// fewer columns as the window narrows. Cards in a row share the height of the tallest.
 pub fn cards(ui: &mut Ui, max_cols: usize, min_width: f32, add: impl FnOnce(&mut Cards)) {
@@ -329,7 +336,7 @@ pub fn split(ui: &mut Ui, left_frac: f32, min_width: f32, left: impl FnOnce(&mut
     let avail = ui.available_width();
     if avail < min_width * 2.0 + GAP {
         left(ui);
-        ui.add_space(GAP - ui.spacing().item_spacing.y);
+        page_gap(ui);
         right(ui);
         return;
     }
@@ -3003,6 +3010,7 @@ pub fn choices<T: PartialEq + Copy>(ui: &mut Ui, value: T, options: &[Choice<'_,
     for (row, cells) in text.chunks(cols).enumerate() {
         let h = cells.iter().map(|(t, d)| 2.0 * PAD + t.size().y + 5.0 + d.size().y).fold(0.0, f32::max);
         let (band, _) = ui.allocate_exact_size(Vec2::new(avail, h), Sense::hover());
+        crate::layout_dump::mark(ui, "choices", band);
         for (j, (title, detail)) in cells.iter().enumerate() {
             let i = row * cols + j;
             let o = &options[i];

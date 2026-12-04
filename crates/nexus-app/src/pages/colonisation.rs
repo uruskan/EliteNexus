@@ -6,7 +6,7 @@ use crate::finder::{self, Supplier};
 use crate::jobs::Slot;
 use crate::market::MarketService;
 use crate::theme::{pal, role, space, Role};
-use crate::widgets::{self, ago, Figure, NameCell, Tone, GAP};
+use crate::widgets::{self, ago, Figure, NameCell, Tone};
 use egui::{Label, Ui};
 use egui_extras::Column;
 use egui_phosphor::regular as icon;
@@ -64,16 +64,16 @@ pub fn show(ui: &mut Ui, gs: &GameState, market: &MarketService, st: &mut Coloni
         widgets::card(ui, "", |ui| {
             ui.add(Label::new(PARA.paragraph("None in your journals. A construction counts as yours once you've claimed its system or delivered to it.")).wrap());
         });
+        widgets::page_gap(ui);
     }
     for (d, inv) in &yours {
         if depot_card(ui, gs, d, *inv, now, market, st) {
             prefs.hidden.push(d.market_id);
         }
-        ui.add_space(GAP);
+        widgets::page_gap(ui);
     }
 
     if !visited.is_empty() {
-        ui.add_space(space::S8);
         widgets::disclosure(ui, &mut prefs.show_visited, &format!("Depots you only docked at ({})", visited.len()));
         widgets::footnote(
             ui,
@@ -86,10 +86,11 @@ pub fn show(ui: &mut Ui, gs: &GameState, market: &MarketService, st: &mut Coloni
                 if depot_card(ui, gs, d, *inv, now, market, st) {
                     prefs.hidden.push(d.market_id);
                 }
-                ui.add_space(GAP);
+                widgets::page_gap(ui);
             }
+        } else {
+            widgets::page_gap(ui);
         }
-        ui.add_space(space::S16);
     }
 
     if !col.claims.is_empty() || !hidden.is_empty() {
@@ -101,7 +102,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, market: &MarketService, st: &mut Coloni
                 c.add(|ui| hidden_panel(ui, &hidden, prefs));
             }
         });
-        ui.add_space(GAP);
+        widgets::page_gap(ui);
     }
 
     *prefs != before

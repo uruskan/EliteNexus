@@ -1089,8 +1089,6 @@ fn vs_average(ui: &mut Ui, price: i64, average: Option<i64>, buying: bool) {
 const HEAD_H: f32 = 44.0;
 /// A table's row: room for a name over its system.
 const ROW_H: f32 = 58.0;
-/// Between a tab's blocks: the filter card, the line under it, the cards, the notes.
-const BLOCK_GAP: f32 = space::S16;
 /// Between a table's columns.
 const COL_GAP: f32 = space::S12;
 /// Rows a table keeps room for however short the window: the tab scrolls instead.
@@ -1542,7 +1540,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, svc: &mut MarketService, st: &mut Marke
         // it. Each tab gets the body's height, for the room its table card may take.
         let height = ui.available_height();
         widgets::page_scroll(ui, ("market-body", st.tab as usize), |ui| {
-            ui.spacing_mut().item_spacing.y = BLOCK_GAP;
+            ui.spacing_mut().item_spacing.y = widgets::GAP;
             let top = ui.min_rect().top();
             if pins {
                 nav = pins_panel(ui, gs, st);
@@ -1846,7 +1844,7 @@ fn commodity_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, 
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = space::S8;
         widgets::loading(ui, busy, SEARCHING, "", |ui| {
-            ui.spacing_mut().item_spacing.y = BLOCK_GAP;
+            ui.spacing_mut().item_spacing.y = widgets::GAP;
             commodity_card(ui, page, prefs, origin.is_some());
             if pick.is_some() && !beside {
                 // Its top to the window's top: it fills the view the table was in.
@@ -1858,13 +1856,13 @@ fn commodity_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, 
                     // `room`, the card too when it's taller).
                     let at = ui.cursor().min;
                     let width = ui.available_width();
-                    let table_w = width - DETAIL_W - BLOCK_GAP;
+                    let table_w = width - DETAIL_W - widgets::GAP;
                     let column = |ui: &mut Ui, x: f32, w: f32, salt: &str| {
                         let rect = egui::Rect::from_min_size(egui::pos2(x, at.y), egui::vec2(w, f32::INFINITY));
                         ui.new_child(egui::UiBuilder::new().id_salt(salt).max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)))
                     };
                     let mut left = column(ui, at.x, table_w, "market-pick-table");
-                    let mut right = column(ui, at.x + table_w + BLOCK_GAP, DETAIL_W, "market-pick-card");
+                    let mut right = column(ui, at.x + table_w + widgets::GAP, DETAIL_W, "market-pick-card");
                     (row_action, relax) = table_card(&mut left, room, true, |ui, rows| table(ui, rows));
                     egui::ScrollArea::vertical().id_salt("market-pick").max_height(room.unwrap_or(f32::INFINITY)).auto_shrink([false, true]).show(&mut right, |ui| {
                         // Only as far as its first lines need: it starts level with the table.
@@ -3518,7 +3516,7 @@ fn plan_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, heigh
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = space::S8;
         widgets::loading(ui, busy, "Planning again", "The run below is the one before", |ui| {
-            ui.spacing_mut().item_spacing.y = BLOCK_GAP;
+            ui.spacing_mut().item_spacing.y = widgets::GAP;
             if !plan.stops.is_empty() || !plan.notes.is_empty() {
                 let card_dump = widgets::card_frame().show(ui, |ui| {
                     ui.set_width(ui.available_width());
@@ -3805,7 +3803,7 @@ fn trip_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, marke
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = space::S8;
         widgets::loading(ui, !fresh || busy, "Planning again", "The trip below is the one before", |ui| {
-            ui.spacing_mut().item_spacing.y = BLOCK_GAP;
+            ui.spacing_mut().item_spacing.y = widgets::GAP;
             let short_hold = free.is_some_and(|f| to_buy > f);
             let short_credits_ = spend > gs.cmdr.credits.max(0);
             if !trip.stops.is_empty() || !all_aboard.is_empty() || !trip.missing.is_empty() || short_hold || short_credits_ {
@@ -4104,7 +4102,7 @@ fn routes_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, hei
                 &format!("Set {what} and press Find routes. Every market in the area is loaded, so wide areas take a few seconds: this search waits for you."),
             );
             if !notes.is_empty() {
-                ui.add_space(BLOCK_GAP - ui.spacing().item_spacing.y);
+                widgets::page_gap(ui);
                 widgets::card(ui, "", |ui| notes_explain(ui, "routes", &notes));
             }
             return None;
@@ -4124,7 +4122,7 @@ fn routes_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, hei
         };
         widgets::loading(ui, busy, "Finding routes again", "", |ui| message_card(ui, icon::ARROWS_LEFT_RIGHT, "No routes found", &text));
         if !notes.is_empty() {
-            ui.add_space(BLOCK_GAP - ui.spacing().item_spacing.y);
+            widgets::page_gap(ui);
             widgets::card(ui, "", |ui| notes_explain(ui, "routes", &notes));
         }
         return None;
@@ -4138,7 +4136,7 @@ fn routes_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, hei
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = space::S8;
         widgets::loading(ui, busy, "Finding routes again", "The routes below are from before", |ui| {
-            ui.spacing_mut().item_spacing.y = BLOCK_GAP;
+            ui.spacing_mut().item_spacing.y = widgets::GAP;
             with_notes(ui, height, top, "routes", &notes, |ui, room| {
                 (nav, pin) = table_card(ui, room, true, |ui, rows| routes_table(ui, routes, here, &st.prefs, rows));
             });
@@ -4459,7 +4457,7 @@ fn services_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, k
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = space::S8;
         widgets::loading(ui, busy, "Searching again", "The stations below are from before", |ui| {
-            ui.spacing_mut().item_spacing.y = BLOCK_GAP;
+            ui.spacing_mut().item_spacing.y = widgets::GAP;
             with_notes(ui, height, top, "services", &notes, |ui, room| {
                 (nav, more) = table_card(ui, room, false, |ui, rows| {
                     let rows = rows.map(|r| (r - if more_room { MORE_H } else { 0.0 }).max(ROW_H));
@@ -4629,7 +4627,7 @@ fn hotspots_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, h
                 "Pick a commodity and press Find hotspots: the rings with hotspots of it, nearest first, and where it sells best within twice that distance, with prices up to 72 h old.",
             );
             if !notes.is_empty() {
-                ui.add_space(BLOCK_GAP - ui.spacing().item_spacing.y);
+                widgets::page_gap(ui);
                 widgets::card(ui, "", |ui| notes_explain(ui, "hotspots", &notes));
             }
             return None;
@@ -4647,7 +4645,7 @@ fn hotspots_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, h
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = space::S8;
         widgets::loading(ui, busy, "Finding hotspots again", "The results below are from before", |ui| {
-            ui.spacing_mut().item_spacing.y = BLOCK_GAP;
+            ui.spacing_mut().item_spacing.y = widgets::GAP;
             with_notes(ui, height, top, "hotspots", &notes, |ui, _| {
                 table_card(ui, None, false, |ui, _| {
                     panel_head(ui, "Rings", &format!("The rings with hotspots of {signal}, nearest first: several hotspots in one ring overlap, and yield more."));
@@ -5509,9 +5507,6 @@ fn market_tiles(ui: &mut Ui, gs: &GameState, st: &mut MarketUi) -> Option<Nav> {
             });
         }
     });
-    if compact {
-        ui.add_space(space::S8);
-    }
     if close_all {
         st.prefs.tiles.clear();
     }
@@ -5533,12 +5528,13 @@ fn market_tiles(ui: &mut Ui, gs: &GameState, st: &mut MarketUi) -> Option<Nav> {
     };
     // (Scopes only around what is there: an empty one would still add a gap.)
     if !compact {
+        widgets::page_gap(ui);
         ui.scope(|ui| {
             ui.set_max_width(above_w);
             widgets::results_note(ui, STATION_NOTE_KEY, what, "", &count);
         });
     }
-    ui.add_space(space::S4);
+    widgets::page_gap(ui);
     if let Some(Err(e)) = &st.tiles_live.last {
         ui.scope(|ui| {
             ui.set_max_width(above_w);
@@ -6136,7 +6132,7 @@ fn database_tab(ui: &mut Ui, svc: &mut MarketService, st: &mut MarketUi, rt: &to
                     sources_explain(ui);
                 }
             });
-            ui.add_space(widgets::GAP);
+            widgets::page_gap(ui);
             import_card(ui, svc, st, rt);
         });
         c.add(|ui| feed_card(ui, svc));
@@ -6407,7 +6403,7 @@ fn sell_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, heigh
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = space::S8;
         widgets::loading(ui, busy, "Planning again", "The lists below are from before", |ui| {
-            ui.spacing_mut().item_spacing.y = BLOCK_GAP;
+            ui.spacing_mut().item_spacing.y = widgets::GAP;
             with_notes(ui, height, top, "sell", &notes, |ui, _| {
                 let stop = table_card(ui, None, true, |ui, rows| {
                     panel_head(ui, "Best single stop", "The stations that pay the most for what they buy of your hold, as far as their demand goes.");

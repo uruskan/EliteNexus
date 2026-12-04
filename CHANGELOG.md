@@ -13,6 +13,12 @@ the summary it opens with (the lines before its first group), with a link to the
   header and the filters. It now ends with them.
 - **Logbook and the Galaxy map ran 12 points past the header**: their cards and the map now end where the header bar
   and every other page's cards end.
+- **The same gap between cards on every page**: cards, the filters and the line under them, banners, rows of tabs and
+  choices are now 16 points apart everywhere. Some pages had 24 between their cards (Dashboard, Exploration › Current
+  system, Exobiology › This system, HUD colours, Mining › Where to mine, Missions, Fleet carrier, Combat, Bindings,
+  Logbook, Engineering, Market › Database and Station), and the line under a page's filters sat 8 to 20 points under
+  them depending on the page. A closed explanation no longer leaves a double gap where it was, and Navigation's and
+  Exobiology › Find planets' choice cards sit 16 apart too.
 
 ## [0.9.0-beta.1] - 2026-12-04
 

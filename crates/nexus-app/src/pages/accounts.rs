@@ -158,7 +158,7 @@ pub fn show(ui: &mut Ui, acc: &mut Accounts, st: &mut AccountsUi, cmdr_name: &st
         "accounts.promise",
         "Connect your commander to the community services.",
         &format!("Everything is off until you switch it on, keys are {}, and history is never uploaded: only what happens while Elite Nexus is running.", secrets::KEPT),
-        space::S16,
+        widgets::GAP,
     );
     let gap = widgets::GAP;
     let two = avail >= 2.0 * CARD_MIN + gap;

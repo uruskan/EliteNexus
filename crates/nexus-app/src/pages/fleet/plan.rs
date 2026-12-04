@@ -222,11 +222,6 @@ fn capitalise(s: &str) -> String {
     c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }
 
-/// The space between two cards one above the other (docs/DESIGN.md: 16 apart), whatever the item spacing.
-fn gap(ui: &mut Ui) {
-    ui.add_space(widgets::GAP - ui.spacing().item_spacing.y);
-}
-
 /// A table row's hover in a card: `CARD_HI` at half over the card, one step lighter, as `widgets::table` has it.
 fn hover_fill() -> Color32 {
     pal::CARD_HI.gamma_multiply(0.5)
@@ -301,10 +296,10 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut PlanUi) -> Option<PlanOut> {
         // Modules newer than this data count as nothing: say which.
         if !figures.unknown.is_empty() {
             let names: Vec<String> = figures.unknown.iter().map(|s| outfitting::display_name(s)).collect();
-            gap(ui);
+            widgets::page_gap(ui);
             widgets::banner(ui, Tone::Warn, &format!("No figures for {}:", names.join(", ")), "newer than this version's data, so their mass, power and the rest aren't counted.");
         }
-        gap(ui);
+        widgets::page_gap(ui);
         let (base, owned, source, game) = (st.base.clone(), st.owned(), st.source.clone(), st.game);
         // What Compare puts the plan beside, and what else it could.
         let with = st.compare_with(hull);
@@ -332,17 +327,17 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut PlanUi) -> Option<PlanOut> {
             |ui| changed = slots(ui, gs, st, hull, &plan, reference.as_ref(), &mut from_slots),
             |ui| {
                 panels::tabs(ui, &mut panel);
-                gap(ui);
+                widgets::page_gap(ui);
                 if panel.uses_setup() {
                     panels::setup_bar(ui, &mut setup, &figures, panel);
-                    gap(ui);
+                    widgets::page_gap(ui);
                 }
                 match panel {
                     Panel::Overview => {
                         // The game's own figures beside the sums, while the plan is still the ship as it is.
                         let as_now = owned && base.as_ref() == Some(&plan);
                         panels::overview(ui, hull, &plan, &figures, before.as_ref(), owned, game.filter(|_| as_now));
-                        gap(ui);
+                        widgets::page_gap(ui);
                         from_list = whats_new(ui, hull, reference.as_ref(), owned, &source, &plan, setup.discount);
                         materials_card(ui, gs, &plan);
                     }
@@ -393,13 +388,13 @@ fn start(ui: &mut Ui, gs: &GameState, st: &mut PlanUi) {
         return;
     }
     if !st.builds.list.is_empty() || st.builds.problem.is_some() || st.builds.notice.is_some() {
-        gap(ui);
+        widgets::page_gap(ui);
         saved_card(ui, gs, st);
         if st.plan.is_some() {
             return;
         }
     }
-    gap(ui);
+    widgets::page_gap(ui);
     widgets::panel(ui, "Every hull", "Sort them by price, speed, shields, armour, mass or slots; click a ship to start a plan from it as a shipyard sells it.", |_| {}, |ui| {
         if let Some(h) = hulls::table(ui) {
             st.start_stock(h);
@@ -738,8 +733,9 @@ fn compare_panel(ui: &mut Ui, hull: &Hull, figures: &Figures, with: &CompareWith
             }
         });
     });
+    widgets::page_gap(ui);
     widgets::results_note(ui, "fleet.plan-compare", "Put the plan beside your ship as it is, the hull as a shipyard sells it, a saved build or another of your ships.", "", "");
-    gap(ui);
+    widgets::page_gap(ui);
     let theirs_hull = fitting::hull(&with.plan.hull);
     match fitting::figures_with(&with.plan, setup) {
         Some(theirs) => {
@@ -905,7 +901,7 @@ fn slots(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &Hull, plan: &Plan,
         if in_group.is_empty() {
             continue;
         }
-        gap(ui);
+        widgets::page_gap(ui);
         card(ui, title, |ui| {
             // Rows meet at the hairlines between them.
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -1388,7 +1384,7 @@ fn materials_card(ui: &mut Ui, gs: &GameState, plan: &Plan) {
     let have = |symbol: &str| gs.inventory.materials.count(symbol).max(0) as u32;
     // What they're short of first, then by name.
     need.sort_by_key(|(s, n)| (have(s) >= *n, nexus_data::engineering::Ingredient { symbol: s.clone(), count: 0 }.name()));
-    gap(ui);
+    widgets::page_gap(ui);
     let short = need.iter().filter(|(s, n)| have(s) < *n).count();
     let summary = if short == 0 { format!("You have all {} materials", need.len()) } else { format!("Short of {short} of {} materials", need.len()) };
     widgets::panel(ui, "Materials for the engineering", "", |_| {}, |ui| {

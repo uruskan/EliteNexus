@@ -126,9 +126,9 @@ fn find(ui: &mut Ui, filter: &mut String, label: &str, tip: &str, hint: &str) {
 /// Under the filters: what the list shows at the left (`note`, which may be closed; `key` names it) and how far back it
 /// goes (`fact`, which stays), how many at the right, 16 above what follows.
 fn results(ui: &mut Ui, key: &str, note: &str, fact: &str, count: &str) {
-    ui.add_space(space::S12 - ui.spacing().item_spacing.y);
+    widgets::page_gap(ui);
     widgets::results_note(ui, key, note, fact, count);
-    ui.add_space(GAP - ui.spacing().item_spacing.y);
+    widgets::page_gap(ui);
 }
 
 /// What a filter looks for, in lower case; an empty one finds everything.
@@ -389,7 +389,7 @@ fn journal(ui: &mut Ui, st: &mut LogbookUi, index: &Arc<RwLock<JournalIndex>>) {
         ui.allocate_ui_with_layout(Vec2::new(avail, list_h), Layout::top_down(Align::Min), |ui| {
             list_card(ui, |ui| events_table(ui, st, &idx, &rows));
         });
-        ui.add_space(GAP - ui.spacing().item_spacing.y);
+        widgets::page_gap(ui);
         event_detail(ui, st, &idx, open);
     } else {
         list_card(ui, |ui| events_table(ui, st, &idx, &rows));
@@ -552,7 +552,7 @@ fn travel(ui: &mut Ui, gs: &GameState, st: &mut LogbookUi) {
         }
         widgets::figure_row(ui, &figures);
     });
-    ui.add_space(GAP - ui.spacing().item_spacing.y);
+    widgets::page_gap(ui);
     find(ui, &mut st.filter, "Find a system", "", "A system's name");
     let needle = Needle::new(&st.filter);
     let rows: Vec<_> = h.jumps.iter().rev().filter(|j| needle.finds(&j.system)).collect();

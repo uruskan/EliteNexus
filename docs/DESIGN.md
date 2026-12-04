@@ -144,6 +144,14 @@ Inter, bundled, in its static weights. The canvas's 550 is Medium and its 650 is
 - Spacing on a 4-pt base: 4, 8, 12, 16, 20, 24, 32, 48 (`theme::space`, `S4` to `S48`, each named for its value).
 - Cards pad 20 and sit 16 apart (`space::CARD_PAD`, `CARD_GAP`). Rows inside a card are 9 to 12 apart with a hairline
   between them.
+- **One gap between page-level blocks: 16.** Any two blocks stacked on a page are `CARD_GAP` apart, whatever they are:
+  cards, a filter card and its results line, a banner, a row of tabs inside the page, a row of painted choices, an empty
+  state. A page writes no number there: `widgets::page_gap` moves down to the next block, whatever the item spacing
+  (`add_space(GAP)` alone gives 24). The components end the same way: a banner keeps nothing extra under it, an empty
+  state at page level has no room of its own around it (inside a card it keeps 32 above and 24 under), and a closed
+  results line takes no room and no gap, so the card above keeps one gap under it. Section headings are the exception
+  on purpose: 18 above and 10 under, nearer what they head. Inside a card nothing changes: `block_gap` (18), `divider`,
+  rows.
 - Corners (`theme::corner`): chips 6, controls 8, callouts and banners 10, cards 14, sidebar 16, pills and toolbar
   buttons fully round (`corner::ROUND`).
 
@@ -311,6 +319,7 @@ sidebar) shows each one in each of its states with sample data.
 - [ ] No loose text under the cards: each note is in the card it explains (`explain`, or a one-line `footnote`).
 - [ ] The sentence under the filters has a key of its own and closes, row and all: a `results_note` when it explains (a fact about the result goes in its `fact`), a `results_line` when it is only a fact; `results_line_open` only for what to do now or the answer to a click; a blue banner is an `info_banner` only when it's news, never when it says what to do.
 - [ ] The page scrolls through `widgets::page_scroll`: nothing reaches into the scroll bar's gutter (a card's right edge, a selected row's ring, a table's last column).
+- [ ] Blocks stacked on the page are 16 apart through `widgets::page_gap`, never a number of the page's own; every card ends with the header bar's right edge.
 - [ ] Checked at 1000 px and at 1600×1000 with `tools\dev\shot.ps1`.
 - [ ] `docs/USER_GUIDE.md` and `CHANGELOG.md` updated when behaviour changes.
 

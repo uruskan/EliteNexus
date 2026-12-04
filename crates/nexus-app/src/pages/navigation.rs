@@ -490,11 +490,6 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut NavUi, auto_copy: &mut bool, c
     changed
 }
 
-/// Moves down to where the page's next block starts: the canvas's 16 between them.
-fn block(ui: &mut Ui) {
-    ui.add_space(GAP - ui.spacing().item_spacing.y);
-}
-
 #[allow(clippy::too_many_arguments)]
 fn page(ui: &mut Ui, gs: &GameState, st: &mut NavUi, auto_copy: &mut bool, carrier: &mut CarrierKind, spansh: &Spansh, db: Option<&GalaxyDb>, rt: &tokio::runtime::Handle) -> bool {
     let mut changed = false;
@@ -513,9 +508,9 @@ fn page(ui: &mut Ui, gs: &GameState, st: &mut NavUi, auto_copy: &mut bool, carri
     if let Some(p) = planner_cards(ui, st.planner, &options) {
         st.pick(p);
     }
-    block(ui);
+    widgets::page_gap(ui);
     tours_line(ui, st);
-    block(ui);
+    widgets::page_gap(ui);
     let now = Timestamp::now();
     // The fleet carrier planner: its form first, the carrier's card beside it (under it when narrow), the route, and the
     // nearest administration at the end.
@@ -527,7 +522,7 @@ fn page(ui: &mut Ui, gs: &GameState, st: &mut NavUi, auto_copy: &mut bool, carri
             _ => planner_form(ui, gs, st, crate::pages::carrier::pick(gs, *carrier, now), auto_copy, spansh, rt),
         };
     }
-    block(ui);
+    widgets::page_gap(ui);
     let picked = crate::pages::carrier::pick(gs, *carrier, now);
     // The carrier's countdown or cooldown while one runs, or while its route is active: for the carrier picked for the
     // planner, else the one a carrier route is for.
@@ -546,12 +541,12 @@ fn page(ui: &mut Ui, gs: &GameState, st: &mut NavUi, auto_copy: &mut bool, carri
                     widgets::badge_dot(ui, "Ready", pal::GOOD);
                 }, |ui| para(ui, &format!("{heading}. {text}")));
             }
-            block(ui);
+            widgets::page_gap(ui);
         }
     }
     route_card(ui, gs, st, *auto_copy);
     if st.planner == Planner::Carrier {
-        block(ui);
+        widgets::page_gap(ui);
         admin_card(ui, gs, st, picked, spansh, db, rt);
     }
     changed
@@ -559,7 +554,7 @@ fn page(ui: &mut Ui, gs: &GameState, st: &mut NavUi, auto_copy: &mut bool, carri
 
 /// Where the planners' scan tours are planned, with a link to each.
 fn tours_line(ui: &mut Ui, st: &mut NavUi) {
-    ui.horizontal_wrapped(|ui| {
+    let line = ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = space::S4;
         ui.label(role::SECONDARY.text("Looking for something to scan? Plan a tour in"));
         if widgets::link(ui, "Exploration › Find valuable bodies").clicked() {
@@ -571,6 +566,7 @@ fn tours_line(ui: &mut Ui, st: &mut NavUi) {
         }
         ui.label(role::SECONDARY.text("and it shows up here."));
     });
+    crate::layout_dump::mark(ui, "line", line.response.rect);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -581,17 +577,17 @@ const CHOICE_CORNER: CornerRadius = CornerRadius::same(12);
 /// A planner card's icon, beside its name.
 const CHOICE_ICON: f32 = 18.0;
 
-/// The planners as cards on the page (Navigation.dc.html's radio group, 12 apart): each card says what its planner is
-/// for, the one picked ringed in the accent and its icon in it. Four in a row, or two, or one, as the width allows (never
+/// The planners as cards on the page (Navigation.dc.html's radio group: 12 apart side by side, a row under another the
+/// page's [`GAP`]): each card says what its planner is for, the one picked ringed in the accent and its icon in it. Four in a row, or two, or one, as the width allows (never
 /// three and one alone). Returns the planner clicked this frame, the picked one included.
 fn planner_cards(ui: &mut Ui, value: Planner, options: &[Choice<'_, Planner>]) -> Option<Planner> {
-    const GAP: f32 = space::S12;
     const MIN_W: f32 = 220.0;
+    const SIDE: f32 = space::S12;
     const PAD: Vec2 = Vec2::new(space::S16, 14.0);
     let avail = ui.available_width();
     let n = options.len().max(1);
-    let cols = [n, 2, 1].into_iter().find(|c| *c <= n && *c as f32 * MIN_W + (*c as f32 - 1.0) * GAP <= avail).unwrap_or(1);
-    let w = (avail - GAP * (cols as f32 - 1.0)) / cols as f32;
+    let cols = [n, 2, 1].into_iter().find(|c| *c <= n && *c as f32 * MIN_W + (*c as f32 - 1.0) * SIDE <= avail).unwrap_or(1);
+    let w = (avail - SIDE * (cols as f32 - 1.0)) / cols as f32;
     let base = ui.id().with("planner-cards");
     let line = role::BODY.line;
     let laid: Vec<_> = options
@@ -607,10 +603,11 @@ fn planner_cards(ui: &mut Ui, value: Planner, options: &[Choice<'_, Planner>]) -
     for (row, cells) in laid.chunks(cols).enumerate() {
         let h = cells.iter().map(|(_, d)| 2.0 * PAD.y + line + 6.0 + d.size().y).fold(0.0, f32::max);
         let (band, _) = ui.allocate_exact_size(Vec2::new(avail, h), Sense::hover());
+        crate::layout_dump::mark(ui, "choices", band);
         for (j, (title, detail)) in cells.iter().enumerate() {
             let i = row * cols + j;
             let o = &options[i];
-            let rect = Rect::from_min_size(Pos2::new(band.left() + j as f32 * (w + GAP), band.top()), Vec2::new(w, h));
+            let rect = Rect::from_min_size(Pos2::new(band.left() + j as f32 * (w + SIDE), band.top()), Vec2::new(w, h));
             let resp = ui.interact(rect, base.with(i), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
             let picked = o.value == value;
             resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, picked, o.title));
@@ -637,7 +634,7 @@ fn planner_cards(ui: &mut Ui, value: Planner, options: &[Choice<'_, Planner>]) -
             p.galley(Pos2::new(top.x, top.y + line + 6.0), detail.clone(), pal::DIM);
         }
         if row + 1 < rows {
-            ui.add_space(GAP - ui.spacing().item_spacing.y);
+            widgets::page_gap(ui);
         }
     }
     clicked
@@ -989,7 +986,7 @@ fn carrier_top(ui: &mut Ui, gs: &GameState, st: &mut NavUi, carrier: &mut Carrie
     let mut changed = false;
     if gs.carriers(now).len() > 1 {
         changed |= crate::pages::carrier::carrier_switch(ui, gs, carrier, now);
-        block(ui);
+        widgets::page_gap(ui);
     }
     let kind = crate::pages::carrier::pick(gs, *carrier, now);
     // The form three fifths of the width, the carrier's card the rest, when the form keeps From, To and Plot route on one

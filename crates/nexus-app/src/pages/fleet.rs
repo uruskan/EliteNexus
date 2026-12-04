@@ -318,7 +318,7 @@ fn ships_tab(ui: &mut Ui, gs: &GameState, st: &mut FleetUi) -> Option<u64> {
         // The list, a few ships high, above the selected one; the tab scrolls as a whole.
         widgets::page_scroll(ui, "ships", |ui| {
             ship_list(ui, gs, &ships, selected, &mut st.selected, None);
-            ui.add_space(widgets::GAP - ui.spacing().item_spacing.y);
+            widgets::page_gap(ui);
             detail(ui, &mut plan);
         });
         return plan;
@@ -581,7 +581,7 @@ fn ship_detail(ui: &mut Ui, gs: &GameState, s: &Ship) -> bool {
             }
         },
     );
-    ui.add_space(widgets::GAP - ui.spacing().item_spacing.y);
+    widgets::page_gap(ui);
     if s.modules.is_empty() {
         card(ui, "Modules", |ui| {
             ui.add(Label::new(role::SECONDARY.paragraph("No loadout recorded for this ship yet — fly it once and Elite Nexus captures the full build.")).wrap());
@@ -735,7 +735,7 @@ fn buy_tab(ui: &mut Ui, gs: &GameState, st: &mut BuyUi, spansh: &Spansh, rt: &to
         if let Some(m) = widgets::choices(ui, st.mode, &modes, 280.0) {
             st.mode = m;
         }
-        ui.add_space(widgets::GAP - ui.spacing().item_spacing.y);
+        widgets::page_gap(ui);
         action = match st.mode {
             Mode::One => one_view(ui, gs, st, spansh, rt, one_now),
             Mode::Build => build_view(ui, gs, st, spansh, rt, search_now),
@@ -792,19 +792,19 @@ fn one_view(ui: &mut Ui, gs: &GameState, st: &mut BuyUi, spansh: &Spansh, rt: &t
         start_search(ui, &mut st.one_job, spansh, rt, Search::new(&[item.need()], &item.pad_hull(&flying_type), near, st.carriers, st.max_age), from);
         st.one_pending = false;
     }
-    ui.add_space(space::S12);
+    widgets::page_gap(ui);
     if let Some(e) = &st.item_error {
         error_line(ui, e);
-        ui.add_space(space::S8);
+        widgets::page_gap(ui);
     }
     let idle = match st.item {
         Some(item) => {
             widgets::results_line(ui, "fleet.buy-one", &format!("{} · {}", item.name(), item.kind()), &found_count(&st.one_job));
             if let Some(u) = item.need().unlock {
-                ui.add_space(space::S8);
+                widgets::page_gap(ui);
                 widgets::banner(ui, Tone::Warn, &format!("{}:", u.label()), u.explain());
             }
-            ui.add_space(space::S12);
+            widgets::page_gap(ui);
             ("No search yet", "Find stations asks Spansh for the nearest stations that sell it.")
         }
         None => ("Pick a ship or module first", "Type what you want to buy and pick it from the list: Elite Nexus finds the nearest stations that sell it, starports, outposts, settlements and fleet carriers."),
@@ -833,7 +833,7 @@ fn build_view(ui: &mut Ui, gs: &GameState, st: &mut BuyUi, spansh: &Spansh, rt: 
         start_search(ui, &mut st.job, spansh, rt, Search::new(&st.needs, &ship, near, st.carriers, st.max_age), from);
         st.pending = false;
     }
-    ui.add_space(space::S12);
+    widgets::page_gap(ui);
     let (what, idle) = if wanted == 0 {
         ("Nothing ticked to buy: tick what you need on the shopping list.", ("Nothing ticked to buy", "Tick what you need on the shopping list, then Find stations."))
     } else {
@@ -848,7 +848,7 @@ fn build_view(ui: &mut Ui, gs: &GameState, st: &mut BuyUi, spansh: &Spansh, rt: 
     } else {
         widgets::results_note(ui, "fleet.buy-build", what, "", &found_count(&st.job));
     }
-    ui.add_space(space::S12);
+    widgets::page_gap(ui);
     let mut action = None;
     let avail = ui.available_width();
     if avail >= 880.0 {
@@ -863,7 +863,7 @@ fn build_view(ui: &mut Ui, gs: &GameState, st: &mut BuyUi, spansh: &Spansh, rt: 
     } else {
         // Stacked, what the search found comes first and the list to edit under it.
         action = results(ui, &st.job, "buy-build", idle, BUILD_SOURCE);
-        ui.add_space(widgets::GAP);
+        widgets::page_gap(ui);
         list_card(ui, st);
     }
     action

@@ -1,6 +1,6 @@
 use crate::charts;
 use crate::theme::{pal, role, space, Role, Weight};
-use crate::widgets::{self, Figure, Tone, GAP, badge, empty, footnote, short_credits, th};
+use crate::widgets::{self, Figure, Tone, badge, empty, footnote, short_credits, th};
 use egui::{Align, Color32, Layout, Pos2, RichText, Sense, Stroke, Ui, Vec2};
 use egui_extras::Column;
 use egui_phosphor::regular as icon;
@@ -187,7 +187,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut ExobioUi, spansh: &nexus_spans
     match st.tab {
         Tab::ThisSystem => {
             let clear = show_page(ui, gs, &mut st.confirm_clear);
-            ui.add_space(GAP);
+            widgets::page_gap(ui);
             bio_bodies(ui, gs);
             clear.map(ExoAction::ClearUnsold)
         }
@@ -195,7 +195,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut ExobioUi, spansh: &nexus_spans
             if let Some(s) = widgets::choices(ui, st.strategy, &STRATEGIES, 320.0) {
                 st.strategy = s;
             }
-            ui.add_space(GAP);
+            widgets::page_gap(ui);
             match st.strategy {
                 Strategy::Bonus => bonus_hunt(ui, gs, st, spansh, rt, db),
                 Strategy::Known => known_species(ui, gs, st, spansh, rt),
@@ -309,7 +309,7 @@ fn bonus_hunt(ui: &mut Ui, gs: &GameState, st: &mut ExobioUi, spansh: &nexus_spa
             untouched::find(&sp, &q, footfalled).await
         });
     }
-    ui.add_space(space::S12);
+    widgets::page_gap(ui);
     let busy = st.job.busy();
     let looking = st.searched.map(|(n, r)| format!("Looking for {n} within {} ly", group(r as usize))).unwrap_or_default();
     let mut action = None;
@@ -351,9 +351,9 @@ fn bonus_results(ui: &mut Ui, gs: &GameState, found: &Found, filters: &Filters, 
         &format!("Within {} ly, Spansh lists {matched} planets where {} can grow.", group(found.radius as usize), found.name),
         &count(shown.len(), "planet to try", "planets to try"),
     );
-    ui.add_space(space::S12);
+    widgets::page_gap(ui);
     funnel(ui, found);
-    ui.add_space(GAP);
+    widgets::page_gap(ui);
     let n = shown.len().min(TOUR_PLANETS);
     let mut tour = false;
     widgets::panel(
@@ -583,7 +583,7 @@ fn known_species(ui: &mut Ui, gs: &GameState, st: &mut ExobioUi, spansh: &nexus_
         let sp = spansh.clone();
         k.job.run_async(ui.ctx(), rt, async move { tours::known_species(&sp, req).await });
     }
-    ui.add_space(space::S12);
+    widgets::page_gap(ui);
     let busy = k.job.busy();
     let looking = "Asking Spansh for a route";
     let mut action = None;
@@ -616,10 +616,10 @@ fn known_results(ui: &mut Ui, t: &Tour) -> Option<ExoAction> {
         &count(stops.len(), "system", "systems"),
     );
     if let Some(asked) = t.widened_from {
-        ui.add_space(space::S12);
+        widgets::page_gap(ui);
         widgets::banner(ui, Tone::Info, &format!("Nothing within {asked} ly, so the search was widened to {} ly.", t.radius), "");
     }
-    ui.add_space(space::S12);
+    widgets::page_gap(ui);
     let (mut follow, mut open) = (false, false);
     widgets::panel(
         ui,

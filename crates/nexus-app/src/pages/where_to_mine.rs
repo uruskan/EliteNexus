@@ -11,7 +11,7 @@ use crate::pages::navigation::PlannedRoute;
 use crate::surface_finder::{self as sf, Around, Candidate, Found, Query, RouteStop};
 use crate::theme::{Role, Weight, pal, role, space};
 use crate::tours::{self, limits};
-use crate::widgets::{self, GAP, Steps, Tone, footnote, th};
+use crate::widgets::{self, Steps, Tone, footnote, th};
 use egui::{Align, Color32, Layout, Response, RichText, Ui, Vec2};
 use egui_extras::Column;
 use egui_phosphor::regular as icon;
@@ -164,9 +164,9 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut WhereUi, spansh: &nexus_spansh
         Mode::Near => near_you(ui, gs, st, spansh, rt, &own, &mut action),
         Mode::Route => along_route(ui, gs, st, spansh, rt, route_end, &own, &mut action),
     }
-    ui.add_space(GAP);
+    widgets::page_gap(ui);
     this_system(ui, gs, st.material);
-    ui.add_space(GAP);
+    widgets::page_gap(ui);
     your_grounds(ui, &own);
     action
 }
@@ -365,7 +365,7 @@ fn near_you(ui: &mut Ui, gs: &GameState, st: &mut WhereUi, spansh: &nexus_spansh
         let sp = spansh.clone();
         st.near.run_async(ui.ctx(), rt, async move { sf::near(&sp, &q).await });
     }
-    ui.add_space(space::S12);
+    widgets::page_gap(ui);
     if origin.is_none() {
         widgets::banner(ui, Tone::Info, "Your position isn't known yet.", "Jump or relog and Elite Nexus reads it from the journal.");
         return;
@@ -389,7 +389,7 @@ fn near_you(ui: &mut Ui, gs: &GameState, st: &mut WhereUi, spansh: &nexus_spansh
 #[allow(clippy::too_many_arguments)]
 fn near_results(ui: &mut Ui, gs: &GameState, found: &Found, q: &Query, order: Order, shown: &mut usize, took: Option<std::time::Duration>, action: &mut Option<Action>) {
     widgets::results_line(ui, "mining.where", &found_line(found, q), &took_words(found.list.len(), "body", "bodies", took));
-    ui.add_space(space::S12);
+    widgets::page_gap(ui);
     if found.list.is_empty() {
         widgets::card(ui, "", |ui| {
             widgets::empty(ui, icon::PLANET, &format!("Nothing within {:.0} ly", q.radius_ly), "No landable body there has as many mining locations on record. Search further, or ask for fewer locations or any class, volcanism or material.");
@@ -686,7 +686,7 @@ fn along_route(
         let (sp, stops) = (spansh.clone(), st.stops as usize);
         st.route.run_async(ui.ctx(), rt, async move { sf::along(&sp, &q, stops).await });
     }
-    ui.add_space(space::S12);
+    widgets::page_gap(ui);
     let busy = st.route.busy();
     let looking = "Asking Spansh for the bodies along the way";
     match &st.route.last {
@@ -739,7 +739,7 @@ fn route_results(ui: &mut Ui, gs: &GameState, found: &Found, q: &Query, stops_as
         line.push_str(&format!(" {empty} stretch{} had none.", if empty == 1 { "" } else { "es" }));
     }
     widgets::results_line(ui, "mining.route", &line, &took_words(stops.len(), "stop", "stops", took));
-    ui.add_space(space::S12);
+    widgets::page_gap(ui);
     let mut follow = false;
     widgets::panel(
         ui,

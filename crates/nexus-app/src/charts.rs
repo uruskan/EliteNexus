@@ -1256,7 +1256,7 @@ pub fn kit(ui: &mut Ui) {
             ui.label(SMALL.text("In"));
         });
     });
-    ui.add_space(widgets::GAP);
+    widgets::page_gap(ui);
 
     // A balance over 30 days: the end of each day, up a few hundred million on some days.
     let mut v = 26.32e9;

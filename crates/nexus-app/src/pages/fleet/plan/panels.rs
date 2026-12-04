@@ -44,11 +44,6 @@ const ROW_H: f32 = 48.0;
 /// A one-line table row.
 pub const LINE_ROW_H: f32 = 36.0;
 
-/// Cards one above the other, 16 apart (docs/DESIGN.md), whatever the item spacing.
-fn gap(ui: &mut Ui) {
-    ui.add_space(widgets::GAP - ui.spacing().item_spacing.y);
-}
-
 /// A note in a card, wrapping: `look` is `role::SECONDARY` (or `BODY` for a figure's sentence), in a colour that means
 /// something when it isn't `DIM`.
 fn note(ui: &mut Ui, look: Role, text: &str) {
@@ -483,7 +478,7 @@ pub fn weapons(ui: &mut Ui, f: &Figures, target: &mut String, chosen: Option<(&s
             });
         });
     });
-    gap(ui);
+    widgets::page_gap(ui);
     widgets::panel(ui, "Each weapon", "Damage over time, draw and heat while firing, range, and ammunition", |_| {}, |ui| {
         let rows = &f.weapons;
         // A narrow window keeps four columns: the range goes under the weapon, the heat under its draw.
@@ -567,7 +562,7 @@ pub fn weapons(ui: &mut Ui, f: &Figures, target: &mut String, chosen: Option<(&s
         });
         footnote(ui, "DPS over time, reloads included; draw on the weapons capacitor in MJ a second and heat a second, while firing; the range it reaches and how far its damage stays full; clip and reserve, how long they last firing, and the reload.");
     });
-    gap(ui);
+    widgets::page_gap(ui);
     against_card(ui, f, target, chosen, options)
 }
 
@@ -702,7 +697,7 @@ pub fn power(ui: &mut Ui, plan: &Plan, f: &Figures) -> Option<PowerEdit> {
             widgets::callout(ui, Tone::Danger, "Deployed, the ship draws more than the plant makes:", &format!("groups {first_off} to 5 switch off."), "");
         }
     });
-    gap(ui);
+    widgets::page_gap(ui);
     widgets::panel(ui, "Modules", "What each draws, its priority group, and whether it's on", |_| {}, |ui| {
         let lives: Vec<(String, String, f64, u8, bool)> = std::iter::once(("CargoHatch".to_string(), "Cargo hatch".to_string(), 0.6, plan.hatch_priority, plan.hatch))
             .chain(plan.fitted.iter().filter_map(|m| {
@@ -764,7 +759,7 @@ pub fn power(ui: &mut Ui, plan: &Plan, f: &Figures) -> Option<PowerEdit> {
                 });
         });
     });
-    gap(ui);
+    widgets::page_gap(ui);
     heat_card(ui, f);
     edit
 }

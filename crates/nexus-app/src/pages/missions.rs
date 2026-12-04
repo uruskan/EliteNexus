@@ -4,7 +4,7 @@
 
 use crate::pages::where_to_get::{Goto, Sources, WhereToGet};
 use crate::theme::{pal, role, space, Role};
-use crate::widgets::{self, duration, short_credits, Figure, GAP};
+use crate::widgets::{self, duration, short_credits, Figure};
 use egui::{Color32, Label, Ui};
 use egui_extras::Column;
 use egui_phosphor::regular as icon;
@@ -104,11 +104,11 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut MissionsUi, prefs: &mut Missio
                 c.add(|ui| stack_card(ui, s));
             }
         });
-        ui.add_space(GAP);
+        widgets::page_gap(ui);
     }
     active_panel(ui, gs);
     let goto = goods(ui, gs, st, src);
-    ui.add_space(GAP);
+    widgets::page_gap(ui);
     let changed = history(ui, gs, st, prefs);
     (changed, goto)
 }
@@ -566,7 +566,7 @@ fn goods(ui: &mut Ui, gs: &GameState, st: &mut MissionsUi, src: &Sources) -> Opt
         return None;
     }
     let mut goto = None;
-    ui.add_space(GAP);
+    widgets::page_gap(ui);
     let total: i64 = list.iter().map(|g| g.tonnes).sum();
     let goods = if list.len() == 1 { "1 good".to_string() } else { format!("{} goods", list.len()) };
     let note = format!("{goods}, {} t in all still to bring", group_digits(total));
