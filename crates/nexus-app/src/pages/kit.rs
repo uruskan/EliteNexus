@@ -197,6 +197,7 @@ fn colour(ui: &mut Ui) {
                         ("TEXT", pal::TEXT, "Values, names: read first"),
                         ("DIM", pal::DIM, "Labels, units, card titles"),
                         ("FAINT", pal::FAINT, "Not for text: hairlines, disabled"),
+                        ("QUIET_MARK", pal::QUIET_MARK, "Not for text: quiet lines and marks"),
                         ("ACCENT", pal::ACCENT, "The primary action, selection, you"),
                         ("ACCENT_SOFT", pal::ACCENT_SOFT, "Hover on an accent fill"),
                         ("ACCENT_BG", pal::ACCENT_BG, "Tinted chips and badges"),

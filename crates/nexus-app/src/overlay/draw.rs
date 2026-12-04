@@ -699,7 +699,7 @@ pub fn stage(ui: &mut Ui, name: &str, views: &(IslandView, IslandView), look: &L
         if size != Size::Gone {
             let c = cut(&lay, view, size, &cut_look);
             let window = c.rect.translate(frame.min.to_vec2());
-            p.add(egui::Shape::dashed_line(&[window.left_top(), window.right_top(), window.right_bottom(), window.left_bottom(), window.left_top()], Stroke::new(1.0, pal::DIM), 4.0, 3.0));
+            p.add(egui::Shape::dashed_line(&[window.left_top(), window.right_top(), window.right_bottom(), window.left_bottom(), window.left_top()], Stroke::new(1.0, pal::QUIET_MARK), 4.0, 3.0));
             let parts = placed(&c, window);
             for (r, radius) in &parts {
                 p.rect_filled(*r, CornerRadius::same(radius.ceil().clamp(0.0, 255.0) as u8), pal::ISLAND);

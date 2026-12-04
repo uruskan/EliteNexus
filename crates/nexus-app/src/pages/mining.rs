@@ -970,7 +970,7 @@ fn swatch(p: &egui::Painter, c: Pos2, s: Swatch) {
         }
         Swatch::Ship => ship(p, c, 5.0, 1.0),
         Swatch::Landing => {
-            p.circle_stroke(c, 4.5, Stroke::new(1.5, pal::DIM));
+            p.circle_stroke(c, 4.5, Stroke::new(1.5, pal::QUIET_MARK));
         }
     }
 }
@@ -1090,7 +1090,7 @@ fn minimap(ui: &mut Ui, v: &RadarView, scale: RadarScale, max_side: f32) {
             }
             MarkKind::Ship => ship(&p, sp, 5.0, 1.0),
             MarkKind::Landing => {
-                p.circle_stroke(sp, 4.5, Stroke::new(1.5, pal::DIM));
+                p.circle_stroke(sp, 4.5, Stroke::new(1.5, pal::QUIET_MARK));
             }
         }
     }
@@ -1104,7 +1104,7 @@ fn minimap(ui: &mut Ui, v: &RadarView, scale: RadarScale, max_side: f32) {
     let (len, text) = map_bar(f64::from(side) * 0.3 / f64::from(k));
     let a = rect.left_bottom() + Vec2::new(12.0, -12.0);
     let b = a + Vec2::new(len as f32 * k, 0.0);
-    let stroke = Stroke::new(1.5, pal::DIM);
+    let stroke = Stroke::new(1.5, pal::QUIET_MARK);
     p.line_segment([a, b], stroke);
     p.line_segment([a, a - Vec2::new(0.0, 5.0)], stroke);
     p.line_segment([b, b - Vec2::new(0.0, 5.0)], stroke);
@@ -1182,7 +1182,7 @@ fn radar(ui: &mut Ui, v: &RadarView, max_side: f32) {
             MarkKind::Deposit => diamond(&p, sp, 7.0, DEPOSIT.gamma_multiply(fade)),
             MarkKind::Ship => ship(&p, sp, 6.0, fade),
             MarkKind::Landing => {
-                p.circle_stroke(sp, 5.0, Stroke::new(1.5, pal::DIM));
+                p.circle_stroke(sp, 5.0, Stroke::new(1.5, pal::QUIET_MARK));
             }
         }
         labels.push((sp, mark_label(&p, m, beyond)));

@@ -51,8 +51,14 @@ a shadow.
 | Token | Hex | On a card | Use |
 |---|---|---|---|
 | `TEXT` | `#F5F5F7` | 12.8:1 | Values, names, anything read first |
-| `DIM` | `#98989D` | 4.9:1 | Labels, captions, units, card titles, zeros |
+| `DIM` | `#BEBEC2` | 7.5:1 | Labels, captions, units, card titles, zeros |
 | `FAINT` | `#6E6E73` | 2.8:1 | **Not for text.** Hairlines, separator dots, disabled controls |
+| `QUIET_MARK` | `#98989D` | 4.9:1 | **Not for text.** Lines and marks that stay quiet next to data: a map's scale, idle markers, the trailing side of a bar |
+
+Why `DIM` is this light: secondary text here is 12 to 13 pt, and at 100 % on a Windows screen that is 12 to 13 pixels.
+Text that size needs APCA Lc 60 or more to read without effort. `DIM` gives Lc 63 on a card, while the earlier
+`#98989D` gave Lc 43, which read as washed out. It still sits clearly under `TEXT` (Lc 97). Labels over values keep
+their step through weight as well as colour, and grey alone shouldn't be the only thing that tells "none" from "some".
 
 ### Accent
 
