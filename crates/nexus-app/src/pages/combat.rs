@@ -531,7 +531,7 @@ fn side(ui: &mut Ui, s: &ConflictSide, lead: u32) {
     let won = s.won_days.unwrap_or(0);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
-        let fill = if won > 0 && won == lead { widgets::neutral() } else { pal::DIM };
+        let fill = if won > 0 && won == lead { widgets::neutral() } else { pal::QUIET_MARK };
         let (rect, resp) = ui.allocate_exact_size(egui::vec2(DOTS, role::BODY.line), egui::Sense::hover());
         for d in 0..4u32 {
             let c = egui::pos2(rect.left() + 5.0 + d as f32 * 13.0, rect.center().y);

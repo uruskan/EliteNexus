@@ -34,6 +34,10 @@ worse than it did (GitHub issues or discussions). Smaller releases follow this o
 
 ### Changed
 
+- **Grey text is lighter and easier to read**: labels, captions, units and card titles now use a light grey
+  (`#BEBEC2`) instead of a dim one, so small text no longer looks washed out, as it did at 100 % on a Windows screen.
+  Values stay white and bolder, so the two still read as two levels. Lines and marks that should stay quiet (Mining's
+  map scale and landing rings, the trailing side of a conflict) keep the old grey.
 - **The page's header is one bar**: the title, your figures beside it, the page's tabs and the toolbar sit in one
   panel level with the top of the sidebar, so the page starts much higher (at 1600x1000, Market 58 pt and the
   Dashboard 38 pt higher). The tabs are pills, the one you're on highlighted as the sidebar highlights your page; when

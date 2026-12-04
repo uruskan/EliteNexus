@@ -33,8 +33,13 @@ pub mod pal {
 
     // Labels: primary, secondary, tertiary.
     pub const TEXT: Color32 = Color32::from_rgb(245, 245, 247);
-    pub const DIM: Color32 = Color32::from_rgb(152, 152, 157);
+    /// Secondary text and icons. Light enough for 12 to 13 pt text at 1x (APCA Lc 63 on `CARD`; reading text needs
+    /// Lc 60), with a clear step under `TEXT`.
+    pub const DIM: Color32 = Color32::from_rgb(190, 190, 194);
     pub const FAINT: Color32 = Color32::from_rgb(110, 110, 115);
+    /// Lines and marks that should stay quiet next to data, not text: Mining's map scale and landing rings, the
+    /// trailing side of a conflict, the overlay's place on the screen. The grey `DIM` was before it got lighter.
+    pub const QUIET_MARK: Color32 = Color32::from_rgb(152, 152, 157);
 
     // Accent: Apple's system orange, close to Elite's HUD orange.
     pub const ACCENT: Color32 = Color32::from_rgb(255, 159, 10);
