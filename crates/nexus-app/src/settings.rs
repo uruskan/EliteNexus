@@ -418,6 +418,15 @@ impl Settings {
             .unwrap_or(false)
     }
 
+    /// "Text and controls size", read before the window opens: the saved window's size is measured in it.
+    pub fn saved_ui_scale(dir: &Path) -> f32 {
+        std::fs::read(dir.join("settings.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .and_then(|v| v.get("ui_scale")?.as_f64())
+            .map_or(1.0, |s| s as f32)
+    }
+
     pub fn save(&self, dir: &Path) {
         let saved = serde_json::to_string_pretty(self).map_err(std::io::Error::other).and_then(|s| {
             let tmp = dir.join("settings.json.tmp");

@@ -44,6 +44,8 @@ reqwest.workspace = true
 # Folder pickers. Linux: the desktop's file-chooser portal, with libdbus loaded at run time (zenity if there's no
 # portal), so the binary links no system library for it. macOS: the system's open panel (AppKit).
 rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }
+# eframe's format for ui-state.ron (src/window_state.rs): the version eframe already builds.
+ron = "0.12.2"
 
 [target.'cfg(windows)'.dependencies]
 # Linux speaks through speech-dispatcher's spd-say instead (src/tts.rs): no system library to link.

@@ -145,6 +145,8 @@ pub struct NexusApp {
     /// When this frame's work began, and when a slow frame was last logged.
     frame_started: Option<Instant>,
     slow_frame_logged: Option<Instant>,
+    /// The main window as last seen restorable (not minimised): saved in place of a state too small to restore.
+    window_seen: Option<crate::window_state::Saved>,
     /// The commander and their model's `mining.spots_rev` and `drops_rev` when the Rhino's deposits and hover drops
     /// were last copied into the settings.
     deposits_rev: (String, u64, u64),
@@ -185,6 +187,8 @@ impl NexusApp {
         }
         nexus_hud::install::set_game_dir(settings.game_dir.as_deref());
         let page = start_page.or_else(|| cc.storage.and_then(|s| eframe::get_value(s, "page"))).unwrap_or(Page::Dashboard);
+        // Until a frame shows it: the window as it was saved, so a close before then (minimised at once) keeps it.
+        let window_seen = cc.storage.and_then(|s| crate::window_state::Saved::from_storage(s, settings.ui_scale));
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("nexus-net").enable_all().build().expect("tokio runtime");
         let mut market = crate::market::MarketService::open(&data_dir, &cc.egui_ctx);
         market.set_watches(&settings.price_watches);
@@ -323,6 +327,7 @@ impl NexusApp {
             frame_started: None,
             // The first frames load fonts and textures: nothing is logged in the first 10 seconds.
             slow_frame_logged: Some(Instant::now()),
+            window_seen,
             deposits_rev: (String::new(), 0, 0),
             support: crate::support::at_start(live_run, restarted, shot_tab.as_deref()),
             kit,
@@ -1846,6 +1851,10 @@ impl eframe::App for NexusApp {
             ctx.set_zoom_factor(self.settings.ui_scale);
             self.applied_scale = self.settings.ui_scale;
         }
+        let zoom = ctx.zoom_factor();
+        if let Some(seen) = ctx.input(|i| crate::window_state::Saved::from_viewport(i.viewport(), zoom)).filter(|s| s.restorable(zoom)) {
+            self.window_seen = Some(seen);
+        }
         // A text closed or opened again: kept in the settings, except in a test run, which writes none of it.
         if let Some(texts) = crate::texts::changed(ctx, &mut self.texts_seen)
             && self.live_run()
@@ -1895,6 +1904,11 @@ impl eframe::App for NexusApp {
         // The kit is for checking the design: the next start opens on the page before it.
         if !Page::HIDDEN.contains(&self.page) {
             eframe::set_value(storage, "page", &self.page);
+        }
+        // eframe has just written the window as it is: minimised, that's 0x0, which mustn't replace its real size.
+        if self.shot.is_none() {
+            let zoom = if self.applied_scale > 0.0 { self.applied_scale } else { self.settings.ui_scale };
+            crate::window_state::keep_good(storage, zoom, self.window_seen.as_ref());
         }
         self.save_settings();
     }
