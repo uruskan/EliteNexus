@@ -530,7 +530,7 @@ fn choosing(ui: &mut Ui, st: &mut KitUi) {
                 label(ui, "Segmented control");
                 widgets::segmented(ui, &mut st.period, &[(7, "7 days"), (30, "30 days"), (90, "90 days"), (0, "All time")]);
                 ui.add_space(space::S16);
-                label(ui, "Tabs");
+                label(ui, "Tabs: a page's own tabs under the Roomy header, and tabs lower in a page; they wrap when they don't fit");
                 if let Some(t) = widgets::tabs(ui, st.stats_tab, &[(0, "Career"), (1, "Activity"), (2, "Ships"), (3, "All statistics")]) {
                     st.stats_tab = t;
                 }
@@ -544,7 +544,7 @@ fn choosing(ui: &mut Ui, st: &mut KitUi) {
                     }
                 });
                 ui.add_space(space::S16);
-                label(ui, "A page's own tabs, in its header bar: pills on the sidebar's material, the current one marked as the sidebar marks its page");
+                label(ui, "A page's own tabs in its header bar (Compact, the default): pills on the sidebar's material, the current one marked as the sidebar marks its page");
                 let tabs = widgets::BarTabs { labels: vec!["Blueprint planner", "Materials", "Engineers", "Suits & weapons", "Synthesis"], selected: st.bar_tab };
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), widgets::BAR_TAB_H + 2.0 * space::S8), Sense::hover());
                 ui.painter().rect_filled(rect, corner::SIDEBAR, pal::SIDEBAR);

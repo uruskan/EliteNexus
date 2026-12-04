@@ -152,11 +152,14 @@ names or as the icon rail whatever the window's size, never saved; add `-hover` 
   `Frontier Developments\Elite Dangerous\Options\Graphics\GraphicsConfigurationOverride.xml` (a theme, glare values):
   the tabs then show an applied state, and no real paths or capture leftovers. Delete the demo folders afterwards.
 * `-Tab more` (any page with tabs): the first compact row of tabs with a More menu opens it (the header bar's own tabs
-  on a page that has them). It shows only where the tabs are compact: a small window, or `"header": "compact"` in the
-  data folder's `settings.json`.
+  on a page that has them). It shows only where the tabs are compact: the header bar (the default) in a window
+  narrower than 1200 pt or lower than 900 pt; never with Roomy.
 * The header bar: a page's tabs sit in it, on its first row when everything fits there and on a second row otherwise
   (Market at 1600x1000 takes two, Engineering at 1920x1080 one). Check a header change at 1600x1000, at 1000x760 (the
   compact bar), at 125 % and with `-Tab sidebar-icons`; the content starts 16 under the bar (12 compact).
+* `-Tab header-roomy` (any page): the Roomy header (Settings › Display › Header and tabs) for the screenshot, never
+  saved: the title large over its line, the tabs under it on as many rows as they need. Check a header change in it
+  too, at 1600x1000 and 1000x760 (Market's 11 tabs take two rows there); the content starts 16 under its tabs.
 * `-Demo` adds a sample Ask conversation, an alert banner, sample alerts in the alert history and ten minutes of the
   toolbar's EDDN trend line; `-Tab bell` with it opens the history (the list under the toolbar's bell).
 * `-Overlay <moment>` shows an overlay moment compact and expanded, see-through, as its own window (see-through off) and in VR's panel (`jump`, `hyperspace`, `arrival`, `approach`, `sampling`, `close`, `mining`, `trade`, `docking`, `docked`, `carrier`, `two`, `alert`, `quiet`).

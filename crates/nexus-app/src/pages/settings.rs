@@ -289,11 +289,11 @@ fn display(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
         });
         use crate::settings::HeaderSize as H;
         let detail = format!(
-            "Compact: a tighter header bar, its tabs on one row with the rest under More. Automatic is compact in a window narrower than {} pt or lower than {} pt.",
+            "Compact: one bar holds the title and the page's tabs, tighter with the rest of the tabs under More in a window narrower than {} pt or lower than {} pt. Roomy: a large title with its line under it, and every tab under that on as many rows as it needs.",
             H::COMPACT_BELOW_WIDTH, H::COMPACT_BELOW_HEIGHT
         );
         g.stacked("Header and tabs", &detail, |ui| {
-            changed |= widgets::segmented(ui, &mut s.header, &[(H::Automatic, "Automatic"), (H::Compact, "Compact"), (H::Roomy, "Roomy")]);
+            changed |= widgets::segmented(ui, &mut s.header, &[(H::Compact, "Compact"), (H::Roomy, "Roomy")]);
         });
         use crate::settings::SidebarSize as Sb;
         let detail = format!(
@@ -303,7 +303,7 @@ fn display(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
         g.stacked("Sidebar", &detail, |ui| {
             changed |= widgets::segmented(ui, &mut s.sidebar, &[(Sb::Automatic, "Automatic"), (Sb::Full, "Page names"), (Sb::Icons, "Icons only")]);
         });
-        let tip = "The line under a page's filters starts closed, both what the view shows and the facts about its results (only the first 100 listed, how many a search found), leaving an info icon beside the result count: hover it to read the line, click it to bring that one back. Warnings, banners and lines that say what to do now still show.";
+        let tip = "The line under a page's filters starts closed, both what the view shows and the facts about its results (only the first 100 listed, how many a search found), leaving an info icon beside the result count: hover it to read the line, click it to bring that one back. With the Roomy header, the line under a page's title that only says what the page is goes into the title's tooltip. Warnings, banners and lines that say what to do now still show.";
         if g.row("Hide explanations", "The lines under a page's filters start closed; the info icon beside the results still has them.", |ui| widgets::switch(ui, &mut hide).on_hover_text(tip).changed()) {
             crate::texts::update(&ctx, |t| t.hide_explanations = hide);
         }

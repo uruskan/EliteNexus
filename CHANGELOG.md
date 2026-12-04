@@ -6,6 +6,14 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+### Changed
+
+- **Roomy is a header of its own again**: **Settings › Display › Header and tabs** now has two choices. **Compact**,
+  the default, is the header bar, tighter with More in a small window as Automatic was; **Roomy** puts the page's
+  title large with its line under it and the toolbar at its right, and the page's tabs under that as words with the
+  one you're on underlined in orange, on as many rows as they need, never under More. A settings file that says
+  Automatic, or Compact, keeps the bar; one that says Roomy gets the new Roomy header.
+
 ### Fixed
 
 - **Market's lists ran 11 points past the cards above them**: on Find commodity, Abnormal prices, Run planner,
