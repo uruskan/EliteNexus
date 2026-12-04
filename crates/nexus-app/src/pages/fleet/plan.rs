@@ -949,7 +949,7 @@ const NAME: Role = Role { weight: Weight::Medium, ..role::BODY };
 /// while open, one step lighter while hovered.
 fn slot_block(ui: &mut Ui, open: bool, add: impl FnOnce(&mut Ui)) -> Response {
     pick_block(ui, open.then_some(pal::CARD_HI), corner::CALLOUT, Margin::symmetric(10, 9), |ui| {
-        // The caret at the right first, so the slot's text takes the rest and truncates in it. (In a row: a
+        // The caret at the right first, so the slot's text takes the rest and wraps or truncates in it. (In a row: a
         // right-to-left layout straight in a column centres in all the height left.)
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1039,7 +1039,7 @@ fn figure_line(live: &Live) -> String {
         "sg" | "bsg" | "psg" => format!("optimal mass {:.0}\u{a0}t", g("optmass")),
         "pd" => format!("weapons {:.0}\u{a0}MJ, {:.1}\u{a0}MW", g("wepcap"), g("weprate")),
         "ft" => format!("{:.0}\u{a0}t of fuel", g("fuel")),
-        "sb" => format!("+{:.1} % shields", g("shieldboost") * 100.0),
+        "sb" => format!("+{:.1}\u{a0}% shields", g("shieldboost") * 100.0),
         "hr" | "ghrp" | "mahr" => format!("+{:.0} armour", g("hullreinforcement")),
         "gfsb" => format!("+{:.2}\u{a0}ly a jump", g("jumpboost")),
         "gsrp" => format!("+{:.0}\u{a0}MJ shields", g("shieldaddition")),
@@ -1324,7 +1324,8 @@ fn engineers_line(ui: &mut Ui, gs: &GameState, bp: &nexus_data::engineering::Blu
                 _ => (String::new(), pal::TEXT, String::new()),
             };
             let text = format!("{mark}{}{below}{}", e.engineer, if i + 1 < who.len() { "," } else { "" });
-            ui.label(RichText::new(text).color(col)).on_hover_text(format!("{}{place}{how}", e.engineer));
+            // An engineer goes to the next line whole rather than split there.
+            ui.add(Label::new(RichText::new(text).color(col)).extend()).on_hover_text(format!("{}{place}{how}", e.engineer));
         }
     });
 }
