@@ -144,7 +144,7 @@ names or as the icon rail whatever the window's size, never saved; add `-hover` 
   results line, banner, tab row and empty state. `tools\dev\spacing-check.ps1 -Exe <build>` runs the views that need
   no Spansh at 1600x1000 and 1000x760 and fails on page-level blocks not 16 apart or on top of each other, a right edge
   off the header bar's or a margin off docs/DESIGN.md's; it sees only hooked rectangles, so it isn't for CI and doesn't
-  replace looking.
+  replace looking. `-Roomy` runs them under the Roomy header, from a data folder of its own (no market database).
 * HUD & cockpit with a game folder of your own making: set `ELITE_NEXUS_GAME_DIR` to a folder holding a dummy
   `EliteDangerous64.exe`; add a `d3dx.ini` starting `; Elite Nexus` with a `[Constants]` section (`x1 = 1` switches
   the HUD colour protection on) and an `EliteNexus-3Dmigoto.json` of `{"migoto_version":"1.4.9","files":[]}` for

@@ -507,6 +507,7 @@ impl NexusApp {
                 "zoom": ctx.zoom_factor(),
                 "pixels_per_point": ctx.pixels_per_point(),
                 "compact": widgets::compact(ctx),
+                "header": format!("{:?}", self.header_shot.unwrap_or(self.settings.header)),
                 "sidebar": format!("{:?}", self.sidebar_shot.map_or(self.settings.sidebar, |s| s.0)),
                 "sidebar_wide": self.sidebar_shot.map_or(self.settings.sidebar, |s| s.0).full(window.width()),
             });
@@ -849,10 +850,12 @@ impl NexusApp {
             }
         }
         let mut bottom = head.bottom();
-        ui.add_space(space::S24 - ui.spacing().item_spacing.y);
+        ui.add_space(ROOMY_UNDER_HEAD - ui.spacing().item_spacing.y);
         if let Some(t) = &tabs {
             bottom = roomy_tabs(ui, t, w);
         }
+        // For tools/dev/spacing-check.ps1, as the bar marks itself: the title block and the tabs under it.
+        crate::layout_dump::mark(ui, "header", Rect::from_min_max(head.min, egui::pos2(head.left() + w, bottom)));
         // Toasts start under the header, as they start under the bar.
         ctx.data_mut(|d| d.insert_temp(egui::Id::new("header-bar-bottom"), bottom));
         self.cap_action = action;
@@ -1526,6 +1529,9 @@ const BAR_TABS_LEFT: f32 = BAR_PAD_L - 12.0;
 
 /// Between the Roomy header's title and the line under it.
 const ROOMY_LINE_GAP: f32 = 2.0;
+/// Under the Roomy header's title block, to its tabs or, on a page without tabs, to the content: more than the 16
+/// between blocks, because the title block is a heading with no panel around it and needs the air to read as one.
+const ROOMY_UNDER_HEAD: f32 = space::S24;
 
 /// The Roomy header's title block: the title and its line, or the round buttons if taller. The same on every page.
 fn roomy_head_h() -> f32 {
@@ -1541,7 +1547,7 @@ fn roomy_tabs(ui: &mut Ui, tabs: &widgets::BarTabs, w: f32) -> f32 {
         widgets::tabs(ui, tabs.selected, &options)
     });
     widgets::set_bar_click(ui.ctx(), row.inner);
-    ui.add_space(widgets::GAP - ui.spacing().item_spacing.y);
+    widgets::page_gap(ui);
     row.response.rect.bottom()
 }
 
