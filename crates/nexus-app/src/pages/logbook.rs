@@ -100,13 +100,17 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut LogbookUi, index: &Arc<RwLock<
     if let Some(t) = widgets::page_tabs(ui, st.tab, &TABS) {
         st.tab = t;
     }
-    match st.tab {
-        Tab::Activity => activity(ui, gs, st),
-        Tab::Journal => journal(ui, st, index),
-        Tab::Jumps => travel(ui, gs, st),
-        Tab::Docks => docking(ui, gs, st),
-        Tab::Ledger => ledger(ui, gs, st),
-    }
+    // The tabs scroll their own tables, so the page keeps the gutter by hand: they end where the header bar ends.
+    ui.scope(|ui| {
+        ui.set_max_width((ui.available_width() - widgets::GUTTER).max(0.0));
+        match st.tab {
+            Tab::Activity => activity(ui, gs, st),
+            Tab::Journal => journal(ui, st, index),
+            Tab::Jumps => travel(ui, gs, st),
+            Tab::Docks => docking(ui, gs, st),
+            Tab::Ledger => ledger(ui, gs, st),
+        }
+    });
 }
 
 // ---------------------------------------------------------------------------------------------
