@@ -6,6 +6,8 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+## [0.9.0-beta.1] - 2026-12-04
+
 **The whole interface is rebuilt.** Every page, the sidebar, the toolbar and the charts now follow one design
 (`docs/DESIGN.md`): the same cards, tables, tags and meters everywhere, the figure that matters most set largest, a
 copy button beside system names, and the notes on where a figure comes from folded into the card they belong to. What
