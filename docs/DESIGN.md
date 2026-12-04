@@ -151,7 +151,7 @@ Inter, bundled, in its static weights. The canvas's 550 is Medium and its 650 is
   state at page level has no room of its own around it (inside a card it keeps 32 above and 24 under), and a closed
   results line takes no room and no gap, so the card above keeps one gap under it. Section headings are the exception
   on purpose: 18 above and 10 under, nearer what they head. Inside a card nothing changes: `block_gap` (18), `divider`,
-  rows.
+  rows. `tools\dev\spacing-check.ps1` measures this.
 - Corners (`theme::corner`): chips 6, controls 8, callouts and banners 10, cards 14, sidebar 16, pills and toolbar
   buttons fully round (`corner::ROUND`).
 
@@ -320,7 +320,7 @@ sidebar) shows each one in each of its states with sample data.
 - [ ] The sentence under the filters has a key of its own and closes, row and all: a `results_note` when it explains (a fact about the result goes in its `fact`), a `results_line` when it is only a fact; `results_line_open` only for what to do now or the answer to a click; a blue banner is an `info_banner` only when it's news, never when it says what to do.
 - [ ] The page scrolls through `widgets::page_scroll`: nothing reaches into the scroll bar's gutter (a card's right edge, a selected row's ring, a table's last column).
 - [ ] Blocks stacked on the page are 16 apart through `widgets::page_gap`, never a number of the page's own; every card ends with the header bar's right edge.
-- [ ] Checked at 1000 px and at 1600×1000 with `tools\dev\shot.ps1`.
+- [ ] Checked at 1000 px and at 1600×1000 with `tools\dev\shot.ps1`, and with `tools\dev\spacing-check.ps1`.
 - [ ] `docs/USER_GUIDE.md` and `CHANGELOG.md` updated when behaviour changes.
 
 ## Moving the app to this design
