@@ -721,7 +721,8 @@ fn compare_panel(ui: &mut Ui, hull: &Hull, figures: &Figures, with: &CompareWith
     // What to compare with scopes the table under it: a card above it, the control under its label.
     widgets::filter_card(ui, |f| {
         f.field("Compare with", "Your ship as it is, the hull as a shipyard sells it, a saved build or another of your ships", |ui| {
-            let width = (ui.available_width() - 44.0).clamp(200.0, 420.0);
+            // What the field takes besides `width` (its ▾ and the gap before it), so the card keeps the column's edge.
+            let width = (ui.available_width() - 48.0).clamp(200.0, 420.0);
             let done = ui
                 .horizontal(|ui| {
                     widgets::combobox_grouped(ui, "plan-compare-with", text, &with.label, width, |typed| compare::rows(others, typed))

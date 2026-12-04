@@ -395,11 +395,13 @@ fn armour_card(ui: &mut Ui, f: &Figures) {
 /// Damage type, resistance, and what it takes of that type (`what` heads its column), as a table: a resistance below
 /// zero, a weakness, in `BAD_TEXT` with its minus sign.
 fn damage_table(ui: &mut Ui, id: &str, rows: &[(&str, f64, f64)], what: &str) {
+    // The last column as wide as its heading, so the table fits the card of a narrow window's column.
+    let head_w = widgets::th_width(ui, what);
     widgets::table(ui, id, |t| {
         t.vscroll(false)
             .column(widgets::flex_column(90.0))
-            .column(Column::exact(96.0))
-            .column(Column::exact(210.0))
+            .column(Column::exact(84.0))
+            .column(Column::exact((head_w + space::S8).ceil().max(96.0)))
             .header(HEAD_H, |mut h| {
                 h.col(|ui| widgets::th(ui, "Damage"));
                 h.col(|ui| widgets::right(ui, |ui| widgets::th(ui, "Resistance")));
@@ -708,7 +710,8 @@ pub fn power(ui: &mut Ui, plan: &Plan, f: &Figures) -> Option<PowerEdit> {
             .collect();
         widgets::table(ui, "plan-power", |t| {
             t.vscroll(false)
-                .column(widgets::flex_column(120.0))
+                // The module's name gives way first (it truncates): the table fits a narrow window's column.
+                .column(widgets::flex_column(96.0))
                 .column(Column::exact(60.0))
                 .column(Column::exact(136.0))
                 .column(Column::exact(58.0))

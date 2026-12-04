@@ -149,9 +149,8 @@ pub fn show(ui: &mut Ui, acc: &mut Accounts, st: &mut AccountsUi, cmdr_name: &st
         acc.edsm_commander = cmdr_name.to_string();
         changed = true;
     }
-    // Clear of the page's scroll bar.
-    let avail = ui.available_width() - space::S12;
-    ui.set_max_width(avail);
+    // `page_scroll` keeps the page clear of its scroll bar already: the cards end with the header bar.
+    let avail = ui.available_width();
     // The promise, closable for good: each card's Never sends still says it, service by service.
     widgets::info_banner(
         ui,

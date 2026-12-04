@@ -19,6 +19,9 @@ the summary it opens with (the lines before its first group), with a link to the
   Logbook, Engineering, Market › Database and Station), and the line under a page's filters sat 8 to 20 points under
   them depending on the page. A closed explanation no longer leaves a double gap where it was, and Navigation's and
   Exobiology › Find planets' choice cards sit 16 apart too.
+- **Cards past the header's right edge**: Accounts & sync's cards stopped 12 points short of it; in a narrow window
+  Fleet › Plan a loadout's Defence, Power & heat and Compare cards and HUD colours' Adjust card ran past it. They all
+  end with the header bar now.
 
 ## [0.9.0-beta.1] - 2026-12-04
 

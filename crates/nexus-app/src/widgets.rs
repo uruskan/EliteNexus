@@ -1632,6 +1632,13 @@ pub fn th(ui: &mut Ui, text: &str) {
 
 const TH: Role = role::LABEL.semibold();
 
+/// How wide [`th`] sets `text`: for a column sized to its heading.
+pub fn th_width(ui: &Ui, text: &str) -> f32 {
+    let mut job = egui::text::LayoutJob::default();
+    job.append(text, 0.0, TH.format());
+    ui.painter().layout_job(job).size().x
+}
+
 /// A cell's content against its right edge: a column of numbers, and its heading.
 pub fn right<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     ui.with_layout(Layout::right_to_left(Align::Center), add).inner

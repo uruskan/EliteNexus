@@ -570,6 +570,7 @@ fn in_the_game(ui: &mut Ui, st: &mut HudUi, themes: &[HudTheme], playing: bool, 
 fn simple(ui: &mut Ui, st: &mut HudUi) {
     widgets::labelled(ui, "Colour", |ui| hue_strip(ui, st));
     ui.add_space(space::S16);
+    let right = ui.max_rect().right();
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(space::S24, space::S12);
         widgets::labelled(ui, "Saturation", |ui| {
@@ -585,6 +586,12 @@ fn simple(ui: &mut Ui, st: &mut HudUi) {
             }
         });
         if st.adjust != Adjust::default() {
+            // A labelled field doesn't wrap by itself (it takes the row's room before it knows its size, and the row's own
+            // room isn't the card's): the button goes to a row of its own where it wouldn't fit beside the fields before
+            // the card's edge.
+            if right - ui.cursor().min.x < 180.0 {
+                ui.end_row();
+            }
             widgets::labelled(ui, " ", |ui| {
                 if widgets::action_tall(ui, "Reset adjustments", widgets::Action::Secondary).clicked() {
                     st.adjust = Adjust::default();
