@@ -1223,7 +1223,7 @@ fn legend_footer(ui: &mut Ui, least: f32) {
 /// returns.
 fn table_card<R>(ui: &mut Ui, room: Option<f32>, legend: bool, add: impl FnOnce(&mut Ui, Option<f32>) -> R) -> R {
     let bottom = if legend { 0 } else { 6 };
-    egui::Frame::new()
+    let card_dump = egui::Frame::new()
         .fill(pal::CARD)
         .corner_radius(corner::CARD)
         .inner_margin(egui::Margin { left: space::S20 as i8, right: space::S20 as i8, top: 6, bottom })
@@ -1254,8 +1254,9 @@ fn table_card<R>(ui: &mut Ui, room: Option<f32>, legend: bool, add: impl FnOnce(
                 legend_footer(ui, 6.0);
             }
             r
-        })
-        .inner
+        });
+    crate::layout_dump::mark(ui, "card_raw", card_dump.response.rect);
+    card_dump.inner
 }
 /// The width a [`rows_scroll`] table's columns share: a table that scrolls keeps the scroll bar's room beside them
 /// (egui_extras adds it), so columns as wide as the card would push the card out past the cards above it.
@@ -1822,10 +1823,11 @@ fn commodity_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, 
                 PickAction::None
             }
             _ => {
-                widgets::card_frame().show(ui, |ui| {
+                let card_dump = widgets::card_frame().show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     widgets::loading(ui, true, "Reading this market", "", |_| {});
                 });
+                crate::layout_dump::mark(ui, "card_raw", card_dump.response.rect);
                 PickAction::None
             }
         }
@@ -2547,7 +2549,7 @@ fn pick_card(ui: &mut Ui, d: &PickDetail, (symbol, name): (&str, &str), origin: 
     let st = &m.station;
     let row = m.items.iter().find(|r| r.symbol == symbol);
     let mut action = PickAction::None;
-    widgets::card_frame().show(ui, |ui| {
+    let card_dump = widgets::card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
         // The station over its system, the close button at the right.
         ui.horizontal_top(|ui| {
@@ -2664,6 +2666,7 @@ fn pick_card(ui: &mut Ui, d: &PickDetail, (symbol, name): (&str, &str), origin: 
             }
         });
     });
+    crate::layout_dump::mark(ui, "card_raw", card_dump.response.rect);
     action
 }
 
@@ -3125,7 +3128,7 @@ fn pins_panel(ui: &mut Ui, gs: &GameState, st: &mut MarketUi) -> Option<Nav> {
     };
     let here = gs.location.star_pos;
     let (mut nav, mut remove, mut flip, mut fold, mut plan) = (None, None, None, false, false);
-    egui::Frame::new()
+    let card_dump = egui::Frame::new()
         .fill(pal::CARD)
         .corner_radius(corner::CARD)
         .inner_margin(egui::Margin { left: space::S20 as i8, right: space::S20 as i8, top: space::S12 as i8, bottom: if open { 6 } else { space::S12 as i8 } })
@@ -3273,6 +3276,7 @@ fn pins_panel(ui: &mut Ui, gs: &GameState, st: &mut MarketUi) -> Option<Nav> {
                     });
             });
         });
+    crate::layout_dump::mark(ui, "card_raw", card_dump.response.rect);
     if fold {
         st.prefs.pins_open = !st.prefs.pins_open;
     }
@@ -3516,7 +3520,7 @@ fn plan_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, heigh
         widgets::loading(ui, busy, "Planning again", "The run below is the one before", |ui| {
             ui.spacing_mut().item_spacing.y = BLOCK_GAP;
             if !plan.stops.is_empty() || !plan.notes.is_empty() {
-                widgets::card_frame().show(ui, |ui| {
+                let card_dump = widgets::card_frame().show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.spacing_mut().item_spacing.y = space::S12;
                     if !plan.stops.is_empty() {
@@ -3549,6 +3553,7 @@ fn plan_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, heigh
                         });
                     }
                 });
+                crate::layout_dump::mark(ui, "card_raw", card_dump.response.rect);
             }
             with_notes(ui, height, top, "plan", &notes, |ui, room| {
                 open = table_card(ui, room, true, |ui, rows| {
@@ -3804,7 +3809,7 @@ fn trip_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, marke
             let short_hold = free.is_some_and(|f| to_buy > f);
             let short_credits_ = spend > gs.cmdr.credits.max(0);
             if !trip.stops.is_empty() || !all_aboard.is_empty() || !trip.missing.is_empty() || short_hold || short_credits_ {
-                widgets::card_frame().show(ui, |ui| {
+                let card_dump = widgets::card_frame().show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.spacing_mut().item_spacing.y = space::S12;
                     if !trip.stops.is_empty() {
@@ -3843,6 +3848,7 @@ fn trip_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, marke
                         });
                     }
                 });
+                crate::layout_dump::mark(ui, "card_raw", card_dump.response.rect);
             }
             with_notes(ui, height, top, "trip", &notes, |ui, room| {
                 open = table_card(ui, room, true, |ui, rows| {
@@ -5090,7 +5096,7 @@ fn list_icon(carrier: bool, station_type: Option<&str>) -> &'static str {
 fn market_list(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi) {
     let mut open: Vec<u64> = Vec::new();
     let mut open_here: Option<Vec<u64>> = None;
-    widgets::card_frame().inner_margin(egui::Margin { left: space::S12 as i8, right: space::S12 as i8, top: space::S16 as i8, bottom: space::S12 as i8 }).show(ui, |ui| {
+    let card_dump = widgets::card_frame().inner_margin(egui::Margin { left: space::S12 as i8, right: space::S12 as i8, top: space::S16 as i8, bottom: space::S12 as i8 }).show(ui, |ui| {
         ui.set_min_size(ui.available_size());
         ui.label(role::PANEL_TITLE.text("Markets"));
         ui.add_space(space::S8);
@@ -5134,6 +5140,7 @@ fn market_list(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi) {
             widgets::footnote(ui, "A station's name anywhere on the Market page opens its market here too.");
         });
     });
+    crate::layout_dump::mark(ui, "card_raw", card_dump.response.rect);
     if let Some(ids) = open_here {
         // In place of the markets open now: the one you're docked at, then this system's.
         let mut tiles: Vec<u64> = st.docked_market.into_iter().collect();
@@ -5385,7 +5392,7 @@ fn tile_actions(ui: &mut Ui, p: &mut MarketPrefs, n: usize, close_all: &mut bool
 fn tile_filters_slim(ui: &mut Ui, p: &mut MarketPrefs, filter: &mut String, close_all: &mut bool, what: &str, count: &str) {
     let n = p.tiles.len();
     let key = ui.id().with("station-slim-widths");
-    widgets::card_frame().inner_margin(egui::Margin::symmetric(space::S16 as i8, space::S8 as i8)).show(ui, |ui| {
+    let card_dump = widgets::card_frame().inner_margin(egui::Margin::symmetric(space::S16 as i8, space::S8 as i8)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         let width = ui.available_width();
         // The controls but the filter field, as wide as they were last frame, with their gaps.
@@ -5422,6 +5429,7 @@ fn tile_filters_slim(ui: &mut Ui, p: &mut MarketPrefs, filter: &mut String, clos
             ui.ctx().request_repaint();
         }
     });
+    crate::layout_dump::mark(ui, "card_raw", card_dump.response.rect);
 }
 
 /// A count with what the view shows behind an info icon just left of it (`DIM`, the sentence in its tooltip): a
@@ -5615,7 +5623,7 @@ fn market_tile(ui: &mut Ui, id: u64, m: Option<&Option<StationMarket>>, cx: &Til
     let lit = cx.flash.filter(|(f, _)| *f == id).map(|(_, left)| left);
     let stroke = lit.map_or(egui::Stroke::NONE, |left| egui::Stroke::new(1.5, pal::ACCENT.gamma_multiply(left)));
     let mut action = None;
-    egui::Frame::new()
+    let card_dump = egui::Frame::new()
         .fill(pal::CARD)
         .stroke(stroke)
         .corner_radius(corner::CARD)
@@ -5639,6 +5647,7 @@ fn market_tile(ui: &mut Ui, id: u64, m: Option<&Option<StationMarket>>, cx: &Til
                 }
             }
         });
+    crate::layout_dump::mark(ui, "card_raw", card_dump.response.rect);
     action
 }
 

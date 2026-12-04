@@ -1499,7 +1499,7 @@ fn route_card(ui: &mut Ui, gs: &GameState, st: &mut NavUi, auto_copy: bool) {
     let complete = st.planned.as_ref().is_some_and(PlannedRoute::complete);
     let Some(shown) = shown(gs, st) else {
         let mut back = false;
-        widgets::card_frame().show(ui, |ui| {
+        let card_dump = widgets::card_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
             if complete {
                 back = widgets::empty_with(ui, icon::FLAG_CHECKERED, "Route complete", "You've reached every stop. Plot a route in the galaxy map and it shows here, or plan another one above.", Some("Back to the in-game route"));
@@ -1511,6 +1511,7 @@ fn route_card(ui: &mut Ui, gs: &GameState, st: &mut NavUi, auto_copy: bool) {
                 widgets::empty(ui, icon::NAVIGATION_ARROW, "No route plotted", hint);
             }
         });
+        crate::layout_dump::mark(ui, "card_raw", card_dump.response.rect);
         if back {
             st.planned = None;
         }
@@ -1530,7 +1531,7 @@ fn route_card(ui: &mut Ui, gs: &GameState, st: &mut NavUi, auto_copy: bool) {
     };
     let next = shown.next().map(|i| shown.stops[i].system.clone());
     let mut back = false;
-    widgets::card_frame().show(ui, |ui| {
+    let card_dump = widgets::card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.with_layout(Layout::top_down(Align::Min), |ui| {
             route_header(ui, st, &title, &subtitle, next.as_deref(), auto_copy);
@@ -1553,6 +1554,7 @@ fn route_card(ui: &mut Ui, gs: &GameState, st: &mut NavUi, auto_copy: bool) {
             }
         });
     });
+    crate::layout_dump::mark(ui, "card_raw", card_dump.response.rect);
     if back {
         st.planned = None;
     }

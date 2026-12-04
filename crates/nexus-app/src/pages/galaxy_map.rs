@@ -338,6 +338,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut MapUi, route: &[Waypoint]) -> 
     // Paint: space, the galaxy, a fine grid when close in, then the overlays.
     let p = ui.painter_at(rect);
     p.rect_filled(rect, corner::CARD, SPACE);
+    crate::layout_dump::mark(ui, "card_raw", rect);
     if let Some(tex) = &st.texture {
         let a = cam.to_world(rect.min);
         let b = cam.to_world(rect.max);
