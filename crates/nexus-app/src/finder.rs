@@ -84,9 +84,11 @@ pub fn sell_plan(db: &GalaxyDb, origin: [f64; 3], hold: &[Line], min_pad: Option
             stop.total += tons * h.price;
             stop.lines.push((name.clone(), tons, h.price));
         }
-        // The best buyer that takes the whole lot: among these, or else the best-paying one whose demand is that high.
+        // The best buyer that takes the whole lot: among these, or else (when the search stopped at its limit, so there
+        // are more) the best-paying one whose demand is that high.
         let whole = match hits.iter().find(|h| h.quantity >= *count) {
             Some(h) => Some(h.clone()),
+            None if hits.len() < q.limit => None,
             None => db.search_commodity(&CommodityQuery { min_quantity: (*count).max(1), limit: 1, ..q }).map_err(|e| e.to_string())?.into_iter().next(),
         };
         per_item.push((name.clone(), *count, hits.into_iter().take(3).collect(), whole));
