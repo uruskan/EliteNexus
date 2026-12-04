@@ -30,6 +30,9 @@ on:
       - "docs/research/**"
       - "docs/screenshots/**"
       - "docs/social-preview.png"
+  # By hand (Actions > CI > Run workflow, or `gh workflow run ci.yml --ref main`): for a push GitHub didn't start a
+  # run for, so a release never has to be tagged on an untested commit.
+  workflow_dispatch:
 
 jobs:
   test:
