@@ -1514,9 +1514,12 @@ pub fn show(ui: &mut Ui, gs: &GameState, svc: &mut MarketService, st: &mut Marke
     // Closed, no bar at all: the markets take the whole height.
     let (station, bar) = station_layout(st.tab, bar_h);
     let bar_rect = egui::Rect::from_min_max(egui::pos2(full.left() + COL_GAP / 2.0, full.bottom() - bar_h), egui::pos2(full.right() - widgets::GUTTER - COL_GAP / 2.0, full.bottom()));
-    let body_rect = if bar { egui::Rect::from_min_max(full.min, egui::pos2(full.right(), bar_rect.top())) } else { full };
+    // The page's gap above the bar, easing away with it.
+    let bar_gap = widgets::GAP * widgets::closable(ui, FRESHNESS_KEY);
+    let body_rect = if bar { egui::Rect::from_min_max(full.min, egui::pos2(full.right(), bar_rect.top() - bar_gap)) } else { full };
     ui.advance_cursor_after_rect(full);
     if bar {
+        crate::layout_dump::mark(ui, "legend", bar_rect);
         let mut foot = ui.new_child(egui::UiBuilder::new().id_salt("market-feed-bar").max_rect(bar_rect).layout(egui::Layout::top_down(egui::Align::Min)));
         legend_footer(&mut foot, 0.0);
     }
@@ -4768,8 +4771,11 @@ fn tile_columns(n: usize, w: f32, h: f32, gap: f32) -> usize {
     n.div_ceil(n.div_ceil(cols))
 }
 
-/// Goods rows a tile always shows: lower than that, the tiles keep their height and their area scrolls.
+/// Goods rows a tile in rows of tiles always shows: lower than that, the tiles keep their height and their area scrolls.
 const TILE_ROWS: f32 = 5.0;
+/// Goods rows a single row of tiles keeps at least: it takes the height there is and its tables scroll in it, so this is
+/// only for a window too low for even that.
+const TILE_LEAST_ROWS: f32 = 2.0;
 /// A tile's own room around its table: the card's margins (12 above, 8 below), its two-line head (a 24-pt name line,
 /// 2, the 26-pt facts line) and the 4 and the spacing under it.
 const TILE_CHROME_H: f32 = 12.0 + HEAD_LINE_H + 2.0 + 26.0 + 4.0 + 8.0 + 8.0;
@@ -4798,9 +4804,22 @@ fn tile_row_h(dense: bool, two_line: bool) -> (f32, f32) {
 /// The lowest a tile gets: its head, the table's heading and [`TILE_ROWS`] rows (two-line ones when its names wrap),
 /// `gap` apart (the theme's spacing; dense rows have [`DENSE_GAP`]).
 fn tile_floor(dense: bool, two_line: bool, gap: f32) -> f32 {
+    tile_with_rows(dense, two_line, gap, TILE_ROWS)
+}
+
+/// A tile's height with its head, the table's heading and `rows` goods rows.
+fn tile_with_rows(dense: bool, two_line: bool, gap: f32, rows: f32) -> f32 {
     let (head, row) = tile_row_h(dense, two_line);
     let gap = if dense { DENSE_GAP } else { gap };
-    TILE_CHROME_H + head + gap + TILE_ROWS * (row + gap)
+    TILE_CHROME_H + head + gap + rows * (row + gap)
+}
+
+/// A tile's height when `rows` rows of tiles share `h`, `gap` apart. Two rows or more keep `floor` each (a tile with
+/// [`TILE_ROWS`] goods) and their area scrolls; one row takes the height there is, its tables scrolling inside the tiles,
+/// as scrolling the page would only show a tile's lower half. `least` is that row's own floor, for a window too low.
+fn tile_height(h: f32, rows: usize, gap: f32, floor: f32, least: f32) -> f32 {
+    let share = (h - gap * (rows.max(1) as f32 - 1.0)) / rows.max(1) as f32;
+    share.max(if rows <= 1 { least } else { floor })
 }
 
 /// Whether the Station tab is short of room for `n` markets in `w` × `h` (the tab's content, under its tabs): when the
@@ -5473,7 +5492,7 @@ fn market_tiles(ui: &mut Ui, gs: &GameState, st: &mut MarketUi) -> Option<Nav> {
     let row_gap = ui.spacing().item_spacing.y;
     // Decided as if no text were closed: closing the legend under the markets (or the sentence under the card) only
     // gives the markets more rows, and never turns dense rows back into roomy ones, which would show fewer.
-    let legend_gone = foot_full(ui, room.width()) * (1.0 - widgets::closable(ui, FRESHNESS_KEY));
+    let legend_gone = (foot_full(ui, room.width()) + widgets::GAP) * (1.0 - widgets::closable(ui, FRESHNESS_KEY));
     let compact = station_compact(n, room.width(), room.height() - legend_gone, widgets::GAP, row_gap);
     let what = if n >= 2 {
         "The markets side by side, read again every ten seconds: where two or more trade a good, the cheapest to buy and the best price to sell are marked. A column heading sorts them all."
@@ -5575,14 +5594,16 @@ fn market_tiles(ui: &mut Ui, gs: &GameState, st: &mut MarketUi) -> Option<Nav> {
     let beside = TILE_PAD_W + ui.spacing().scroll.allocated_width();
     let cols = fit_columns(n, tile_columns(n, area.width(), area.height(), gap), inner_w, gap, beside, widths, compact);
     let rows = n.div_ceil(cols);
-    // The narrowest tile sets the floor (its names may take two lines): every tile shows its five rows.
+    // The narrowest tile sets the floor (its names may take two lines): in rows of tiles every tile shows its five rows,
+    // and one row takes the height there is.
     let narrowest = (inner_w - gap * (cols as f32 - 1.0)) / cols as f32;
     let two_line = tile_cols(narrowest - beside, widths, compact).two_line;
-    let tile_h = ((area.height() - gap * (rows as f32 - 1.0)) / rows as f32).max(tile_floor(compact, two_line, row_gap));
+    let least = tile_with_rows(compact, two_line, row_gap, TILE_LEAST_ROWS);
+    let tile_h = tile_height(area.height(), rows, gap, tile_floor(compact, two_line, row_gap), least);
     let content_h = tile_h * rows as f32 + gap * (rows as f32 - 1.0);
     let mut sort = TableSort::load(ui, "db-market");
     let mut acted: Option<(u64, TileAction)> = None;
-    // Too many rows for the height: the tiles keep a usable height and the area scrolls.
+    // Too many rows of tiles for the height: the tiles keep a usable height and the area scrolls.
     widgets::page_scroll(ui, "station-tiles-scroll", |ui| {
         let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), content_h), egui::Sense::hover());
         for (i, id) in tiles.iter().enumerate() {
@@ -7297,6 +7318,26 @@ mod tests {
         assert_eq!(tile_floor(true, false, 8.0), TILE_CHROME_H + 28.0 + DENSE_GAP + 5.0 * (24.0 + DENSE_GAP));
         assert!(tile_floor(true, false, 8.0) < roomy);
         assert!(tile_floor(false, true, 8.0) > roomy);
+    }
+
+    /// One row of tiles takes the height there is, down to a head and two goods rows, its tables scrolling inside; rows of
+    /// tiles keep five goods rows each and their area scrolls. (One market in a 1000 × 760 window under the Roomy header
+    /// had 264 points and kept the floor's 338, running under the legend.)
+    #[test]
+    fn one_row_of_tiles_fits_the_room() {
+        let floor = tile_floor(false, false, 8.0);
+        let least = tile_with_rows(false, false, 8.0, TILE_LEAST_ROWS);
+        assert_eq!(least, TILE_CHROME_H + 36.0 + 8.0 + 2.0 * (34.0 + 8.0));
+        assert!(least < floor);
+        // One row: the room, whatever it is above the least.
+        assert_eq!(tile_height(264.0, 1, 16.0, floor, least), 264.0);
+        assert_eq!(tile_height(700.0, 1, 16.0, floor, least), 700.0);
+        assert_eq!(tile_height(100.0, 1, 16.0, floor, least), least);
+        assert_eq!(tile_height(264.0, 0, 16.0, floor, least), 264.0);
+        // Rows of tiles: each a share of the room, never below the floor.
+        assert_eq!(tile_height(1016.0, 2, 16.0, floor, least), 500.0);
+        assert_eq!(tile_height(500.0, 2, 16.0, floor, least), floor);
+        assert_eq!(tile_height(500.0, 3, 16.0, floor, least), floor);
     }
 
     #[test]
