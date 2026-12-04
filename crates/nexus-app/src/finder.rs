@@ -51,8 +51,9 @@ pub struct SellStop {
 pub struct SellPlan {
     /// Best single stations, most credits first.
     pub stops: Vec<SellStop>,
-    /// Best buyers per commodity.
-    pub per_item: Vec<(String, i64, Vec<CommodityHit>)>,
+    /// Per commodity: its name, the tonnes in the hold, its three best buyers, and the best-paying buyer in range whose
+    /// demand takes all those tonnes (`None` when none does).
+    pub per_item: Vec<(String, i64, Vec<CommodityHit>, Option<CommodityHit>)>,
 }
 
 /// Where to sell the hold: the best buyers of each commodity within `radius_ly`, and the stations
@@ -83,7 +84,14 @@ pub fn sell_plan(db: &GalaxyDb, origin: [f64; 3], hold: &[Line], min_pad: Option
             stop.total += tons * h.price;
             stop.lines.push((name.clone(), tons, h.price));
         }
-        per_item.push((name.clone(), *count, hits.into_iter().take(3).collect()));
+        // The best buyer that takes the whole lot: among these, or else (when the search stopped at its limit, so there
+        // are more) the best-paying one whose demand is that high.
+        let whole = match hits.iter().find(|h| h.quantity >= *count) {
+            Some(h) => Some(h.clone()),
+            None if hits.len() < q.limit => None,
+            None => db.search_commodity(&CommodityQuery { min_quantity: (*count).max(1), limit: 1, ..q }).map_err(|e| e.to_string())?.into_iter().next(),
+        };
+        per_item.push((name.clone(), *count, hits.into_iter().take(3).collect(), whole));
     }
     let mut stops: Vec<SellStop> = stops.into_values().collect();
     stops.sort_by_key(|s| std::cmp::Reverse(s.total));
@@ -618,6 +626,12 @@ mod tests {
         assert_eq!(plan.stops[0].total, 100 * 55_000 + 50 * 5_000);
         assert_eq!(plan.stops[1].total, 80 * 60_000, "limited by Alpha's demand");
         assert_eq!(plan.per_item[0].2[0].station, "Alpha Port", "best gold price");
+        // Alpha wants 80 of the 100 t: Beta is the best buyer that takes the whole lot. Silver's best takes all of it.
+        assert_eq!(plan.per_item[0].3.as_ref().map(|h| h.station.as_str()), Some("Beta Hub"));
+        assert_eq!(plan.per_item[1].3.as_ref().map(|h| h.station.as_str()), Some("Beta Hub"));
+        // 2,000 t of gold: nobody in range wants that much.
+        let big = sell_plan(db, [0.0; 3], &[("gold".to_string(), "Gold".to_string(), 2_000)], None, 50.0, 24.0).unwrap();
+        assert!(big.per_item[0].3.is_none());
 
         // 500 t of steel with a 200 t hold: Alpha's 100 t is not enough, Beta is the nearest real supplier.
         let s = suppliers(db, [0.0; 3], &[("steel".to_string(), "Steel".to_string(), 500)], None, 200, 24.0).unwrap();

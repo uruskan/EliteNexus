@@ -13,9 +13,19 @@ the summary it opens with (the lines before its first group), with a link to the
   title large with its line under it and the toolbar at its right, and the page's tabs under that as words with the
   one you're on underlined in orange, on as many rows as they need, never under More. A settings file that says
   Automatic, or Compact, keeps the bar; one that says Roomy gets the new Roomy header.
+- **Market › Sell my cargo warns when the best buyer wants less than you carry**: in Best buyer per commodity, a
+  demand below the tonnes in your hold shows in yellow with a warning sign. Its tooltip says how many of your tonnes
+  that buyer wants, that the price it pays falls once its demand is met, and which buyer in range takes the whole lot,
+  at what price, or that none does.
 
 ### Fixed
 
+- **Market › Station: one or two markets ran under the legend in a low window**: a single row of markets kept the
+  height of five goods rows even when the window couldn't give it, so a market ran past the bottom with its rows under
+  the freshness legend (one market in a 1000 × 760 window under the Roomy header, for one). A single row now takes the
+  height there is and its goods scroll inside the market; markets in rows of two or more keep five rows each and
+  scroll as before. The markets and the Markets list also end 16 points above the legend now, as the page's other
+  blocks are apart.
 - **Market's lists ran 11 points past the cards above them**: on Find commodity, Abnormal prices, Run planner,
   Trade routes, Services, Mining hotspots, Sell my cargo and Price alerts, a list's card ended to the right of the
   header and the filters. It now ends with them.
