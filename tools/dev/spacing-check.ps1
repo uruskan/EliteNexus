@@ -11,13 +11,16 @@
 #   powershell -File tools\dev\spacing-check.ps1 -Only Fleet -Sizes 1000x760 -Keep
 # -Exe: the build to run (default: $env:CARGO_TARGET_DIR or target, release then debug). Its data folder is its own.
 # -Only: one page. -Sizes: window sizes. -Out: where the PNGs and JSON go (default target\shots\spacing).
-# -Keep: keep the PNGs and JSON of passing views too.
+# -Keep: keep the PNGs and JSON of passing views too. -Roomy: the same views under the Roomy header (Settings >
+# Display > Header and tabs), from a data folder of its own under -Out (ELITE_NEXUS_HOME) whose settings.json says
+# "roomy": that folder has no market database, so Market's views show it empty.
 param(
     [string]$Exe = "",
     [string]$Only = "",
     [string[]]$Sizes = @("1600x1000", "1000x760"),
     [string]$Out = "",
-    [switch]$Keep
+    [switch]$Keep,
+    [switch]$Roomy
 )
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if ($Exe -eq "") {
@@ -31,6 +34,13 @@ New-Item -ItemType Directory -Force -Path $Out | Out-Null
 [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'BelowNormal'
 # The screenshot run's remembered tabs would carry one view's state into the next.
 $state = Join-Path (Split-Path -Parent $Exe) 'nexus-data\screenshot-ui-state.ron'
+if ($Roomy) {
+    $home_ = Join-Path $Out 'roomy-home'
+    New-Item -ItemType Directory -Force -Path $home_ | Out-Null
+    [IO.File]::WriteAllText((Join-Path $home_ 'settings.json'), '{"header":"roomy"}')
+    $env:ELITE_NEXUS_HOME = $home_
+    $state = Join-Path $home_ 'screenshot-ui-state.ron'
+}
 
 # Page|Tab: every view that needs no Spansh (AGENTS.md > Checking the UI). Ask is left out: its conversation is a
 # chat, not blocks.
@@ -104,6 +114,9 @@ function Test-View($view, $json) {
     if (-not $head -or $top.Count -eq 0) { return $fails }
     $wide = [double]$meta.window[0] -ge 1180
     $under = if ($meta.compact) { 12 } else { 16 }
+    # The Roomy header (Settings > Display > Header and tabs) marks its title block and its tabs as the header: content
+    # starts 16 under its tabs, 24 under the title block on a page without tabs.
+    if ($meta.header -eq 'Roomy' -and -not ($rects | Where-Object { $_.kind -eq 'tabs' -and (Test-Holds $head $_) })) { $under = 24 }
     # Where content starts, unless the page is scrolled (screenshot tabs that scroll down).
     $first = $top | Sort-Object y0 | Select-Object -First 1
     $from = if ($banners) { $banners.y1 } else { $head.y1 }

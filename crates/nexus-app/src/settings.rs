@@ -22,7 +22,7 @@ pub struct Settings {
     pub tts_voice: String,
     pub toast_seconds: f32,
     pub ui_scale: f32,
-    /// Settings › Display › Header and tabs: compact in a small window (Automatic), always, or never.
+    /// Settings › Display › Header and tabs: the header bar (Compact, the default) or the tall header (Roomy).
     pub header: HeaderSize,
     /// Settings › Display › Sidebar, and the arrow on the sidebar's edge: page names, icons only, or by the window.
     pub sidebar: SidebarSize,
@@ -108,35 +108,36 @@ impl AiSettings {
     }
 }
 
-/// The page header and its tabs: roomy (a 28-pt title over a line, tabs 40 high that wrap) or compact (one line, tabs
-/// 32 high on one row with a More menu). Automatic is compact in a small window ([`HeaderSize::compact`]).
+/// The page header (Settings › Display › Header and tabs). Compact, the default: the header bar, the title with the
+/// page's tabs as pills in one panel, tighter with More in a small window ([`HeaderSize::compact`]). Roomy: a 28-pt
+/// title over its line, the page's tabs under it as underline tabs that wrap onto as many rows as they need.
+/// Files from before 0.9.0-beta.2 may say "automatic" (what Compact does now): that, and any value this version
+/// doesn't know, reads as Compact.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum HeaderSize {
-    Compact,
     Roomy,
-    /// Last, so that a value this version doesn't know reads as Automatic.
+    /// Last, so that "automatic" and any value this version doesn't know read as the bar.
     #[default]
     #[serde(other)]
-    Automatic,
+    Compact,
 }
 
 impl HeaderSize {
-    /// Automatic is compact in a window less than this many points wide: the 11 tabs of Market don't fit on one row
-    /// beside the sidebar there, and the header's capsule crowds the title.
+    /// The bar is compact in a window less than this many points wide: the 11 tabs of Market don't fit on one row
+    /// beside the sidebar there, and the bar's capsule crowds the title.
     pub const COMPACT_BELOW_WIDTH: f32 = 1200.0;
-    /// Automatic is compact in a window less than this many points high: a 1366x768 or 1440x900 screen less its
-    /// taskbar and title bar, where the roomy header and tabs take a quarter of the height.
+    /// The bar is compact in a window less than this many points high: a 1366x768 or 1440x900 screen less its
+    /// taskbar and title bar.
     pub const COMPACT_BELOW_HEIGHT: f32 = 900.0;
 
-    /// Whether the header and tabs are compact in a window `window` points big. Points, not pixels: text at 125 %
-    /// leaves fewer points, so it counts as a smaller window. The answer depends on the size alone, so it can't flip
-    /// back and forth while the window is dragged: the same size always gets the same answer.
+    /// Whether the header and tabs are compact in a window `window` points big: the bar in a small window, Roomy never.
+    /// Points, not pixels: text at 125 % leaves fewer points, so it counts as a smaller window. The answer depends on
+    /// the size alone, so it can't flip back and forth while the window is dragged.
     pub fn compact(self, window: egui::Vec2) -> bool {
         match self {
-            HeaderSize::Compact => true,
             HeaderSize::Roomy => false,
-            HeaderSize::Automatic => window.x < Self::COMPACT_BELOW_WIDTH || window.y < Self::COMPACT_BELOW_HEIGHT,
+            HeaderSize::Compact => window.x < Self::COMPACT_BELOW_WIDTH || window.y < Self::COMPACT_BELOW_HEIGHT,
         }
     }
 }
@@ -302,7 +303,7 @@ impl Default for Settings {
             tts_voice: String::new(),
             toast_seconds: 7.0,
             ui_scale: 1.0,
-            header: HeaderSize::Automatic,
+            header: HeaderSize::Compact,
             sidebar: SidebarSize::Automatic,
             high_value_threshold: 1_000_000,
             auto_copy_next_system: true,
@@ -651,20 +652,25 @@ mod tests {
     }
 
     #[test]
-    fn header_size_is_read_and_old_files_are_automatic() {
+    fn header_size_is_read_and_old_files_get_the_bar() {
         let read = |json: &str| serde_json::from_str::<Settings>(json).map(|s| s.header).ok();
-        assert_eq!(read("{}"), Some(HeaderSize::Automatic));
+        assert_eq!(read("{}"), Some(HeaderSize::Compact));
         assert_eq!(read(r#"{"header":"compact"}"#), Some(HeaderSize::Compact));
+        // The old Automatic is what the bar does now.
+        assert_eq!(read(r#"{"header":"automatic"}"#), Some(HeaderSize::Compact));
         assert_eq!(read(r#"{"header":"roomy"}"#), Some(HeaderSize::Roomy));
-        // A value a newer version might write reads as Automatic, not as a broken settings file.
-        assert_eq!(read(r#"{"header":"tiny"}"#), Some(HeaderSize::Automatic));
-        let json = serde_json::to_string(&Settings { header: HeaderSize::Roomy, ..Settings::default() }).unwrap_or_default();
-        assert!(json.contains(r#""header":"roomy""#), "{json}");
+        // A value a newer version might write reads as the bar, not as a broken settings file.
+        assert_eq!(read(r#"{"header":"tiny"}"#), Some(HeaderSize::Compact));
+        for (size, text) in [(HeaderSize::Roomy, "roomy"), (HeaderSize::Compact, "compact")] {
+            let json = serde_json::to_string(&Settings { header: size, ..Settings::default() }).unwrap_or_default();
+            assert!(json.contains(&format!(r#""header":"{text}""#)), "{json}");
+            assert_eq!(read(&json), Some(size), "{json}");
+        }
     }
 
     #[test]
-    fn automatic_header_is_compact_in_a_small_window() {
-        let auto = |w: f32, h: f32| HeaderSize::Automatic.compact(egui::vec2(w, h));
+    fn the_bar_is_compact_in_a_small_window() {
+        let auto = |w: f32, h: f32| HeaderSize::Compact.compact(egui::vec2(w, h));
         // Roomy: full HD and the maintainer's 1600x1000 stay as they were.
         assert!(!auto(1920.0, 1080.0));
         assert!(!auto(1920.0, 1009.0), "full HD maximised, less the taskbar and title bar");
@@ -689,9 +695,9 @@ mod tests {
                 assert_eq!(auto(w, h), first);
             }
         }
-        // Forced, the window doesn't matter.
-        assert!(HeaderSize::Compact.compact(egui::vec2(3840.0, 2160.0)));
+        // Roomy is never compact: its tabs wrap, with no More, in any window.
         assert!(!HeaderSize::Roomy.compact(egui::vec2(800.0, 600.0)));
+        assert!(!HeaderSize::Roomy.compact(egui::vec2(3840.0, 2160.0)));
     }
 
     #[test]

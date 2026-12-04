@@ -78,6 +78,8 @@ pub struct NexusApp {
     /// `--tab sidebar-full` / `sidebar-icons` (`-hover`: the edge's arrow drawn hovered): the sidebar for a screenshot,
     /// never saved.
     sidebar_shot: Option<(crate::settings::SidebarSize, bool)>,
+    /// `--tab header-roomy`: the Roomy header for a screenshot, never saved.
+    header_shot: Option<crate::settings::HeaderSize>,
     data_dir: PathBuf,
     page: Page,
     toasts: Vec<Toast>,
@@ -261,6 +263,8 @@ impl NexusApp {
                 _ => None,
             }
         });
+        // `--tab header-roomy`: the Roomy header for a screenshot, never saved.
+        let header_shot = shot.as_ref().and(ov.tab.as_deref()).filter(|t| *t == "header-roomy").map(|_| crate::settings::HeaderSize::Roomy);
         NexusApp {
             core,
             settings,
@@ -268,6 +272,7 @@ impl NexusApp {
             settings_read_only,
             cap_action: None,
             sidebar_shot,
+            header_shot,
             data_dir,
             page,
             // `--demo` screenshots show one banner so its design can be checked.
@@ -502,6 +507,7 @@ impl NexusApp {
                 "zoom": ctx.zoom_factor(),
                 "pixels_per_point": ctx.pixels_per_point(),
                 "compact": widgets::compact(ctx),
+                "header": format!("{:?}", self.header_shot.unwrap_or(self.settings.header)),
                 "sidebar": format!("{:?}", self.sidebar_shot.map_or(self.settings.sidebar, |s| s.0)),
                 "sidebar_wide": self.sidebar_shot.map_or(self.settings.sidebar, |s| s.0).full(window.width()),
             });
@@ -679,6 +685,10 @@ impl NexusApp {
     /// `widgets::page_tabs` this frame. The bar's height comes from the tabs' labels, known before the page draws, so it
     /// is right in the frame a page or tab changes.
     fn page_header(&mut self, ui: &mut Ui, title: &str, line: &str, about: &str, tabs: Option<widgets::BarTabs>) {
+        if self.header() == crate::settings::HeaderSize::Roomy {
+            self.roomy_header(ui, title, line, about, tabs);
+            return;
+        }
         let status = self.core.status.read().clone();
         let ctx = ui.ctx().clone();
         let compact = widgets::compact(&ctx);
@@ -729,45 +739,7 @@ impl NexusApp {
         {
             let ui = &mut right;
             ui.spacing_mut().item_spacing.x = space::S8;
-            {
-                // The alert history, at the far right as macOS keeps its notifications.
-                let unseen = self.alert_history.unseen();
-                let tip = match unseen {
-                    0 => "Alerts: every banner shown since Elite Nexus started, newest first, with its time".to_string(),
-                    1 => "1 new alert since you last looked. Click for the alert history.".to_string(),
-                    n => format!("{n} new alerts since you last looked. Click for the alert history."),
-                };
-                let bell = toolbar_button(ui, icon::BELL, &tip, self.alert_history.is_open(), unseen > 0);
-                if bell.clicked() {
-                    self.alert_history.toggle();
-                }
-                self.alert_history.show(&bell);
-                let ov = &mut self.settings.overlay;
-                // Wayland doesn't let a window keep itself above the others; XWayland does.
-                let wayland = cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
-                let tip = match (ov.enabled, wayland) {
-                    (true, _) => "Overlay on: the island at the top of the game's screen. Click to switch it off.",
-                    (false, true) => {
-                        "Overlay: a small island at the top of the game's screen that says what's going on. Wayland doesn't let apps stay on top: to keep it above the game, start Elite Nexus as WAYLAND_DISPLAY= ./EliteNexus (it then runs through XWayland)."
-                    }
-                    (false, false) => "Overlay: a small island at the top of the game's screen that says what's going on",
-                };
-                if toolbar_button(ui, icon::PICTURE_IN_PICTURE, tip, ov.enabled, false).clicked() {
-                    ov.enabled = !ov.enabled;
-                    self.settings_dirty = Some(Instant::now());
-                }
-                if ov.enabled {
-                    let (glyph, tip) = if ov.locked {
-                        (icon::LOCK_SIMPLE, "Locked: clicks go to the game. Click to unlock the overlay, then drag it where you want it.")
-                    } else {
-                        (icon::LOCK_SIMPLE_OPEN, "Unlocked: drag the overlay to move it, or click it to open its page here. Click to lock it again.")
-                    };
-                    if toolbar_button(ui, glyph, tip, !ov.locked, false).clicked() {
-                        ov.locked = !ov.locked;
-                        self.settings_dirty = Some(Instant::now());
-                    }
-                }
-            }
+            self.toolbar_buttons(ui);
             // The capsule as long as the room beside the title lets it be: shorter credits to keep the line beside the
             // title whole, and shorter still to keep the title whole. On one row everything fits at its natural width.
             let beside_one = title_w + line_w + if one_row { tabs_need } else { 0.0 };
@@ -819,6 +791,115 @@ impl NexusApp {
         // Done once the page has drawn ([`Self::apply_cap_action`]): opening another page here would draw its body
         // under this page's bar for a frame.
         self.cap_action = action;
+    }
+
+    /// Settings › Display › Header and tabs as it applies this frame: a screenshot's `--tab header-roomy` wins.
+    fn header(&self) -> crate::settings::HeaderSize {
+        self.header_shot.unwrap_or(self.settings.header)
+    }
+
+    /// The Roomy header (Settings › Display › Header and tabs; docs/DESIGN.md, Page anatomy): no panel; the title in
+    /// `PAGE_TITLE` with its line under it, the toolbar capsule and the round buttons at the right, then the page's
+    /// tabs as underline tabs ([`widgets::tabs`]) on as many rows as they need, never More (Roomy is never
+    /// [`widgets::compact`]). The line is the commander's figures where the page has them, otherwise what the page is,
+    /// unless Hide explanations is on (then that is in the title's tooltip). The title block is two lines high on every
+    /// page, so a line that comes and goes moves nothing. The tabs are drawn here, in the header's flow, and the click
+    /// goes to the page's `widgets::page_tabs` this frame as the bar's does; their rows follow the width alone.
+    fn roomy_header(&mut self, ui: &mut Ui, title: &str, line: &str, about: &str, tabs: Option<widgets::BarTabs>) {
+        let status = self.core.status.read().clone();
+        let ctx = ui.ctx().clone();
+        let figures = title_line(line, about).0;
+        let hide = crate::texts::read(&ctx, |t| t.hide_explanations);
+        let shown = if !figures.is_empty() { figures } else if hide { "" } else { about };
+        let tip = if shown == about { "" } else { about };
+        let w = (ui.available_width() - widgets::GUTTER).max(0.0);
+        ui.add_space(NO_BAR_TOP);
+        let (head, _) = ui.allocate_exact_size(Vec2::new(w, roomy_head_h()), Sense::hover());
+        let width = |text: &str, look: Role| ui.painter().layout_job(LayoutJob::single_section(text.to_owned(), look.format())).size().x;
+        let title_w = width(title, role::PAGE_TITLE);
+        let lines_w = title_w.max(width(shown, role::BODY));
+        let action;
+        let mut right = ui.new_child(egui::UiBuilder::new().max_rect(head).layout(Layout::right_to_left(Align::Center)));
+        {
+            let ui = &mut right;
+            ui.spacing_mut().item_spacing.x = space::S8;
+            self.toolbar_buttons(ui);
+            // The capsule as long as the room beside the title lets it be: shorter credits to keep the line under the
+            // title whole, and shorter still to keep the title whole.
+            let fits = |items: &[CapItem], beside: f32| capsule_width(ui, items) <= ui.available_width() - beside - space::S16;
+            let mut items = self.toolbar_items(&status, 0, false);
+            if !fits(&items, lines_w) {
+                items = self.toolbar_items(&status, 1, false);
+            }
+            if !fits(&items, title_w) {
+                items = self.toolbar_items(&status, 2, false);
+            }
+            action = toolbar_capsule(ui, &items);
+        }
+        let room = Rect::from_min_max(head.min, egui::pos2((right.min_rect().left() - space::S16).max(head.left()), head.bottom()));
+        let mut left = ui.new_child(egui::UiBuilder::new().max_rect(room).layout(Layout::top_down(Align::Min)));
+        {
+            let ui = &mut left;
+            ui.spacing_mut().item_spacing.y = ROOMY_LINE_GAP;
+            let t = ui.add(egui::Label::new(role::PAGE_TITLE.text(title)).truncate());
+            if !tip.is_empty() {
+                t.on_hover_text(tip);
+            }
+            if !shown.is_empty() {
+                ui.add(egui::Label::new(role::BODY.with_color(pal::DIM).text(shown)).truncate());
+            }
+        }
+        let mut bottom = head.bottom();
+        ui.add_space(ROOMY_UNDER_HEAD - ui.spacing().item_spacing.y);
+        if let Some(t) = &tabs {
+            bottom = roomy_tabs(ui, t, w);
+        }
+        // For tools/dev/spacing-check.ps1, as the bar marks itself: the title block and the tabs under it.
+        crate::layout_dump::mark(ui, "header", Rect::from_min_max(head.min, egui::pos2(head.left() + w, bottom)));
+        // Toasts start under the header, as they start under the bar.
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("header-bar-bottom"), bottom));
+        self.cap_action = action;
+    }
+
+    /// The round buttons at the header's right, right to left: the alert history, the overlay and its lock.
+    fn toolbar_buttons(&mut self, ui: &mut Ui) {
+        // The alert history, at the far right as macOS keeps its notifications.
+        let unseen = self.alert_history.unseen();
+        let tip = match unseen {
+            0 => "Alerts: every banner shown since Elite Nexus started, newest first, with its time".to_string(),
+            1 => "1 new alert since you last looked. Click for the alert history.".to_string(),
+            n => format!("{n} new alerts since you last looked. Click for the alert history."),
+        };
+        let bell = toolbar_button(ui, icon::BELL, &tip, self.alert_history.is_open(), unseen > 0);
+        if bell.clicked() {
+            self.alert_history.toggle();
+        }
+        self.alert_history.show(&bell);
+        let ov = &mut self.settings.overlay;
+        // Wayland doesn't let a window keep itself above the others; XWayland does.
+        let wayland = cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+        let tip = match (ov.enabled, wayland) {
+            (true, _) => "Overlay on: the island at the top of the game's screen. Click to switch it off.",
+            (false, true) => {
+                "Overlay: a small island at the top of the game's screen that says what's going on. Wayland doesn't let apps stay on top: to keep it above the game, start Elite Nexus as WAYLAND_DISPLAY= ./EliteNexus (it then runs through XWayland)."
+            }
+            (false, false) => "Overlay: a small island at the top of the game's screen that says what's going on",
+        };
+        if toolbar_button(ui, icon::PICTURE_IN_PICTURE, tip, ov.enabled, false).clicked() {
+            ov.enabled = !ov.enabled;
+            self.settings_dirty = Some(Instant::now());
+        }
+        if ov.enabled {
+            let (glyph, tip) = if ov.locked {
+                (icon::LOCK_SIMPLE, "Locked: clicks go to the game. Click to unlock the overlay, then drag it where you want it.")
+            } else {
+                (icon::LOCK_SIMPLE_OPEN, "Unlocked: drag the overlay to move it, or click it to open its page here. Click to lock it again.")
+            };
+            if toolbar_button(ui, glyph, tip, !ov.locked, false).clicked() {
+                ov.locked = !ov.locked;
+                self.settings_dirty = Some(Instant::now());
+            }
+        }
     }
 
     /// What a click in the header bar's capsule (or a notice under it) asked for, done after the page has drawn this
@@ -1446,6 +1527,30 @@ const BAR_ROW_GAP: f32 = 4.0;
 /// Where the second row of tabs starts: a pill's own room left of the title, so the first pill's text lines up under it.
 const BAR_TABS_LEFT: f32 = BAR_PAD_L - 12.0;
 
+/// Between the Roomy header's title and the line under it.
+const ROOMY_LINE_GAP: f32 = 2.0;
+/// Under the Roomy header's title block, to its tabs or, on a page without tabs, to the content: more than the 16
+/// between blocks, because the title block is a heading with no panel around it and needs the air to read as one.
+const ROOMY_UNDER_HEAD: f32 = space::S24;
+
+/// The Roomy header's title block: the title and its line, or the round buttons if taller. The same on every page.
+fn roomy_head_h() -> f32 {
+    (role::PAGE_TITLE.line + ROOMY_LINE_GAP + role::BODY.line).max(CAP_H)
+}
+
+/// The Roomy header's tabs, `w` wide: underline tabs on as many rows as they need, the clicked one handed to the
+/// page's `widgets::page_tabs` this frame, then the gap the content starts under. Returns the tabs' bottom.
+fn roomy_tabs(ui: &mut Ui, tabs: &widgets::BarTabs, w: f32) -> f32 {
+    let options: Vec<(usize, &str)> = tabs.labels.iter().copied().enumerate().collect();
+    let row = ui.scope(|ui| {
+        ui.set_max_width(w);
+        widgets::tabs(ui, tabs.selected, &options)
+    });
+    widgets::set_bar_click(ui.ctx(), row.inner);
+    widgets::page_gap(ui);
+    row.response.rect.bottom()
+}
+
 /// What differs between the roomy and the compact bar: the room above and below its rows, and the gap under it.
 struct BarMetrics {
     pad_y: f32,
@@ -2011,7 +2116,7 @@ impl NexusApp {
         // Compact header and tabs (Settings › Display › Header and tabs): the window's size in points decides
         // Automatic; the header bar and widgets::tabs read it from the context this frame. The header bar's top is level
         // with the sidebar's, 10 from the window's top.
-        let compact = self.settings.header.compact(ctx.content_rect().size());
+        let compact = self.header().compact(ctx.content_rect().size());
         widgets::set_compact(&ctx, compact);
         egui::CentralPanel::default()
             .frame(Frame::new().fill(pal::WINDOW).inner_margin(Margin { left: side, right: side, top: 10, bottom: 16 }))
@@ -2173,6 +2278,92 @@ mod tests {
         // Reload journals or another journal folder: the app forgets the count.
         last = None;
         assert!(!jumped(&mut last, "F1", 5000), "another folder's journals, with more jumps");
+    }
+
+    /// How many rows of tabs the Roomy header gives Market's 11 tabs `w` wide, and how far down the content starts
+    /// under them (from the tabs' top).
+    fn roomy_rows(ctx: &egui::Context, w: f32) -> (usize, f32) {
+        let tabs = crate::widgets::bar_tabs(&crate::pages::market::TABS, crate::pages::market::TABS[0].0);
+        let mut got = (0, 0.0);
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            // Roomy is never compact: no More, whatever the window.
+            crate::widgets::set_compact(ui.ctx(), false);
+            let top = ui.cursor().top();
+            let bottom = super::roomy_tabs(ui, &tabs, w);
+            got = (((bottom - top) / 40.0).round() as usize, ui.cursor().top() - top);
+        });
+        out.textures_delta.clear();
+        got
+    }
+
+    /// Roomy's tabs wrap onto as many rows as they need, never More, and their rows follow the width alone: a window
+    /// dragged narrower and wider gets the same rows at the same width, fewer (never more) as it widens. The content
+    /// starts one gap under the last row.
+    #[test]
+    fn roomy_tabs_wrap_by_the_width_alone() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let widths: Vec<f32> = (40..=170).map(|n| n as f32 * 10.0).collect();
+        let first: Vec<usize> = widths.iter().map(|w| roomy_rows(&ctx, *w).0).collect();
+        // Wider never means more rows.
+        assert!(first.windows(2).all(|p| p[1] <= p[0]), "{first:?}");
+        // Market on one row in a wide window, on several in a narrow one (1000x760: 862 points beside the rail).
+        assert_eq!(roomy_rows(&ctx, 1500.0).0, 1);
+        assert!(roomy_rows(&ctx, 862.0).0 >= 2, "{}", roomy_rows(&ctx, 862.0).0);
+        assert!(roomy_rows(&ctx, 400.0).0 >= 4);
+        // Dragged back and forth: the same width, the same rows.
+        for _ in 0..2 {
+            let back: Vec<usize> = widths.iter().rev().map(|w| roomy_rows(&ctx, *w).0).collect();
+            assert_eq!(back.iter().rev().copied().collect::<Vec<_>>(), first);
+        }
+        // The content starts 16 under the tabs, whatever their rows.
+        for w in [400.0, 862.0, 1500.0] {
+            let (rows, used) = roomy_rows(&ctx, w);
+            assert_eq!(used, rows as f32 * 40.0 + crate::widgets::GAP, "at {w}");
+        }
+        // The title block is the same height on every page, line or not.
+        assert_eq!(super::roomy_head_h(), crate::theme::role::PAGE_TITLE.line + super::ROOMY_LINE_GAP + crate::theme::role::BODY.line);
+    }
+
+    /// A tab clicked in the Roomy header, on its second row too, reaches the page's `page_tabs` in the same frame,
+    /// which then draws nothing and takes no room.
+    #[test]
+    fn roomy_tab_click_reaches_the_page_in_the_same_frame() {
+        use crate::pages::market::{Tab, TABS};
+        use egui::{Event, PointerButton, Pos2};
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let tabs = crate::widgets::bar_tabs(&TABS, Tab::Database);
+        // Narrow, so the tabs wrap: the click goes to the first tab of the second row.
+        let w = 600.0;
+        let at = Pos2::new(10.0, 40.0 + 20.0);
+        let mut got = Vec::new();
+        let input = |events: Vec<Event>| egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0))),
+            events,
+            ..Default::default()
+        };
+        let press = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Default::default() };
+        for events in [vec![], vec![Event::PointerMoved(at), press(true)], vec![press(false)]] {
+            let mut out = ctx.run_ui(input(events), |ui| {
+                crate::widgets::clear_bar_click(ui.ctx());
+                crate::widgets::set_compact(ui.ctx(), false);
+                ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+                let tabs_top = ui.cursor().top();
+                let _ = super::roomy_tabs(ui, &tabs, w);
+                let before = ui.cursor().top();
+                let clicked = crate::widgets::page_tabs(ui, Tab::Database, &TABS);
+                assert_eq!(ui.cursor().top(), before, "page_tabs took room under the header's tabs");
+                got.push((clicked, tabs_top));
+            });
+            out.textures_delta.clear();
+        }
+        let clicked = got.last().and_then(|g| g.0);
+        assert!(clicked.is_some(), "{:?}", got.iter().map(|g| g.0.is_some()).collect::<Vec<_>>());
+        // Not the first row's first tab: the click landed on the second row.
+        assert_ne!(clicked, Some(TABS[0].0));
+        assert_eq!(got[0].0, None);
+        assert_eq!(got[1].0, None, "a press alone isn't a click");
     }
 }
 

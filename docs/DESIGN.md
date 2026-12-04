@@ -117,7 +117,7 @@ Inter, bundled, in its static weights. The canvas's 550 is Medium and its 650 is
 | Role | Size / line | Weight | Example |
 |---|---|---|---|
 | Figure | 40 / 44 | SemiBold, −0.03 em | `27.63 B Cr` |
-| Page title | 28 / 34 | SemiBold, −0.02 em | none since the header bar (the Kit shows it) |
+| Page title | 28 / 34 | SemiBold, −0.02 em | a page's title in the Roomy header (the Kit shows it) |
 | Page title, compact (`PAGE_TITLE_COMPACT`) | 20 / 26 | SemiBold, −0.015 em | none since the header bar |
 | Heading | 20 / 26 | SemiBold, −0.015 em | Kestrel Mk II; a page's title in its header bar |
 | Card title (panel) | 15 / 20 | SemiBold | Money in and out |
@@ -157,6 +157,10 @@ Inter, bundled, in its static weights. The canvas's 550 is Medium and its 650 is
 
 ## Page anatomy
 
+Settings › Display › Header and tabs (`settings::HeaderSize`) picks the header: Compact, the header bar below and the
+default at every window size, or Roomy, the tall header further down. Old files' `"automatic"` and any value this
+version doesn't know read as Compact.
+
 1. **Header bar** (`App::page_header`): one panel in the sidebar's material (`SIDEBAR`, `corner::SIDEBAR`), its top
    level with the sidebar's (10 from the window's edge), from the page's left edge to the right edge of the cards
    under it (`widgets::GUTTER` short of the page's); content starts 16 under it. Inside: 8 above and below, 20 at the
@@ -178,7 +182,7 @@ Inter, bundled, in its static weights. The canvas's 550 is Medium and its 650 is
    bar's height changes with the window, the page or a setting, never when the feed connects or data is sold. Which one is decided each frame (`widgets::bar_one_row`) and remembered per page: on
    two rows the bar goes back to one only with 24 pt to spare (`BAR_ROW_HYSTERESIS`), so a window dragged across the
    edge doesn't make it flap. The Station tab's filter row and legend end with the bar, as its markets do.
-   Too many for row 2, the tabs close up and then wrap inside the bar; roomy, none goes under More.
+   Too many for row 2, the tabs close up and then wrap inside the bar; in a large window none goes under More.
 
    Each page keeps its tabs as a `TABS` constant, so the bar knows them, and its height, before the page draws: the
    bar is the right height in the very frame a page or tab changes, and nothing under it jumps. The bar draws the
@@ -190,14 +194,29 @@ Inter, bundled, in its static weights. The canvas's 550 is Medium and its 650 is
    of 16, and on its second row the tabs that don't fit go into a menu opened by "More N" with a caret at the row's
    right end, in their order (the selected tab always shows, taking the last place when it would be in the menu);
    they never wrap. At 1000x760 Market's content starts 106 pt down, the Dashboard's 70. `widgets::compact` says
-   which this frame: the app resolves Settings › Display › Header and tabs (`settings::HeaderSize`: Automatic,
-   Compact, Roomy) at each frame's start. Automatic is compact in a window narrower than 1200 pt or lower than 900 pt
-   (`COMPACT_BELOW_WIDTH`, `COMPACT_BELOW_HEIGHT`), measured in points, so larger text counts as a smaller window; the
-   size alone decides, so it can't flip back and forth while a window is dragged. Ordinary tabs on their own (not in
-   a row of other controls) are one row 32 high there too (`tabs_compact`), with the same More menu.
+   which this frame: the app resolves Settings › Display › Header and tabs (`settings::HeaderSize`) at each frame's
+   start. The bar is compact in a window narrower than 1200 pt or lower than 900 pt (`COMPACT_BELOW_WIDTH`,
+   `COMPACT_BELOW_HEIGHT`), measured in points, so larger text counts as a smaller window; the size alone decides, so
+   it can't flip back and forth while a window is dragged. Ordinary tabs on their own (not in a row of other
+   controls) are one row 32 high there too (`tabs_compact`), with the same More menu.
 
-   Notices and the update banner sit under the bar, as wide as it; toasts start 12 under it. A view without the bar
-   (reading the journals, no commander yet) starts 18 lower, where the page started before.
+   **Roomy header** (`App::roomy_header`), when chosen: no panel. 28 from the window's top (18 under the bar's top),
+   the title in `role::PAGE_TITLE` with the line 2 under it in `role::BODY` `DIM`: the commander's figures where the
+   page has them, otherwise what the page is (`page_about`), which Hide explanations moves into the title's tooltip.
+   The block is 56 tall on every page, line or not, so nothing moves when a line comes or goes. At its right, centred
+   on it, the toolbar capsule and the round buttons, shortening as in the bar. 24 under it the page's tabs as underline
+   `tabs` (40 tall, the selected one in `TEXT` with the accent bar, a hairline under each row), as wide as the cards;
+   they close up and then wrap onto as many rows as they need at any window size, and never go under More (Roomy is
+   never `compact`). Content starts 16 under the last row of tabs, 24 under the title block on a page without tabs:
+   at 1600x1000 Market 164 pt down (one row of tabs; 114 under the bar), the Dashboard 108 (78); at 1000x760 Market's
+   11 tabs take two rows (204; 106 under the compact bar).
+   The header draws the tabs in its own flow and hands the click to the page's `page_tabs` as the bar does, and
+   their rows follow the width alone (`roomy_tabs`), so a dragged window never flaps between rows. Ordinary tabs lower
+   in a page are never compact under Roomy either: they wrap as the header's do.
+
+   Notices and the update banner sit under the bar (or the Roomy header's tabs), as wide as it; toasts start 12 under
+   it. A view without the bar (reading the journals, no commander yet) starts 18 lower, where the page started
+   before.
 3. **Filters:** one card above everything they scope, each control with its label above it; the result count and time
    under it. A filter never sits inside one chart's card. A view that fills the window and runs short of height (Market
    › Station) may fold the card into one slim row: the same controls without labels (their tooltips say them), the
@@ -248,7 +267,7 @@ sidebar) shows each one in each of its states with sample data.
 | Settings card | `settings_card`, `Group::row`, `Group::switch`, `Group::stacked`, `title_state` | A section of settings: a panel title with its state at the right, then rows on hairlines, each a label, one line saying what it does and the control at the right; a control too wide for that (a folder, a long name) goes under its label across the card, never cut short |
 | Meter | `bar`, `neutral` | 4 to 6 pt; neutral (`TEXT` at 82%) until a threshold, then `WARN` or `BAD` with a word |
 | Segmented control | `segmented` | A few exclusive options; `FIELD` track, `CONTROL` for the selected segment |
-| Section tabs | `page_tabs`, `tabs` | A page's own tabs are pills in its header bar (`page_tabs`, drawn by `bar_tab_row`; Page anatomy). Tabs lower in a page are `tabs`: underline style; when they don't fit, they first close up (12 pt inside each tab, down to 7) and only then wrap onto a second row at their usual room; `segmented` keeps the pill. Compact: one 32-pt row, the rest under More (`tabs_compact`) |
+| Section tabs | `page_tabs`, `tabs` | A page's own tabs are pills in its header bar (`page_tabs`, drawn by `bar_tab_row`; Page anatomy), or underline `tabs` under the Roomy header. Tabs lower in a page are `tabs`: underline style; when they don't fit, they first close up (12 pt inside each tab, down to 7) and only then wrap onto a second row at their usual room; `segmented` keeps the pill. Compact: one 32-pt row, the rest under More (`tabs_compact`) |
 | Switch | `switch`, `toggle` | Settings that act at once; `GOOD` when on |
 | Checkbox, chip toggle | `chip_toggle` | Options inside a form; accent when on |
 | Colour choices | `colour_choices` | Options that are colours (a HUD theme): compact chips on `FIELD`, a dot in the colour and the name, as wide as the name and wrapping whole, the picked one ringed in the accent |
