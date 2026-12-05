@@ -423,12 +423,14 @@ impl Uplink {
     pub fn status(&self) -> UplinkStatus {
         let s = &self.shared;
         let cfg = s.config.read().clone();
+        let checking = cfg.inara_enabled() && s.inara_check.load(Ordering::Relaxed);
         UplinkStatus {
             eddn: s.eddn.counters.snapshot(cfg.eddn_enabled(), s.eddn.queue.lock().len()),
             edsm: s.edsm.counters.snapshot(cfg.edsm_enabled(), s.edsm.queue.lock().len()),
             inara: ServiceStatus {
                 account: s.inara_account.lock().clone(),
-                checking: cfg.inara_enabled() && s.inara_check.load(Ordering::Relaxed),
+                checking,
+                waiting_for_commander: checking && s.inara_identity.lock().is_none(),
                 ..s.inara.counters.snapshot(cfg.inara_enabled(), s.inara.queue.lock().len())
             },
             edastro: s.edastro.counters.snapshot(cfg.edastro_enabled(), s.edastro.queue.lock().len()),

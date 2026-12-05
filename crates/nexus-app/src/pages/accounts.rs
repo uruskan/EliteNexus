@@ -334,6 +334,10 @@ fn inara(ui: &mut Ui, acc: &mut Accounts, st: &mut AccountsUi, status: &StatusVi
                                 web_link(ui, "View your Inara profile", url);
                             }
                         }
+                        // Inara is asked with the commander's name: until a journal session gives one, nothing is on its way.
+                        (None, true) if s.waiting_for_commander => {
+                            widgets::status_dot(ui, pal::GRAY, "Not confirmed yet: waiting for your commander's name");
+                        }
                         (None, true) => {
                             let (r, _) = ui.allocate_exact_size(egui::vec2(14.0, role::SECONDARY.line), egui::Sense::hover());
                             widgets::spinner(ui, r.center(), 7.0);
@@ -350,6 +354,9 @@ fn inara(ui: &mut Ui, acc: &mut Accounts, st: &mut AccountsUi, status: &StatusVi
                         st.check_inara = true;
                     }
                 });
+                if s.account.is_none() && s.waiting_for_commander {
+                    ui.add(egui::Label::new(role::SECONDARY.text("Inara is asked who the key belongs to, and wants your commander's name with the question. Elite Nexus takes the name from your journals: from a session in the live galaxy, not a beta, Legacy or another commander's ship. It asks as soon as they have one.")).wrap());
+                }
                 ui.add(egui::Label::new(role::SECONDARY.text("Your profile is sent when sync starts, then updated live as you play.")).wrap());
             });
         }

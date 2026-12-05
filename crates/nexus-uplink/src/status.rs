@@ -28,6 +28,9 @@ pub struct ServiceStatus {
     pub account: Option<Account>,
     /// A connection check is waiting for its turn (rate limits apply to checks too).
     pub checking: bool,
+    /// The check can't be asked yet: Inara wants the commander's name with it, and no journal session in the live
+    /// galaxy has given one so far (journals still being read, a beta or Legacy session, crewing for someone).
+    pub waiting_for_commander: bool,
 }
 
 /// Who a service says the API key belongs to.

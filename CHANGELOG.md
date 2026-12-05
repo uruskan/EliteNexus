@@ -24,7 +24,7 @@ the summary it opens with (the lines before its first group), with a link to the
 - **Inara: a valid key rejected with commander identity protection on** (GitHub pull request #34 by
   CallumCarmicheal): asked on its own who the key belongs to, Elite Nexus left out the commander's name and Frontier
   ID, which Inara wants from accounts with that protection. The check now carries them, from your journals, and waits
-  until they are known. **Check again** retries a rejected check too,
+  until they are known; the Inara section says so while it waits. **Check again** retries a rejected check too,
   within Inara's request spacing and rate limit.
 
 ## [0.9.0-beta.2] - 2026-12-05

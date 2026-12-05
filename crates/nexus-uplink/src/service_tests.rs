@@ -718,8 +718,11 @@ fn inara_new_key_waits_for_identity_and_checks_after_stale_events_expire() {
     h.uplink().set_config(inara_cfg());
     h.settle();
     assert!(h.transport.requests_to(inara::API_URL).is_empty(), "no identity-less check");
+    let waiting = h.uplink().status().inara;
+    assert!(waiting.checking && waiting.waiting_for_commander, "the page can say what the check waits for: {waiting:?}");
     stale_inara_snapshot(&h);
     let st = wait_status(&h, |s| s.account.is_some());
+    assert!(!st.waiting_for_commander);
     assert_eq!(st.account.map(|a| a.name), Some("Jameson".into()));
     let posts = h.transport.requests_to(inara::API_URL);
     assert_eq!(posts.len(), 1);
