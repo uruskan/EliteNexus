@@ -5151,8 +5151,9 @@ fn market_list(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi) {
                 }
                 (None, Some(m)) if m.market_id != 0 => {
                     list_heading(ui, "Last market you opened", |_| {});
-                    let when = format!("{} · {}", m.star_system, m.timestamp.to_local_string("%d %b %H:%M"));
-                    if list_row(ui, &m.station_name, icon::HEXAGON, None, &plain(&when), tiles.contains(&m.market_id), true).clicked() {
+                    // Its time is the tail, never cut by a long system name.
+                    let when = ListLine { text: m.star_system.clone(), tail: format!(" · {}", m.timestamp.to_local_string("%d %b %H:%M")), dot: None };
+                    if list_row(ui, &m.station_name, icon::HEXAGON, None, &when, tiles.contains(&m.market_id), true).clicked() {
                         open.push(m.market_id);
                     }
                 }
