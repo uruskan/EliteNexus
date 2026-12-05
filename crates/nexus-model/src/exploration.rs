@@ -637,10 +637,30 @@ impl Interest {
     }
 }
 
-/// Bodies above this current-value (credits) count as "high value".
+/// Settings › Exploration › High-value body's default (credits).
 pub const HIGH_VALUE_THRESHOLD: i64 = 1_000_000;
 
-pub fn interesting(body: &Body, system: &SystemScan) -> Vec<Interest> {
+/// Worth at least `high_value` (Settings › Exploration › High-value body) once mapped, or as it is now: what the scan
+/// alert announces as high value and the pages tag so, one rule for both.
+pub fn is_high_value(body: &Body, high_value: i64) -> bool {
+    body.value.mapped.max(body.value.current) >= high_value
+}
+
+/// What makes a scanned body notable for its kind, whatever it's worth (the scan alert announces these): an Earth-like,
+/// water or ammonia world, a gas giant with life, terraformable. None before its class is known.
+pub fn notable_kinds(body: &Body) -> impl Iterator<Item = Interest> {
+    let kind = match body.planet_class.as_deref().unwrap_or("") {
+        "Earthlike body" => Some(Interest::EarthLike),
+        "Water world" => Some(Interest::WaterWorld),
+        "Ammonia world" => Some(Interest::AmmoniaWorld),
+        "Gas giant with water based life" | "Gas giant with ammonia based life" | "Water giant with life" => Some(Interest::GasGiantLife),
+        _ => None,
+    };
+    kind.into_iter().chain(body.is_terraformable().then_some(Interest::Terraformable))
+}
+
+/// Why a body is worth a look; `high_value` is Settings › Exploration › High-value body.
+pub fn interesting(body: &Body, system: &SystemScan, high_value: i64) -> Vec<Interest> {
     let mut out = Vec::new();
     if !body.has_scan {
         if body.bio_signals > 0 {
@@ -648,20 +668,8 @@ pub fn interesting(body: &Body, system: &SystemScan) -> Vec<Interest> {
         }
         return out;
     }
-    let class = body.planet_class.as_deref().unwrap_or("");
-    match class {
-        "Earthlike body" => out.push(Interest::EarthLike),
-        "Water world" => out.push(Interest::WaterWorld),
-        "Ammonia world" => out.push(Interest::AmmoniaWorld),
-        "Gas giant with water based life" | "Gas giant with ammonia based life" | "Water giant with life" => {
-            out.push(Interest::GasGiantLife)
-        }
-        _ => {}
-    }
-    if body.is_terraformable() {
-        out.push(Interest::Terraformable);
-    }
-    if body.value.mapped >= HIGH_VALUE_THRESHOLD || body.value.current >= HIGH_VALUE_THRESHOLD {
+    out.extend(notable_kinds(body));
+    if is_high_value(body, high_value) {
         out.push(Interest::HighValue);
     }
     if body.first_discovery() && body.kind != BodyKind::Ring && body.kind != BodyKind::BeltCluster {

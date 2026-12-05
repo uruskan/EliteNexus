@@ -1970,10 +1970,10 @@ pub fn demo(name: &str) -> Option<(IslandView, IslandView)> {
         // The pad stays small until you dock; the alert that came with it opened the island.
         "docking" => {
             let (compact, _) = card_views(docking_card(&Pad { station: "Jameson Memorial".into(), number: Some(36) }), None);
-            let granted = alert_card(&Alert::new(Timestamp(now), AlertKind::Navigation, Priority::Normal, "Docking granted").detail("Pad 36 · Jameson Memorial"));
+            let granted = alert_card(&Alert::new(Timestamp(now), AlertKind::Navigation, Priority::Normal, "Docking granted").about(nexus_model::Topic::Docking).detail("Pad 36 · Jameson Memorial"));
             return Some((compact, card_views(granted, None).1));
         }
-        "alert" => alert_card(&Alert::new(Timestamp(now), AlertKind::Exploration, Priority::High, "Earth-like world").detail("A 1 · first discovery · worth mapping")),
+        "alert" => alert_card(&Alert::new(Timestamp(now), AlertKind::Exploration, Priority::High, "Earth-like world").about(nexus_model::Topic::NotableWorld).detail("A 1 · first discovery · worth mapping")),
         "quiet" => {
             let minimal = IslandView { size: Size::Minimal, ..IslandView::default() };
             return Some((minimal.clone(), minimal));

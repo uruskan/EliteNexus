@@ -14,6 +14,11 @@ pub struct Settings {
     pub tts_enabled: bool,
     /// 0 = low .. 3 = critical: minimum priority that gets spoken.
     pub tts_min_priority: u8,
+    /// Settings › Voice › Speak these: the topics switched away from their default ([`nexus_model::TOPICS`]), by key.
+    /// Only those are kept, so a file without it speaks as before; keys this version doesn't know are left alone and
+    /// a value that isn't true or false is skipped.
+    #[serde(deserialize_with = "lenient_topics", skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub tts_topics: std::collections::BTreeMap<String, bool>,
     pub tts_rate: f32,
     pub tts_volume: f32,
     /// Windows: the speech engine that speaks.
@@ -26,7 +31,9 @@ pub struct Settings {
     pub header: HeaderSize,
     /// Settings › Display › Sidebar, and the arrow on the sidebar's edge: page names, icons only, or by the window.
     pub sidebar: SidebarSize,
-    /// Exploration: bodies worth at least this (mapped) are highlighted.
+    /// Exploration: bodies worth at least this (mapped) are highlighted and announced. Read within the page's own range
+    /// ([`HIGH_VALUE_RANGE`]), so a hand-edited 0 can't make every scanned body an alert.
+    #[serde(deserialize_with = "clamped_high_value")]
     pub high_value_threshold: i64,
     /// Copy the next route system to the clipboard after each jump.
     pub auto_copy_next_system: bool,
@@ -299,6 +306,7 @@ impl Default for Settings {
             game_dir: None,
             tts_enabled: true,
             tts_min_priority: 1,
+            tts_topics: Default::default(),
             tts_rate: 1.0,
             tts_volume: 0.9,
             tts_engine: Default::default(),
@@ -344,7 +352,61 @@ pub struct LoadProblem {
     pub can_save: bool,
 }
 
+/// A priority as Settings › Voice › Speak from priority counts it: 0 = Low .. 3 = Critical.
+pub fn priority_level(p: nexus_model::Priority) -> u8 {
+    match p {
+        nexus_model::Priority::Low => 0,
+        nexus_model::Priority::Normal => 1,
+        nexus_model::Priority::High => 2,
+        nexus_model::Priority::Critical => 3,
+    }
+}
+
+/// Settings › Exploration › High-value body's range in credits (0.1 to 10 M Cr), as its field allows.
+pub const HIGH_VALUE_RANGE: std::ops::RangeInclusive<i64> = 100_000..=10_000_000;
+
+/// [`Settings::high_value_threshold`] as saved, kept within [`HIGH_VALUE_RANGE`].
+fn clamped_high_value<'de, D: serde::Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
+    let v = i64::deserialize(d)?;
+    Ok(v.clamp(*HIGH_VALUE_RANGE.start(), *HIGH_VALUE_RANGE.end()))
+}
+
+/// [`Settings::tts_topics`] as saved: the entries that are true or false, whatever else the map holds.
+fn lenient_topics<'de, D: serde::Deserializer<'de>>(d: D) -> Result<std::collections::BTreeMap<String, bool>, D::Error> {
+    let map: std::collections::BTreeMap<String, serde_json::Value> = match serde_json::Value::deserialize(d)? {
+        serde_json::Value::Object(m) => m.into_iter().collect(),
+        _ => Default::default(),
+    };
+    Ok(map.into_iter().filter_map(|(k, v)| v.as_bool().map(|b| (k, b))).collect())
+}
+
 impl Settings {
+    /// Whether an alert is spoken (the app's mute aside): voice is on, the alert has words to say, it is at least as
+    /// important as Speak from priority, and what it's about is switched on in Speak these (either of its topics, when
+    /// it has two).
+    pub fn speaks(&self, a: &nexus_model::Alert) -> bool {
+        self.tts_enabled && a.speech.is_some() && priority_level(a.priority) >= self.tts_min_priority && a.topics().any(|t| self.topic_on(t))
+    }
+
+    /// Whether a topic is switched on in Speak these: its default unless the commander changed it. An alert with no
+    /// topic of its own follows Speak from priority alone.
+    pub fn topic_on(&self, t: nexus_model::Topic) -> bool {
+        match t.info() {
+            Some(i) => self.tts_topics.get(i.key).copied().unwrap_or(i.default),
+            None => true,
+        }
+    }
+
+    /// Switches a topic, keeping only what differs from its default.
+    pub fn set_topic(&mut self, t: nexus_model::Topic, on: bool) {
+        let Some(i) = t.info() else { return };
+        if on == i.default {
+            self.tts_topics.remove(i.key);
+        } else {
+            self.tts_topics.insert(i.key.to_string(), on);
+        }
+    }
+
     /// Reads settings.json; a missing file gives the defaults. A file that can't be used as it is never means a
     /// silent start from scratch (settings are saved every half minute, which would overwrite it): it's copied
     /// aside first, every setting that still reads is kept (from a file that isn't valid JSON at all, the API keys),
@@ -635,6 +697,104 @@ fn is_writable(dir: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nexus_model::{Alert, AlertKind, Priority, Topic};
+
+    fn alert(p: Priority, topic: Topic) -> Alert {
+        Alert::new(nexus_journal::Timestamp(0), AlertKind::Exploration, p, "A 1").about(topic).speak("Something")
+    }
+
+    /// High-value body is read within the page's range: a hand-edited 0 would make every scanned body an alert.
+    #[test]
+    fn high_value_body_is_read_within_its_range() {
+        let read = |json: &str| serde_json::from_str::<Settings>(json).map(|s| s.high_value_threshold).ok();
+        assert_eq!(read("{}"), Some(1_000_000));
+        assert_eq!(read(r#"{"high_value_threshold":0}"#), Some(100_000));
+        assert_eq!(read(r#"{"high_value_threshold":-5}"#), Some(100_000));
+        assert_eq!(read(r#"{"high_value_threshold":250000}"#), Some(250_000));
+        assert_eq!(read(r#"{"high_value_threshold":99000000000}"#), Some(10_000_000));
+    }
+
+    /// A Critical alert can be switched off too: the commander's choice, as the row says.
+    #[test]
+    fn a_critical_alert_switched_off_is_silent() {
+        let mut s = Settings { tts_min_priority: 0, ..Default::default() };
+        let hull = || Alert::new(nexus_journal::Timestamp(0), AlertKind::Combat, Priority::Critical, "Hull critical").about(Topic::HullCritical).speak("Warning.");
+        assert!(s.speaks(&hull()));
+        s.set_topic(Topic::HullCritical, false);
+        assert!(!s.speaks(&hull()));
+    }
+
+    /// With nothing chosen in Speak these, an alert is spoken exactly as before the list came: voice on, words to say,
+    /// at Speak from priority or above.
+    #[test]
+    fn untouched_settings_speak_as_before() {
+        let mut s = Settings::default();
+        let prios = [Priority::Low, Priority::Normal, Priority::High, Priority::Critical];
+        for min in 0..4u8 {
+            s.tts_min_priority = min;
+            for (lvl, p) in prios.iter().enumerate() {
+                for info in nexus_model::TOPICS {
+                    assert_eq!(s.speaks(&alert(*p, info.topic)), lvl as u8 >= min, "{} at {p:?}, from {min}", info.key);
+                }
+                assert_eq!(s.speaks(&alert(*p, Topic::Other)), lvl as u8 >= min);
+            }
+        }
+        // Without words to say, or with voice off, nothing is.
+        let quiet = Alert::new(nexus_journal::Timestamp(0), AlertKind::Combat, Priority::Critical, "Interdiction").about(Topic::Interdicted);
+        assert!(!s.speaks(&quiet));
+        s.tts_enabled = false;
+        assert!(!s.speaks(&alert(Priority::Critical, Topic::HullCritical)));
+    }
+
+    /// NetworX's choice: gas giants with life silent, Earth-likes and anything over High-value body still spoken. A row
+    /// on doesn't beat Speak from priority.
+    #[test]
+    fn a_topic_switched_off_is_silent_and_priority_still_counts() {
+        let mut s = Settings::default();
+        s.set_topic(Topic::LifeGiant, false);
+        assert!(!s.speaks(&alert(Priority::High, Topic::LifeGiant)));
+        assert!(s.speaks(&alert(Priority::High, Topic::NotableWorld)));
+        assert!(s.speaks(&alert(Priority::High, Topic::HighValue)));
+        // A world of both kinds is spoken while either of its rows is on.
+        let both = alert(Priority::High, Topic::NotableWorld).also(Topic::HighValue);
+        s.set_topic(Topic::NotableWorld, false);
+        assert!(s.speaks(&both));
+        s.set_topic(Topic::HighValue, false);
+        assert!(!s.speaks(&both));
+        s.set_topic(Topic::NotableWorld, true);
+        assert!(s.speaks(&both));
+        // Speak from priority Critical silences a High row that is on.
+        s.tts_min_priority = 3;
+        assert!(!s.speaks(&both));
+    }
+
+    /// Only what differs from the defaults is saved; an older file loads unchanged; keys this version doesn't know and
+    /// values that aren't true or false are passed over, never an error.
+    #[test]
+    fn speak_these_saves_only_changes_and_reads_anything() {
+        let mut s = Settings::default();
+        let json = serde_json::to_string(&s).expect("json");
+        assert!(!json.contains("tts_topics"), "nothing changed, nothing saved");
+        s.set_topic(Topic::LifeGiant, false);
+        assert_eq!(s.tts_topics.len(), 1);
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).expect("json")).expect("reads");
+        assert!(!back.topic_on(Topic::LifeGiant));
+        s.set_topic(Topic::LifeGiant, true);
+        assert!(s.tts_topics.is_empty(), "back to its default, the entry goes");
+        // A file from before the list.
+        let old: Settings = serde_json::from_str(r#"{"tts_enabled":true,"tts_min_priority":2}"#).expect("reads");
+        assert!(old.tts_topics.is_empty() && nexus_model::TOPICS.iter().all(|i| old.topic_on(i.topic)));
+        assert_eq!(old.tts_min_priority, 2);
+        // Unknown keys and wrong values: the rest still reads.
+        let odd: Settings = serde_json::from_str(r#"{"tts_rate":1.5,"tts_topics":{"galaxy.someday":false,"exploration.life_giant":"no","exploration.high_value":false,"x":null}}"#).expect("reads");
+        assert_eq!(odd.tts_rate, 1.5);
+        assert!(odd.topic_on(Topic::LifeGiant));
+        assert!(!odd.topic_on(Topic::HighValue));
+        assert!(nexus_model::TOPICS.iter().filter(|i| i.topic != Topic::HighValue).all(|i| odd.topic_on(i.topic)));
+        let not_a_map: Settings = serde_json::from_str(r#"{"tts_topics":[1,2],"tts_rate":1.25}"#).expect("reads");
+        assert!(not_a_map.tts_topics.is_empty());
+        assert_eq!(not_a_map.tts_rate, 1.25);
+    }
 
     /// A folder in the temp directory, deleted on drop.
     struct Dir(PathBuf);

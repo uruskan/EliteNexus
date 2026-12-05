@@ -65,12 +65,14 @@ pub struct SettingsUi {
     shown_pass: Option<u64>,
     /// The `display` screenshot run: scroll the Display card into view on the first frame.
     reveal_display: bool,
+    /// The `voice` screenshot run: Speak these scrolled into view with its first group open, on the first frame.
+    reveal_voice: bool,
 }
 
 impl SettingsUi {
-    /// `reveal_display`: the `display` screenshot run, which opens on the Display card.
-    pub fn new(reveal_display: bool) -> Self {
-        SettingsUi { reveal_display, ..Default::default() }
+    /// `shot_tab`: a screenshot run's `--tab`; `display` opens on the Display card, `voice` on Voice's Speak these.
+    pub fn new(shot_tab: Option<&str>) -> Self {
+        SettingsUi { reveal_display: shot_tab == Some("display"), reveal_voice: shot_tab == Some("voice"), ..Default::default() }
     }
 }
 
@@ -164,16 +166,17 @@ fn voice(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
     let mut changed = false;
     let mut test = false;
     let mut refresh = false;
+    let reveal = std::mem::take(&mut cx.ui.reveal_voice);
     widgets::settings_card(ui, "Voice and alerts", |_| {}, |g| {
         changed |= g.switch(&mut s.tts_enabled, "Speak alerts", "Text-to-speech for jumps, scans, missions and price alerts.");
-        g.row("Speak from priority", "", |ui| {
-            const LEVELS: [&str; 4] = ["Low", "Normal", "High", "Critical"];
+        g.row("Speak from priority", "Alerts less important than this aren't spoken, whatever Speak these says.", |ui| {
             widgets::select(ui, "ttsprio", LEVELS[s.tts_min_priority.min(3) as usize], 120.0, |ui| {
                 for (i, n) in LEVELS.iter().enumerate() {
                     changed |= ui.selectable_value(&mut s.tts_min_priority, i as u8, *n).changed();
                 }
             });
         });
+        changed |= speak_these(g, s, reveal);
         if cfg!(windows) {
             g.row("Speech engine", "SAPI also has the voices other programs install for it.", |ui| {
                 widgets::select(ui, "ttsengine", s.tts_engine.label(), 150.0, |ui| {
@@ -244,6 +247,95 @@ fn voice(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
     cx.changed |= changed;
     cx.test_voice |= test;
     cx.refresh_voices |= refresh;
+}
+
+/// Speak from priority's levels, 0 to 3.
+const LEVELS: [&str; 4] = ["Low", "Normal", "High", "Critical"];
+
+/// How Speak these and Speak from priority go together, under Speak these.
+const SPEAK_THESE: &str = "An alert is spoken when its row is on and it is at least as important as Speak from priority. \
+Speak from priority is the quick setting: a row below it stays silent whatever its switch says, and says so.\n\n\
+Every row is on at first, so nothing that was spoken before is silent until you switch it off. A scan that is notable \
+for its kind and worth at least High-value body too is in two rows: it's spoken if either is on.\n\n\
+Alerts shown on screen only (docking, codex entries, carrier jumps) have nothing to say, so they aren't listed.";
+
+/// Settings › Voice › Speak these: the topics of the alerts that speak ([`nexus_model::TOPICS`]), in their groups, each
+/// group folding open, each topic a switch with what it announces. Returns true when one was switched.
+fn speak_these(g: &mut Group, s: &mut Settings, reveal: bool) -> bool {
+    use nexus_model::{AlertKind, TOPICS};
+    let mut changed = false;
+    g.row("Speak these", "Which alerts are spoken, by what they're about.", |_| {});
+    let mut kinds: Vec<AlertKind> = Vec::new();
+    for i in TOPICS.iter().filter(|i| i.spoken) {
+        if kinds.last() != Some(&i.kind) {
+            kinds.push(i.kind);
+        }
+    }
+    let min = s.tts_min_priority;
+    for (n, kind) in kinds.into_iter().enumerate() {
+        let rows: Vec<&nexus_model::TopicInfo> = TOPICS.iter().filter(|i| i.spoken && i.kind == kind).collect();
+        let on = rows.iter().filter(|i| s.topic_on(i.topic)).count();
+        // On, but every alert of it below Speak from priority.
+        let silenced = rows.iter().filter(|i| s.topic_on(i.topic) && crate::settings::priority_level(i.priority.1) < min).count();
+        let id = egui::Id::new(("speak-these-open", kind.label()));
+        let mut open = g.ui.data_mut(|d| d.get_persisted::<bool>(id)).unwrap_or(false) || (reveal && n == 0);
+        g.content(|ui| {
+            let r = ui
+                .horizontal(|ui| {
+                    widgets::disclosure(ui, &mut open, kind.label());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(role::SECONDARY.text(group_count(on, rows.len(), silenced)));
+                    });
+                })
+                .response;
+            if reveal && n == 0 {
+                ui.scroll_to_rect(r.rect, Some(egui::Align::Center));
+            }
+        });
+        g.ui.data_mut(|d| d.insert_persisted(id, open));
+        if !open {
+            continue;
+        }
+        for i in rows {
+            let mut v = s.topic_on(i.topic);
+            let detail = format!("{}\n{}", i.says, priority_note(i.priority, min));
+            if g.switch(&mut v, i.name, &detail) {
+                s.set_topic(i.topic, v);
+                changed = true;
+            }
+        }
+    }
+    // The explanation at the end of what it explains (docs/DESIGN.md › Explanation).
+    g.content(|ui| widgets::explain(ui, "settings.speak-these", "How Speak these and Speak from priority go together", SPEAK_THESE));
+    changed
+}
+
+/// A Speak these row's priority, and whether Speak from priority (`min`, 0 to 3) silences it.
+fn priority_note((lo, hi): (nexus_model::Priority, nexus_model::Priority), min: u8) -> String {
+    use crate::settings::priority_level as level;
+    let name = |p| LEVELS[level(p) as usize];
+    let what = if lo == hi { format!("Priority {}", name(lo)) } else { format!("Priority {} or {}", name(lo), name(hi)) };
+    let m = LEVELS[min.min(3) as usize];
+    let note = if level(hi) < min {
+        format!("{what}: silent while Speak from priority is {m}.")
+    } else if level(lo) < min {
+        format!("{what}: only the {m} ones are spoken while Speak from priority is {m}.")
+    } else {
+        format!("{what}.")
+    };
+    if hi == nexus_model::Priority::Critical {
+        format!("{note} A critical alert: switched off, it's silent even at Critical.")
+    } else {
+        note
+    }
+}
+
+/// A Speak these group's count: its rows on, and of those how many Speak from priority silences.
+fn group_count(on: usize, rows: usize, silenced: usize) -> String {
+    match silenced {
+        0 => format!("{on} of {rows} on"),
+        n => format!("{on} of {rows} on, {n} silenced by priority"),
+    }
 }
 
 /// Settings › Exploration.

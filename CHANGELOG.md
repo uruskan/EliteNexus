@@ -6,6 +6,19 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+## [0.9.0-beta.3] - 2026-12-06
+
+**The first things asked for since the beta began, and a second round of fixes.** The pages sit where they did, with
+one move: Mining hotspots is now on the Mining page, as Ring hotspots.
+
+- **Fleet carrier**: what your carrier holds, how many weeks of upkeep its balance covers, and Colonisation counts
+  the carrier's hold beside your ship's.
+- **Overlay**: the carrier's cooldown, the next three jumps of the route, a pinned order that stays in view, the
+  Rhino's hold, and the planets worth mapping once the FSS is done.
+- **Voice**: choose which alerts are spoken, by what they're about.
+- **Fixes**: "Jumping to" that stayed after the jump, a taxi's fuel shown as your ship's, Operations' ships named by
+  a symbol, history from before December 2018, and an Inara key rejected with identity protection on.
+
 ### Added
 
 - **Fleet carrier › Cargo: what your carrier holds** (asked for by Alvarrune on the Frontier Forums): the goods you
@@ -55,6 +68,12 @@ the summary it opens with (the lines before its first group), with a link to the
   valuable first, with what each is and is worth; with more than fit, the last line says how many more and what
   they're worth together. Once every body is found (closing the FSS, or found another way) it opens with that list
   for eight seconds, once per system, as soon as the island is about the system.
+- **Settings › Voice: Speak these** (asked for by NetworX on the Frontier Forums): choose which alerts are spoken by
+  what they're about, each with a switch, what it announces and an example. Scans have three rows of their own:
+  Earth-like, water and ammonia worlds and terraformables; gas giants with life (most are worth little); and bodies
+  over High-value body, so a cheap gas giant can stay quiet while an Earth-like world is still announced. An alert
+  is spoken when its row is on and it reaches Speak from priority. Every row starts on, so nothing changes until you
+  switch one off.
 
 ### Changed
 
@@ -70,9 +89,6 @@ the summary it opens with (the lines before its first group), with a link to the
   opens it on something else.
 - Overlay: the small island shares its width differently in every moment: the part on the right can always take at
   least half when it needs it, where it used to get at most 60 %.
-
-### Changed
-
 - **Mining hotspots moved to the Mining page** (GitHub issue #4, asked for by nhok0169): Market › Mining hotspots is now
   Mining › Ring hotspots, beside the Rhino's Where to mine, now called Where to mine (Rhino). The search, its results,
   the pins and the links to a buyer's market work as before, and a "where to get it" panel's Ring hotspots link opens
@@ -85,6 +101,23 @@ the summary it opens with (the lines before its first group), with a link to the
 - **Overlay: a fleet carrier's planned route on the ship's jump island**: a route planned on Navigation for your
   carrier fed the ship's jump island its next system, jumps left and where the route ends, and the trade island its
   "Then" stop. Only a route planned for your ship does now.
+- **Scan alerts ignored High-value body**: Settings › Exploration › High-value body says bodies worth at least it are
+  announced, but the scan alert counted from a fixed 1 M Cr, and so did Exploration's and the Dashboard's "High value"
+  tag. Alert and tag now both use the setting (bold values already did). With the setting under 1 M Cr, bodies worth
+  more than it are now announced: class II gas giants, metal-rich bodies and plain high metal content worlds, as a
+  banner, in the alert history and on the overlay, not only spoken. With it over 1 M Cr, bodies worth between 1 M and
+  the setting no longer are (an Earth-like world is still announced for its kind). At the default 1 M Cr nothing
+  changes. A low setting speaks a lot in a busy system: Settings › Voice › Speak these › "Bodies over High-value
+  body" switches that off. A hand-edited setting outside 0.1 to 10 M Cr is read as the nearest end.
+- **A body was announced again on every scan of it**: the game writes a body's scan more than once (a nav beacon's,
+  the scan after mapping, the FSS's after the discovery scan's), and each spoke again. A body is now announced once,
+  and again only when something new makes it notable: its kind becomes known, or it reaches High-value body.
+- **BGS & Powerplay: the merits chart's tooltip no longer grows as the pointer moves** (GitHub issue #4, reported by
+  nhok0169): it no longer happens since the chart was redrawn in 0.9.0-beta.1; a test now holds each tooltip to its
+  words.
+- **Market › Station: a long station kind hid how old its prices are** (GitHub issue #4, reported by nhok0169): the
+  line under a market's name now shortens the kind and keeps the age whole, "Last market you opened" keeps its time
+  whole the same way, and a name or line cut short shows whole on hover.
 - **History from before December 2018 was missing** (GitHub pull request #33 by CallumCarmicheal): journals written
   before Elite Dangerous 3.3 name the commander without a Frontier ID, so Elite Nexus kept what they hold as a second
   commander that never showed, and Statistics, the Logbook and the ledger began in December 2018. When later journals

@@ -10,7 +10,7 @@ use nexus_journal::{
 use nexus_model::{Alert, Alerts, Model};
 use parking_lot::RwLock;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -117,6 +117,8 @@ pub struct Core {
     pub index: Arc<RwLock<JournalIndex>>,
     pub status: Arc<RwLock<CoreStatus>>,
     pub alerts: Receiver<Alert>,
+    /// Settings › Exploration › High-value body, for the scan alerts: the app keeps it current.
+    pub high_value: Arc<AtomicI64>,
     subscribers: Arc<RwLock<Vec<Sender<LiveMsg>>>>,
     stop: Arc<AtomicBool>,
 }
@@ -131,15 +133,16 @@ impl Core {
         let status = Arc::new(RwLock::new(CoreStatus::default()));
         let subscribers: Arc<RwLock<Vec<Sender<LiveMsg>>>> = Arc::new(RwLock::new(Vec::new()));
         let stop = Arc::new(AtomicBool::new(false));
+        let high_value = Arc::new(AtomicI64::new(nexus_model::exploration::HIGH_VALUE_THRESHOLD));
         let (alert_tx, alert_rx) = crossbeam_channel::unbounded();
         {
-            let (model, index, status, subscribers, stop) = (model.clone(), index.clone(), status.clone(), subscribers.clone(), stop.clone());
+            let (model, index, status, subscribers, stop, high_value) = (model.clone(), index.clone(), status.clone(), subscribers.clone(), stop.clone(), high_value.clone());
             std::thread::Builder::new()
                 .name("nexus-core".into())
-                .spawn(move || run(journal_dir, model, index, status, subscribers, alert_tx, stop, repaint, history_sink, drops, exobio_cleared))
+                .spawn(move || run(journal_dir, model, index, status, subscribers, alert_tx, stop, high_value, repaint, history_sink, drops, exobio_cleared))
                 .expect("spawn core thread");
         }
-        Core { model, index, status, alerts: alert_rx, subscribers, stop }
+        Core { model, index, status, alerts: alert_rx, high_value, subscribers, stop }
     }
 
     /// Receive every live journal event / companion update (for uploaders etc.).
@@ -171,6 +174,7 @@ fn run(
     subscribers: Arc<RwLock<Vec<Sender<LiveMsg>>>>,
     alert_tx: Sender<Alert>,
     stop: Arc<AtomicBool>,
+    high_value: Arc<AtomicI64>,
     repaint: impl Fn(),
     mut history_sink: Option<HistorySink>,
     drops: Drops,
@@ -292,7 +296,7 @@ fn run(
                 break;
             }
         }
-        let mut alerts = Alerts::live();
+        let mut alerts = Alerts::live().with_high_value(high_value.load(Ordering::Relaxed));
         let mut forward = Vec::new();
         let mut failed: Vec<String> = Vec::new();
         {
