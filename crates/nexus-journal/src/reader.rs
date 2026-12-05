@@ -10,7 +10,64 @@ use crate::paths::JournalFile;
 use crate::raw::{parse_event_lenient, scan_line};
 use crate::time::Timestamp;
 use rayon::prelude::*;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+
+/// Commander names and the FIDs that the journals explicitly associate with them. Older journals
+/// (before 3.3) have only a name; a later journal can identify the same commander.
+#[derive(Debug, Clone, Default)]
+pub struct CommanderIds {
+    by_name: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl CommanderIds {
+    /// A lightweight pass before chronological replay. Only identity events are parsed, and the
+    /// raw journals are never changed. Like `load_history`, ignore an incomplete final line.
+    pub fn from_journals(files: &[JournalFile]) -> Self {
+        files.par_iter()
+            .fold(Self::default, |mut ids, f| {
+                match std::fs::read(&f.path) {
+                    Ok(bytes) => ids.scan_text(&String::from_utf8_lossy(&bytes)),
+                    Err(err) => tracing::warn!(file = %f.path.display(), %err, "failed to read journal identities"),
+                }
+                ids
+            })
+            .reduce(Self::default, |mut ids, other| {
+                for (name, fids) in other.by_name {
+                    ids.by_name.entry(name).or_default().extend(fids);
+                }
+                ids
+            })
+    }
+
+    fn scan_text(&mut self, text: &str) {
+        for line in text.split_inclusive('\n') {
+            if !line.ends_with('\n') || !line.contains("\"FID\"") {
+                continue;
+            }
+            let Some((_, event_name)) = scan_line(line) else { continue };
+            if !matches!(event_name, "Commander" | "NewCommander" | "LoadGame") {
+                continue;
+            }
+            let Ok(event) = parse_event_lenient(event_name, line) else { continue };
+            let (name, fid) = match &event {
+                Event::Commander(c) | Event::NewCommander(c) => (&c.name, &c.fid),
+                Event::LoadGame(l) => (&l.commander, &l.fid),
+                _ => continue,
+            };
+            if !name.is_empty() && !fid.is_empty() {
+                self.by_name.entry(name.clone()).or_default().insert(fid.clone());
+            }
+        }
+    }
+
+    /// Only resolve an exact name with one distinct, non-empty FID in the journals. A name shared
+    /// by multiple FIDs is ambiguous and its name-only history must stay separate.
+    pub fn unique_fid(&self, name: &str) -> Option<&str> {
+        let fids = self.by_name.get(name)?;
+        if fids.len() == 1 { fids.first().map(String::as_str) } else { None }
+    }
+}
 
 /// One complete journal line from a bulk load.
 #[derive(Debug, Clone)]
@@ -124,6 +181,29 @@ pub fn load_history(files: &[JournalFile], batch: usize, mut sink: impl FnMut(&J
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn commander_ids_require_an_unambiguous_name_and_complete_identity_event() {
+        let mut ids = CommanderIds::default();
+        ids.scan_text(concat!(
+            r#"{ "timestamp":"2018-12-21T02:30:29Z", "event":"Commander", "Name":"Test", "FID":"F1" }"#, "\n",
+            r#"{ "timestamp":"2018-12-21T02:30:29Z", "event":"LoadGame", "Commander":"Test", "FID":"F1" }"#, "\r\n",
+            r#"{ "timestamp":"2018-12-21T03:00:00Z", "event":"NewCommander", "Name":"Other", "FID":"F2" }"#, "\n",
+            r#"{ "timestamp":"2018-12-21T03:30:00Z", "event":"LoadGame", "Commander":"Ambiguous", "FID":"F3" }"#, "\n",
+            r#"{ "timestamp":"2018-12-21T04:30:00Z", "event":"Commander", "Name":"Ambiguous", "FID":"F4" }"#, "\n",
+            r#"{ "timestamp":"2018-12-21T05:30:00Z", "event":"LoadGame", "Commander":"Legacy" }"#, "\n",
+            r#"{ "timestamp":"2018-12-21T06:30:00Z", "event":"Commander", "Name":"Empty", "FID":"" }"#, "\n",
+            r#"{ "timestamp":"2018-12-21T07:30:00Z", "event":"Commander", "Name":"", "FID":"F5" }"#, "\n",
+            r#"{ "timestamp":"2018-12-21T08:30:00Z", "event":"Commander", "Name":"Malformed", "FID":"F6""#, "\n",
+            r#"{ "timestamp":"2018-12-21T09:30:00Z", "event":"Other", "Name":"NotAnIdentity", "FID":"F7" }"#, "\n",
+            r#"{ "timestamp":"2018-12-21T10:30:00Z", "event":"Commander", "Name":"Partial", "FID":"F8" }"#,
+        ));
+        assert_eq!(ids.unique_fid("Test"), Some("F1"));
+        assert_eq!(ids.unique_fid("Other"), Some("F2"));
+        for name in ["test", "Ambiguous", "Legacy", "Empty", "", "Malformed", "NotAnIdentity", "Partial"] {
+            assert_eq!(ids.unique_fid(name), None, "{name}");
+        }
+    }
 
     #[test]
     fn leaves_partial_last_line() {

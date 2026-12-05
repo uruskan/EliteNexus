@@ -4,7 +4,7 @@
 
 use nexus_data::names::{compact_credits, group_digits};
 use nexus_data::ranks::RankKind;
-use nexus_journal::{list_journal_files, load_history, Companion, CompanionKind, EventCtx};
+use nexus_journal::{list_journal_files, load_history, CommanderIds, Companion, CompanionKind, EventCtx};
 use nexus_model::{Alerts, Model};
 use std::time::Instant;
 
@@ -12,7 +12,7 @@ fn main() {
     let dir = std::env::args().nth(1).map(Into::into).or_else(nexus_journal::default_journal_dir).expect("journal dir");
     let files = list_journal_files(&dir).expect("list");
     let t = Instant::now();
-    let mut model = Model::default();
+    let mut model = Model::default().with_commander_ids(CommanderIds::from_journals(&files));
     let mut alerts = Alerts::disabled();
     load_history(&files, 32, |_f, fe| {
         for e in &fe.events {
@@ -105,6 +105,9 @@ fn main() {
     }
     let h = &gs.history;
     println!("HISTORY jumps {}, {:.0} ly, systems visited {}, docks {}, deaths {}, ledger entries {}", h.jumps.len(), h.total_distance_ly, h.visited.len(), h.docks.len(), h.deaths.len(), h.ledger.len());
+    if let Some(first) = h.first() {
+        println!("  Recorded history begins {}", first.to_iso());
+    }
     for (cat, inc, exp) in h.totals_since(nexus_journal::Timestamp::ZERO) {
         println!("  {:<14} +{:>14} {:>15}", cat.label(), group_digits(inc), group_digits(exp));
     }

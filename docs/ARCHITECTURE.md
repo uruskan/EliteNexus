@@ -55,6 +55,10 @@ a real install.
 
 ## Runtime
 
+Before the model replays history, `CommanderIds::from_journals` scans the identity events across the journal files.
+`Model::with_commander_ids` uses an exact name-to-FID match only when it is unique and the replayed event lacks an ID.
+The chronological replay, original lines, explicit IDs and live event handling are unchanged.
+
 ```
 journal-watcher thread ──WatchMsg──► nexus-core thread ── write lock ──► Arc<RwLock<Model>> ◄── read lock ── UI (egui)
                                           │  alerts ──► UI toasts + TTS thread

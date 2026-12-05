@@ -4,7 +4,8 @@
 use crossbeam_channel::{Receiver, Sender};
 use nexus_journal::JournalIndex;
 use nexus_journal::{
-    list_journal_files, load_history, Companion, CompanionKind, EventCtx, LiveEvent, WatchMsg, Watcher, WatcherConfig,
+    list_journal_files, load_history, CommanderIds, Companion, CompanionKind, EventCtx, LiveEvent, WatchMsg,
+    Watcher, WatcherConfig,
 };
 use nexus_model::{Alert, Alerts, Model};
 use parking_lot::RwLock;
@@ -208,7 +209,8 @@ fn run(
         st.phase = Phase::Loading { done: 0, total };
     }
     repaint();
-    let mut local = Model::with_mining_drops(drops).with_exobio_cleared(exobio_cleared);
+    let mut local = Model::with_mining_drops(drops).with_exobio_cleared(exobio_cleared)
+        .with_commander_ids(CommanderIds::from_journals(&files));
     let mut idx = JournalIndex::default();
     let mut quiet = Alerts::disabled();
     let mut resume: Option<(PathBuf, u64)> = None;
