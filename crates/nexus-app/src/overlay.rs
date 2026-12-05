@@ -496,7 +496,8 @@ fn read_jump(gs: &GameState, src: &Sources<'_>) -> Option<Jump> {
     if system.is_empty() && arriving.is_none() {
         return None;
     }
-    let fuel = gs.fleet.current().filter(|s| s.fuel_main_capacity > 0.0).map(|s| (gs.fleet.fuel_main / s.fuel_main_capacity * 100.0).round().clamp(0.0, 100.0) as u8);
+    // Riding a taxi, a dropship or another commander's ship, their own tank isn't the one jumping.
+    let fuel = gs.fleet.current().filter(|s| s.fuel_main_capacity > 0.0 && !loc.riding()).map(|s| (gs.fleet.fuel_main / s.fuel_main_capacity * 100.0).round().clamp(0.0, 100.0) as u8);
     // Where the route ends: every stop of the game's route has its position, a planned one's usually does.
     let last = match src.route {
         Some(p) => p.remaining().last().map(|w| (w.system.as_str(), w.pos)),

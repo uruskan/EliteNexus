@@ -928,6 +928,70 @@ fn the_ship_stays_where_you_left_it() {
     assert!(!l.in_transit_at(t("2026-10-01T12:11:01Z")), "arrived after its 600 s");
 }
 
+/// Aboard an Apex taxi or a Frontline dropship the game writes the ride's fuel, hold and hull (Status.json, FSDJump,
+/// Cargo): the commander's own ship keeps what it had, no fuel alert fires for the taxi's tank, and the model says
+/// which ride it is. Back aboard their own ship, its readings count again. (NetworX, forum: the Dashboard showed the
+/// last ship's name with the taxi's fuel.)
+#[test]
+fn a_taxi_ride_leaves_your_own_ship_as_it_was() {
+    let status = |m: &mut Model, ts: &str, flags: u32, flags2: u32, fuel: f64| {
+        let text = format!(r#"{{ "timestamp":"{ts}", "event":"Status", "Flags":{flags}, "Flags2":{flags2}, "Fuel":{{ "FuelMain":{fuel}, "FuelReservoir":0.5 }}, "Cargo":0.0 }}"#);
+        let st = nexus_journal::Companion::parse(nexus_journal::CompanionKind::Status, &text).expect("Status.json");
+        let mut alerts = Alerts::live();
+        m.apply_companion(&st, true, &mut alerts);
+        alerts.items
+    };
+    let step = |event: &str, ts: &str, taxi: bool| {
+        format!(r#"{{ "timestamp":"{ts}", "event":"{event}", "SRV":false, "Taxi":{taxi}, "Multicrew":false, "StarSystem":"Alpha", "SystemAddress":100, "Body":"Alpha Port", "BodyID":3, "OnStation":true, "OnPlanet":false, "StationName":"Alpha Port", "StationType":"Coriolis", "MarketID":5001 }}"#)
+    };
+    let own = |m: &Model| {
+        let gs = m.active().unwrap();
+        (gs.fleet.fuel_main, gs.inventory.cargo.total(), gs.fleet.ships[&22].hull_health)
+    };
+    let mut m = Model::default();
+    feed(&mut m, LOGIN);
+    feed(&mut m, &[r#"{ "timestamp":"2026-10-01T10:00:30Z", "event":"Cargo", "Vessel":"Ship", "Count":4, "Inventory":[ { "Name":"gold", "Count":4, "Stolen":0 } ] }"#]);
+    // Docked in their own ship (Status: docked, landing gear down, shields up, in main ship), then out of it.
+    status(&mut m, "2026-10-01T10:00:40Z", 0x0100_0000 | 0x1 | 0x4 | 0x8, 0, 60.0);
+    let before = own(&m);
+    assert_eq!((before.0, before.1), (60.0, 4));
+
+    let (out, aboard) = (step("Disembark", "2026-10-01T10:01:00Z", false), step("Embark", "2026-10-01T10:02:00Z", true));
+    feed(&mut m, &[out.as_str(), r#"{ "timestamp":"2026-10-01T10:01:30Z", "event":"BookTaxi", "Cost":0, "DestinationSystem":"Beta", "DestinationLocation":"Beta Hub" }"#, aboard.as_str()]);
+    // The taxi's tank, nearly dry, with the low-fuel flag rising; its empty hold; its jump; damage to its hull.
+    status(&mut m, "2026-10-01T10:02:10Z", 0x0100_0000 | 0x1, 2, 3.0);
+    let low = status(&mut m, "2026-10-01T10:02:20Z", 0x0100_0000 | 0x1 | 0x0008_0000, 2, 0.5);
+    let alerts = feed(
+        &mut m,
+        &[
+            r#"{ "timestamp":"2026-10-01T10:02:30Z", "event":"Cargo", "Vessel":"Ship", "Count":0, "Inventory":[ ] }"#,
+            r#"{ "timestamp":"2026-10-01T10:20:00Z", "event":"FSDJump", "Taxi":true, "Multicrew":false, "StarSystem":"Beta", "SystemAddress":200, "StarPos":[10.0,0.0,0.0], "Population":0, "JumpDist":10.0, "FuelUsed":1.0, "FuelLevel":1.5 }"#,
+            r#"{ "timestamp":"2026-10-01T10:21:00Z", "event":"HullDamage", "Health":0.2, "PlayerPilot":true, "Fighter":false }"#,
+        ],
+    );
+    assert!(low.iter().chain(&alerts).all(|a| a.title != "Fuel low" && a.title != "Hull critical"), "the taxi's tank and hull raise no alert");
+    let gs = m.active().unwrap();
+    assert_eq!(own(&m), before, "your own ship's fuel, hold and hull stay as you left them");
+    assert!(gs.location.riding());
+    assert_eq!(gs.location.ride_words(), Some("an Apex taxi"));
+    assert_eq!(gs.aboard(), None);
+
+    // Out of the taxi, a dropship back, then aboard their own ship: its readings count again.
+    let (off, drop_in, drop_off, home) =
+        (step("Disembark", "2026-10-01T10:30:00Z", true), step("Embark", "2026-10-01T10:32:00Z", true), step("Disembark", "2026-10-01T10:50:00Z", true), step("Embark", "2026-10-01T10:51:00Z", false));
+    feed(&mut m, &[off.as_str()]);
+    assert_eq!(m.active().unwrap().location.ride_words(), None, "on foot, no ride");
+    feed(&mut m, &[r#"{ "timestamp":"2026-10-01T10:31:00Z", "event":"BookDropship", "Retreat":false, "Cost":0, "DestinationSystem":"Alpha", "DestinationLocation":"Alpha Port" }"#, drop_in.as_str()]);
+    assert_eq!(m.active().unwrap().location.ride_words(), Some("a Frontline dropship"));
+    feed(&mut m, &[drop_off.as_str(), home.as_str()]);
+    status(&mut m, "2026-10-01T10:51:10Z", 0x0100_0000 | 0x1 | 0x4 | 0x8, 0, 59.0);
+    feed(&mut m, &[r#"{ "timestamp":"2026-10-01T10:51:20Z", "event":"Cargo", "Vessel":"Ship", "Count":2, "Inventory":[ { "Name":"gold", "Count":2, "Stolen":0 } ] }"#]);
+    let gs = m.active().unwrap();
+    assert!(!gs.location.riding());
+    assert_eq!(gs.aboard(), Some(22));
+    assert_eq!((gs.fleet.fuel_main, gs.inventory.cargo.total()), (59.0, 2));
+}
+
 /// Suit loadouts follow what the game says happened to them: deleted ones go, renames and weapon changes show.
 #[test]
 fn suit_loadouts_follow_deletions_renames_and_weapons() {

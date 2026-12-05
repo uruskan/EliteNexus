@@ -10,7 +10,7 @@ use crate::exploration::{interesting, BodyKind, Exploration, Interest};
 use crate::fleet::{Fleet, Ship, ShipLocation, ShipPlace};
 use crate::history::{DeathRecord, Deed, DockRecord, History, JumpRecord, LedgerCategory};
 use crate::inventory::{Inventory, MaterialCategory};
-use crate::location::{ArrivalKind, Location};
+use crate::location::{ArrivalKind, Location, Ride};
 use crate::mining::{Mining, SiteKey};
 use crate::missions::{MissionOutcome, Missions};
 use crate::session::Session;
@@ -243,6 +243,7 @@ impl GameState {
                     self.location.on_foot = lower.contains("suit");
                     self.location.in_taxi = lower.ends_with("_taxi");
                 }
+                self.location.ride = None;
                 self.location.multicrew = false;
                 self.game_closed = false;
                 self.at_main_menu = false;
@@ -368,7 +369,8 @@ impl GameState {
                 self.session.jumps += 1;
                 self.session.distance_ly += dist;
                 self.session.systems_visited += 1;
-                if let Some(f) = a.fuel_level {
+                // A taxi's or another commander's jump writes that ship's fuel (on_arrival took the event's flags).
+                if let Some(f) = a.fuel_level.filter(|_| !self.location.riding()) {
                     self.fleet.fuel_main = f;
                 }
                 self.exobio.on_system(a.system_address);
@@ -518,6 +520,9 @@ impl GameState {
                 self.location.in_srv = e.srv;
                 self.location.in_taxi = e.taxi;
                 self.location.multicrew = e.multicrew;
+                if !e.taxi {
+                    self.location.ride = None;
+                }
                 // Back aboard their own ship (not an SRV, a taxi or another commander's ship): it's where they are.
                 if !e.srv && !e.taxi && !e.multicrew {
                     self.fleet.left_at = None;
@@ -527,6 +532,7 @@ impl GameState {
                 self.location.on_foot = true;
                 self.location.in_srv = false;
                 self.location.in_taxi = false;
+                self.location.ride = None;
                 // Out of their own ship: it stays here while they walk, or ride and crew elsewhere.
                 if !d.srv && !d.taxi && !d.multicrew {
                     self.fleet.left_at = Some(ShipLocation {
@@ -579,11 +585,11 @@ impl GameState {
             Event::LaunchFighter(f) if f.player_controlled.unwrap_or(false) => self.location.in_fighter = true,
             Event::DockFighter(_) | Event::FighterDestroyed(_) => self.location.in_fighter = false,
             Event::NavRouteClear(_) => self.nav_route.clear(),
-            Event::FuelScoop(f) => self.fleet.fuel_main = f.total,
+            Event::FuelScoop(f) if !self.location.riding() => self.fleet.fuel_main = f.total,
             Event::RefuelAll(r) | Event::RefuelPartial(r) => {
                 self.money(ts, LedgerCategory::Fuel, -r.cost, format!("{:.1} t fuel", r.amount));
             }
-            Event::ReservoirReplenished(r) => {
+            Event::ReservoirReplenished(r) if !self.location.riding() => {
                 self.fleet.fuel_main = r.fuel_main;
                 self.fleet.fuel_reservoir = r.fuel_reservoir;
             }
@@ -597,7 +603,10 @@ impl GameState {
                 self.history.deaths.push(DeathRecord { ts, system: self.location.system.clone(), killers: killers.clone() });
                 self.exploration.on_death();
                 self.exobio.on_death();
-                self.inventory.cargo.items.clear();
+                // Killed aboard a taxi or another commander's ship, their own ship and its hold are where they left them.
+                if !self.location.riding() {
+                    self.inventory.cargo.items.clear();
+                }
                 self.feed(ts, "Died", format!("Ship destroyed{}", if killers.is_empty() { String::new() } else { format!(" by {}", killers.join(", ")) }));
                 alerts.push_with(|| {
                     Alert::new(ts, AlertKind::Combat, Priority::Critical, "Ship destroyed")
@@ -613,7 +622,8 @@ impl GameState {
                         .detail(format!("By {who}{}", if i.is_player { " (player)" } else { "" }))
                 });
             }
-            Event::HullDamage(h) => {
+            // The hull of a taxi, a dropship or another commander's ship isn't theirs.
+            Event::HullDamage(h) if !self.location.riding() => {
                 self.fleet.on_hull_damage(h);
                 if h.health < 0.25 && h.player_pilot.unwrap_or(true) {
                     alerts.push_with(|| {
@@ -623,10 +633,15 @@ impl GameState {
                     });
                 }
             }
-            Event::BookTaxi(t) | Event::BookDropship(t) => self.money(ts, LedgerCategory::Taxi, -t.cost, "Transport"),
+            Event::BookTaxi(t) | Event::BookDropship(t) => {
+                // The journal calls both rides "Taxi": only the booking says which it is.
+                self.location.ride = Some(if matches!(event, Event::BookDropship(_)) { Ride::Dropship } else { Ride::Taxi });
+                self.money(ts, LedgerCategory::Taxi, -t.cost, "Transport")
+            }
 
             // ---------------------------------------------------------------- ships
-            Event::Loadout(l) => self.fleet.on_loadout(l, ctx.line, ts),
+            // Crewing, a loadout would be the host's ship (taxis and suits the fleet skips itself).
+            Event::Loadout(l) if !self.location.multicrew => self.fleet.on_loadout(l, ctx.line, ts),
             Event::ShipyardBuy(b) => {
                 // Named before the ship sold in part exchange leaves the fleet.
                 self.name_ships();
@@ -818,7 +833,8 @@ impl GameState {
                 if let Some(inv) = &c.inventory {
                     if c.vessel == "SRV" {
                         self.inventory.srv_cargo.snapshot(inv, ts);
-                    } else {
+                    } else if !self.location.riding() {
+                        // Aboard a taxi, a dropship or another commander's ship, "Ship" is that ship's hold.
                         self.inventory.cargo.snapshot(inv, ts);
                     }
                 }
@@ -1196,10 +1212,11 @@ impl GameState {
     fn star_class_alert(&mut self, ts: Timestamp, system: &str, class: &str, alerts: &mut Alerts) {
         let scoopable = nexus_data::exploration::is_scoopable(class);
         let desc = nexus_data::exploration::star_description(class);
+        // Riding someone else's ship, their own tank doesn't matter to this jump.
         let fuel_frac = self
             .fleet
             .current()
-            .filter(|s| s.fuel_main_capacity > 0.0)
+            .filter(|s| s.fuel_main_capacity > 0.0 && !self.location.riding())
             .map(|s| self.fleet.fuel_main / s.fuel_main_capacity)
             .unwrap_or(1.0);
         if matches!(class, "N" | "H") || class.starts_with('D') {
@@ -1422,7 +1439,7 @@ impl GameState {
                 if let Some(inv) = &cf.cargo.inventory {
                     if cf.cargo.vessel == "SRV" {
                         self.inventory.srv_cargo.snapshot(inv, cf.timestamp);
-                    } else {
+                    } else if !self.location.riding() {
                         self.inventory.cargo.snapshot(inv, cf.timestamp);
                     }
                 }
@@ -1453,7 +1470,9 @@ impl GameState {
             let n = crate::mining::targeted_location(&d.name, mines).filter(|_| here);
             self.mining.on_target(n.map(|n| SiteKey { system_address: d.system, body_id: d.body, location: Some(n) }));
         }
-        if let Some(f) = st.fuel {
+        // Aboard a taxi, a dropship or another commander's ship the tank is that ship's: their own keeps what it had.
+        let riding = self.location.riding();
+        if let Some(f) = st.fuel.filter(|_| !riding) {
             self.fleet.fuel_main = f.main;
             self.fleet.fuel_reservoir = f.reservoir;
         }
@@ -1469,7 +1488,7 @@ impl GameState {
         // The first status after start-up has no "previous" state, so don't fire edge alerts.
         if live && prev != 0 {
             let ts = st.timestamp;
-            if rising(flags::LOW_FUEL) {
+            if rising(flags::LOW_FUEL) && !riding {
                 alerts.push(
                     Alert::new(ts, AlertKind::Navigation, Priority::High, "Fuel low")
                         .detail(format!("{:.1} t remaining", self.fleet.fuel_main))

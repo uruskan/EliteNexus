@@ -146,7 +146,11 @@ pub struct Location {
     /// The SRV launched last (`LaunchSRV`'s `SRVType`: `testbuggy`, `mev_rhino`, `lander01`, …), until it docks.
     pub srv_type: Option<String>,
     pub in_fighter: bool,
+    /// Aboard an Apex taxi or a Frontline dropship (the journal's `Taxi`, Status.json's InTaxi: both are "taxi" there).
     pub in_taxi: bool,
+    /// Which one was booked last (`BookTaxi` / `BookDropship`), to tell the rides apart; None when not known.
+    pub ride: Option<Ride>,
+    /// Crewing another commander's ship.
     pub multicrew: bool,
     pub supercruise: bool,
     pub hyperspace: bool,
@@ -158,7 +162,37 @@ pub struct Location {
     pub docking: Option<DockingGrant>,
 }
 
+/// A ride the commander booked: the journal writes both as `Taxi`, only the booking tells them apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ride {
+    /// An Apex Interstellar taxi (`BookTaxi`).
+    Taxi,
+    /// A Frontline Solutions dropship (`BookDropship`).
+    Dropship,
+}
+
 impl Location {
+    /// Aboard a ship that isn't theirs: an Apex taxi, a Frontline dropship or another commander's ship. What the game
+    /// writes of fuel, hull and cargo then belongs to that ship, not to the commander's own.
+    pub fn riding(&self) -> bool {
+        self.in_taxi || self.multicrew
+    }
+
+    /// What they ride, in words ("an Apex taxi"), while [`riding`](Self::riding).
+    pub fn ride_words(&self) -> Option<&'static str> {
+        if self.multicrew {
+            Some("another commander's ship")
+        } else if self.in_taxi {
+            Some(match self.ride {
+                Some(Ride::Taxi) => "an Apex taxi",
+                Some(Ride::Dropship) => "a Frontline dropship",
+                None => "an Apex taxi or a Frontline dropship",
+            })
+        } else {
+            None
+        }
+    }
+
     /// Location / FSDJump / CarrierJump.
     pub fn on_arrival(&mut self, a: &ev::SystemArrival, ts: Timestamp, kind: ArrivalKind) {
         let new_system = a.system_address != self.system_address;

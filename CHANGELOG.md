@@ -32,6 +32,11 @@ the summary it opens with (the lines before its first group), with a link to the
   hyperspace jump, and only an arrival in a system ended it; the reporter saw it on entering supercruise without
   having jumped at all. Whether you are in hyperspace now comes from the journal alone: from the start of a
   hyperspace jump to the arrival. Entering supercruise is never shown as a jump.
+- **Dashboard › Ship in an Apex taxi or a Frontline dropship** (reported by NetworX on the Frontier Forums): it
+  showed your own ship's name with the taxi's fuel, as the game writes the ride's tank, hold and hull while you're
+  aboard. Your own ship now keeps its fuel, cargo and hull as you left them, the card says you're aboard a taxi, a
+  dropship or another commander's ship (and where your ship is, when your journal says), the overlay leaves out the
+  fuel then, and the ride's tank sets off no fuel-low or "next star is not scoopable" alert.
 
 ## [0.9.0-beta.2] - 2026-12-05
 

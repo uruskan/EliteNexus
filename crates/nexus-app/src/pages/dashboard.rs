@@ -148,6 +148,16 @@ fn ship(ui: &mut Ui, gs: &GameState, goto: &mut Option<Goto>) {
                 ui.add(egui::Label::new(role::HEADING.text(if named { s.name.trim() } else { &s.type_name })).wrap());
                 ui.add(egui::Label::new(role::SECONDARY.paragraph(capitalised(&sub.join(" · ")))).wrap());
             });
+            // Riding a taxi, a dropship or another commander's ship: say so, and that what follows is their own ship.
+            if let Some(ride) = gs.location.ride_words() {
+                widgets::block_gap(ui);
+                let left = match gs.ship_place(s) {
+                    nexus_model::fleet::ShipPlace::Left(l) => l.text().map(|t| format!(", left at {t}")).unwrap_or_default(),
+                    _ => String::new(),
+                };
+                let detail = format!("This is your own ship{left}: its fuel, hull and cargo as you left them, not the ride's.");
+                widgets::callout(ui, widgets::Tone::Info, &format!("You're aboard {ride}."), &detail, "");
+            }
             widgets::block_gap(ui);
             let jump = format!("{:.1} ly", s.max_jump_range);
             let value = widgets::short_credits(s.total_value());
