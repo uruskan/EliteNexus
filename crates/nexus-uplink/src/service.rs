@@ -481,16 +481,20 @@ impl Uplink {
     pub fn status(&self) -> UplinkStatus {
         let s = &self.shared;
         let cfg = s.config.read().clone();
+        // The counters first, the flags after: a check that ends in between then never shows as paused (its end) and
+        // still checking (from before it) at once.
+        let edsm = s.edsm.counters.snapshot(cfg.edsm_enabled(), s.edsm.queue.lock().len());
+        let inara = s.inara.counters.snapshot(cfg.inara_enabled(), s.inara.queue.lock().len());
         let checking = cfg.inara_enabled() && s.inara_check.load(Ordering::Relaxed);
         UplinkStatus {
             eddn: s.eddn.counters.snapshot(cfg.eddn_enabled(), s.eddn.queue.lock().len()),
-            edsm: ServiceStatus { owner: s.key_owner(KeyService::Edsm), ..s.edsm.counters.snapshot(cfg.edsm_enabled(), s.edsm.queue.lock().len()) },
+            edsm: ServiceStatus { owner: s.key_owner(KeyService::Edsm), ..edsm },
             inara: ServiceStatus {
                 account: s.inara_account.lock().clone(),
                 checking,
                 waiting_for_commander: checking && s.inara_identity.lock().is_none(),
                 owner: s.key_owner(KeyService::Inara),
-                ..s.inara.counters.snapshot(cfg.inara_enabled(), s.inara.queue.lock().len())
+                ..inara
             },
             edastro: s.edastro.counters.snapshot(cfg.edastro_enabled(), s.edastro.queue.lock().len()),
         }
