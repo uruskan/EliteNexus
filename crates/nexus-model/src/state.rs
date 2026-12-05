@@ -6,7 +6,7 @@ use crate::carrier::{Carrier, CarrierKind};
 use crate::colonisation::Colonisation;
 use crate::commander::{Commander, PowerplayStatus, Squadron};
 use crate::exobio::{ExoBio, ScanOutcome};
-use crate::exploration::{interesting, BodyKind, Exploration, Interest};
+use crate::exploration::{is_high_value, notable_kinds, BodyKind, Exploration, Interest};
 use crate::fleet::{Fleet, Ship, ShipLocation, ShipPlace};
 use crate::history::{DeathRecord, Deed, DockRecord, History, JumpRecord, LedgerCategory};
 use crate::inventory::{Inventory, MaterialCategory};
@@ -76,6 +76,9 @@ pub struct GameState {
     pub inventory: Inventory,
     pub missions: Missions,
     pub exploration: Exploration,
+    /// The bodies a scan alert has been raised for (by system address and body id): what was notable about each, its
+    /// kind's topic and whether it was high value, so another scan of it says nothing new.
+    pub announced: std::collections::HashMap<(u64, u32), (Option<Topic>, bool)>,
     pub exobio: ExoBio,
     pub mining: Mining,
     /// The commander's own fleet carrier.
@@ -1293,27 +1296,31 @@ impl GameState {
         if new && matches!(body.kind, BodyKind::Star | BodyKind::Planet) {
             self.history.deed(ts, Deed::Scan { first: body.first_discovery() });
         }
-        if !alerts.enabled {
-            return;
-        }
         // Notable by its kind, and worth at least Settings › Exploration › High-value body when mapped (the setting
         // says so; the alert used to count from a fixed 1 M Cr whatever it was set to).
-        let tags = interesting(body, sys);
-        let mut labels: Vec<&str> = tags
-            .iter()
-            .filter(|t| matches!(t, Interest::EarthLike | Interest::WaterWorld | Interest::AmmoniaWorld | Interest::Terraformable | Interest::GasGiantLife))
-            .map(|t| t.label())
-            .collect();
-        let kind = if tags.contains(&Interest::GasGiantLife) {
+        let kinds: Vec<Interest> = if body.has_scan { notable_kinds(body).collect() } else { Vec::new() };
+        let kind = if kinds.contains(&Interest::GasGiantLife) {
             Some(Topic::LifeGiant)
         } else {
-            (!labels.is_empty()).then_some(Topic::NotableWorld)
+            (!kinds.is_empty()).then_some(Topic::NotableWorld)
         };
-        let high = body.value.mapped.max(body.value.current) >= alerts.high_value;
+        let high = body.has_scan && is_high_value(body, alerts.high_value);
+        // One body, one announcement: the game writes a body's scan again (a nav beacon's, the detailed scan after the
+        // discovery scan's, a scan after mapping), and only what is newly notable is said again: its kind once known,
+        // or its value once it reaches the setting. Kept in replays too, so a body heard about before isn't again.
+        let was = self.announced.get(&(addr, id)).copied().unwrap_or_default();
+        let news = (kind.is_some() && was.0.is_none()) || (high && !was.1);
+        if kind.is_some() || high {
+            self.announced.insert((addr, id), (kind.or(was.0), high || was.1));
+        }
+        if !alerts.enabled || !news {
+            return;
+        }
+        let mut labels: Vec<&str> = kinds.iter().map(|t| t.label()).collect();
         if high {
             labels.push(Interest::HighValue.label());
         }
-        if !labels.is_empty() {
+        {
             let short = body.short_name(&sys.name).to_string();
             let label = labels.join(", ");
             let value = body.value.mapped;

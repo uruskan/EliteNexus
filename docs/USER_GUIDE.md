@@ -238,7 +238,10 @@ nothing changes until you switch one off. Exploration has three rows for scans: 
 worlds, terraformables** (announced for their kind, whatever they're worth), **Gas giants with life** (most are worth
 little), and **Bodies over High-value body** (any body worth at least Settings › Exploration › High-value body when
 mapped, a high metal content world too when the setting is low enough). A world that is both, an Earth-like world
-worth 3 M Cr say, is spoken while either of its rows is on. Every scan alert is High priority. Alerts shown on screen
+worth 3 M Cr say, is spoken while either of its rows is on. Every scan alert is High priority. A body is announced
+once: the game writes a body's scan again (a nav beacon's, the scan after mapping), and it's announced again only when
+something new makes it notable, its kind once known or its value once it reaches High-value body. Exploration's and
+the Dashboard's "High value" tag counts from the same setting. Alerts shown on screen
 only (docking, codex entries, carrier jumps) have nothing to say and aren't listed.
 
 On Windows, Settings › **Speech engine** chooses between **Windows speech** (the default: the voices of Windows

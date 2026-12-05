@@ -31,7 +31,9 @@ pub struct Settings {
     pub header: HeaderSize,
     /// Settings › Display › Sidebar, and the arrow on the sidebar's edge: page names, icons only, or by the window.
     pub sidebar: SidebarSize,
-    /// Exploration: bodies worth at least this (mapped) are highlighted.
+    /// Exploration: bodies worth at least this (mapped) are highlighted and announced. Read within the page's own range
+    /// ([`HIGH_VALUE_RANGE`]), so a hand-edited 0 can't make every scanned body an alert.
+    #[serde(deserialize_with = "clamped_high_value")]
     pub high_value_threshold: i64,
     /// Copy the next route system to the clipboard after each jump.
     pub auto_copy_next_system: bool,
@@ -358,6 +360,15 @@ pub fn priority_level(p: nexus_model::Priority) -> u8 {
         nexus_model::Priority::High => 2,
         nexus_model::Priority::Critical => 3,
     }
+}
+
+/// Settings › Exploration › High-value body's range in credits (0.1 to 10 M Cr), as its field allows.
+pub const HIGH_VALUE_RANGE: std::ops::RangeInclusive<i64> = 100_000..=10_000_000;
+
+/// [`Settings::high_value_threshold`] as saved, kept within [`HIGH_VALUE_RANGE`].
+fn clamped_high_value<'de, D: serde::Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
+    let v = i64::deserialize(d)?;
+    Ok(v.clamp(*HIGH_VALUE_RANGE.start(), *HIGH_VALUE_RANGE.end()))
 }
 
 /// [`Settings::tts_topics`] as saved: the entries that are true or false, whatever else the map holds.
@@ -690,6 +701,27 @@ mod tests {
 
     fn alert(p: Priority, topic: Topic) -> Alert {
         Alert::new(nexus_journal::Timestamp(0), AlertKind::Exploration, p, "A 1").about(topic).speak("Something")
+    }
+
+    /// High-value body is read within the page's range: a hand-edited 0 would make every scanned body an alert.
+    #[test]
+    fn high_value_body_is_read_within_its_range() {
+        let read = |json: &str| serde_json::from_str::<Settings>(json).map(|s| s.high_value_threshold).ok();
+        assert_eq!(read("{}"), Some(1_000_000));
+        assert_eq!(read(r#"{"high_value_threshold":0}"#), Some(100_000));
+        assert_eq!(read(r#"{"high_value_threshold":-5}"#), Some(100_000));
+        assert_eq!(read(r#"{"high_value_threshold":250000}"#), Some(250_000));
+        assert_eq!(read(r#"{"high_value_threshold":99000000000}"#), Some(10_000_000));
+    }
+
+    /// A Critical alert can be switched off too: the commander's choice, as the row says.
+    #[test]
+    fn a_critical_alert_switched_off_is_silent() {
+        let mut s = Settings { tts_min_priority: 0, ..Default::default() };
+        let hull = || Alert::new(nexus_journal::Timestamp(0), AlertKind::Combat, Priority::Critical, "Hull critical").about(Topic::HullCritical).speak("Warning.");
+        assert!(s.speaks(&hull()));
+        s.set_topic(Topic::HullCritical, false);
+        assert!(!s.speaks(&hull()));
     }
 
     /// With nothing chosen in Speak these, an alert is spoken exactly as before the list came: voice on, words to say,

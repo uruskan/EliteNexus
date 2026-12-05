@@ -617,7 +617,7 @@ fn guardian_and_thargoid_signals_are_tagged_in_every_language() {
         let sys = m.active().unwrap().exploration.systems[&100].clone();
         let body = &sys.bodies[&2];
         assert!(body.signals.iter().any(|(k, n)| k == label && *n == 3), "listed as the game names it: {:?}", body.signals);
-        interesting(body, &sys)
+        interesting(body, &sys, nexus_model::exploration::HIGH_VALUE_THRESHOLD)
     };
     for (kind, english, other) in [("$SAA_SignalType_Guardian;", "Guardian", "Uralte Zeichen (DE)"), ("$SAA_SignalType_Thargoid;", "Thargoid", "Fremde Zeichen (DE)")] {
         assert!(tags_for(kind, english).contains(&Interest::GuardianOrThargoid), "{english}, as before");

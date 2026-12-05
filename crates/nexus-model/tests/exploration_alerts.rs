@@ -84,6 +84,58 @@ fn run(scan_type: &str, high_value: i64) -> Vec<Row> {
         .collect()
 }
 
+/// One body, one announcement: the game writes a body's scan again (a nav beacon's, the FSS's after a basic scan, one
+/// after mapping), and only what is newly notable is said again.
+#[test]
+fn a_body_is_announced_once() {
+    let hv = 1_000_000;
+    let elw = |t: &str| scan(t, 4, "Earthlike body", "", 1.0);
+    let mut m = Model::default();
+    feed(&mut m, &login(), hv);
+    assert_eq!(feed(&mut m, &[elw("Detailed")], hv).len(), 1);
+    assert!(feed(&mut m, &[elw("Detailed"), mapped(4), elw("Detailed"), elw("NavBeaconDetail"), elw("AutoScan")], hv).is_empty(), "heard once");
+
+    // A nav beacon's scan of a body not heard of announces it once; the beacon's next line for it doesn't.
+    let amm = || scan("NavBeaconDetail", 7, "Ammonia world", "", 1.0);
+    assert_eq!(feed(&mut m, &[amm()], hv).len(), 1);
+    assert!(feed(&mut m, &[amm()], hv).is_empty());
+
+    // A basic scan that names no class says nothing; the FSS's scan of it, once its kind is known, does.
+    let basic = r#"{ "timestamp":"2026-10-01T10:10:00Z", "event":"Scan", "ScanType":"Basic", "BodyName":"Alpha 5", "BodyID":5, "StarSystem":"Alpha", "SystemAddress":100, "DistanceFromArrivalLS":900.0, "WasDiscovered":false, "WasMapped":false }"#;
+    assert!(feed(&mut m, &[basic.to_string()], hv).is_empty());
+    assert_eq!(feed(&mut m, &[scan("Detailed", 5, "Water world", "", 1.0)], hv).len(), 1);
+
+    // Newly high value is news: an Earth-like world heard of for its kind at 5 M Cr, then scanned again with the
+    // setting at 1 M, is announced once more, as high value; a third scan isn't.
+    let mut m = Model::default();
+    feed(&mut m, &login(), hv);
+    let first = feed(&mut m, &[elw("Detailed")], 5_000_000);
+    assert_eq!(first.iter().map(|a| a.topics().collect::<Vec<_>>()).collect::<Vec<_>>(), [vec![Topic::NotableWorld]]);
+    let again = feed(&mut m, &[elw("Detailed")], hv);
+    assert_eq!(again.iter().map(|a| a.topics().collect::<Vec<_>>()).collect::<Vec<_>>(), [vec![Topic::NotableWorld, Topic::HighValue]]);
+    assert!(feed(&mut m, &[elw("Detailed")], hv).is_empty());
+}
+
+/// A body worth exactly High-value body is announced; one credit more in the setting and it isn't.
+#[test]
+fn a_value_exactly_at_the_setting_counts() {
+    let hmc = || scan("Detailed", 8, "High metal content body", "", 0.1);
+    let mut m = Model::default();
+    feed(&mut m, &login(), 10_000_000);
+    assert!(feed(&mut m, &[hmc()], 10_000_000).is_empty());
+    let b = &m.active().expect("commander").exploration.systems[&100].bodies[&8];
+    let v = b.value.mapped.max(b.value.current);
+    for (setting, heard) in [(v, true), (v + 1, false)] {
+        let mut m = Model::default();
+        feed(&mut m, &login(), setting);
+        let a = feed(&mut m, &[hmc()], setting);
+        assert_eq!(a.len(), usize::from(heard), "setting {setting}, worth {v}");
+        if heard {
+            assert_eq!(a[0].topics().collect::<Vec<_>>(), [Topic::HighValue]);
+        }
+    }
+}
+
 fn topics(r: &[Row]) -> Vec<Option<Vec<Topic>>> {
     r.iter().map(|x| x.0.as_ref().map(|a| a.0.clone())).collect()
 }

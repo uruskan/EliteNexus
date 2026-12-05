@@ -32,16 +32,22 @@ the summary it opens with (the lines before its first group), with a link to the
 ### Fixed
 
 - **Scan alerts ignored High-value body**: Settings › Exploration › High-value body says bodies worth at least it are
-  announced, but the scan alert counted from a fixed 1 M Cr. It now uses the setting, so with it at 0.2 M Cr a high
-  metal content world is announced, and at 5 M Cr an Earth-like world is announced for its kind but no longer as
-  high value. At the default 1 M Cr nothing changes.
-- **BGS & Powerplay: the merits chart's tooltip grew as the pointer moved** (reported by nhok0169 on GitHub): gone
-  since the chart was redrawn in 0.9.0; a test now holds each tooltip to its words.
-- **Market › Station: a long station kind hid how old its prices are** (reported by nhok0169 on GitHub): the line
-  under a market's name now shortens the kind and keeps the age whole, and a name or line cut short shows whole on
-  hover.
-
-- **History from before December 2018 was missing** (GitHub pull request #33 by CallumCarmicheal): journals written
+  announced, but the scan alert counted from a fixed 1 M Cr, and so did Exploration's and the Dashboard's "High value"
+  tag. Alert and tag now both use the setting (bold values already did). With the setting under 1 M Cr, bodies worth
+  more than it are now announced: class II gas giants, metal-rich bodies and plain high metal content worlds, as a
+  banner, in the alert history and on the overlay, not only spoken. With it over 1 M Cr, bodies worth between 1 M and
+  the setting no longer are (an Earth-like world is still announced for its kind). At the default 1 M Cr nothing
+  changes. A low setting speaks a lot in a busy system: Settings › Voice › Speak these › "Bodies over High-value
+  body" switches that off. A hand-edited setting outside 0.1 to 10 M Cr is read as the nearest end.
+- **A body was announced again on every scan of it**: the game writes a body's scan more than once (a nav beacon's,
+  the scan after mapping, the FSS's after the discovery scan's), and each spoke again. A body is now announced once,
+  and again only when something new makes it notable: its kind becomes known, or it reaches High-value body.
+- **BGS & Powerplay: the merits chart's tooltip no longer grows as the pointer moves** (GitHub issue #4, reported by
+  nhok0169): it no longer happens since the chart was redrawn in 0.9.0-beta.1; a test now holds each tooltip to its
+  words.
+- **Market › Station: a long station kind hid how old its prices are** (GitHub issue #4, reported by nhok0169): the
+  line under a market's name now shortens the kind and keeps the age whole, "Last market you opened" keeps its time
+  whole the same way, and a name or line cut short shows whole on hover.- **History from before December 2018 was missing** (GitHub pull request #33 by CallumCarmicheal): journals written
   before Elite Dangerous 3.3 name the commander without a Frontier ID, so Elite Nexus kept what they hold as a second
   commander that never showed, and Statistics, the Logbook and the ledger began in December 2018. When later journals
   give that exact name one Frontier ID, the older journals now count for that commander. A name with no ID, or with

@@ -279,7 +279,7 @@ impl NexusApp {
             // `--demo` screenshots show one banner so its design can be checked.
             toasts: if demo {
                 vec![Toast {
-                    alert: Alert::new(nexus_journal::Timestamp::now(), nexus_model::AlertKind::Exploration, Priority::High, "Earth-like world")
+                    alert: Alert::new(nexus_journal::Timestamp::now(), nexus_model::AlertKind::Exploration, Priority::High, "Earth-like world").about(nexus_model::Topic::NotableWorld)
                         .detail("Brestla A 1 · 3.2 M Cr if mapped, first discovery"),
                     born: Instant::now().checked_sub(Duration::from_secs(1)).unwrap_or_else(Instant::now),
                 }]
@@ -1067,7 +1067,7 @@ impl NexusApp {
         let mut dashboard_goto = None;
         let route = if page == Page::GalaxyMap { pages::navigation::active_route(gs, self.nav.planned.as_ref()) } else { Vec::new() };
         let mut body = |ui: &mut Ui| match page {
-            Page::Dashboard => dashboard_goto = pages::dashboard::show(ui, gs, &self.settings.colonisation.hidden),
+            Page::Dashboard => dashboard_goto = pages::dashboard::show(ui, gs, &self.settings.colonisation.hidden, high_value),
             Page::Exploration => follow = pages::exploration::show(ui, gs, &mut self.explo, high_value, &self.spansh, self.rt.handle()),
             Page::Exobiology => match pages::exobio::show(ui, gs, &mut self.exo, &self.spansh, self.rt.handle(), self.market.db.as_ref()) {
                 Some(pages::exobio::ExoAction::PlotTo(s)) => map_action = Some(pages::galaxy_map::MapAction::PlotTo(s)),
@@ -1714,15 +1714,15 @@ fn game_live(phase_live: bool, last_live: Option<Instant>, gs: Option<&nexus_mod
 
 /// Sample alerts for `--demo` screenshots of the alert history, oldest first.
 fn demo_alerts() -> Vec<Alert> {
-    use nexus_model::AlertKind;
+    use nexus_model::{AlertKind, Topic};
     let ago = |min: i64| nexus_journal::Timestamp(nexus_journal::Timestamp::now().0 - min * 60);
     vec![
-        Alert::new(ago(52), AlertKind::Exploration, Priority::Low, "System scan complete").detail("23 bodies, ~4.1 M Cr"),
-        Alert::new(ago(47), AlertKind::Exploration, Priority::High, "Earth-like world").detail("Brestla A 1 · 3.2 M Cr if mapped, first discovery"),
-        Alert::new(ago(31), AlertKind::Exobiology, Priority::Normal, "Stratum Tectonicas: sample 1 of 3").detail("Move at least 500 m before the next sample"),
-        Alert::new(ago(12), AlertKind::Combat, Priority::High, "Interdiction").detail("By Lucan Ward"),
-        Alert::new(ago(9), AlertKind::Navigation, Priority::High, "Next star is not scoopable").detail("Brestla AB-C d14 — White dwarf; fuel 38%"),
-        Alert::new(ago(2), AlertKind::Navigation, Priority::Low, "Next: Brestla AB-C d14").detail("Copied to clipboard"),
+        Alert::new(ago(52), AlertKind::Exploration, Priority::Low, "System scan complete").about(Topic::SystemScanned).detail("23 bodies, ~4.1 M Cr"),
+        Alert::new(ago(47), AlertKind::Exploration, Priority::High, "Earth-like world").about(Topic::NotableWorld).detail("Brestla A 1 · 3.2 M Cr if mapped, first discovery"),
+        Alert::new(ago(31), AlertKind::Exobiology, Priority::Normal, "Stratum Tectonicas: sample 1 of 3").about(Topic::FirstSample).detail("Move at least 500 m before the next sample"),
+        Alert::new(ago(12), AlertKind::Combat, Priority::High, "Interdiction").about(Topic::Interdicted).detail("By Lucan Ward"),
+        Alert::new(ago(9), AlertKind::Navigation, Priority::High, "Next star is not scoopable").about(Topic::NotScoopable).detail("Brestla AB-C d14 — White dwarf; fuel 38%"),
+        Alert::new(ago(2), AlertKind::Navigation, Priority::Low, "Next: Brestla AB-C d14").about(Topic::NextCopied).detail("Copied to clipboard"),
     ]
 }
 
