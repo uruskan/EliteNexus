@@ -37,6 +37,10 @@ the summary it opens with (the lines before its first group), with a link to the
   aboard. Your own ship now keeps its fuel, cargo and hull as you left them, the card says you're aboard a taxi, a
   dropship or another commander's ship (and where your ship is, when your journal says), the overlay leaves out the
   fuel then, and the ride's tank sets off no fuel-low or "next star is not scoopable" alert.
+- **"Name:#index=1" for Operations' ships** (reported by NetworX on the Frontier Forums): the Frontline Runner, the
+  Derelict Megaship and other stations the game names by a symbol showed that symbol's end in the activity feed, the
+  docking log and the Dashboard. They now take the game's own name for them, and a line without one shows the
+  symbol without its number. Uploads still send the name as the journal writes it.
 
 ## [0.9.0-beta.2] - 2026-12-05
 

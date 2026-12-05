@@ -35,7 +35,9 @@ pub fn split_camel(s: &str) -> String {
 }
 
 /// Station names that carry a localisation symbol: `$EXT_PANEL_ColonisationShip; Teshigahara Depot`
-/// -> `Teshigahara Depot`, a bare `$EXT_PANEL_ColonisationShip;` -> `Colonisation Ship`.
+/// -> `Teshigahara Depot`, a bare `$EXT_PANEL_ColonisationShip;` -> `Colonisation Ship`. A symbol with parameters
+/// (`$Something_Name:#index=1;`, Operations' ships) drops them and its `_Name`: `Something`. When the line has the
+/// game's own text for the symbol (`StationName_Localised`), [`station_name`] uses that instead.
 pub fn clean_station_name(raw: &str) -> String {
     let t = raw.trim();
     if t.starts_with('$')
@@ -45,10 +47,29 @@ pub fn clean_station_name(raw: &str) -> String {
         if !rest.is_empty() {
             return rest.to_string();
         }
-        let s = sym.trim_start_matches('$');
-        return split_camel(s.rsplit('_').next().unwrap_or(s));
+        // `:#index=1`, `:#type=…`: parameters for the game's text, not part of the name.
+        let s = sym.trim_start_matches('$').split(":#").next().unwrap_or_default();
+        let s = s.strip_suffix("_Name").or_else(|| s.strip_suffix("_name")).unwrap_or(s);
+        let name = split_camel(s.rsplit('_').next().unwrap_or(s));
+        if !name.is_empty() {
+            return name;
+        }
     }
     t.to_string()
+}
+
+/// A station's name as the game shows it, from a journal line's `StationName` and `StationName_Localised`. A
+/// symbol's own name after it (`$EXT_PANEL_ColonisationShip; Hind's Pride`) comes first, as the localised text there
+/// is only the kind of ship ("System Colonisation Ship"); then the game's text for a bare symbol
+/// (`$…_Name:#index=1;` -> "Frontline Runner"); then [`clean_station_name`]. A plain name stays as written, so it
+/// matches the name markets, missions and uploads use.
+pub fn station_name(raw: &str, localised: Option<&str>) -> String {
+    let t = raw.trim();
+    let named_after = t.starts_with('$') && t.split_once(';').is_some_and(|(_, rest)| !rest.trim().is_empty());
+    match localised.map(str::trim) {
+        Some(l) if t.starts_with('$') && !named_after && !l.is_empty() => l.to_string(),
+        _ => clean_station_name(t),
+    }
 }
 
 /// A System Colonisation Ship (`$EXT_PANEL_ColonisationShip; Hind's Pride`): the first construction in a newly
@@ -106,6 +127,16 @@ mod tests {
         assert_eq!(clean_station_name("$EXT_PANEL_ColonisationShip;"), "Colonisation Ship");
         assert_eq!(clean_station_name(" Jameson Memorial "), "Jameson Memorial");
         assert_eq!(clean_station_name("K9H-55M"), "K9H-55M");
+        // Operations' ships (NetworX, forum): a symbol with an index shows as "Name:#index=1" no more.
+        assert_eq!(clean_station_name("$Megaship_FrontlineRunner_Name:#index=1;"), "Frontline Runner");
+        assert_eq!(clean_station_name("$Station_Name:#index=1;"), "Station");
+        assert_eq!(clean_station_name("$:#index=1;"), "$:#index=1;", "nothing readable left: the symbol as written");
+        assert_eq!(station_name("$Megaship_Derelict_Name:#index=1;", Some("Derelict Megaship")), "Derelict Megaship", "the game's own text first");
+        assert_eq!(station_name("$Megaship_Derelict_Name:#index=1;", Some(" ")), "Derelict");
+        assert_eq!(station_name("$Megaship_Derelict_Name:#index=1;", None), "Derelict");
+        assert_eq!(station_name("$EXT_PANEL_ColonisationShip; Hind's Pride", Some("System Colonisation Ship")), "Hind's Pride", "the ship's own name, not its kind");
+        assert_eq!(station_name("$EXT_PANEL_ColonisationShip;", Some("System Colonisation Ship")), "System Colonisation Ship");
+        assert_eq!(station_name("SadiCarnot Reach", Some("Sadi Carnot")), "SadiCarnot Reach", "a plain name stays as markets know it");
         assert!(is_colonisation_ship("$EXT_PANEL_ColonisationShip; Hind's Pride"));
         assert!(!is_colonisation_ship("Orbital Construction Site: Hind's Pride"));
     }

@@ -1260,6 +1260,35 @@ fn claimed_and_delivered_constructions_are_yours() {
     assert_eq!(col.involvement(&col.depots[&3_956_000_100]), Involvement::Visited);
 }
 
+/// Operations' ships have a symbol for a name (NetworX, forum: "Docked at Name:#index=1"). The game's own text
+/// (`StationName_Localised`) names them in the activity feed and the docking log; a line without it still gives
+/// something readable. Uploads keep the journal's name.
+#[test]
+fn a_ship_named_by_a_symbol_shows_the_games_name() {
+    let symbol = "$Megaship_Derelict_Name:#index=1;";
+    let mut m = Model::default();
+    feed(&mut m, &LOGIN[..3]);
+    let lines = [
+        format!(r#"{{ "timestamp":"2026-10-01T10:01:00Z", "event":"Location", "Docked":true, "StationName":"{symbol}", "StationName_Localised":"Derelict Megaship", "StationType":"MegaShip", "MarketID":129000001, "StarSystem":"Alpha", "SystemAddress":100, "StarPos":[0.0,0.0,0.0], "Population":0, "Body":"Alpha", "BodyID":0, "BodyType":"Star" }}"#),
+        format!(r#"{{ "timestamp":"2026-10-01T10:02:00Z", "event":"Undocked", "StationName":"{symbol}", "StationName_Localised":"Derelict Megaship", "StationType":"MegaShip", "MarketID":129000001, "Taxi":false, "Multicrew":false }}"#),
+        r#"{ "timestamp":"2026-10-01T10:03:00Z", "event":"DockingGranted", "LandingPad":7, "MarketID":129000002, "StationName":"$Megaship_Runner_Name:#index=1;", "StationName_Localised":"Frontline Runner", "StationType":"MegaShip" }"#.to_string(),
+        r#"{ "timestamp":"2026-10-01T10:04:00Z", "event":"Docked", "StationName":"$Megaship_Runner_Name:#index=1;", "StationName_Localised":"Frontline Runner", "StationType":"MegaShip", "StarSystem":"Alpha", "SystemAddress":100, "MarketID":129000002 }"#.to_string(),
+    ];
+    feed(&mut m, &lines.iter().map(String::as_str).collect::<Vec<_>>());
+    let gs = m.active().unwrap();
+    let texts: Vec<&str> = gs.feed.iter().map(|f| f.text.as_str()).collect();
+    assert!(texts.iter().all(|t| !t.contains("#index")), "{texts:?}");
+    for want in ["In Alpha — Docked at Derelict Megaship", "Undocked from Derelict Megaship in Alpha", "Docking granted: Pad 7 · Frontline Runner", "Docked at Frontline Runner in Alpha"] {
+        assert!(texts.contains(&want), "{want:?} in {texts:?}");
+    }
+    let here = gs.location.station.as_ref().unwrap();
+    assert_eq!((here.name.as_str(), here.journal_name.as_str()), ("Frontline Runner", "$Megaship_Runner_Name:#index=1;"), "uploads keep the journal's own name");
+    assert_eq!(gs.history.docks.last().map(|d| (d.station.as_str(), d.market_id)), Some(("Frontline Runner", 129_000_002)));
+    // Without the game's text: the symbol without its index.
+    feed(&mut m, &[r#"{ "timestamp":"2026-10-01T10:05:00Z", "event":"Undocked", "StationName":"$Megaship_Runner_Name:#index=1;", "StationType":"MegaShip", "MarketID":129000002 }"#]);
+    assert_eq!(m.active().unwrap().feed.iter().map(|f| f.text.as_str()).find(|t| t.starts_with("Undocked from Runner")), Some("Undocked from Runner in Alpha"));
+}
+
 fn docking(event: &str, ts: &str, extra: &str) -> String {
     format!(r#"{{ "timestamp":"{ts}", "event":"{event}", "MarketID":3700000000, "StationName":"Q2K-71N", "StationType":"FleetCarrier"{extra} }}"#)
 }

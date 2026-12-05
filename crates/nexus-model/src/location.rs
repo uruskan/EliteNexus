@@ -1,6 +1,6 @@
 //! Where the commander is: system, body, station, and what they are sitting in.
 
-use nexus_data::names::{clean_station_name, is_colonisation_ship, localised_or};
+use nexus_data::names::{is_colonisation_ship, localised_or, station_name};
 use nexus_journal::companion::{flags, flags2, Status, StatusDestination};
 use nexus_journal::events as ev;
 use nexus_journal::Timestamp;
@@ -234,7 +234,7 @@ impl Location {
                 self.supercruise = false;
                 if self.docked {
                     self.station = Some(StationInfo {
-                        name: clean_station_name(a.station_name.as_deref().unwrap_or_default()),
+                        name: station_name(a.station_name.as_deref().unwrap_or_default(), a.station_name_localised.as_deref()),
                         journal_name: a.station_name.clone().unwrap_or_default(),
                         market_id: a.market_id.unwrap_or_default(),
                         station_type: a.station_type.clone().unwrap_or_default(),
@@ -273,7 +273,7 @@ impl Location {
             self.system_address = d.system_address;
         }
         self.station = Some(StationInfo {
-            name: clean_station_name(&d.station_name),
+            name: station_name(&d.station_name, d.station_name_localised.as_deref()),
             journal_name: d.station_name.clone(),
             market_id: d.market_id,
             station_type: d.station_type.clone(),

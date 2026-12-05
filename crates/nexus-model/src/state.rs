@@ -14,7 +14,7 @@ use crate::location::{ArrivalKind, Location, Ride};
 use crate::mining::{Mining, SiteKey};
 use crate::missions::{MissionOutcome, Missions};
 use crate::session::Session;
-use nexus_data::names::{clean_station_name, compact_credits, group_digits};
+use nexus_data::names::{compact_credits, group_digits, station_name};
 use nexus_journal::companion::{
     flags, Companion, FCMaterialsFile, MarketFile, ModulesInfoFile, OutfittingFile, RouteHop, ShipyardFile, Status,
 };
@@ -437,7 +437,7 @@ impl GameState {
             Event::SupercruiseExit(s) => self.location.on_supercruise_exit(s),
             Event::Docked(d) => {
                 self.location.on_docked(d);
-                let station = clean_station_name(&d.station_name);
+                let station = station_name(&d.station_name, d.station_name_localised.as_deref());
                 self.history.docks.push(DockRecord {
                     ts,
                     station: station.clone(),
@@ -450,7 +450,7 @@ impl GameState {
             }
             Event::Undocked(u) => {
                 self.location.on_undocked();
-                let station = clean_station_name(&u.station_name);
+                let station = station_name(&u.station_name, u.station_name_localised.as_deref());
                 // The event doesn't say the system: it's the one you're in.
                 let system = self.location.system.clone();
                 if system.is_empty() {
@@ -461,13 +461,13 @@ impl GameState {
             }
             Event::DockingDenied(d) => {
                 let reason = crate::location::denied_reason(d.reason.as_deref().unwrap_or_default());
-                let station = clean_station_name(&d.station_name);
+                let station = station_name(&d.station_name, d.station_name_localised.as_deref());
                 self.location.docking = None;
                 self.feed(ts, "DockingDenied", format!("Docking denied at {station}: {reason}"));
                 alerts.push_with(|| Alert::new(ts, AlertKind::Navigation, Priority::Normal, "Docking denied").detail(format!("{station}: {reason}")));
             }
             Event::DockingGranted(d) => {
-                let station = clean_station_name(&d.station_name);
+                let station = station_name(&d.station_name, d.station_name_localised.as_deref());
                 self.location.docking = Some(crate::location::DockingGrant { station: station.clone(), market_id: d.market_id, pad: d.landing_pad, at: ts });
                 let detail = match d.landing_pad {
                     Some(pad) => format!("Pad {pad} · {station}"),
@@ -537,7 +537,7 @@ impl GameState {
                 if !d.srv && !d.taxi && !d.multicrew {
                     self.fleet.left_at = Some(ShipLocation {
                         system: Some(d.star_system.clone()).filter(|s| !s.is_empty()),
-                        station: d.station_name.as_deref().filter(|_| d.on_station).map(clean_station_name),
+                        station: d.station_name.as_deref().filter(|_| d.on_station).map(|n| station_name(n, d.station_name_localised.as_deref())),
                         market_id: d.market_id.filter(|_| d.on_station),
                         body: d.body.clone().filter(|_| !d.on_station),
                         updated: ts,
@@ -1536,10 +1536,15 @@ impl GameState {
         };
         let loc = &self.location;
         if self.fleet.current_ship_id == Some(s.id) {
-            let away = loc.in_taxi || loc.multicrew;
+            let away = loc.riding();
+            // The same station: by its market id where both have one (a name can be written two ways), else by name.
+            let same_station = |l: &ShipLocation| match (loc.station.as_ref(), l.market_id) {
+                (Some(st), Some(id)) if st.market_id != 0 => st.market_id == id,
+                (st, _) => st.map(|st| &st.name) == l.station.as_ref(),
+            };
             return match &self.fleet.left_at {
                 // On foot beside it, at the station or on the body where they stepped out.
-                Some(l) if !away && l.system.as_deref() == Some(loc.system.as_str()) && (l.station.is_none() || loc.station.as_ref().map(|st| &st.name) == l.station.as_ref()) => {
+                Some(l) if !away && l.system.as_deref() == Some(loc.system.as_str()) && (l.station.is_none() || same_station(l)) => {
                     ShipPlace::WithYou
                 }
                 Some(l) => ShipPlace::Left(on_carrier(l.clone())),

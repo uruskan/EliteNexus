@@ -464,6 +464,9 @@ pub struct SystemArrival {
     pub dist_from_star_ls: Option<f64>,
     #[serde(rename = "StationName")]
     pub station_name: Option<String>,
+    /// The game's own text for a `$…;` station name (Operations' ships, a colonisation ship).
+    #[serde(rename = "StationName_Localised")]
+    pub station_name_localised: Option<String>,
     #[serde(rename = "StationType")]
     pub station_type: Option<String>,
     #[serde(rename = "MarketID")]
@@ -552,6 +555,8 @@ pub struct SupercruiseDestinationDrop {
 pub struct Docked {
     #[serde(rename = "StationName")]
     pub station_name: String,
+    #[serde(rename = "StationName_Localised")]
+    pub station_name_localised: Option<String>,
     #[serde(rename = "StationType")]
     pub station_type: String,
     #[serde(rename = "StarSystem")]
@@ -599,6 +604,8 @@ pub struct Docked {
 pub struct Undocked {
     #[serde(rename = "StationName")]
     pub station_name: String,
+    #[serde(rename = "StationName_Localised")]
+    pub station_name_localised: Option<String>,
     #[serde(rename = "StationType")]
     pub station_type: String,
     #[serde(rename = "MarketID")]
@@ -615,6 +622,8 @@ pub struct Undocked {
 pub struct Docking {
     #[serde(rename = "StationName")]
     pub station_name: String,
+    #[serde(rename = "StationName_Localised")]
+    pub station_name_localised: Option<String>,
     #[serde(rename = "StationType")]
     pub station_type: String,
     #[serde(rename = "MarketID")]
@@ -732,6 +741,8 @@ pub struct EmbarkDisembark {
     pub on_planet: bool,
     #[serde(rename = "StationName")]
     pub station_name: Option<String>,
+    #[serde(rename = "StationName_Localised")]
+    pub station_name_localised: Option<String>,
     #[serde(rename = "StationType")]
     pub station_type: Option<String>,
     #[serde(rename = "MarketID")]
