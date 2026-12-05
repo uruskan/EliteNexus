@@ -110,17 +110,21 @@ fn say(g: &Gain, nothing: &'static str) -> (String, Color32) {
 }
 
 /// `plan` with `item` in `slot` (none: empty). The module the plan started with comes back as it was there,
-/// engineering and all; another of the same kind keeps the engineering planned for the one it replaces, where its
-/// blueprint is offered for it, with the values typed for the old one dropped.
+/// engineering and all. Another keeps the engineering planned for the one it replaces only where the game offers that
+/// blueprint, at that grade, for it (another size or rating of the same drive, say), and the experimental effect only
+/// where it takes that effect; the values typed for the old one go. Otherwise it comes plain.
 pub fn with_module(start: Option<&Plan>, plan: &Plan, slot: &str, item: Option<&str>) -> Plan {
     let mut p = plan.clone();
     let was = start.and_then(|b| b.module_in(slot)).filter(|w| item == Some(w.item.as_str())).cloned();
     match (was, item) {
         (Some(w), _) => p.put(w),
         (None, Some(item)) => {
-            let goal = plan.module_in(slot).and_then(|f| f.goal.clone()).filter(|g| nexus_data::engineering::blueprints_for_module(item).iter().any(|b| b.is(&g.blueprint) && g.grade <= b.max_grade()));
+            let goal = plan.module_in(slot).and_then(|f| f.goal.clone()).filter(|g| nexus_data::engineering::blueprints_for_module(item).iter().any(|b| b.merc_module.is_none() && b.is(&g.blueprint) && g.grade >= b.min_grade() && g.grade <= b.max_grade()));
             let mut f = Fitted::new(slot, item);
-            f.goal = goal.map(|g| Goal { exact: Vec::new(), ..g });
+            f.goal = goal.map(|g| {
+                let experimental = g.experimental.filter(|x| nexus_data::engineering::experimentals_for(item).iter().any(|e| e.symbol == *x));
+                Goal { exact: Vec::new(), experimental, ..g }
+            });
             p.put(f);
         }
         (None, None) => p.set(slot, None),
@@ -239,19 +243,39 @@ pub fn show(ui: &mut Ui, rect: Rect, gs: &GameState, st: &mut PlanUi, hull: &'st
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body.translate(Vec2::new((1.0 - t) * 18.0, 0.0))).layout(Layout::top_down(Align::Min)));
     child.set_clip_rect(rect.intersect(ui.clip_rect()));
     child.multiply_opacity(t);
-    egui::ScrollArea::vertical().id_salt(("plan-card", &key)).auto_shrink([false, false]).show(&mut child, |ui| {
+    let shown = egui::ScrollArea::vertical().id_salt(("plan-card", &key)).auto_shrink([false, false]).show(&mut child, |ui| {
         ui.set_width(ui.available_width());
-        match (&st.side, part.as_deref()) {
-            (Side::Buy, _) => out = buy(ui, st, hull, plan),
-            (Side::Save, _) => save(ui, gs, st, hull, plan),
-            (_, Some(ARMOUR)) => armour(ui, gs, st, hull, plan),
+        out = match (&st.side, part.as_deref()) {
+            (Side::Buy, _) => buy(ui, st, hull, plan),
+            (Side::Save, _) => {
+                save(ui, gs, st, hull, plan);
+                None
+            }
+            (_, Some(ARMOUR)) => {
+                armour(ui, gs, st, hull, plan);
+                None
+            }
             (_, Some(slot)) => match hull.slot(slot) {
-                Some(s) => out = module(ui, gs, st, hull, plan, s),
-                None => st.open = None,
+                Some(s) => module(ui, gs, st, hull, plan, s),
+                None => {
+                    st.open = None;
+                    None
+                }
             },
-            (_, None) => changes(ui, gs, st, hull, plan, marks, marks_label),
+            (_, None) => {
+                changes(ui, gs, st, hull, plan, marks, marks_label);
+                None
+            }
+        };
+        // Modules this version has no figures for, whatever the card shows: the sums leave them out.
+        if !figures.unknown.is_empty() {
+            ui.add_space(space::S12);
+            let names: Vec<String> = figures.unknown.iter().map(|s| outfitting::display_name(s)).collect();
+            widgets::callout(ui, Tone::Warn, &format!("No figures for {}:", names.join(", ")), "newer than this version's data, so their mass, power and the rest aren't counted. Their engineering can still be planned, for its materials.", "");
         }
     });
+    // How tall it all came to, for the narrow layout, where the card is as tall as its content.
+    st.card_h = shown.content_size.y + 2.0 * pad + foot_h;
     if let (Some(slot), false) = (part.as_deref(), like.is_empty())
         && let Some(goal) = goal_in(plan, slot)
     {
@@ -281,6 +305,23 @@ pub fn show(ui: &mut Ui, rect: Rect, gs: &GameState, st: &mut PlanUi, hull: &'st
         }
     }
     out
+}
+
+/// `plan` with the part `slot` as it was in `start`, the plan's start: "Put it back".
+pub fn put_back(start: &Plan, plan: &Plan, slot: &str) -> Plan {
+    let mut p = plan.clone();
+    if slot == ARMOUR {
+        p.bulkheads = start.bulkheads.clone();
+        p.bulkheads_engineered = start.bulkheads_engineered.clone();
+        p.bulkheads_engineering = start.bulkheads_engineering.clone();
+        p.bulkheads_goal = start.bulkheads_goal.clone();
+    } else {
+        match start.module_in(slot) {
+            Some(w) => p.put(w.clone()),
+            None => p.set(slot, None),
+        }
+    }
+    p
 }
 
 /// The engineering planned for the part `slot`.
@@ -336,9 +377,7 @@ fn module(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &'static Hull, pla
         return None;
     }
     if let Some(f) = fitted {
-        if data.is_none() {
-            widgets::callout(ui, Tone::Warn, "No figures:", "this module is newer than this version's data, so its mass, power and the rest aren't counted.", "");
-        } else if let Some(m) = data {
+        if let Some(m) = data {
             let line = figure_line(&Live::new(f, m));
             if !line.is_empty() {
                 ui.add(Label::new(role::SECONDARY.paragraph(line)).wrap());
@@ -364,7 +403,24 @@ fn module(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &'static Hull, pla
         st.type_open = false;
         st.filter.clear();
     };
-    let Some(kind) = kind else {
+    // A module this version has no figures for: its engineering can still be planned (for the materials), then
+    // anything that fits can replace it.
+    if let (Some(f), None) = (fitted, data) {
+        let slot = s.name.clone();
+        let apply = |g: Option<Goal>| with_goal(plan, &slot, g);
+        if let Some(goal) = engineering(ui, gs, st, &slot, "", &f.item, f.goal.as_ref(), f.blueprint.as_ref(), f.experimental.as_deref(), &apply) {
+            st.commit(with_goal(plan, &slot, goal));
+        }
+        caption(ui, "Change it", |_| {});
+        st.flat = true;
+        every_module(ui, st, plan, s, fitted, &all, &kinds, start.as_ref());
+        return None;
+    }
+    // An empty slot lists everything that fits it at once; a kind picked from Change, or a search, too.
+    if fitted.is_none() {
+        st.flat = true;
+    }
+    let Some(kind) = kind.filter(|_| fitted.is_some()) else {
         every_module(ui, st, plan, s, fitted, &all, &kinds, start.as_ref());
         return None;
     };
@@ -486,7 +542,7 @@ fn module(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &'static Hull, pla
                 pick(st, None);
             }
         }
-        if kinds.len() <= 3 && all.len() > rated.len() && widgets::button(ui, "List every module").on_hover_text(format!("All {} modules that fit this slot, with a search", all.len())).clicked() {
+        if all.len() > rated.len() && widgets::button(ui, "List every module").on_hover_text(format!("All {} modules that fit this slot, with a search", all.len())).clicked() {
             st.type_open = true;
             st.flat = true;
             st.filter.clear();
@@ -669,27 +725,18 @@ fn engineering(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, slot: &str, grp: &s
         if widgets::segmented(ui, &mut grade, &options) {
             edit = Some(Some(Goal { grade, exact: Vec::new(), ..g.clone() }));
         }
-        if g.roll >= 1.0 && !st.roll_open {
-            // Most engineering is planned to a full roll: the field waits behind a word.
-            let words = ui.painter().layout_no_wrap("full roll · not yet?".into(), role::SECONDARY.font(), pal::TEXT).size().x + 2.0 * ui.spacing().item_spacing.x;
-            if ui.available_size_before_wrap().x < words {
-                ui.end_row();
-            }
-            ui.label(role::SECONDARY.text("full roll ·"));
-            if widgets::link(ui, "not yet?").on_hover_text("Plan a module whose rolls haven't reached the end of the grade: set how far they got").clicked() {
-                st.roll_open = true;
-            }
-        } else {
-            let range = 0.0..=100.0;
-            let pair = ui.painter().layout_no_wrap("Rolled".into(), role::SECONDARY.font(), pal::TEXT).size().x + ui.spacing().item_spacing.x + widgets::number_field_width(ui, &range, 0, " %");
-            if ui.available_size_before_wrap().x < pair {
-                ui.end_row();
-            }
-            ui.label(role::SECONDARY.text("Rolled")).on_hover_text("How far through the grade's range its rolls get: 100 % is a full roll, the most the grade gives");
-            let mut pct = (g.roll * 100.0).round();
-            if widgets::number_field(ui, &mut pct, range, widgets::Steps::Through(&[0.0, 25.0, 50.0, 75.0, 100.0]), 0, " %").changed() {
-                edit = Some(Some(Goal { roll: (pct / 100.0).clamp(0.0, 1.0), exact: Vec::new(), ..g.clone() }));
-            }
+        // How far the rolls get, always in view while a blueprint is planned.
+        let range = 0.0..=100.0;
+        let pair = ui.painter().layout_no_wrap("Rolled".into(), role::SECONDARY.font(), pal::TEXT).size().x + ui.spacing().item_spacing.x + widgets::number_field_width(ui, &range, 0, " %");
+        if ui.available_size_before_wrap().x < pair {
+            ui.end_row();
+        }
+        ui.label(role::SECONDARY.text("Rolled")).on_hover_text("How far through the grade's range its rolls get: 100 % is a full roll, the most the grade gives");
+        let mut pct = (g.roll * 100.0).round();
+        let r = widgets::number_field(ui, &mut pct, range, widgets::Steps::Through(&[0.0, 25.0, 50.0, 75.0, 100.0]), 0, " %");
+        st.field_step(&r, format!("{slot}|roll"));
+        if r.changed() {
+            edit = Some(Some(Goal { roll: (pct / 100.0).clamp(0.0, 1.0), exact: Vec::new(), ..g.clone() }));
         }
     });
     let experimentals = nexus_data::engineering::experimentals_for(item);
@@ -750,7 +797,7 @@ fn engineering(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, slot: &str, grp: &s
         ui.add_space(space::S4);
         ui.add(Label::new(role::SECONDARY.paragraph(format!("{} {name} changes what the figures here don't show (how the weapon behaves), so it adds up its materials only.", icon::INFO))).wrap());
     }
-    if let Some(e) = exact_figures(ui, item, g) {
+    if let Some(e) = exact_figures(ui, st, slot, item, g) {
         edit = Some(Some(e));
     }
     edit
@@ -800,16 +847,12 @@ fn changes(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &'static Hull, pl
     if super::map::changed(plan, marks, ARMOUR) {
         slots.insert(0, ARMOUR);
     }
-    let unknown = fitting::figures_with(plan, &st.setup).map(|f| f.unknown).unwrap_or_default();
     if slots.is_empty() {
         head(ui, "Nothing changed yet", "Tap any part of the ship.", None);
     } else {
         head(ui, "What you changed", &format!("Against {marks_label}"), None);
     }
-    if !unknown.is_empty() {
-        let names: Vec<String> = unknown.iter().map(|s| outfitting::display_name(s)).collect();
-        widgets::callout(ui, Tone::Warn, &format!("No figures for {}:", names.join(", ")), "newer than this version's data, so their mass, power and the rest aren't counted.", "");
-    }
+    let start = st.start.clone();
     let mut back = None;
     let mut open = None;
     for (i, slot) in slots.iter().enumerate() {
@@ -818,7 +861,8 @@ fn changes(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &'static Hull, pl
         }
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if widgets::icon_button(ui, icon::ARROW_COUNTER_CLOCKWISE, "Put it back as it was").clicked() {
+                // Back to what the plan started from, whatever the changes are measured against.
+                if start.as_ref().is_some_and(|s| super::map::changed(plan, s, slot)) && widgets::icon_button(ui, icon::ARROW_COUNTER_CLOCKWISE, "Put it back as the plan started").clicked() {
                     back = Some(slot.to_string());
                 }
                 ui.with_layout(Layout::top_down(Align::Min), |ui| {
@@ -847,26 +891,24 @@ fn changes(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &'static Hull, pl
             });
         });
     }
-    if let Some(slot) = back {
-        let mut p = plan.clone();
-        if slot == ARMOUR {
-            p.bulkheads = marks.bulkheads.clone();
-            p.bulkheads_engineered = marks.bulkheads_engineered.clone();
-            p.bulkheads_engineering = marks.bulkheads_engineering.clone();
-            p.bulkheads_goal = marks.bulkheads_goal.clone();
-        } else {
-            match marks.module_in(&slot) {
-                Some(w) => p.put(w.clone()),
-                None => p.set(&slot, None),
-            }
-        }
-        st.commit(p);
+    if let (Some(slot), Some(s)) = (back, start.as_ref()) {
+        st.commit(put_back(s, plan, &slot));
     }
     if let Some(slot) = open {
         st.select(Some(slot));
     }
+    // The details the strip's figures don't open, a click away.
+    caption(ui, "More detail", |_| {});
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::splat(space::S8);
+        if widgets::button(ui, &format!("{} Weapons", icon::CROSSHAIR)).on_hover_text("Firepower, the weapons capacitor, each weapon, and how long they take against a target").clicked() {
+            st.sheet = Some(Panel::Weapons);
+        }
+        if widgets::button(ui, &format!("{} Side by side", icon::COLUMNS)).on_hover_text("The plan beside what Against names, figure by figure").clicked() {
+            st.sheet = Some(Panel::Compare);
+        }
+    });
     caption(ui, "Fit every core module at once", |_| {});
-    let start = st.start.clone();
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::splat(space::S8);
         for (text, rating, tip) in [
@@ -919,7 +961,7 @@ fn changes(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &'static Hull, pl
     if t > 0.0 {
         ui.add_space(space::S12);
         let text = "Point at a rating, a blueprint or an effect before you pick it: the figures below show what it would do.";
-        let shown = egui::Frame::new().fill(pal::FIELD).corner_radius(crate::theme::corner::CALLOUT).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
+        egui::Frame::new().fill(pal::FIELD).corner_radius(crate::theme::corner::CALLOUT).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
@@ -934,7 +976,6 @@ fn changes(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &'static Hull, pl
                 });
             });
         });
-        let _ = shown;
     }
     ui.add_space(space::S12);
     widgets::explain(
@@ -953,7 +994,7 @@ fn buy(ui: &mut Ui, st: &mut PlanUi, hull: &'static Hull, plan: &Plan) -> Option
         return None;
     }
     let reference = st.reference(hull);
-    let anything = super::whats_new_rows(ui, hull, reference.as_ref(), st.owned(), plan, st.setup.discount);
+    let anything = super::whats_new_rows(ui, hull, Some(&reference), st.owned(), plan, st.setup.discount);
     ui.add_space(space::S8);
     if anything && widgets::primary_button(ui, &format!("{} Find stations", icon::MAGNIFYING_GLASS)).on_hover_text("Search Where to buy for the nearest stations that sell it: what you don't have already, on a ship of yours of this type or in your storage").clicked() {
         out = Some(PlanOut::Buy { loadout: plan.to_loadout().to_string(), source: format!("planned ({})", st.saved_as.clone().unwrap_or_else(|| st.source.clone())) });

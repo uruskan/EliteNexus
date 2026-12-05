@@ -35,8 +35,13 @@ the summary it opens with (the lines before its first group), with a link to the
   modules at once. Six figures stay in view under the map (jump range, speed, shields, armour, power, cost): point
   at a choice and they show what it would do before you pick it; click one for its detail, which holds everything the
   old panels did (Overview, Defence, Weapons, Power & heat, Travel, Compare). New: **Undo** and **Redo** (Ctrl+Z,
-  Ctrl+Y) step through your changes, and **Against** picks what every change is measured from. Save, Share and Where
-  to buy are in the row over the map. The figures and their sums are unchanged.
+  Ctrl+Y) step through your changes (a drag of a number is one step), and **Against** picks what every change is
+  measured from, Overview's differences too. Save, Share and Where to buy are in the row over the map; Where to buy
+  still searches in one click. The figures and their sums are unchanged. Two things work differently: a module you
+  swap in keeps the engineering planned for the one it replaces where the game offers that blueprint for it (another
+  rating of the same drive), with its experimental effect only where the new module takes it, instead of coming plain;
+  and other bulkheads drop the engineering planned for the old ones, while going back to the bulkheads the plan started
+  with brings theirs back.
 
 ### Fixed
 

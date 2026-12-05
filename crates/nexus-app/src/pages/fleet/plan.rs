@@ -14,6 +14,8 @@ use nexus_model::fleet::Ship;
 use nexus_model::GameState;
 use panels::{Panel, PowerEdit, Reported};
 use saved::{Builds, SavedBuild};
+use std::borrow::Cow;
+use std::sync::Arc;
 
 mod card;
 mod compare;
@@ -54,12 +56,10 @@ pub struct PlanUi {
     game: Option<Reported>,
     /// The part whose card is open: a slot, or "Armour" for the bulkheads.
     open: Option<String>,
-    /// What's typed to search the modules that fit it; the list of every kind is open; as one list of every module;
-    /// the roll's field shows though the roll is full.
+    /// What's typed to search the modules that fit it; the list of every kind is open; as one list of every module.
     filter: String,
     type_open: bool,
     flat: bool,
-    roll_open: bool,
     /// The plans before each change, oldest first, and the ones undone, for Undo and Redo.
     past: Vec<Plan>,
     future: Vec<Plan>,
@@ -103,6 +103,22 @@ pub struct PlanUi {
     /// what's typed to pick another.
     compare: Option<CompareWith>,
     compare_text: String,
+    /// While a number field is dragged or typed in, the change it makes, named: a change of the same name since that
+    /// drag or typing began replaces the last step instead of adding one.
+    live: Option<String>,
+    merge: Option<String>,
+    /// Worked out once and kept while what they come from stays the same, so a frame redraws without redoing the
+    /// sums: the plan as shown, its figures; what it's measured against and its figures; what the reference is; the
+    /// choice under the pointer and its figures; the map's layout for a hull and a size.
+    shown: Option<Arc<Plan>>,
+    sums: Option<(Arc<Plan>, Setup, Arc<Figures>)>,
+    with_cache: Option<(Option<CompareWith>, Arc<CompareWith>)>,
+    against_sums: Option<(Plan, Setup, Option<Arc<Figures>>)>,
+    reference_cache: Option<Arc<Plan>>,
+    preview_sums: Option<(Plan, Setup, Option<Arc<Figures>>)>,
+    layout: Option<(String, Vec2, map::Layout)>,
+    /// How tall the card's content came to last frame, for the narrow layout, where it takes its content's height.
+    card_h: f32,
 }
 
 /// What a click in the planner asks the Fleet page to do.
@@ -132,7 +148,8 @@ impl PlanUi {
     /// the hull as a shipyard sells it; `saved_as`: the saved build it is.
     fn begin(&mut self, plan: Plan, base: Option<Plan>, ship: Option<&Ship>, saved_as: Option<String>) {
         let hull = fitting::hull(&plan.hull).map_or_else(|| nexus_data::ships::ship_name(&plan.hull), |h| h.name.clone());
-        self.start = Some(plan.clone());
+        self.set_start(plan.clone());
+        (self.with_cache, self.reference_cache, self.layout, self.live, self.merge) = (None, None, None, None, None);
         self.plan = Some(plan);
         self.base = base.filter(|_| ship.is_some());
         let ship = ship.filter(|_| self.base.is_some());
@@ -157,25 +174,71 @@ impl PlanUi {
         self.side = Side::Changes;
         self.save_name = None;
         self.filter.clear();
-        (self.type_open, self.flat, self.roll_open) = (false, false, false);
+        (self.type_open, self.flat) = (false, false);
     }
 
-    /// Makes `p` the plan, keeping the one before it for Undo.
+    /// What the plan starts from: a module picked back comes back as it was there, so the gains worked out against the
+    /// old start go.
+    fn set_start(&mut self, plan: Plan) {
+        self.start = Some(plan);
+        self.gains = card::Gains::default();
+    }
+
+    /// Makes `p` the plan, keeping the one before it for Undo. A change from a number field being dragged or typed in
+    /// (`live`, set by the field) replaces the step it made earlier in that drag or typing: one drag is one step.
     fn commit(&mut self, p: Plan) {
+        let live = self.live.take();
         if self.plan.as_ref() == Some(&p) {
             return;
         }
-        if let Some(old) = self.plan.replace(p) {
+        if live.is_some() && live == self.merge && self.plan.is_some() {
+            self.plan = Some(p);
+        } else if let Some(old) = self.plan.replace(p) {
             self.past.push(old);
             if self.past.len() > HISTORY {
                 self.past.remove(0);
             }
         }
+        self.merge = live;
         self.future.clear();
         self.hover = None;
     }
 
+    /// For a number field's response: a new drag or typing starts a new step; while it lasts, its changes (named by
+    /// `key`) are one.
+    fn field_step(&mut self, r: &Response, key: String) {
+        if r.drag_started() || r.gained_focus() {
+            self.merge = None;
+        }
+        if r.changed() && (r.dragged() || r.has_focus()) {
+            self.live = Some(key);
+        }
+    }
+
+    /// The plan as it's drawn this frame, shared without copying it while it stays the same.
+    fn snapshot(&mut self) -> Option<Arc<Plan>> {
+        let now = self.plan.as_ref()?;
+        if self.shown.as_deref() != Some(now) {
+            self.shown = Some(Arc::new(now.clone()));
+        }
+        self.shown.clone()
+    }
+
+    /// The plan's figures at the pips set, worked out again only when either changed.
+    fn sums(&mut self, plan: &Arc<Plan>) -> Arc<Figures> {
+        if let Some((p, s, f)) = &self.sums
+            && Arc::ptr_eq(p, plan)
+            && *s == self.setup
+        {
+            return f.clone();
+        }
+        let f = Arc::new(fitting::figures_with(plan, &self.setup).unwrap_or_default());
+        self.sums = Some((plan.clone(), self.setup, f.clone()));
+        f
+    }
+
     fn undo(&mut self) {
+        self.merge = None;
         if let Some(p) = self.past.pop()
             && let Some(now) = self.plan.replace(p)
         {
@@ -184,6 +247,7 @@ impl PlanUi {
     }
 
     fn redo(&mut self) {
+        self.merge = None;
         if let Some(p) = self.future.pop()
             && let Some(now) = self.plan.replace(p)
         {
@@ -231,9 +295,13 @@ impl PlanUi {
             "weapon" => self.select(hull.slots.iter().find(|s| s.kind == SlotKind::Hardpoint).map(|s| s.name.clone())),
             "pick" => {
                 let optional = |s: &&SlotDef| s.kind == SlotKind::Optional;
-                let slot = hull.slots.iter().filter(optional).find(|s| plan.module_in(&s.name).is_none()).or_else(|| hull.slots.iter().rfind(optional));
+                // The first empty optional slot; where none is, the last one emptied.
+                let empty = hull.slots.iter().filter(optional).find(|s| plan.module_in(&s.name).is_none());
+                let slot = empty.or_else(|| hull.slots.iter().rfind(optional));
+                if let (None, Some(s)) = (empty, slot) {
+                    self.commit(card::with_module(self.start.as_ref(), &plan, &s.name, None));
+                }
                 self.select(slot.map(|s| s.name.clone()));
-                self.type_open = true;
             }
             "buy" => {
                 // Something to buy: the lightest core modules.
@@ -337,23 +405,44 @@ impl PlanUi {
 
     /// What the figures and what's new go against: the commander's ship as it is, else the hull as a shipyard sells
     /// it.
-    fn reference(&self, hull: &Hull) -> Option<Plan> {
-        match &self.base {
-            Some(b) => Some(b.clone()),
-            None => Some(Plan::stock(hull)),
+    fn reference(&mut self, hull: &Hull) -> Arc<Plan> {
+        if let Some(r) = &self.reference_cache {
+            return r.clone();
         }
+        let r = Arc::new(self.base.clone().unwrap_or_else(|| Plan::stock(hull)));
+        self.reference_cache = Some(r.clone());
+        r
     }
 
-    /// What the Compare panel shows the plan beside: the one picked, else the reference.
-    fn compare_with(&self, hull: &Hull) -> CompareWith {
-        if let Some(c) = &self.compare {
-            return c.clone();
+    /// What every figure's change is against ("Against", and Compare's other side): the one picked, else the
+    /// reference.
+    fn compare_with(&mut self, hull: &Hull) -> Arc<CompareWith> {
+        if let Some((key, w)) = &self.with_cache
+            && *key == self.compare
+        {
+            return w.clone();
         }
-        match &self.base {
-            Some(b) => CompareWith { label: format!("{} as it is", capitalise(&self.source)), short: "As it is".into(), plan: b.clone(), pick: Some(Pick::AsItIs) },
-            None => new_hull(hull, false),
-        }
+        let w = Arc::new(match (&self.compare, &self.base) {
+            (Some(c), _) => c.clone(),
+            (None, Some(b)) => CompareWith { label: format!("{} as it is", capitalise(&self.source)), short: "As it is".into(), plan: b.clone(), pick: Some(Pick::AsItIs) },
+            (None, None) => new_hull(hull, false),
+        });
+        self.with_cache = Some((self.compare.clone(), w.clone()));
+        w
     }
+}
+
+/// `plan`'s figures at `setup`, kept in `cache` and worked out again only when either changed.
+fn cached_sums(cache: &mut Option<(Plan, Setup, Option<Arc<Figures>>)>, plan: &Plan, setup: &Setup) -> Option<Arc<Figures>> {
+    if let Some((p, s, f)) = cache.as_ref()
+        && p == plan
+        && s == setup
+    {
+        return f.clone();
+    }
+    let f = fitting::figures_with(plan, setup).map(Arc::new);
+    *cache = Some((plan.clone(), *setup, f.clone()));
+    f
 }
 
 /// A hull as a shipyard sells it, to compare with ("A new Python") or to try the weapons against ("Python, as a
@@ -420,7 +509,7 @@ const STACK_BELOW: f32 = 760.0;
 const TILE_PANELS: [Panel; 6] = [Panel::Travel, Panel::Travel, Panel::Defence, Panel::Defence, Panel::Power, Panel::Overview];
 
 pub fn show(ui: &mut Ui, gs: &GameState, st: &mut PlanUi) -> Option<PlanOut> {
-    let Some(plan) = st.plan.clone() else {
+    let Some(plan) = st.snapshot() else {
         widgets::page_scroll(ui, "plan-start", |ui| start(ui, gs, st));
         return None;
     };
@@ -440,20 +529,23 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut PlanUi) -> Option<PlanOut> {
             st.target_with = resolve(gs, st, &p, None, true);
         }
     }
-    let figures = fitting::figures_with(&plan, &st.setup).unwrap_or_default();
+    let figures = st.sums(&plan);
     // What every figure's change and each dot on the map is against: the one picked, else the ship as it is, else the
     // hull as a shipyard sells it. Another hull's build can't mark the map's parts: those go against the plan's start.
     let with = st.compare_with(hull);
-    let against = fitting::figures_with(&with.plan, &st.setup);
-    let (marks, marks_label) = if with.plan.hull.eq_ignore_ascii_case(&plan.hull) { (with.plan.clone(), lower_first(&with.label)) } else { (st.start.clone().unwrap_or_else(|| plan.clone()), "the plan as it started".to_string()) };
-    let options = compare_options(gs, st, hull);
+    let against = cached_sums(&mut st.against_sums, &with.plan, &st.setup);
+    let (marks, marks_label): (Cow<Plan>, String) = if with.plan.hull.eq_ignore_ascii_case(&plan.hull) {
+        (Cow::Borrowed(&with.plan), lower_first(&with.label))
+    } else {
+        (Cow::Owned(st.start.clone().unwrap_or_else(|| (*plan).clone())), "the plan as it started".to_string())
+    };
 
     let full = ui.available_rect_before_wrap();
     let gap = widgets::GAP;
     let page = Rect::from_min_max(full.min, egui::pos2(full.right() - widgets::GUTTER, full.bottom()));
     let width = page.width();
     let mut top = ui.new_child(egui::UiBuilder::new().max_rect(page).layout(Layout::top_down(Align::Min)));
-    let mut out = top_row(&mut top, gs, st, hull, &plan, &with, &options);
+    let mut out = top_row(&mut top, gs, st, hull, &plan, &with);
     let strip_h = widgets::instruments_height(width, 6);
     let strip = Rect::from_min_max(egui::pos2(page.left(), page.bottom() - strip_h), page.max);
     let mid = Rect::from_min_max(egui::pos2(page.left(), top.min_rect().bottom() + gap), egui::pos2(page.right(), strip.top() - gap));
@@ -465,22 +557,28 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut PlanUi) -> Option<PlanOut> {
         // The map, or the detail of a figure in its place: a block of the page either way.
         if let Some(panel) = st.sheet {
             st.panel = panel;
-            let from_sheet = sheet(ui, gs, st, hull, &plan, &figures, &with, against.as_ref(), &options);
+            let from_sheet = sheet(ui, gs, st, hull, &plan, &figures, &with, against.as_deref());
             *out = out.take().or(from_sheet);
             return;
         }
-        // A scroll bar takes its width from the map.
+        // A scroll bar takes its width from the map. The layout is worked out again only for another size.
         let room = Rect::from_min_size(room.min, Vec2::new(ui.available_width().min(room.width()), room.height()));
-        let lay = map::layout(hull, room.size());
+        if !matches!(&st.layout, Some((h, size, _)) if *h == hull.symbol && *size == room.size()) {
+            let lay = map::layout(hull, room.size());
+            let height = room.height().max(lay.needed);
+            let lay = if height > room.height() { map::layout(hull, Vec2::new(room.width(), height)) } else { lay };
+            st.layout = Some((hull.symbol.clone(), room.size(), lay));
+        }
+        let Some((_, _, lay)) = &st.layout else { return };
         let height = room.height().max(lay.needed);
-        let lay = if height > room.height() { map::layout(hull, Vec2::new(room.width(), height)) } else { lay };
         let (rect, _) = ui.allocate_exact_size(Vec2::new(room.width(), height), Sense::hover());
         let input = map::MapIn { hull, plan: &plan, marks: Some(&marks), selected: st.open.as_deref().filter(|_| st.side == Side::Changes), also: &also };
-        if let Some(slot) = map::show(ui, rect, &lay, &input) {
+        let clicked = map::show(ui, rect, lay, &input);
+        map_note(ui, rect, lay);
+        if let Some(slot) = clicked {
             let same = st.open.as_deref() == Some(slot.as_str()) && st.side == Side::Changes;
             st.select(if same { None } else { Some(slot) });
         }
-        map_note(ui, rect, &lay);
     };
     if stacked {
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(mid).layout(Layout::top_down(Align::Min)));
@@ -494,8 +592,13 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut PlanUi) -> Option<PlanOut> {
                 crate::layout_dump::frame(ui, "card", Rect::from_min_max(top, egui::pos2(top.x + mid.width(), ui.cursor().top() - ui.spacing().item_spacing.y)), room);
             }
             widgets::page_gap(ui);
-            let (rect, _) = ui.allocate_exact_size(Vec2::new(mid.width(), 520.0), Sense::hover());
+            // The card takes its content's height here, so the page is the one scroll and the wheel moves it anywhere.
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(mid.width(), st.card_h.max(160.0)), Sense::hover());
+            let was = st.card_h;
             from_card = card::show(ui, rect, gs, st, hull, &plan, &figures, &marks, &marks_label);
+            if (st.card_h - was).abs() > 0.5 {
+                ui.ctx().request_repaint();
+            }
         });
     } else {
         let side_w = (width * 0.3).clamp(300.0, 380.0);
@@ -518,15 +621,17 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut PlanUi) -> Option<PlanOut> {
         Some((p, also)) => (Some(p.clone()), also.clone()),
         None => (st.hover.take(), std::mem::take(&mut st.also)),
     };
-    if hover.is_some() || !also.is_empty() {
+    // The map rings what a choice would change a frame later: one more frame when that changes, none while the pointer
+    // rests. The choice's figures are worked out once for it.
+    if hover_also != also {
         ui.ctx().request_repaint();
     }
     st.also_shown = hover_also;
-    let preview = hover.as_ref().and_then(|p| fitting::figures_with(p, &st.setup));
+    let preview = hover.as_ref().and_then(|p| cached_sums(&mut st.preview_sums, p, &st.setup));
     // Pinned: what scrolls over it ends above it (tools\dev\spacing-check.ps1).
     crate::layout_dump::mark(ui, "pinned", strip);
     let mut strip_ui = ui.new_child(egui::UiBuilder::new().max_rect(strip).layout(Layout::top_down(Align::Min)));
-    let items = instruments(hull, &figures, against.as_ref(), preview.as_ref(), &against_words(&with), st.sheet.and(st.tile), width / 6.0 < 130.0);
+    let items = instruments(hull, &figures, against.as_deref(), preview.as_deref(), &against_words(&with), st.sheet.and(st.tile), width / 6.0 < 130.0);
     if let Some(i) = widgets::instruments(&mut strip_ui, "plan", &items) {
         let panel = TILE_PANELS[i.min(5)];
         if st.tile == Some(i) && st.sheet.is_some() {
@@ -681,7 +786,7 @@ fn map_note(ui: &mut Ui, rect: Rect, lay: &map::Layout) {
 /// A figure's detail, in the map's place: the panels' tabs (every panel is one click from any other), the pips and
 /// what's carried where they count, then the panel. Returns what a click asks the Fleet page for.
 #[allow(clippy::too_many_arguments)]
-fn sheet(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &Hull, plan: &Plan, figures: &Figures, with: &CompareWith, against: Option<&Figures>, options: &[Choice]) -> Option<PlanOut> {
+fn sheet(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &Hull, plan: &Plan, figures: &Figures, with: &CompareWith, against: Option<&Figures>) -> Option<PlanOut> {
     let mut out = None;
     let mut panel = st.panel;
     // The tabs on their own row, with the way back to the ship at its right end.
@@ -702,6 +807,7 @@ fn sheet(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &Hull, plan: &Plan,
     let (owned, source, game) = (st.owned(), st.source.clone(), st.game);
     let reference = st.reference(hull);
     let targets = if panel == Panel::Weapons { target_options(gs, st) } else { Vec::new() };
+    let options = if panel == Panel::Compare { compare_options(gs, st, hull) } else { Vec::new() };
     let chosen = st.target_with.as_ref().and_then(|t| fitting::figures(&t.plan).map(|f| (t.label.clone(), f)));
     let (mut setup, mut target, mut compare_text) = (st.setup, std::mem::take(&mut st.target), std::mem::take(&mut st.compare_text));
     let (mut power_edit, mut compare_pick, mut target_pick) = (None, None, None);
@@ -716,14 +822,14 @@ fn sheet(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &Hull, plan: &Plan,
             let compared = format!("Compared with {}", lower_first(&with.label));
             panels::overview(ui, hull, plan, figures, against, &compared, game.filter(|_| as_now));
             widgets::page_gap(ui);
-            out = whats_new(ui, hull, reference.as_ref(), owned, &source, plan, setup.discount);
+            out = whats_new(ui, hull, Some(&reference), owned, &source, plan, setup.discount);
             materials_card(ui, gs, plan);
         }
         Panel::Defence => panels::defence(ui, figures),
         Panel::Weapons => target_pick = panels::weapons(ui, figures, &mut target, chosen.as_ref().map(|(l, f)| (l.as_str(), f)), &targets),
         Panel::Power => power_edit = panels::power(ui, plan, figures),
         Panel::Travel => panels::travel(ui, figures),
-        Panel::Compare => compare_pick = compare_panel(ui, hull, figures, with, options, &setup, &mut compare_text),
+        Panel::Compare => compare_pick = compare_panel(ui, hull, figures, with, &options, &setup, &mut compare_text),
     }
     (st.setup, st.target, st.compare_text) = (setup, target, compare_text);
     if let Some((pick, label)) = compare_pick {
@@ -979,7 +1085,7 @@ fn new_count(reference: Option<&Plan>, plan: &Plan) -> usize {
 /// measured against, Share, Save, Where to buy (the view's one primary action) and the way to another ship. In a
 /// narrower window the words go first (into the name's tooltip), then the buttons' labels shorten, then they take a row
 /// of their own.
-fn top_row(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &Hull, plan: &Plan, with: &CompareWith, options: &[Choice]) -> Option<PlanOut> {
+fn top_row(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &Hull, plan: &Plan, with: &CompareWith) -> Option<PlanOut> {
     let mut out = None;
     let compact = widgets::compact(ui.ctx());
     let title_role = if compact { role::PAGE_TITLE_COMPACT } else { role::PAGE_TITLE };
@@ -994,15 +1100,19 @@ fn top_row(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &Hull, plan: &Pla
         _ => "large pad",
     };
     let sub = format!("{} · {pad}", hull.manufacturer);
-    let new = new_count(st.reference(hull).as_ref(), plan);
+    let new = new_count(Some(&st.reference(hull)), plan);
+    // Something to buy: what the plan adds, or a new hull, which is bought whole.
+    let to_buy = new > 0 || !st.owned();
     let short = against_words(with);
     let short = short.trim_start_matches("against ");
+    // Shortened, the hull as a shipyard sells it reads "stock".
+    let shorter = if matches!(with.pick, Some(Pick::NewHull(_))) { "stock" } else { short };
     let buying = st.side == Side::Buy;
     // The buttons' words at each step, and how wide they come to.
     let words = |level: u8| -> [String; 4] {
         match level {
             0 => [format!("Against: {short} {}", icon::CARET_DOWN), format!("Share {}", icon::CARET_DOWN), "Save".into(), if new > 0 { format!("Where to buy · {new} new") } else { "Where to buy".into() }],
-            1 => [format!("vs {short} {}", icon::CARET_DOWN), format!("Share {}", icon::CARET_DOWN), "Save".into(), "Where to buy".into()],
+            1 => [format!("vs {shorter} {}", icon::CARET_DOWN), format!("Share {}", icon::CARET_DOWN), "Save".into(), "Where to buy".into()],
             _ => [format!("{} {}", icon::SCALES, icon::CARET_DOWN), icon::SHARE_NETWORK.to_string(), icon::FLOPPY_DISK.to_string(), format!("{} Buy", icon::STOREFRONT)],
         }
     };
@@ -1051,10 +1161,20 @@ fn top_row(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &Hull, plan: &Pla
         if widgets::icon_button(ui, icon::HOUSE, "Another ship: pick another hull, ship or saved build").clicked() {
             reset = true;
         }
-        let buy_tip = "What you'd buy for this build, then the nearest stations that sell it";
+        let buy_tip = if to_buy {
+            "Find the nearest stations that sell what you'd buy for this build: what you don't have already, on a ship of yours of this type or in your storage. Coming back, the card lists what you'd buy."
+        } else {
+            "Nothing to buy yet: the card says so. Change a part and this finds the stations that sell it."
+        };
         let buy = if buying { widgets::button(ui, &labels[3]) } else { widgets::primary_button(ui, &labels[3]) };
         if buy.on_hover_text(buy_tip).clicked() {
-            st.side = if buying { Side::Changes } else { Side::Buy };
+            // With something to buy the search starts at once, as one click always did; the card lists what it is.
+            if to_buy {
+                out = Some(PlanOut::Buy { loadout: plan.to_loadout().to_string(), source: format!("planned ({})", st.saved_as.clone().unwrap_or_else(|| st.source.clone())) });
+                st.side = Side::Buy;
+            } else {
+                st.side = if buying { Side::Changes } else { Side::Buy };
+            }
             st.save_name = None;
             st.open = None;
         }
@@ -1067,8 +1187,8 @@ fn top_row(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &Hull, plan: &Pla
             st.side = if st.side == Side::Save { Side::Changes } else { Side::Save };
         }
         // Shared with the engineering planned here, which EDSY and Coriolis show; Where to buy needs only the modules.
-        share_menu(ui, &labels[1], &plan.to_loadout_planned().to_string());
-        against_menu(ui, gs, st, &labels[0], with, options);
+        share_menu(ui, &labels[1], plan);
+        against_menu(ui, gs, st, &labels[0], with, hull);
         ui.add_enabled_ui(!st.future.is_empty(), |ui| {
             if widgets::icon_button(ui, icon::ARROW_CLOCKWISE, "Redo (Ctrl+Y)").clicked() {
                 st.redo();
@@ -1107,7 +1227,7 @@ fn top_row(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &Hull, plan: &Pla
 
 /// "Against": what every figure's change and each dot on the map is measured from. The ship as it is, the hull as a
 /// shipyard sells it, a saved build or another of the commander's ships; and the way to the two side by side.
-fn against_menu(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, label: &str, with: &CompareWith, options: &[Choice]) {
+fn against_menu(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, label: &str, with: &CompareWith, hull: &Hull) {
     let button = widgets::button(ui, label).on_hover_text(format!("Every figure's change, and each dot on the map, is against {}. Pick another: the hull as a shipyard sells it, a saved build or another of your ships.", lower_first(&with.label)));
     let mut picked = None;
     let mut side_by_side = false;
@@ -1115,8 +1235,10 @@ fn against_menu(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, label: &str, with:
         ui.set_min_width(300.0);
         ui.set_max_width(360.0);
         ui.label(role::LABEL.text("Measure the plan against"));
+        // Listed only while the menu is open.
+        let options = compare_options(gs, st, hull);
         egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-            for c in options {
+            for c in &options {
                 let on = with.pick.as_ref() == Some(&c.pick);
                 let text = if on { format!("{}  {}", icon::CHECK, c.label) } else { format!("     {}", c.label) };
                 let look = if on { role::BODY.semibold() } else { role::BODY };
@@ -1309,10 +1431,12 @@ fn save_row(ui: &mut Ui, st: &mut PlanUi, plan: &Plan) {
 
 /// Share: open the build in EDSY or Coriolis, or copy it in the game's format or as SLEF, with the engineering on its
 /// modules and the engineering planned here, written as the game writes engineering.
-fn share_menu(ui: &mut Ui, label: &str, loadout: &str) {
+fn share_menu(ui: &mut Ui, label: &str, plan: &Plan) {
     let button = widgets::button(ui, label).on_hover_text("Share: open this build in EDSY or Coriolis, or copy it");
     egui::Popup::menu(&button).frame(widgets::popover_frame(ui.style())).gap(6.0).show(|ui| {
         ui.set_min_width(250.0);
+        // Written only while the menu is open, with the engineering planned here, which EDSY and Coriolis show.
+        let loadout = &plan.to_loadout_planned().to_string();
         let item = |ui: &mut Ui, glyph: &str, text: &str, tip: &str| ui.add(egui::Button::new(role::BODY.text(format!("{glyph}  {text}"))).frame(false).min_size(Vec2::new(0.0, 30.0))).on_hover_text(tip);
         if item(ui, icon::ARROW_SQUARE_OUT, "Open in EDSY", "Opens edsy.org in your browser with this build").clicked()
             && let Some(url) = crate::export::edsy_url(loadout)
@@ -1435,7 +1559,7 @@ fn figure_spec(key: &str) -> Option<(&'static str, f64, usize, &'static str)> {
 
 /// The figures a goal changes, as rolled, each with a field to type the module's real value (as the game shows it once
 /// rolled): it replaces what the roll works out. Returns the goal with a value typed or taken back.
-fn exact_figures(ui: &mut Ui, item: &str, g: &Goal) -> Option<Goal> {
+fn exact_figures(ui: &mut Ui, st: &mut PlanUi, slot: &str, item: &str, g: &Goal) -> Option<Goal> {
     // A range in metres is a weapon's; sensors and limpet controllers keep theirs in other units, not offered here.
     let weapon = fitting::module(item).is_some_and(|m| m.figures.contains_key("damage"));
     let figures: Vec<_> = fitting::goal_figures(item, g).into_iter().filter(|(k, ..)| weapon || k != "range").filter_map(|(k, v, base)| figure_spec(&k).map(|s| (k, v, base, s))).collect();
@@ -1470,9 +1594,12 @@ fn exact_figures(ui: &mut Ui, item: &str, g: &Goal) -> Option<Goal> {
         // A value typed reads first: its name in `TEXT`, with the button that takes it back beside it.
         ui.label(name_role(typed(k)).text(name));
     };
-    let field_cell = |ui: &mut Ui, out: &mut Option<Goal>, k: &String, v: f64, scale: f64, decimals: usize, unit: &str| {
+    // A drag, or typing, in one field is one step back.
+    let field_cell = |ui: &mut Ui, st: &mut PlanUi, out: &mut Option<Goal>, k: &String, v: f64, scale: f64, decimals: usize, unit: &str| {
         let mut shown = v * scale;
-        if widgets::number_field(ui, &mut shown, RANGE, widgets::Steps::By(10f64.powi(-(decimals as i32))), decimals, unit).changed() && shown.is_finite() {
+        let r = widgets::number_field(ui, &mut shown, RANGE, widgets::Steps::By(10f64.powi(-(decimals as i32))), decimals, unit);
+        st.field_step(&r, format!("{slot}|exact|{k}"));
+        if r.changed() && shown.is_finite() {
             let mut exact: Vec<(String, f64)> = g.exact.iter().filter(|(x, _)| x != k).cloned().collect();
             exact.push((k.clone(), shown / scale));
             *out = Some(Goal { exact, ..g.clone() });
@@ -1490,7 +1617,7 @@ fn exact_figures(ui: &mut Ui, item: &str, g: &Goal) -> Option<Goal> {
         egui::Grid::new(("plan-goal-figures", item)).num_columns(if beside { 3 } else { 2 }).spacing([GAP, 4.0]).show(ui, |ui| {
             for (k, v, base, (name, scale, decimals, unit)) in &figures {
                 name_cell(ui, k, name);
-                field_cell(ui, &mut out, k, *v, *scale, *decimals, unit);
+                field_cell(ui, st, &mut out, k, *v, *scale, *decimals, unit);
                 if !beside {
                     // What the roll gives on a line of its own under the field, a little apart from the next figure.
                     ui.end_row();
@@ -1509,7 +1636,7 @@ fn exact_figures(ui: &mut Ui, item: &str, g: &Goal) -> Option<Goal> {
         for (k, v, base, (name, scale, decimals, unit)) in &figures {
             ui.add_space(space::S4);
             name_cell(ui, k, name);
-            field_cell(ui, &mut out, k, *v, *scale, *decimals, unit);
+            field_cell(ui, st, &mut out, k, *v, *scale, *decimals, unit);
             from_cell(ui, &mut out, k, *base, *scale, *decimals, unit);
         }
     }
@@ -1619,11 +1746,13 @@ fn materials_card(ui: &mut Ui, gs: &GameState, plan: &Plan) {
 fn whats_new(ui: &mut Ui, hull: &Hull, reference: Option<&Plan>, owned: bool, source: &str, plan: &Plan, discount: f64) -> Option<PlanOut> {
     let mut out = None;
     let title = if owned { "What's new" } else { "What to buy" };
+    // Nothing to buy, nothing to search for.
+    let anything = new_count(reference, plan) > 0 || !owned;
     card_with(
         ui,
         title,
         |ui| {
-            if widgets::button(ui, &format!("{} Find stations", icon::MAGNIFYING_GLASS)).on_hover_text("Search Where to buy for stations that sell it").clicked() {
+            if anything && widgets::button(ui, &format!("{} Find stations", icon::MAGNIFYING_GLASS)).on_hover_text("Search Where to buy for stations that sell it").clicked() {
                 out = Some(PlanOut::Buy { loadout: plan.to_loadout().to_string(), source: format!("planned ({source})") });
             }
         },
@@ -1656,72 +1785,72 @@ fn whats_new_rows(ui: &mut Ui, hull: &Hull, reference: Option<&Plan>, owned: boo
     let hull_price = (!owned).then(|| hulls::shipyard_price(hull) * keep);
     let anything = !new.is_empty() || new_bh.is_some() || hull_price.is_some();
     ui.scope(|ui| {
-            if !anything && left.is_empty() {
-                ui.add(Label::new(role::BODY.with_color(pal::DIM).paragraph("No other modules yet: tap a part of the ship and pick one.")).wrap());
-                return;
+        if !anything && left.is_empty() {
+            ui.add(Label::new(role::BODY.with_color(pal::DIM).paragraph("No other modules yet: tap a part of the ship and pick one.")).wrap());
+            return;
+        }
+        // Rows as tall as their text, hairlines between them (docs/DESIGN.md › Key and value rows): what you'd buy
+        // with its price at the right, then what comes out, dimmed.
+        let mut rows = 0;
+        let mut line = |ui: &mut Ui, glyph: &str, name: String, price: Option<f64>| {
+            if rows > 0 {
+                widgets::hairline(ui);
             }
-            // Rows as tall as their text, hairlines between them (docs/DESIGN.md › Key and value rows): what you'd buy
-            // with its price at the right, then what comes out, dimmed.
-            let mut rows = 0;
-            let mut line = |ui: &mut Ui, glyph: &str, name: String, price: Option<f64>| {
-                if rows > 0 {
-                    widgets::hairline(ui);
-                }
-                rows += 1;
-                ui.scope(|ui| {
-                    ui.spacing_mut().interact_size.y = 0.0;
-                    ui.add_space(space::S8);
-                    ui.horizontal(|ui| {
-                        let ink = if price.is_some() { pal::TEXT } else { pal::DIM };
-                        ui.label(role::BODY.with_color(ink).text(glyph));
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if let Some(p) = price {
-                                ui.label(role::BODY.tabular().text(short_credits(p as i64)));
-                            }
-                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                                ui.add(Label::new(role::BODY.with_color(ink).text(name)).truncate());
-                            });
+            rows += 1;
+            ui.scope(|ui| {
+                ui.spacing_mut().interact_size.y = 0.0;
+                ui.add_space(space::S8);
+                ui.horizontal(|ui| {
+                    let ink = if price.is_some() { pal::TEXT } else { pal::DIM };
+                    ui.label(role::BODY.with_color(ink).text(glyph));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if let Some(p) = price {
+                            ui.label(role::BODY.tabular().text(short_credits(p as i64)));
+                        }
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            ui.add(Label::new(role::BODY.with_color(ink).text(name)).truncate());
                         });
                     });
-                    ui.add_space(space::S8);
                 });
-            };
-            ui.spacing_mut().item_spacing.y = 0.0;
-            let mut total = 0.0;
-            if let Some(price) = hull_price {
-                total += price;
-                line(ui, icon::PLUS, format!("{} with its standard modules", hull.name), Some(price));
-            }
-            if let Some(b) = new_bh {
-                total += b.cost * keep;
-                line(ui, icon::PLUS, format!("{} bulkheads", b.name), Some(b.cost * keep));
-            }
-            for f in &new {
-                let price = fitting::module(&f.item).map_or(0.0, |m| m.cost) * keep;
-                total += price;
-                line(ui, icon::PLUS, outfitting::display_name(&f.item), Some(price));
-            }
-            if let (Some(_), Some(w)) = (new_bh, was_bh) {
-                line(ui, icon::MINUS, format!("{} bulkheads come out", w.name), None);
-            }
-            for item in &left {
-                line(ui, icon::MINUS, format!("{} comes out", outfitting::display_name(item)), None);
-            }
-            ui.spacing_mut().item_spacing.y = space::S8;
-            if anything {
-                widgets::divider(ui);
-                let at = if discount > 0.0 { format!("{:.0}\u{a0}% off list prices", discount * 100.0) } else { "list prices".into() };
-                widgets::kv_line(ui, &format!("In all, at {at}"), role::BODY.semibold().tabular().text(short_credits(total as i64)));
-                widgets::block_gap(ui);
-            }
-            footnote(
-                ui,
-                if owned {
-                    "Find stations takes the build to Where to buy, which leaves out what's fitted on your ship of this type or in your storage."
-                } else {
-                    "Find stations takes the build to Where to buy, which leaves out what a new hull comes with and what you have already: in your storage, or on a ship of yours of this type."
-                },
-            );
+                ui.add_space(space::S8);
+            });
+        };
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let mut total = 0.0;
+        if let Some(price) = hull_price {
+            total += price;
+            line(ui, icon::PLUS, format!("{} with its standard modules", hull.name), Some(price));
+        }
+        if let Some(b) = new_bh {
+            total += b.cost * keep;
+            line(ui, icon::PLUS, format!("{} bulkheads", b.name), Some(b.cost * keep));
+        }
+        for f in &new {
+            let price = fitting::module(&f.item).map_or(0.0, |m| m.cost) * keep;
+            total += price;
+            line(ui, icon::PLUS, outfitting::display_name(&f.item), Some(price));
+        }
+        if let (Some(_), Some(w)) = (new_bh, was_bh) {
+            line(ui, icon::MINUS, format!("{} bulkheads come out", w.name), None);
+        }
+        for item in &left {
+            line(ui, icon::MINUS, format!("{} comes out", outfitting::display_name(item)), None);
+        }
+        ui.spacing_mut().item_spacing.y = space::S8;
+        if anything {
+            widgets::divider(ui);
+            let at = if discount > 0.0 { format!("{:.0}\u{a0}% off list prices", discount * 100.0) } else { "list prices".into() };
+            widgets::kv_line(ui, &format!("In all, at {at}"), role::BODY.semibold().tabular().text(short_credits(total as i64)));
+            widgets::block_gap(ui);
+        }
+        footnote(
+            ui,
+            if owned {
+                "Find stations takes the build to Where to buy, which leaves out what's fitted on your ship of this type or in your storage."
+            } else {
+                "Find stations takes the build to Where to buy, which leaves out what a new hull comes with and what you have already: in your storage, or on a ship of yours of this type."
+            },
+        );
     });
     anything
 }
@@ -1756,5 +1885,136 @@ mod tests {
         st.commit(best.clone());
         assert!(st.future.is_empty());
         assert_eq!(card::with_core(Some(&stock), hull, &best, None), stock);
+    }
+
+    fn python() -> (&'static Hull, Plan) {
+        let hull = fitting::hulls().iter().find(|h| h.name == "Python").expect("the Python");
+        (hull, Plan::stock(hull))
+    }
+
+    /// The Python with its frame shift drive planned to G5 Increased Range at a roll of `roll`.
+    fn rolled(plan: &Plan, roll: f64) -> Plan {
+        let mut p = plan.clone();
+        let f = p.fitted.iter_mut().find(|f| f.slot == "FrameShiftDrive").expect("a frame shift drive");
+        f.goal = Some(Goal { roll, ..Goal::new("FSD_LongRange", 5) });
+        p
+    }
+
+    /// Undo keeps the last `HISTORY` steps; older ones go.
+    #[test]
+    fn history_keeps_its_cap() {
+        let (_, stock) = python();
+        let mut st = PlanUi { plan: Some(stock.clone()), ..PlanUi::default() };
+        for i in 0..HISTORY + 10 {
+            st.commit(rolled(&stock, i as f64 / 1000.0));
+        }
+        assert_eq!(st.past.len(), HISTORY);
+        assert_eq!(st.past.first(), Some(&rolled(&stock, 9.0 / 1000.0)));
+    }
+
+    /// A number field dragged from 0 to 100 % is one step; the next drag, or a click on − or +, is another.
+    #[test]
+    fn one_drag_is_one_step() {
+        let (_, stock) = python();
+        let mut st = PlanUi { plan: Some(stock.clone()), ..PlanUi::default() };
+        for pct in 0..=100 {
+            st.live = Some("FrameShiftDrive|roll".into());
+            st.commit(rolled(&stock, f64::from(pct) / 100.0));
+        }
+        assert_eq!(st.past, vec![stock.clone()]);
+        assert_eq!(st.plan, Some(rolled(&stock, 1.0)));
+        // A click on − isn't live: a step of its own.
+        st.commit(rolled(&stock, 0.75));
+        assert_eq!(st.past.len(), 2);
+        // A new drag starts afresh (the field clears what was being merged as it starts).
+        st.merge = None;
+        st.live = Some("FrameShiftDrive|roll".into());
+        st.commit(rolled(&stock, 0.5));
+        st.live = Some("FrameShiftDrive|roll".into());
+        st.commit(rolled(&stock, 0.4));
+        assert_eq!(st.past.len(), 3);
+        st.undo();
+        assert_eq!(st.plan, Some(rolled(&stock, 0.75)));
+    }
+
+    /// Starting another plan forgets the last one's steps.
+    #[test]
+    fn begin_clears_the_history() {
+        let (_, stock) = python();
+        let mut st = PlanUi { plan: Some(stock.clone()), ..PlanUi::default() };
+        st.commit(rolled(&stock, 1.0));
+        st.commit(rolled(&stock, 0.5));
+        st.undo();
+        st.begin(stock.clone(), None, None, None);
+        assert!(st.past.is_empty() && st.future.is_empty());
+        assert_eq!(st.plan, Some(stock));
+    }
+
+    /// What a choice shows while it's pointed at is what the click makes it.
+    #[test]
+    fn a_preview_is_what_the_click_makes() {
+        let (hull, stock) = python();
+        let mut st = PlanUi { plan: Some(stock.clone()), start: Some(stock.clone()), ..PlanUi::default() };
+        let pointed = card::with_core(st.start.as_ref(), hull, &stock, Some('A'));
+        let mut cache = None;
+        let preview = cached_sums(&mut cache, &pointed, &st.setup).expect("figures");
+        st.commit(card::with_core(st.start.as_ref(), hull, &stock, Some('A')));
+        let shown = st.snapshot().expect("a plan");
+        assert_eq!(*st.sums(&shown), *preview);
+        assert!(preview.max_range > fitting::figures(&stock).expect("figures").max_range);
+    }
+
+    /// Another rating of the same drive keeps the engineering planned for it; a module the blueprint isn't offered
+    /// for comes plain; an experimental effect the new module doesn't take goes; typed values go.
+    #[test]
+    fn a_module_swapped_in_keeps_only_engineering_it_takes() {
+        let (hull, stock) = python();
+        let fsd = hull.slot("FrameShiftDrive").expect("its slot");
+        let now = stock.module_in("FrameShiftDrive").and_then(|f| fitting::module(&f.item)).expect("a drive");
+        let best = hull.fits(fsd).into_iter().find(|m| m.class == fsd.size && m.rating == 'A' && kind_name(m) == kind_name(now)).expect("an A-rated one");
+        let mut plan = rolled(&stock, 1.0);
+        if let Some(g) = plan.fitted.iter_mut().find(|f| f.slot == "FrameShiftDrive").and_then(|f| f.goal.as_mut()) {
+            g.experimental = Some("special_fsd_heavy".into());
+            g.exact = vec![("optmass".into(), 1.0)];
+        }
+        let swapped = card::with_module(None, &plan, "FrameShiftDrive", Some(&best.symbol));
+        let goal = swapped.module_in("FrameShiftDrive").and_then(|f| f.goal.clone()).expect("the goal carried over");
+        assert!(goal.blueprint.eq_ignore_ascii_case("FSD_LongRange"));
+        assert_eq!(goal.experimental.as_deref(), Some("special_fsd_heavy"));
+        assert!(goal.exact.is_empty());
+
+        // A shield generator's blueprint, and an effect a drive doesn't take, don't go onto what doesn't take them.
+        let sg_slot = stock.fitted.iter().find(|f| fitting::module(&f.item).is_some_and(|m| m.grp == "sg")).map(|f| f.slot.clone()).expect("a shield generator");
+        let sg = stock.module_in(&sg_slot).map(|f| f.item.clone()).expect("its module");
+        let bp = nexus_data::engineering::blueprints_for_module(&sg).into_iter().find(|b| b.merc_module.is_none()).expect("a blueprint");
+        let effect = nexus_data::engineering::experimentals_for(&sg).first().map(|e| e.symbol.clone()).expect("an effect");
+        let mut shields = stock.clone();
+        if let Some(f) = shields.fitted.iter_mut().find(|f| f.slot == sg_slot) {
+            f.goal = Some(Goal { experimental: Some(effect.clone()), ..Goal::new(&bp.symbol, bp.max_grade()) });
+        }
+        let slot = hull.slot(&sg_slot).expect("its slot");
+        let rack = hull.fits(slot).into_iter().find(|m| m.grp == "cr").expect("a cargo rack fits");
+        let racked = card::with_module(None, &shields, &sg_slot, Some(&rack.symbol));
+        assert_eq!(racked.module_in(&sg_slot).and_then(|f| f.goal.clone()), None);
+        let mut odd = plan.clone();
+        if let Some(g) = odd.fitted.iter_mut().find(|f| f.slot == "FrameShiftDrive").and_then(|f| f.goal.as_mut()) {
+            g.experimental = Some(effect);
+        }
+        let swapped = card::with_module(None, &odd, "FrameShiftDrive", Some(&best.symbol));
+        assert_eq!(swapped.module_in("FrameShiftDrive").and_then(|f| f.goal.as_ref()).and_then(|g| g.experimental.clone()), None);
+    }
+
+    /// "Put it back" goes back to what the plan started from, not to what Against names.
+    #[test]
+    fn put_back_goes_to_the_start() {
+        let (hull, stock) = python();
+        let light = card::with_core(Some(&stock), hull, &stock, Some('D'));
+        let best = card::with_core(Some(&stock), hull, &stock, Some('A'));
+        let plant = hull.slots.iter().find(|s| s.kind == SlotKind::Core && map::changed(&light, &stock, &s.name)).expect("a core module changed");
+        // Against the A-rated build; put back gives the stock module, not the A-rated one.
+        assert!(map::changed(&best, &stock, &plant.name));
+        let back = card::put_back(&stock, &light, &plant.name);
+        assert_eq!(back.module_in(&plant.name), stock.module_in(&plant.name));
+        assert_ne!(back.module_in(&plant.name), best.module_in(&plant.name));
     }
 }
