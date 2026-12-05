@@ -45,21 +45,24 @@ pub(crate) fn same_name(a: &str, b: &str) -> bool {
     !a.is_empty() && a.eq_ignore_ascii_case(b.trim())
 }
 
-/// Adds `c` to `list` unless it is there already (the same FID or the same name: one commander counts once, also when
-/// old journals name it without a FID). Fills in a missing FID. True when the list changed.
+/// Adds `c` to `list` unless it is there already: the same commander as [`KnownCommander::is`] tells it (by the FID when
+/// both have one, so two commanders of one name on two accounts count as two; by the name when one has no FID, so old
+/// journals' FID-less entry counts once). Fills in a missing FID, and takes `c`'s name for a FID already known: the
+/// newest (a commander renamed in game). True when the list changed.
 pub(crate) fn merge(list: &mut Vec<KnownCommander>, c: KnownCommander) -> bool {
     if c.name.is_empty() && c.fid.is_empty() {
         return false;
     }
-    let found = list.iter_mut().find(|k| (!k.fid.is_empty() && k.fid == c.fid) || same_name(&k.name, &c.name));
+    let found = list.iter_mut().find(|k| if !k.fid.is_empty() && !c.fid.is_empty() { k.fid == c.fid } else { same_name(&k.name, &c.name) });
     match found {
         Some(k) => {
             let mut changed = false;
             if k.fid.is_empty() && !c.fid.is_empty() {
-                k.fid = c.fid;
+                k.fid = c.fid.clone();
                 changed = true;
             }
-            if k.name.is_empty() && !c.name.is_empty() {
+            // Only a line with the FID speaks for a rename; a FID-less one matched by its name.
+            if !c.fid.is_empty() && !c.name.is_empty() && k.name != c.name {
                 k.name = c.name;
                 changed = true;
             }
@@ -227,12 +230,26 @@ mod tests {
     fn one_commander_counts_once() {
         let mut list = Vec::new();
         assert!(merge(&mut list, k("Jameson", "")));
-        assert!(merge(&mut list, k("jameson", "F1")), "the FID is filled in");
+        assert!(merge(&mut list, k("Jameson", "F1")), "the FID is filled in");
         assert!(!merge(&mut list, k("Jameson", "F1")));
-        assert!(!merge(&mut list, k("Renamed", "F1")), "same FID: the same commander");
-        assert_eq!(list, vec![k("Jameson", "F1")]);
+        assert!(!merge(&mut list, k("jameson", "")), "a FID-less line of the same name: the same commander");
+        assert!(merge(&mut list, k("Renamed", "F1")), "same FID: the same commander, under its newest name");
+        assert_eq!(list, vec![k("Renamed", "F1")]);
         assert!(merge(&mut list, k("Alt Account", "F2")));
         assert_eq!(list.len(), 2);
+    }
+
+    /// Two commanders of one name on two accounts are two: the "one commander" rule never gives either the key.
+    #[test]
+    fn same_name_different_fids_are_two() {
+        let mut list = Vec::new();
+        merge(&mut list, k("Jameson", "F1"));
+        assert!(merge(&mut list, k("Jameson", "F9")));
+        assert_eq!(list.len(), 2);
+        let b = Bindings::default();
+        assert_eq!(owner(&b.resolve("edsm:1", Some(&list), ServiceName::Gave(Some("jameson_on_edsm")))), None);
+        // Nor does the name pick one of them: it fits both.
+        assert_eq!(owner(&b.resolve("edsm:1", Some(&list), ServiceName::Gave(Some("Jameson")))), None);
     }
 
     #[test]

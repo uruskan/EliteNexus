@@ -1180,8 +1180,9 @@ impl NexusApp {
                 // never on a journal that's merely quiet (`GameState::game_stopped`).
                 settings_changed |= pages::hud::show(ui, &mut self.hud, &mut s.hud_themes, &mut s.game_dir, !gs.game_stopped(), (&gs.cmdr.game_version, &gs.cmdr.game_build), self.rt.handle());
             }
-            Page::Accounts if self.shot.is_some() && matches!(self.overrides.tab.as_deref(), Some("sync" | "sync-owner")) => {
-                pages::accounts::show_sample(ui, &mut self.accounts, self.overrides.tab.as_deref() == Some("sync-owner"));
+            Page::Accounts if self.shot.is_some() && matches!(self.overrides.tab.as_deref(), Some("sync" | "sync-owner" | "sync-one")) => {
+                let variant = self.overrides.tab.clone().unwrap_or_default();
+                pages::accounts::show_sample(ui, &mut self.accounts, &variant);
             }
             Page::Accounts => {
                 let name = gs.cmdr.name.clone();

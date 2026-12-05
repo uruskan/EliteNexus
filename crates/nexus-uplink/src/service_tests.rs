@@ -622,6 +622,10 @@ fn inara_alt_first_only_the_check_goes() {
     let posts = inara_posts(&h.transport.requests());
     assert_eq!(posts.len(), 1, "{posts:?}");
     assert_eq!(posts[0].1, ["getCommanderProfile"], "the check alone, no event of the alt's");
+    // Asked naming nobody: the key may be Jameson's, so the alt's name and Frontier ID never go with it.
+    let check: Value = serde_json::from_str(&h.transport.requests_to(inara::API_URL)[0].body_text()).unwrap();
+    assert!(check["header"].get("commanderName").is_none() && check["header"].get("commanderFrontierID").is_none(), "{}", check["header"]);
+    assert_eq!(check["header"]["APIkey"], "inara-secret");
 
     h.session();
     h.uplink().flush();
@@ -679,10 +683,11 @@ fn inara_naming_nobody_waits_for_a_choice() {
     assert!(inara_uploads(&h.transport.requests()).iter().all(|(cmdr, _)| cmdr == "Jameson"));
 }
 
-/// Inara refuses the key check sent with the alt's name (the alt played last; Inara may refuse a header that isn't the
-/// key's commander). Inara stops, the page asks, and choosing Jameson asks again as Jameson, after which uploads go.
+/// Inara refuses a key check that names no commander (its commander protection wants a name). Elite Nexus never retries
+/// with a commander's name: the page asks, Inara isn't stopped, and choosing Jameson asks again as Jameson, after which
+/// uploads go.
 #[test]
-fn inara_refusing_the_alts_check_recovers_with_a_choice() {
+fn inara_refusing_a_nameless_check_leaves_the_choice_to_the_user() {
     let t = RecordingTransport::new(|r| {
         if r.url != inara::API_URL {
             return simulated_response(r);
@@ -697,21 +702,52 @@ fn inara_refusing_the_alts_check_recovers_with_a_choice() {
     h.two_commanders();
     h.alt_session();
     h.uplink().flush();
-    let st = wait_status(&h, |s| s.paused.is_some());
-    assert!(st.paused.is_some(), "{st:?}");
-    let owner = st.owner.expect("a key");
-    assert_eq!(owner.cmdr, None);
-    assert!(!owner.asking_inara, "no check is on its way: the page asks the user: {:?} reqs {:?}", h.uplink().status().inara, inara_posts(&h.transport.requests()));
-    assert!(inara_uploads(&h.transport.requests()).is_empty());
+    let st = wait_status(&h, |s| s.owner.as_ref().is_some_and(|o| o.inara_needs_name));
+    let owner = st.owner.clone().expect("a key");
+    assert!(owner.inara_needs_name && owner.cmdr.is_none() && !owner.asking_inara, "{st:?}");
+    assert!(st.paused.is_none() && st.last_error.is_none(), "not a fault of the key: {st:?}");
+    h.settle();
+    let posts = h.transport.requests_to(inara::API_URL);
+    assert_eq!(posts.len(), 1, "never retried with a commander's name");
+    let check: Value = serde_json::from_str(&posts[0].body_text()).unwrap();
+    assert!(check["header"].get("commanderName").is_none() && check["header"].get("commanderFrontierID").is_none());
 
     h.uplink().choose_commander(KeyService::Inara, Some("Jameson"));
     let st = wait_status(&h, |s| s.account.is_some());
-    assert_eq!(owner_of(&st), Some(("Jameson".into(), Some(OwnerHow::Name))), "asked again as Jameson: {st:?}");
+    assert_eq!(owner_of(&st), Some(("Jameson".into(), Some(OwnerHow::Name))), "asked again as the chosen commander: {st:?}");
     h.session();
     h.uplink().flush();
     assert!(h.wait_for(|r| !inara_uploads(r).is_empty()), "uploads go after the choice");
     h.settle();
     assert!(inara_uploads(&h.transport.requests()).iter().all(|(cmdr, _)| cmdr == "Jameson"));
+    assert!(inara_posts(&h.transport.requests()).iter().all(|(cmdr, _)| cmdr == "Jameson" || cmdr.is_empty()), "the alt's name never went");
+}
+
+/// Two commanders of one name on two accounts: they count as two, the EDSM name fits both, so nothing goes until the
+/// user picks one by its Frontier ID.
+#[test]
+fn two_commanders_of_one_name_are_two() {
+    let mut h = Harness::new(edsm_cfg(), RecordingTransport::simulated());
+    h.uplink().set_commanders(vec![KnownCommander::new("Jameson", "F9")]);
+    h.session();
+    h.uplink().flush();
+    h.settle();
+    assert!(edsm_posts(&h.transport.requests()).is_empty(), "the name fits both: nothing is sent");
+    let owner = h.uplink().status().edsm.owner.expect("a key");
+    assert_eq!((owner.cmdr, owner.commanders.len()), (None, 2));
+    assert_eq!(owner.fids, ["F1", "F9"]);
+    h.uplink().choose_commander(KeyService::Edsm, Some("F1"));
+    assert!(h.wait_for(|r| edsm_logins(r) == ["Jameson"]), "the one chosen by its Frontier ID uploads");
+}
+
+/// Events that waited for a choice and expired are counted apart from failures.
+#[test]
+fn held_events_that_expire_are_not_failures() {
+    let c = Counters::default();
+    expired_count(&c, 3, true);
+    expired_count(&c, 1, false);
+    let s = c.snapshot(true, 0);
+    assert_eq!((s.held_expired, s.failed), (3, 1));
 }
 
 /// A `bindings.json` an older version wrote loads. With one commander it means what it meant; with two, a binding to

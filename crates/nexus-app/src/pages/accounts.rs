@@ -31,9 +31,13 @@ pub struct AccountsUi {
 }
 
 /// Which commander a key uploads for, and the question when nobody knows: with two or more commanders in the journals,
-/// a key nobody can tell the owner of sends nothing until the user chooses.
+/// a key nobody can tell the owner of sends nothing until the user chooses. With one commander and nothing left out,
+/// nothing is shown: the card looks as it always did.
 fn owner_rows(g: &mut Group, o: &KeyOwner, s: &ServiceStatus, service: KeyService, st: &mut AccountsUi) {
     if o.cmdr.is_none() && o.commanders.is_empty() {
+        return;
+    }
+    if o.cmdr.is_some() && o.commanders.len() < 2 && s.skipped == 0 {
         return;
     }
     let (site, what) = match service {
@@ -41,6 +45,15 @@ fn owner_rows(g: &mut Group, o: &KeyOwner, s: &ServiceStatus, service: KeyServic
         KeyService::Inara => ("Inara", "Inara key"),
     };
     let slot = service as usize;
+    // What waits for the answer, and for how long (the queue keeps events 7 days, as for any upload).
+    let waits = {
+        let dropped = match s.held_expired {
+            0 => String::new(),
+            1 => " 1 waiting event passed 7 days and was dropped.".to_string(),
+            n => format!(" {n} waiting events passed 7 days and were dropped."),
+        };
+        format!("What you play meanwhile waits to be sent, for up to 7 days.{dropped}")
+    };
     g.content(|ui| {
         ui.spacing_mut().item_spacing.y = space::S8;
         let mut offer = st.changing[slot];
@@ -83,20 +96,23 @@ fn owner_rows(g: &mut Group, o: &KeyOwner, s: &ServiceStatus, service: KeyServic
                     ui.spacing_mut().item_spacing.x = space::S12;
                     let (r, _) = ui.allocate_exact_size(egui::vec2(14.0, role::SECONDARY.line), egui::Sense::hover());
                     widgets::spinner(ui, r.center(), 7.0);
-                    ui.label(role::SECONDARY.text("Asking Inara whose key this is: nothing is sent until it answers"));
+                    ui.label(role::SECONDARY.text("Asking Inara whose key this is, naming no commander: nothing is sent until it answers"));
                 });
+                ui.add(egui::Label::new(role::SECONDARY.text(&waits)).wrap());
                 offer = true;
             }
             None => {
+                let before = o.previous.as_ref().map(|p| format!(" Until now it uploaded for CMDR {p}.")).unwrap_or_default();
                 let detail = match (o.commanders.len(), &o.previous) {
-                    // One commander, but the key was someone else's: a commander these journals don't hold.
+                    // One commander, but the key was someone else's: a commander these journals don't hold (or a name
+                    // since changed in game).
                     (1, Some(p)) => format!(
-                        "Until now it uploaded for CMDR {p}, a commander your journals don't hold, so nothing goes to {site} until you say whose it is. What you play meanwhile waits to be sent."
+                        "Until now it uploaded for CMDR {p}, a name your journals don't hold, so nothing goes to {site} until you say whose it is. {waits}"
                     ),
-                    (n, prev) => {
-                        let before = prev.as_ref().map(|p| format!(" Until now it uploaded for CMDR {p}.")).unwrap_or_default();
-                        format!("Your journals hold {n} commanders and Elite Nexus can't tell whose it is, so nothing goes to {site} until you choose. What you play meanwhile waits to be sent.{before}")
-                    }
+                    (n, _) if o.inara_needs_name => format!(
+                        "Your journals hold {n} commanders. Inara won't say whose key it is without a commander's name, and Elite Nexus never gives a commander's name to a key that may not be theirs, so nothing goes to Inara until you choose. {waits}{before}"
+                    ),
+                    (n, _) => format!("Your journals hold {n} commanders and Elite Nexus can't tell whose it is, so nothing goes to {site} until you choose. {waits}{before}"),
                 };
                 widgets::callout(ui, Tone::Warn, &format!("Which commander is this {what} for?"), &detail, "");
                 offer = true;
@@ -106,9 +122,13 @@ fn owner_rows(g: &mut Group, o: &KeyOwner, s: &ServiceStatus, service: KeyServic
         if offer && (o.commanders.len() >= 2 || (o.cmdr.is_none() && !o.commanders.is_empty())) {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = space::S8;
-                for name in &o.commanders {
-                    if o.cmdr.as_ref() != Some(name) && widgets::button(ui, &format!("CMDR {name}")).on_hover_text(format!("This {what} uploads for CMDR {name} only")).clicked() {
-                        st.choose = Some((service, Some(name.clone())));
+                for (i, name) in o.commanders.iter().enumerate() {
+                    let fid = o.fids.get(i).map(String::as_str).unwrap_or_default();
+                    // Two commanders of one name (two accounts) are told apart by their Frontier ID.
+                    let twin = !fid.is_empty() && o.commanders.iter().filter(|n| n.eq_ignore_ascii_case(name)).count() > 1;
+                    let label = if twin { format!("CMDR {name} ({fid})") } else { format!("CMDR {name}") };
+                    if o.cmdr.as_ref() != Some(name) && widgets::button(ui, &label).on_hover_text(format!("This {what} uploads for {label} only")).clicked() {
+                        st.choose = Some((service, Some(if twin { fid.to_string() } else { name.clone() })));
                         st.changing[slot] = false;
                     }
                 }
@@ -493,9 +513,10 @@ fn inara(ui: &mut Ui, acc: &mut Accounts, st: &mut AccountsUi, status: &StatusVi
 /// Screenshot runs (`--tab sync`): the page with every service switched on and a sample of what each reports (an
 /// upload accepted, one paused, an error, Inara's key confirmed), drawn from a copy that is never saved or applied, so
 /// no data folder ever has a service switched on.
-/// `owned` (`--tab sync-owner`): EDSM's card shows whom its account uploads for (chosen, with Change and Reset) and
-/// Inara's waits for Inara to say whose key it is; otherwise EDSM's asks which commander its account is for.
-pub fn show_sample(ui: &mut Ui, st: &mut AccountsUi, owned: bool) {
+/// `variant`: `sync` (two commanders: EDSM's card asks which commander its account is for), `sync-owner` (EDSM's says
+/// whom it uploads for, chosen, with Change and Reset; Inara's waits for Inara's answer) or `sync-one` (one commander:
+/// the cards as they always were).
+pub fn show_sample(ui: &mut Ui, st: &mut AccountsUi, variant: &str) {
     let mut acc = Accounts {
         eddn_listen: true,
         eddn_upload: true,
@@ -523,6 +544,7 @@ pub fn show_sample(ui: &mut Ui, st: &mut AccountsUi, owned: bool) {
         last_error: Some("EDSM refused the key (203: commander name or API key not found)".into()),
         last_error_at: Some(minutes(4)),
         queued: 6,
+        held_expired: 2,
         // Two commanders and an EDSM name that is neither's: the page asks whose account it is.
         owner: Some(KeyOwner { commanders: pilots.clone(), previous: Some("Second Pilot".into()), ..Default::default() }),
         ..Default::default()
@@ -540,7 +562,15 @@ pub fn show_sample(ui: &mut Ui, st: &mut AccountsUi, owned: bool) {
         },
     };
     let mut uplink = uplink;
-    if owned {
+    if variant == "sync-one" {
+        let one = || Some(KeyOwner { cmdr: Some("Test Pilot".into()), how: Some(OwnerHow::Only), commanders: vec!["Test Pilot".into()], ..Default::default() });
+        uplink.edsm.owner = one();
+        uplink.edsm.held_expired = 0;
+        uplink.inara.owner = one();
+        uplink.inara.skipped = 0;
+        uplink.inara.skipped_cmdr = None;
+    }
+    if variant == "sync-owner" {
         uplink.edsm.owner = Some(KeyOwner { cmdr: Some("Test Pilot".into()), how: Some(OwnerHow::Chosen), commanders: pilots_owned.clone(), ..Default::default() });
         uplink.edsm.skipped = 3;
         uplink.edsm.skipped_cmdr = Some("Second Pilot".into());

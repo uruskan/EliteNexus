@@ -37,6 +37,8 @@ pub struct ServiceStatus {
     /// error), and the latest such commander.
     pub skipped: u64,
     pub skipped_cmdr: Option<String>,
+    /// Events that waited for the user to say whose key it is and expired first (kept 7 days), apart from `failed`.
+    pub held_expired: u64,
 }
 
 /// Which commander an EDSM account or Inara key uploads for (see `owner.rs` for the rules).
@@ -48,10 +50,16 @@ pub struct KeyOwner {
     pub how: Option<crate::owner::OwnerHow>,
     /// The commanders in the journals, to choose from.
     pub commanders: Vec<String>,
+    /// Their Frontier IDs, in the same order (empty where the journals give none): two commanders of one name are told
+    /// apart by it, and [`crate::Uplink::choose_commander`] takes one.
+    pub fids: Vec<String>,
     /// Whom the key uploaded for before, when that is no longer sure (a hint for the choice).
     pub previous: Option<String>,
     /// No `cmdr` yet because Inara hasn't answered whose key it is (the check is on its way).
     pub asking_inara: bool,
+    /// Inara refused to say whose key it is when asked naming no commander (its commander protection wants a name, and
+    /// a key that may be another commander's is never told one): the user chooses.
+    pub inara_needs_name: bool,
 }
 
 /// Who a service says the API key belongs to.
@@ -108,6 +116,11 @@ impl Counters {
         let mut s = self.inner.lock();
         s.skipped += n;
         s.skipped_cmdr = Some(cmdr.to_string());
+    }
+
+    /// `n` events that waited for an owner to be named expired first.
+    pub fn held_expired(&self, n: u64) {
+        self.inner.lock().held_expired += n;
     }
 
     pub fn clear_skipped(&self) {
