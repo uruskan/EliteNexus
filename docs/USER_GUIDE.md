@@ -179,9 +179,9 @@ What it shows depends on what you're doing:
   leave. A denied request opens it too, with the reason in plain words ("too far away: ask again within 7.5 km").
 * **Docked**: it opens for six seconds as you dock: the exploration and exobiology data this station buys, and what
   it's worth, and orders you pinned here.
-* **Carrier**: your carrier's jump countdown and the cooldown after it ("Carrier → Colonia 7:42 + 5 min cooldown"),
-  then the cooldown itself until the carrier can jump again ("Carrier cooldown 4:12", in cyan); when something else is
-  going on, in a small capsule of its own beside the island ("Carrier 7:42", "Cooldown 4:12"). It opens for five
+* **Carrier**: your carrier's jump countdown and the cooldown after it ("Carrier → Colonia 7:42 +5:00", the cooldown
+  in cyan), then the cooldown itself until the carrier can jump again ("Carrier cooldown 4:12"); when something else
+  is going on, in a small capsule of its own beside the island ("Carrier 7:42", "Cooldown 4:12"). It opens for five
   seconds when the carrier jumps. The journal doesn't write the cooldown: its 5 minutes are the game's usual figure.
   When you weren't aboard, the journal doesn't see the arrival, so the cooldown is counted from the departure ("≈") and
   ends a little later, by however long the jump took.

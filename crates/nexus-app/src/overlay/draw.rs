@@ -36,6 +36,7 @@ const LINE: f32 = 18.0;
 const LINE_GAP: f32 = 4.0;
 /// The open island at its tallest: the canvas keeps room under it for the shadow and, unlocked, the hint at its foot.
 const TALLEST: f32 = 210.0;
+const _: () = assert!(TOP + TALLEST + 24.0 <= CANVAS.y, "room under the tallest island for its shadow");
 /// The capsule's height, the minimal island's width, and the space between pieces.
 const TALL: f32 = 37.0;
 const MINIMAL_W: f32 = 126.0;
@@ -270,12 +271,16 @@ impl Lay {
         self.pieces(&side_pieces(s), rect.left() + 10.0 * k + w + GAP * k, rect.center().y, rect.width());
     }
 
-    /// The expanded island's rows inside `rect` (its padding already taken off). A row that doesn't fit is left out
-    /// (VR's panel is shorter than the tallest island), and the rows after it move up.
+    /// The expanded island's rows inside `rect` (its padding already taken off). When they don't all fit (VR's panel is
+    /// shorter than the tallest island), the lists ([`Row::Lines`]) go first, then any row that still doesn't fit, and
+    /// the rows after it move up.
     fn rows(&self, e: &Expanded, rect: Rect) {
         let k = self.k;
+        let all: Vec<&Row> = e.rows.iter().collect();
+        let height = |rows: &[&Row]| rows.iter().map(|r| row_height(r)).sum::<f32>() + ROW_GAP * rows.len().saturating_sub(1) as f32;
+        let rows: Vec<&Row> = if height(&all) * k <= rect.height() + 0.5 * k { all } else { all.into_iter().filter(|r| !matches!(r, Row::Lines(_))).collect() };
         let mut y = rect.top();
-        for row in &e.rows {
+        for row in rows {
             let h = row_height(row) * k;
             if y + h > rect.bottom() + 0.5 * k {
                 continue;
@@ -773,7 +778,6 @@ mod tests {
                 assert!((84.0..=TALLEST).contains(&expanded_height(x)), "{name}");
             }
         }
-        assert!(TOP + TALLEST + 24.0 <= CANVAS.y, "room under the tallest island for its shadow");
     }
 
     /// Play-test, 2026-11-04: with see-through off the island was a 408 × 168 black panel, mostly empty for "K ·

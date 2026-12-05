@@ -23,9 +23,9 @@ the summary it opens with (the lines before its first group), with a link to the
 - **Colonisation counts your carrier's hold**: beside what your ship carries, each construction's list shows what
   your carrier holds of it and what's still to get, each as its own figure.
 - **Overlay: the carrier's cooldown** (asked for by Alvarrune on the Frontier Forums): the carrier's capsule counts
-  down to the departure and says the cooldown that follows ("Carrier → Colonia 7:42 + 5 min cooldown"), then counts
-  the cooldown itself, in cyan, until the carrier can jump again ("Carrier cooldown ≈4:12"); beside something else its
-  small capsule says "Cooldown". The island opens for five seconds when the carrier jumps. The journal doesn't write
+  down to the departure and says the cooldown that follows ("Carrier → Colonia 7:42 +5:00", the cooldown in cyan),
+  then counts the cooldown itself until the carrier can jump again ("Carrier cooldown ≈4:12"); beside something else
+  its small capsule says "Cooldown". The island opens for five seconds when the carrier jumps. The journal doesn't write
   the cooldown: the 5 minutes are the game's usual figure, and the open island says so. Counted from the departure
   because you weren't aboard ("≈"), it ends a little later, by however long the jump took.
 - **Overlay: the next jumps of the route** (asked for by Alvarrune on the Frontier Forums): open for the next jump

@@ -1626,7 +1626,8 @@ fn carrier_card(cj: &CarrierJump, now: i64) -> Card {
         (
             Compact {
                 lead: vec![Piece::Glyph(icon(glyph::ANCHOR, Tint::Indigo, 20)), text(format!("Carrier → {}", cj.to), Style::Label, Tint::Dim)],
-                trail: vec![text(clock.clone(), Style::Value, Tint::Indigo), text(format!("+ {} cooldown", cooldown_words()), Style::Caption, Tint::Dim)],
+                // The cooldown after it, in its colour, short enough to leave the system its room.
+                trail: vec![text(clock.clone(), Style::Value, Tint::Indigo), text(format!("+{}", countdown(COOLDOWN_SECS)), Style::Caption, Tint::Cyan)],
             },
             "Carrier jump to",
             clock,
@@ -1637,15 +1638,15 @@ fn carrier_card(cj: &CarrierJump, now: i64) -> Card {
     let right = vec![vec![text(figure, Style::Figure, tint)], vec![text(under, Style::Caption, Tint::Dim)]];
     let mut rows = vec![Row::Header { lead: Some(icon(glyph::ANCHOR, tint, 30)), top: span(top, Style::Caption, Tint::Dim), bottom: span(cj.to.clone(), Style::Title, Tint::White), right }];
     if cj.cooling {
-        let how = if cj.estimated { "counted from the departure: it ends a little later" } else { "counted from the arrival" };
-        rows.push(Row::Spread(vec![vec![text(format!("The game's usual {}, {how}", cooldown_words()), Style::Caption, Tint::Dim)]]));
+        let how = if cj.estimated { "Counted from the departure: it ends a little later" } else { "Counted from the arrival" };
+        rows.push(Row::Spread(vec![vec![text(how, Style::Caption, Tint::Dim)]]));
     } else {
         rows.push(Row::Spread(vec![
             vec![text("Then cooldown", Style::Label, Tint::White), text(cooldown_words(), Style::Value, Tint::Cyan)],
             vec![text("Can jump again in", Style::Caption, Tint::Dim), text(countdown(cj.ready - now), Style::Value, Tint::White)],
         ]));
-        rows.push(Row::Spread(vec![vec![text("The cooldown is the game's usual figure; the journal doesn't write it", Style::Caption, Tint::Dim)]]));
     }
+    rows.push(Row::Spread(vec![vec![text(format!("The game's usual {} cooldown, not from the journal", cooldown_words()), Style::Caption, Tint::Dim)]]));
     Card { moment: Moment::Carrier, compact, expanded: Some(Expanded { rows }) }
 }
 
@@ -2269,7 +2270,7 @@ mod tests {
         let alone = Inputs { context: ctx(Activity::Supercruise), now, carrier: Some(counting(now)), ..Inputs::default() };
         let v = r.view(&alone, false, 6.0);
         assert_eq!((v.moment, v.side.is_none()), (Some(Moment::Carrier), true));
-        assert_eq!(compact_words(&v), ("Carrier → Colonia".into(), "7:42 + 5 min cooldown".into()));
+        assert_eq!(compact_words(&v), ("Carrier → Colonia".into(), "7:42 +5:00".into()));
     }
 
     fn counting(now: i64) -> CarrierJump {
@@ -2295,7 +2296,7 @@ mod tests {
         assert_eq!((v.moment, v.size), (Some(Moment::Carrier), Size::Expanded), "the jump opens it");
         assert_eq!(compact_words(&v), ("Carrier cooldown".into(), "≈4:22".into()));
         let Some(Row::Spread(groups)) = v.expanded.as_ref().and_then(|e| e.rows.get(1)) else { panic!("where the figure comes from") };
-        assert_eq!(words(&groups[0]), "The game's usual 5 min, counted from the departure: it ends a little later");
+        assert_eq!(words(&groups[0]), "Counted from the departure: it ends a little later");
         assert_eq!(r.view(&i, false, 15.0).size, Size::Compact, "then settles");
         // Beside something else: the side capsule says which it is.
         let side = carrier_side(i.carrier.as_ref().expect("carrier"), i.now);
