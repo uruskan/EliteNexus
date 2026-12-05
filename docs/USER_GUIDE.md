@@ -169,10 +169,11 @@ What it shows depends on what you're doing:
   It opens when you reach a deposit and when you turn back to your ship, with the radar of numbered deposits, your
   ship and where it landed. The game doesn't write how much the Rhino's hold takes, so it shows what's aboard, not
   how full it is.
-* **Trade stop**: a market you pinned in this system, from supercruise to its pad (a surface port's too, as you
-  approach its body): what to buy or sell there and where ("Buy Tritium · Ray Gateway"). A pinned fleet carrier shows
-  its callsign (the navigation panel lists carriers by it), its dot green once the game has listed it here, yellow
-  when it's elsewhere. It opens when you drop out of supercruise there: how much, the price when you pinned it, and
+* **Trade stop**: a market you pinned in this system, from supercruise to its pad: what to buy or sell there and
+  where ("Buy Tritium · Ray Gateway"). Near any body in that system it comes before the body's approach, so a surface
+  port keeps it too (with an exobiology landing there, unpin the market to see the approach). A pinned fleet carrier
+  shows its callsign (the navigation panel lists carriers by it) and, until the game has listed it here, says so ("Not
+  listed yet", or "Not here" when the game listed others). It opens when you drop out of supercruise there: how much, the price when you pinned it, and
   the route's next stop. Docked there, it keeps the order ("Pinned here · Buy Tritium").
 * **Docking**: when a station grants docking, it opens for four seconds with your landing pad and the station (once
   you close the panel you asked from), then keeps the pad ("Pad 36") until you dock, the permission runs out or you
@@ -224,8 +225,9 @@ What each system can do:
 ### VR
 
 **VR mode** (Settings › Overlay) makes the overlay an opaque black panel of fixed size that never hides, with nothing
-smaller than 14 pt, so a tool that mirrors desktop windows into your headset always has it to show. Elite Nexus draws
-nothing inside VR itself. Tools that mirror a window ("Elite Nexus overlay"):
+smaller than 14 pt, so a tool that mirrors desktop windows into your headset always has it to show. The panel is
+shorter than the tallest island: the lists (the route's next stops, the planets worth mapping) and the Rhino's hold
+are left out there. Elite Nexus draws nothing inside VR itself. Tools that mirror a window ("Elite Nexus overlay"):
 
 * **Desktop+** (free), **OVR Toolkit** and **XSOverlay** (both paid), with the game in SteamVR: add the window and pin
   it to your view or to a place in the cockpit.
