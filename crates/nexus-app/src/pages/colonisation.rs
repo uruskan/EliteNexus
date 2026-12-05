@@ -12,10 +12,12 @@ use egui_extras::Column;
 use egui_phosphor::regular as icon;
 use nexus_data::names::group_digits;
 use nexus_journal::Timestamp;
-use nexus_model::colonisation::{Depot, Involvement};
+use nexus_model::carrier::{HoldCorrection, HoldLine};
+use nexus_model::colonisation::{Depot, DepotResource, Involvement};
 use nexus_model::GameState;
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
+use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub struct ColonisationUi {
@@ -43,8 +45,31 @@ const ROW_H: f32 = 40.0;
 /// A row with a two-line name cell (`NameCell`).
 const NAME_ROW_H: f32 = 58.0;
 
-/// Returns true when `prefs` changed (to be saved).
-pub fn show(ui: &mut Ui, gs: &GameState, market: &MarketService, st: &mut ColonisationUi, prefs: &mut ColonisationPrefs) -> bool {
+/// What the commander holds towards a depot's needs: their ship's cargo, and their own fleet carrier's hold as Fleet
+/// carrier › Cargo keeps it (None without a carrier).
+struct Stock<'a> {
+    gs: &'a GameState,
+    carrier: Option<Vec<HoldLine>>,
+}
+
+impl Stock<'_> {
+    fn ship(&self, symbol: &str) -> i64 {
+        self.gs.inventory.cargo.count(symbol)
+    }
+
+    fn carrier(&self, symbol: &str) -> i64 {
+        self.carrier.as_ref().and_then(|h| h.iter().find(|l| l.symbol == symbol)).map_or(0, |l| l.count)
+    }
+
+    /// Tonnes of `r` neither the ship nor the carrier holds.
+    fn to_get(&self, r: &DepotResource) -> i64 {
+        (r.remaining() - self.ship(&r.symbol) - self.carrier(&r.symbol)).max(0)
+    }
+}
+
+/// Returns true when `prefs` changed (to be saved). `holds`: the corrections to the carriers' holds (Fleet carrier ›
+/// Cargo), by carrier id.
+pub fn show(ui: &mut Ui, gs: &GameState, market: &MarketService, st: &mut ColonisationUi, prefs: &mut ColonisationPrefs, holds: &BTreeMap<u64, HoldCorrection>) -> bool {
     st.suppliers.tick();
     let col = &gs.colonisation;
     if col.depots.is_empty() && col.claims.is_empty() {
@@ -53,6 +78,9 @@ pub fn show(ui: &mut Ui, gs: &GameState, market: &MarketService, st: &mut Coloni
     }
     let before = prefs.clone();
     let now = Timestamp::now();
+    // The commander's own carrier only: a squadron carrier's hold changes with every member, out of their journal.
+    let carrier = Some(&gs.carrier).filter(|c| c.active(now)).map(|c| c.hold(c.id.and_then(|id| holds.get(&id))));
+    let stock = Stock { gs, carrier };
     let mut depots: Vec<(&Depot, Involvement)> = col.depots.values().map(|d| (d, col.involvement(d))).collect();
     // Up to date first, then out of date, then finished; the latest visit first in each.
     depots.sort_by_key(|(d, _)| (d.finished(), d.is_stale(now), Reverse(d.updated)));
@@ -67,7 +95,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, market: &MarketService, st: &mut Coloni
         widgets::page_gap(ui);
     }
     for (d, inv) in &yours {
-        if depot_card(ui, gs, d, *inv, now, market, st) {
+        if depot_card(ui, &stock, d, *inv, now, market, st) {
             prefs.hidden.push(d.market_id);
         }
         widgets::page_gap(ui);
@@ -83,7 +111,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, market: &MarketService, st: &mut Coloni
         if prefs.show_visited {
             ui.add_space(space::S12);
             for (d, inv) in &visited {
-                if depot_card(ui, gs, d, *inv, now, market, st) {
+                if depot_card(ui, &stock, d, *inv, now, market, st) {
                     prefs.hidden.push(d.market_id);
                 }
                 widgets::page_gap(ui);
@@ -112,6 +140,15 @@ pub fn show(ui: &mut Ui, gs: &GameState, market: &MarketService, st: &mut Coloni
 const DEPOT_SOURCES: &str = "The game records a depot's progress only while you're docked there, so every figure is from your last visit. The journal \
      doesn't say whose project a depot is: Elite Nexus counts it as yours when your journals show you claimed its system or \
      delivered to it.";
+
+/// What the ship and carrier figures are, with a carrier of your own: an explanation of its own, so one closed before
+/// it existed still shows.
+const CARRIER_SOURCES: &str = "In your ship is your cargo now. On your carrier is your fleet carrier's hold as Fleet carrier › \
+     Cargo keeps it from your journals, which can be off (that list says how, and lets you correct it); neither counts as \
+     delivered until you deliver it. Still to get is what's left to go once both are delivered.\n\n\
+     The figures beside the progress count each good only up to what the depot still needs of it, so they can be lower \
+     than the table's columns, which show all you hold. Every depot counts the carrier's whole stock, so two depots that \
+     need the same goods both count the same tonnes.";
 
 /// A heading over a group of cards: its title in `role::PANEL_TITLE` and a `DIM` line under it.
 fn heading(ui: &mut Ui, title: &str, note: &str) {
@@ -150,7 +187,7 @@ fn depot_name(d: &Depot) -> String {
 /// One depot's card; returns true when its Hide button was clicked. Its name and system, whose it is and how fresh, the
 /// progress as figures and a meter, and the goods it still needs as a table; on a wide card the figures sit beside the
 /// table. Where to buy the goods closes it.
-fn depot_card(ui: &mut Ui, gs: &GameState, d: &Depot, inv: Involvement, now: Timestamp, market: &MarketService, st: &mut ColonisationUi) -> bool {
+fn depot_card(ui: &mut Ui, stock: &Stock, d: &Depot, inv: Involvement, now: Timestamp, market: &MarketService, st: &mut ColonisationUi) -> bool {
     let stale = d.is_stale(now);
     let mut hide = false;
     let kind = if d.colonisation_ship { "Colonisation ship · the system's first port" } else { "Construction site" };
@@ -168,23 +205,26 @@ fn depot_card(ui: &mut Ui, gs: &GameState, d: &Depot, inv: Involvement, now: Tim
         let mut res: Vec<_> = d.resources.iter().filter(|r| r.remaining() > 0).collect();
         res.sort_by_key(|r| Reverse(r.remaining()));
         if res.is_empty() {
-            summary(ui, d, inv, now, stale);
+            summary(ui, stock, d, inv, now, stale);
         } else {
-            widgets::beside(ui, |ui| summary(ui, d, inv, now, stale), |ui| needs_table(ui, gs, d, &res));
+            widgets::beside(ui, |ui| summary(ui, stock, d, inv, now, stale), |ui| needs_table(ui, stock, d, &res));
         }
         // An expired colonisation ship needs nothing more; other out-of-date sites may still want the goods.
         if !d.finished() && !(stale && d.colonisation_ship) && !res.is_empty() {
             widgets::divider(ui);
-            suppliers_section(ui, gs, d, market, st);
+            suppliers_section(ui, stock.gs, d, market, st);
         }
         widgets::block_gap(ui);
         widgets::explain(ui, "colonisation-depot-sources", "Where these figures come from", DEPOT_SOURCES);
+        if stock.carrier.is_some() && !res.is_empty() {
+            widgets::explain(ui, "colonisation-carrier-stock", "Your ship and your carrier", CARRIER_SOURCES);
+        }
     });
     hide
 }
 
 /// A depot's name, system, whose it is, its progress and, when it's out of date, why that matters.
-fn summary(ui: &mut Ui, d: &Depot, inv: Involvement, now: Timestamp, stale: bool) {
+fn summary(ui: &mut Ui, stock: &Stock, d: &Depot, inv: Involvement, now: Timestamp, stale: bool) {
     ui.add(Label::new(role::HEADING.text(depot_name(d))).wrap());
     if !d.system.is_empty() {
         ui.add_space(space::S4 - ui.spacing().item_spacing.y + 2.0);
@@ -214,6 +254,18 @@ fn summary(ui: &mut Ui, d: &Depot, inv: Involvement, now: Timestamp, stale: bool
     );
     ui.add_space(space::S12);
     widgets::bar(ui, d.progress as f32, if d.complete { pal::GOOD } else { widgets::neutral() }, 6.0, None);
+    // What the ship and the carrier hold towards it, apart: neither is delivered yet.
+    if stock.carrier.is_some() && !d.finished() && d.remaining_tons() > 0 {
+        let need = || d.resources.iter().filter(|r| r.remaining() > 0);
+        let ship: i64 = need().map(|r| stock.ship(&r.symbol).min(r.remaining())).sum();
+        let carrier: i64 = need().map(|r| stock.carrier(&r.symbol).min((r.remaining() - stock.ship(&r.symbol)).max(0))).sum();
+        let to_get: i64 = need().map(|r| stock.to_get(r)).sum();
+        widgets::block_gap(ui);
+        let t = |n: i64| format!("{} t", group_digits(n));
+        let (ship, carrier, to_get) = (t(ship), t(carrier), t(to_get));
+        // Each good counted only up to what it still needs: so these can be lower than the table's columns.
+        widgets::kv_list(ui, [("Your ship covers", egui::RichText::new(ship)), ("Your carrier covers", egui::RichText::new(carrier)), ("Still to get", egui::RichText::new(to_get))]);
+    }
     if stale {
         widgets::block_gap(ui);
         let days = now.secs_since(d.updated) / 86_400;
@@ -226,24 +278,40 @@ fn summary(ui: &mut Ui, d: &Depot, inv: Involvement, now: Timestamp, stale: bool
     }
 }
 
-/// What the depot still needs, most first: how far along each good is, the tonnes to go, what you carry and what the
-/// depot pays.
-fn needs_table(ui: &mut Ui, gs: &GameState, d: &Depot, res: &[&nexus_model::colonisation::DepotResource]) {
-    let cargo = &gs.inventory.cargo;
+/// What the depot still needs, most first: how far along each good is, the tonnes to go, what your ship carries, what
+/// your carrier holds and what's still to get (with a carrier), and what the depot pays.
+fn needs_table(ui: &mut Ui, stock: &Stock, d: &Depot, res: &[&DepotResource]) {
+    let with_carrier = stock.carrier.is_some();
+    // A figure in a cell: `DIM` and a dash at 0.
+    let tonnes = |ui: &mut Ui, n: i64, strong: bool| {
+        let text = if n > 0 { format!("{} t", group_digits(n)) } else { "—".into() };
+        let r = if strong { role::BODY.semibold() } else { role::BODY };
+        widgets::td_num(ui, r.tabular().with_color(if n > 0 { pal::TEXT } else { pal::DIM }).text(text));
+    };
     widgets::table(ui, &format!("depot-needs-{}", d.market_id), |t| {
-        t.vscroll(false)
-            .column(widgets::flex_column(130.0))
-            .column(Column::exact(124.0))
-            .column(Column::exact(104.0))
-            .column(Column::exact(92.0))
-            .column(Column::exact(92.0))
+        // Narrower figures with a carrier's two columns, so the names keep their room.
+        // Without a carrier, the widths the table always had.
+        let (delivered, to_go, paid) = if with_carrier { (112.0, 88.0, 88.0) } else { (124.0, 104.0, 92.0) };
+        let mut t = t.vscroll(false).column(widgets::flex_column(130.0)).column(Column::exact(delivered)).column(Column::exact(to_go)).column(Column::exact(92.0));
+        if with_carrier {
+            t = t.column(Column::exact(108.0)).column(Column::exact(88.0));
+        }
+        t.column(Column::exact(paid))
             .header(ROW_H, |mut h| {
                 h.col(|ui| widgets::th(ui, "Commodity"));
                 h.col(|ui| widgets::right(ui, |ui| widgets::th(ui, "Delivered")));
                 h.col(|ui| widgets::right(ui, |ui| widgets::th(ui, "To go")));
                 h.col(|ui| {
-                    widgets::right(ui, |ui| widgets::th(ui, "In your hold"));
+                    widgets::right(ui, |ui| widgets::th(ui, if with_carrier { "In your ship" } else { "In your hold" }));
                 });
+                if with_carrier {
+                    h.col(|ui| {
+                        widgets::right(ui, |ui| ui.label(role::LABEL.semibold().text("On your carrier"))).on_hover_text("What your fleet carrier holds, as Fleet carrier › Cargo keeps it from your journals");
+                    });
+                    h.col(|ui| {
+                        widgets::right(ui, |ui| ui.label(role::LABEL.semibold().text("Still to get"))).on_hover_text("To go, less what your ship and your carrier hold");
+                    });
+                }
                 h.col(|ui| {
                     widgets::right(ui, |ui| ui.label(role::LABEL.semibold().text("Paid / t"))).on_hover_text("What the depot pays you per tonne delivered");
                 });
@@ -266,11 +334,11 @@ fn needs_table(ui: &mut Ui, gs: &GameState, d: &Depot, res: &[&nexus_model::colo
                         row.col(|ui| {
                             widgets::td_num(ui, role::BODY.semibold().tabular().text(format!("{} t", group_digits(r.remaining()))));
                         });
-                        row.col(|ui| {
-                            let have = cargo.count(&r.symbol);
-                            let text = if have > 0 { format!("{} t", group_digits(have)) } else { "—".into() };
-                            widgets::td_num(ui, role::BODY.tabular().with_color(if have > 0 { pal::TEXT } else { pal::DIM }).text(text));
-                        });
+                        row.col(|ui| tonnes(ui, stock.ship(&r.symbol), false));
+                        if with_carrier {
+                            row.col(|ui| tonnes(ui, stock.carrier(&r.symbol), false));
+                            row.col(|ui| tonnes(ui, stock.to_get(r), true));
+                        }
                         row.col(|ui| {
                             widgets::td_num(ui, role::SECONDARY.tabular().text(widgets::credits(r.payment)));
                         });

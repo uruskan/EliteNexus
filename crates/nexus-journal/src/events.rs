@@ -1755,8 +1755,11 @@ pub struct Cargo {
 pub struct CargoTransferItem {
     #[serde(rename = "Type")]
     pub kind: String,
+    #[serde(rename = "Type_Localised")]
+    pub kind_localised: Option<String>,
     #[serde(rename = "Count")]
     pub count: i64,
+    /// `tocarrier`, `toship` or `tosrv`.
     #[serde(rename = "Direction")]
     pub direction: String,
 }
@@ -2605,12 +2608,13 @@ pub struct CarrierStats {
     pub jump_range_max: f64,
     #[serde(rename = "PendingDecommission")]
     pub pending_decommission: bool,
+    /// None when the event leaves the block out: keep what an earlier one said.
     #[serde(rename = "SpaceUsage")]
-    pub space_usage: CarrierSpaceUsage,
+    pub space_usage: Option<CarrierSpaceUsage>,
     #[serde(rename = "Finance")]
-    pub finance: CarrierFinanceInfo,
+    pub finance: Option<CarrierFinanceInfo>,
     #[serde(rename = "Crew")]
-    pub crew: Vec<CarrierCrewMember>,
+    pub crew: Option<Vec<CarrierCrewMember>>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

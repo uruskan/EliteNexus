@@ -501,6 +501,34 @@ EDD also synthesises its own `EDD*` events; ignore them.
 * Crew roles (`CarrierCrewServices.CrewRole` / `CarrierStats.Crew[].CrewRole`):
   * BlackMarket, Captain, Refuel, Repair, Rearm, Commodities, VoucherRedemption
   * Exploration (Universal Cartographics), Shipyard, Outfitting, CarrierFuel, VistaGenomics, PioneerSupplies, Bartender
+* The carrier's hold (checked 2026-12-05; used by `Carrier::hold`): no event lists it. `CarrierStats.SpaceUsage.Cargo`
+  is its total in tonnes, written only when carrier management opens. Per commodity it can be kept from
+  `CargoTransfer` (`tocarrier` / `toship`; the event names no carrier, so it counts only while docked on one whose
+  `CarrierID` is the station's `MarketID`; `tosrv` is the SRV's) and the owner's `MarketSell` / `MarketBuy` with the
+  carrier's `MarketID`. It drifts with other commanders' trades through the carrier's market (never in the owner's
+  journal), sessions whose journal is missing, and goods held before the first journal read. A carrier's
+  Market.json is its market (what its orders offer and ask); that it shows the whole hold isn't confirmed, so it isn't
+  used. `CarrierDepositFuel` doesn't say
+  whether the tritium came from the ship or the hold. Frontier's Companion API (`/fleetcarrier` › `cargo[]`) has the
+  real list; Elite Nexus has no CAPI client ID.
+* The weekly upkeep (checked 2026-12-05; used by `nexus_model::carrier::upkeep` and Fleet carrier's "Covered for"):
+  no journal event has it. It follows from `CarrierStats.Crew[]` (`Activated`: installed; `Enabled:false`:
+  suspended) at fixed weekly rates, which Frontier's Companion API shows: `finance.coreCost` 5,000,000 for a personal
+  carrier; each optional service's `servicesCrew.<service>.crewMember.salary` (refuel, repair, rearm, vistagenomics
+  1,500,000; shipyard 6,500,000; outfitting, pioneersupplies 5,000,000; blackmarket 2,000,000; exploration,
+  voucherredemption 1,850,000; bartender 1,750,000); `servicesCost` is their sum (the week runs Thursday 07:30 to
+  Thursday 07:00 UTC, so 167.5/168 of it, billed by the hour a service runs), and `jumpsCost` 100,000 a jump.
+  Captain, commodities and the tritium depot cost nothing beyond the core.
+  **Checked first-hand on 2026-12-05:** two real `/fleetcarrier` responses kept as test fixtures in an open-source
+  project (`jixxed/ed-odyssey-materials-helper`, `application/src/test/resources/parser/capifc/`): `test7.json`
+  (committed 2025-05-22; all eleven optional services, 7 jumps, `jumpsCost` 700,000) and `test10.json` (committed
+  2026-07-02; nine services, no shipyard or outfitting). Both show exactly the rates above and `coreCost` 5,000,000.
+  So shipyard and outfitting rest on one sample (May 2025), the rest on two. **Not checked first-hand** (reported by
+  a research helper only): the other samples, the 167.5/168 week, community tables agreeing, and that no patch since
+  the 2020 carrier beta changed the rates. **Not confirmed:** what a
+  suspended service costs (community tables give a lower rate, a CAPI sample shows a suspended service at its full
+  salary), a squadron carrier's core (one community source says 10,000,000), and the debt threshold (CAPI
+  -300,000,000; the community wiki says 250 million).
 * `FCMaterials` + FCMaterials.json is the carrier bartender price list.
 * `Market` at a carrier includes `CarrierDockingAccess`.
 

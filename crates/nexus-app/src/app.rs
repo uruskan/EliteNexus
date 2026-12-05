@@ -215,6 +215,7 @@ impl NexusApp {
         let map = pages::galaxy_map::MapUi::new(ov.tab.as_deref() == Some("galaxy"));
         pages::stats::open_tab(&cc.egui_ctx, ov.tab.as_deref());
         pages::bgs::open_tab(&cc.egui_ctx, ov.tab.as_deref());
+        pages::carrier::open_tab(&cc.egui_ctx, ov.tab.as_deref());
         // `--tab more`: the page's tabs, compact, with their More menu open.
         if shot.is_some() && ov.tab.as_deref() == Some("more") {
             widgets::open_more_menu(&cc.egui_ctx);
@@ -1094,7 +1095,7 @@ impl NexusApp {
                     follow = route;
                 }
             }
-            Page::Colonisation => settings_changed |= pages::colonisation::show(ui, gs, &self.market, &mut self.colo, &mut self.settings.colonisation),
+            Page::Colonisation => settings_changed |= pages::colonisation::show(ui, gs, &self.market, &mut self.colo, &mut self.settings.colonisation, &self.settings.carrier_hold),
             Page::Ask => match pages::ask::show(ui, &mut self.assistant, &mut self.ask_ui, &mut self.settings.ai) {
                 pages::ask::AskAction::Ask(question) => {
                     let tools = crate::ai_tools::NexusTools {
@@ -1114,7 +1115,7 @@ impl NexusApp {
                 pages::ask::AskAction::None => {}
             },
             Page::Carrier => {
-                let (changed, action) = pages::carrier::show(ui, gs, &mut self.settings.carrier);
+                let (changed, action) = pages::carrier::show(ui, gs, &mut self.settings.carrier, &mut self.settings.carrier_hold);
                 settings_changed |= changed;
                 carrier_action = action;
             }

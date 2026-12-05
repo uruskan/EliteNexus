@@ -185,6 +185,11 @@ impl GameState {
         }
     }
 
+    /// The commander's carrier (their own or their squadron's) whose market is `market_id` (a carrier's id is its market's).
+    fn own_carrier_at(&mut self, market_id: u64) -> Option<&mut Carrier> {
+        [&mut self.carrier, &mut self.squadron_carrier].into_iter().find(|c| market_id != 0 && c.id == Some(market_id))
+    }
+
     fn feed(&mut self, ts: Timestamp, event: &str, text: String) {
         self.push_feed(FeedItem { ts, event: event.to_string(), text, system: None, system_at: 0 });
     }
@@ -824,11 +829,17 @@ impl GameState {
 
             // ---------------------------------------------------------------- trade & cargo
             Event::MarketBuy(b) => {
+                if let Some(c) = self.own_carrier_at(b.market_id) {
+                    c.on_market_trade(&b.kind, b.kind_localised.as_deref(), -b.count, ts);
+                }
                 self.inventory.cargo.adjust(&b.kind, b.kind_localised.as_deref(), b.count, None);
                 let name = b.kind_localised.clone().unwrap_or_else(|| b.kind.clone());
                 self.money(ts, LedgerCategory::Trade, -b.total_cost, format!("Bought {} {}", b.count, name));
             }
             Event::MarketSell(s) => {
+                if let Some(c) = self.own_carrier_at(s.market_id) {
+                    c.on_market_trade(&s.kind, s.kind_localised.as_deref(), s.count, ts);
+                }
                 self.inventory.cargo.adjust(&s.kind, s.kind_localised.as_deref(), -s.count, None);
                 {
                     let here = Here { system: &self.location.system, system_address: self.location.system_address, station_faction: self.location.station.as_ref().and_then(|s| s.faction.as_deref()) };
@@ -856,6 +867,13 @@ impl GameState {
                 self.inventory.cargo.adjust(&c.kind, c.kind_localised.as_deref(), -c.count.unwrap_or(1), c.mission_id)
             }
             Event::CargoDepot(d) => self.missions.on_cargo_depot(d),
+            Event::CargoTransfer(t) => {
+                // The event names no carrier: it's the one you're docked on.
+                let at = self.location.station.as_ref().filter(|_| self.location.docked).map(|s| s.market_id);
+                if let Some(c) = at.and_then(|id| self.own_carrier_at(id)) {
+                    c.on_cargo_transfer(t, ts);
+                }
+            }
 
             // ---------------------------------------------------------------- mining
             Event::ProspectedAsteroid(p) => {
@@ -1105,13 +1123,13 @@ impl GameState {
             }
             Event::CarrierFinance(f) => {
                 if let Some(c) = self.carrier_for(f.carrier_type.as_deref(), f.carrier_id) {
-                    c.on_finance(f);
+                    c.on_finance(f, ts);
                 }
             }
             Event::CarrierBankTransfer(t) => {
                 let squadron = CarrierKind::of(t.carrier_type.as_deref(), t.carrier_id, self.squadron_carrier.id) == Some(CarrierKind::Squadron);
                 if let Some(c) = self.carrier_for(t.carrier_type.as_deref(), t.carrier_id) {
-                    c.on_bank_transfer(t);
+                    c.on_bank_transfer(t, ts);
                 }
                 // Credits on the commander's own carrier stay theirs; a squadron carrier's are the squadron's.
                 let amount = t.withdraw.unwrap_or(0) - t.deposit.unwrap_or(0);

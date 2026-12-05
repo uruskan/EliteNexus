@@ -12,9 +12,10 @@ use egui_phosphor::regular as icon;
 use nexus_data::names::{group_digits, split_camel};
 use nexus_journal::time::LocalDays;
 use nexus_journal::Timestamp;
-use nexus_model::carrier::{timing, Carrier, CarrierKind, JumpTimer};
+use nexus_model::carrier::{correction_time, timing, upkeep, Carrier, CarrierKind, HoldCorrection, HoldLine, JumpTimer};
 use nexus_model::location::distance;
 use nexus_model::GameState;
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 /// Where the timings come from, for the timer's tooltip.
@@ -239,8 +240,9 @@ pub enum CarrierAction {
     Administration,
 }
 
-/// Returns true when the carrier picked changed (it's kept in the settings), and what was asked of Navigation.
-pub fn show(ui: &mut Ui, gs: &GameState, choice: &mut CarrierKind) -> (bool, Option<CarrierAction>) {
+/// Returns true when the carrier picked or a correction to its hold changed (both are kept in the settings), and what
+/// was asked of Navigation.
+pub fn show(ui: &mut Ui, gs: &GameState, choice: &mut CarrierKind, holds: &mut BTreeMap<u64, HoldCorrection>) -> (bool, Option<CarrierAction>) {
     let now = Timestamp::now();
     let live = gs.carriers(now);
     let gone = gs.carrier.owned() && gs.carrier.decommissioned(now);
@@ -258,15 +260,30 @@ pub fn show(ui: &mut Ui, gs: &GameState, choice: &mut CarrierKind) -> (bool, Opt
         }
         return (false, None);
     };
-    let changed = carrier_tabs(ui, gs, choice, now);
+    if ui.data_mut(|d| d.remove_temp::<bool>(egui::Id::new(SHOT_TOP))).is_some() {
+        ui.scroll_to_cursor(Some(egui::Align::TOP));
+    }
+    let mut changed = carrier_tabs(ui, gs, choice, now);
     if live.len() > 1 {
         widgets::page_gap(ui);
     }
-    let action = carrier_view(ui, gs, kind, gs.carrier_of(kind), now);
+    let c = gs.carrier_of(kind);
+    let mut fix = c.id.and_then(|id| holds.get(&id)).cloned().unwrap_or_default();
+    let action = carrier_view(ui, gs, kind, c, &mut fix, now);
+    if let Some(id) = c.id
+        && holds.get(&id).cloned().unwrap_or_default() != fix
+    {
+        if fix.is_empty() {
+            holds.remove(&id);
+        } else {
+            holds.insert(id, fix);
+        }
+        changed = true;
+    }
     (changed, action)
 }
 
-fn carrier_view(ui: &mut Ui, gs: &GameState, kind: CarrierKind, c: &Carrier, now: Timestamp) -> Option<CarrierAction> {
+fn carrier_view(ui: &mut Ui, gs: &GameState, kind: CarrierKind, c: &Carrier, fix: &mut HoldCorrection, now: Timestamp) -> Option<CarrierAction> {
     let stats = !c.stats_updated.is_zero();
     let mut action = None;
     widgets::cards(ui, 2, 400.0, |col| {
@@ -291,10 +308,8 @@ fn carrier_view(ui: &mut Ui, gs: &GameState, kind: CarrierKind, c: &Carrier, now
         );
         return action;
     }
-    // Finance's figure row holds three figures and has room for a fourth (how long the balance covers the upkeep); a
-    // panel of the carrier's cargo can pair with the jump history below, as a row of two.
     widgets::cards(ui, 2, 400.0, |col| {
-        col.add(|ui| finance_card(ui, c));
+        col.add(|ui| finance_card(ui, kind, c));
         col.add(|ui| space_panel(ui, c));
     });
     widgets::page_gap(ui);
@@ -303,7 +318,10 @@ fn carrier_view(ui: &mut Ui, gs: &GameState, kind: CarrierKind, c: &Carrier, now
         col.add(|ui| services_panel(ui, c));
     });
     widgets::page_gap(ui);
-    history_panel(ui, kind, c, now);
+    widgets::cards(ui, 2, 460.0, |col| {
+        col.add(|ui| cargo_panel(ui, kind, c, fix, correction_time(gs.last_event, now)));
+        col.add(|ui| history_panel(ui, kind, c, now));
+    });
     action
 }
 
@@ -459,23 +477,72 @@ fn docking_words(access: &str) -> String {
     }
 }
 
-/// The carrier's money: its balance, what's free to spend and what's held back, its tariffs, and what the journal
-/// doesn't say.
-fn finance_card(ui: &mut Ui, c: &Carrier) {
+/// How many weeks of upkeep the balance pays for, for the Finance card: the figure ("≈ 96 weeks", "≥ 80 weeks" with a
+/// suspended service, "—" when it can't be worked out) and its tooltip, which says how the upkeep is known. None for a
+/// squadron carrier, whose core cost isn't confirmed.
+fn covered_for(kind: CarrierKind, c: &Carrier) -> Option<(String, String)> {
+    if kind == CarrierKind::Squadron {
+        return None;
+    }
+    let u = c.upkeep()?;
+    let balance = c.finance.carrier_balance;
+    if !u.unknown.is_empty() {
+        let names: Vec<String> = u.unknown.iter().map(|r| split_camel(r)).collect();
+        let tip = format!("Elite Nexus has no weekly rate for {}, so it can't work out the upkeep. Carrier management's finance screen shows it.", names.join(", "));
+        return Some(("—".into(), tip));
+    }
+    let weeks = u.weeks(balance)?;
+    let services: Vec<String> = c
+        .crew
+        .iter()
+        .filter(|m| m.activated)
+        .filter_map(|m| upkeep::active(&m.crew_role).filter(|v| *v > 0).map(|v| format!("{} {}", split_camel(&m.crew_role), widgets::short_credits(v))))
+        .collect();
+    let parts = if services.is_empty() { String::new() } else { format!(" + {}", services.join(", ")) };
+    let years = if weeks >= 104.0 { format!(", about {:.0} years", weeks / 52.0) } else { String::new() };
+    let mut tip = format!(
+        "The balance, {}, pays the upkeep for {:.1} weeks{years}.\n\nThe journal doesn't record the upkeep: Elite Nexus estimates it from the services carrier management reported, at the weekly costs Frontier's own carrier data showed in 2025 and 2026 (shipyard and outfitting in one sample only): {} for the carrier{parts}, {} a week in all.\n\nAn estimate: the balance is as the game last reported it ({}), each jump adds {} to that week's bill, and a service switched on or off mid-week is billed for the hours it ran. The weekly bills paid since aren't in the journal either, so the figure stays as it is until the game reports the balance again.",
+        widgets::credits(balance),
+        weeks,
+        widgets::short_credits(upkeep::CORE),
+        widgets::credits(u.weekly),
+        ago(c.finance_at),
+        widgets::credits(upkeep::JUMP),
+    );
+    let sign = if u.suspended.is_empty() {
+        "≈"
+    } else {
+        let names: Vec<String> = u.suspended.iter().map(|r| split_camel(r)).collect();
+        tip.push_str(&format!(
+            "\n\nSuspended: {}. A suspended service may cost less, but Frontier's data doesn't confirm it, so it's counted at its full rate: before jumps, the balance lasts at least this long.",
+            names.join(", ")
+        ));
+        "≥"
+    };
+    let whole = weeks.floor() as i64;
+    let unit = if whole == 1 { "week" } else { "weeks" };
+    Some((format!("{sign} {} {unit}", group_digits(whole)), tip))
+}
+
+/// The carrier's money: its balance, what's free to spend and what's held back, how long the balance covers the
+/// upkeep, its tariffs, and what the journal doesn't say.
+fn finance_card(ui: &mut Ui, kind: CarrierKind, c: &Carrier) {
     let f = &c.finance;
     widgets::card(ui, "Finance", |ui| {
         let balance = widgets::short_credits(f.carrier_balance);
         let available = widgets::short_credits(f.available_balance);
         let reserved = widgets::short_credits(f.reserve_balance);
         let (balance_tip, available_tip, reserved_tip) = (widgets::credits(f.carrier_balance), widgets::credits(f.available_balance), widgets::credits(f.reserve_balance));
-        widgets::figure_row(
-            ui,
-            &[
-                Figure::new(&balance, "Balance").zero(f.carrier_balance == 0).tip(&balance_tip),
-                Figure::new(&available, "Available").zero(f.available_balance == 0).tip(&available_tip),
-                Figure::new(&reserved, "Reserved").zero(f.reserve_balance == 0).tip(&reserved_tip),
-            ],
-        );
+        let covered = covered_for(kind, c);
+        let mut figures = vec![
+            Figure::new(&balance, "Balance").zero(f.carrier_balance == 0).tip(&balance_tip),
+            Figure::new(&available, "Available").zero(f.available_balance == 0).tip(&available_tip),
+            Figure::new(&reserved, "Reserved").zero(f.reserve_balance == 0).tip(&reserved_tip),
+        ];
+        if let Some((value, tip)) = &covered {
+            figures.push(Figure::new(value, "Covered for").tip(tip));
+        }
+        widgets::figure_row(ui, &figures);
         if let Some(p) = f.reserve_percent {
             widgets::block_gap(ui);
             widgets::kv_list(ui, [("Reserve", RichText::new(format!("{p:.0}% of the balance")))]);
@@ -488,7 +555,12 @@ fn finance_card(ui: &mut Ui, c: &Carrier) {
             widgets::facts(ui, rates.iter().map(|(name, rate)| (*name, RichText::new(rate))));
         }
         widgets::block_gap(ui);
-        widgets::card_bottom(ui, |ui| widgets::footnote(ui, "The journal doesn't record the carrier's upkeep: carrier management's finance screen shows it."));
+        let foot = if covered.is_some() {
+            "The journal doesn't record the upkeep: Covered for estimates it from the services running (hover it). Carrier management's finance screen shows the bill itself."
+        } else {
+            "The journal doesn't record the carrier's upkeep: carrier management's finance screen shows it."
+        };
+        widgets::card_bottom(ui, |ui| widgets::footnote(ui, foot));
     });
 }
 
@@ -658,6 +730,239 @@ fn services_panel(ui: &mut Ui, c: &Carrier) {
                 });
         });
     });
+}
+
+/// For a screenshot: `--tab carrier-top` shows the page from its top (a run keeps the last run's scroll),
+/// `carrier-cargo` scrolls to the Cargo panel, `carrier-cargo-edit` opens its editor on the first commodity too.
+pub fn open_tab(ctx: &egui::Context, name: Option<&str>) {
+    let (id, edit) = match name {
+        Some("carrier-top") => (SHOT_TOP, false),
+        Some("carrier-cargo") => (SHOT_CARGO, false),
+        Some("carrier-cargo-edit") => (SHOT_CARGO, true),
+        _ => return,
+    };
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(id), edit));
+}
+
+const SHOT_TOP: &str = "carrier-shot-top";
+
+const SHOT_CARGO: &str = "carrier-shot-cargo";
+
+/// How the carrier's cargo list is kept, for its explanation.
+const HOLD_SOURCES: &str = "Elite Nexus keeps this list from your journals: what you move between your ship and the carrier while docked on it, \
+     and what you sell to or buy from the carrier's market. The game doesn't write the hold's contents anywhere.\n\n\
+     So it can be off: the journal doesn't record what other commanders buy or sell through the carrier's market, nor \
+     anything moved in a session whose journal isn't on this computer, nor what the hold held before the first journal \
+     Elite Nexus read. Tritium moved from the hold into the carrier's tank stays in the list too: the journal records the \
+     deposit, but not whether its tritium came from the hold or your ship. Carrier management's total is the check: the \
+     line under the list compares it.\n\n\
+     Correct a commodity when you know better (the carrier's market or its management screen shows it), or start from \
+     empty after emptying the hold. Your corrections are kept in the settings, and the journal's later changes count on \
+     top of them. When carrier management shows an empty hold, the list starts again from empty by itself.";
+
+/// The Cargo panel's editor, between frames: the commodity and tonnes being set, and whether "start from empty" waits
+/// for its confirmation.
+#[derive(Debug, Clone, Default)]
+struct HoldEdit {
+    open: bool,
+    commodity: String,
+    tonnes: u32,
+    confirm_empty: bool,
+}
+
+/// What the carrier holds as far as the journal tells, most first: each commodity's tonnes and when it last changed, a
+/// check against carrier management's total, and a way to correct a commodity or start from empty.
+/// `now`: the moment a correction made now stands for ([`correction_time`]).
+fn cargo_panel(ui: &mut Ui, kind: CarrierKind, c: &Carrier, fix: &mut HoldCorrection, now: Timestamp) {
+    let lines = c.hold(Some(fix));
+    let total: i64 = lines.iter().map(|l| l.count).sum();
+    let note = match lines.len() {
+        0 => "Nothing in your journals yet".to_string(),
+        1 => format!("{} t of 1 commodity, as your journals tell", group_digits(total)),
+        n => format!("{} t of {n} commodities, as your journals tell", group_digits(total)),
+    };
+    let id = ui.make_persistent_id(("carrier-hold", c.id));
+    let mut ed: HoldEdit = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+    let shot = ui.data_mut(|d| d.remove_temp::<bool>(egui::Id::new(SHOT_CARGO)));
+    if let (Some(true), Some(l)) = (shot, lines.first()) {
+        ed = HoldEdit { open: true, commodity: nexus_data::commodities::display_name(&l.symbol), tonnes: u32::try_from(l.count).unwrap_or(0), confirm_empty: false };
+    }
+    widgets::panel(ui, "Cargo", &note, |_| {}, |ui| {
+        if shot.is_some() {
+            ui.scroll_to_cursor(Some(egui::Align::TOP));
+        }
+        if lines.is_empty() {
+            ui.add(Label::new(PARA.paragraph("No goods recorded. Move goods to the carrier while docked on it, or sell to its market, and they show here.")).wrap());
+        } else {
+            hold_table(ui, &lines, &mut ed);
+        }
+        widgets::block_gap(ui);
+        hold_check(ui, kind, c, fix);
+        widgets::block_gap(ui);
+        if ed.open {
+            hold_editor(ui, c, &mut ed, fix, now);
+        } else if ed.confirm_empty {
+            widgets::callout(ui, Tone::Warn, "Start from empty?", "Every commodity goes to 0 now; the journal's changes from here on count again.", "");
+            ui.add_space(space::S8);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = space::S8;
+                if widgets::destructive_button(ui, "Start from empty").clicked() {
+                    fix.start_empty(now);
+                    ed.confirm_empty = false;
+                }
+                if widgets::ghost_button(ui, "Cancel").clicked() {
+                    ed.confirm_empty = false;
+                }
+            });
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(space::S8, space::S8);
+                if widgets::button(ui, &format!("{} Add or correct", icon::PENCIL_SIMPLE)).on_hover_text("Set how many tonnes of a commodity the carrier holds now").clicked() {
+                    ed = HoldEdit { open: true, ..Default::default() };
+                }
+                if !lines.is_empty() && widgets::ghost_button(ui, "Start from empty").on_hover_text("Every commodity to 0 now, after you've emptied the hold").clicked() {
+                    ed.confirm_empty = true;
+                }
+            });
+        }
+        widgets::block_gap(ui);
+        widgets::explain(ui, "carrier-hold-sources", "How this list is kept", HOLD_SOURCES);
+    });
+    ui.data_mut(|d| d.insert_temp(id, ed));
+}
+
+/// The hold's commodities as a table: the name (with how sure its figure is under it), the tonnes, when it last changed,
+/// and a pencil that opens the editor on it.
+fn hold_table(ui: &mut Ui, lines: &[HoldLine], ed: &mut HoldEdit) {
+    widgets::table(ui, "carrier-hold", |t| {
+        t.vscroll(false)
+            .column(widgets::flex_column(150.0))
+            .column(Column::exact(96.0))
+            .column(Column::exact(96.0))
+            .column(Column::exact(40.0))
+            .header(ROW_H, |mut h| {
+                h.col(|ui| widgets::th(ui, "Commodity"));
+                h.col(|ui| widgets::right(ui, |ui| widgets::th(ui, "Tonnes")));
+                h.col(|ui| widgets::right(ui, |ui| widgets::th(ui, "Changed")));
+                h.col(|_| {});
+            })
+            .body(|mut body| {
+                for l in lines {
+                    body.row(ROW_H, |mut row| {
+                        row.col(|ui| {
+                            let sub = if l.corrected {
+                                Some(("Set by you", pal::DIM, "You set this figure; the journal's changes since count on top of it."))
+                            } else if l.unknown_start {
+                                Some(("May be more", pal::WARN, "More went out than the journal saw come in, so the hold had some before your journals start (or others sold some to the carrier). The figure stopped at 0 there: correct it if you know better."))
+                            } else {
+                                None
+                            };
+                            match sub {
+                                Some((text, colour, tip)) => {
+                                    ui.vertical(|ui| {
+                                        ui.spacing_mut().item_spacing.y = 2.0;
+                                        ui.add(Label::new(role::BODY.text(&l.name)).truncate());
+                                        ui.label(role::LABEL.with_color(colour).text(text)).on_hover_text(tip);
+                                    });
+                                }
+                                None => {
+                                    ui.add(Label::new(role::BODY.text(&l.name)).truncate());
+                                }
+                            }
+                        });
+                        row.col(|ui| {
+                            widgets::td_num(ui, role::BODY.semibold().tabular().text(format!("{} t", group_digits(l.count))));
+                        });
+                        row.col(|ui| {
+                            widgets::right(ui, |ui| ui.label(role::SECONDARY.tabular().text(ago(l.changed))));
+                        });
+                        row.col(|ui| {
+                            if widgets::icon_button(ui, icon::PENCIL_SIMPLE, "Correct this figure").clicked() {
+                                // The English name, which the commodity field's list holds whatever the game's language.
+                                let name = nexus_data::commodities::display_name(&l.symbol);
+                                *ed = HoldEdit { open: true, commodity: name, tonnes: u32::try_from(l.count).unwrap_or(0), confirm_empty: false };
+                            }
+                        });
+                    });
+                }
+            });
+    });
+}
+
+/// The list's total against carrier management's: matching, short (goods the journal never saw arrive) or over (goods
+/// others may have bought, or tritium gone into the tank).
+fn hold_check(ui: &mut Ui, kind: CarrierKind, c: &Carrier, fix: &HoldCorrection) {
+    let check = c.hold_check(Some(fix));
+    let at = c.space_at.unwrap_or_default();
+    let counted = format!("Carrier management counted {} t {}", group_digits(c.space.cargo), ago(at));
+    let expected = check.expected.unwrap_or(0);
+    let since = if expected == c.space.cargo { String::new() } else { format!("; with the changes in your journals since, the hold has {} t", group_digits(expected)) };
+    match check.gap() {
+        None => {
+            ui.add(Label::new(PARA.paragraph("Open carrier management to check the list against the hold's total.")).wrap());
+        }
+        Some(0) => {
+            ui.add(Label::new(PARA.paragraph(format!("Matches carrier management's total: {} t, counted {}.", group_digits(expected), ago(at)))).wrap());
+        }
+        Some(gap) if gap > 0 => {
+            let detail = format!(
+                "{counted}{since}. The rest came before the journals Elite Nexus read, in a session whose journal isn't here, or from other commanders selling to the carrier: add it with Add or correct."
+            );
+            widgets::callout(ui, Tone::Info, &format!("{} t in the hold aren't in this list.", group_digits(gap)), &detail, "");
+        }
+        Some(gap) => {
+            let others = if kind == CarrierKind::Squadron { "Other members, or other commanders," } else { "Other commanders" };
+            let detail = format!(
+                "{counted}{since}. {others} may have bought from the carrier's market, which your journal doesn't record, or tritium you moved to the hold went into its tank (the journal doesn't say where a deposit's tritium came from): correct the commodity that's lower now."
+            );
+            widgets::callout(ui, Tone::Warn, &format!("The list holds {} t more than the hold.", group_digits(-gap)), &detail, "");
+        }
+    }
+    if kind == CarrierKind::Squadron {
+        widgets::footnote(ui, "Only what you moved or traded is in your journal; other members' transfers aren't.");
+    }
+}
+
+/// Sets a commodity's tonnes: a commodity field with the game's whole list, the tonnes, Save and Cancel.
+fn hold_editor(ui: &mut Ui, c: &Carrier, ed: &mut HoldEdit, fix: &mut HoldCorrection, now: Timestamp) {
+    let symbol = commodity_of(&ed.commodity);
+    // Up to the carrier's capacity as carrier management reported it; before it did, a generous bound.
+    let most = u32::try_from(c.space.total_capacity).ok().filter(|t| *t > 0).unwrap_or(100_000);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(space::S8, space::S8);
+        widgets::combobox(ui, "carrier-hold-commodity", &mut ed.commodity, "Commodity", 220.0, |text| {
+            let q = text.trim().to_ascii_lowercase();
+            nexus_data::commodities::all()
+                .iter()
+                .filter(|c| q.is_empty() || c.name.to_ascii_lowercase().contains(&q))
+                .take(40)
+                .map(|c| widgets::Suggestion { text: c.name.clone(), detail: c.category.clone(), starred: c.rare })
+                .collect()
+        });
+        widgets::whole_field(ui, &mut ed.tonnes, 0..=most, widgets::Steps::By(10.0), " t");
+        let save = ui.add_enabled_ui(symbol.is_some(), |ui| widgets::primary_button(ui, "Save")).inner;
+        if save.clicked()
+            && let Some(s) = &symbol
+        {
+            fix.set(s, i64::from(ed.tonnes), now);
+            *ed = HoldEdit::default();
+        }
+        if widgets::ghost_button(ui, "Cancel").clicked() {
+            *ed = HoldEdit::default();
+        }
+    });
+    if !ed.commodity.trim().is_empty() && symbol.is_none() {
+        widgets::footnote(ui, "Pick a commodity from the list.");
+    }
+}
+
+/// The journal symbol of a commodity the editor names, by its English name or its symbol.
+fn commodity_of(name: &str) -> Option<String> {
+    let n = name.trim();
+    if n.is_empty() {
+        return None;
+    }
+    nexus_data::commodities::all().iter().find(|c| c.name.eq_ignore_ascii_case(n) || c.symbol.eq_ignore_ascii_case(n)).map(|c| c.symbol.clone())
 }
 
 /// Where the carrier has been, newest first, as feed rows under each day's name.
