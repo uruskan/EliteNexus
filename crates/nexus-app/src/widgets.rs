@@ -4364,7 +4364,7 @@ pub fn choice_row(ui: &mut Ui, selected: bool, name: &str, value: (&str, Color32
         }
         let mut right = rect.right() - space::S12;
         if selected {
-            let g = p.layout_no_wrap(egui_phosphor::regular::CHECK.to_owned(), FontId::proportional(14.0), pal::DIM);
+            let g = p.layout_no_wrap(egui_phosphor::regular::CHECK.to_owned(), role::BODY.font(), pal::DIM);
             right -= g.size().x;
             p.galley(Pos2::new(right, rect.center().y - g.size().y / 2.0), g, pal::DIM);
             right -= space::S8;

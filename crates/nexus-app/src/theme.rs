@@ -83,6 +83,12 @@ pub mod pal {
     pub const ISLAND_LINE: Color32 = Color32::from_rgb(58, 58, 60);
     pub const ISLAND_TRACK: Color32 = Color32::from_rgb(41, 41, 42);
 
+    /// Fleet › Plan a loadout's ship map: the hull's plate at the nose (`CARD_HI` at 55 %) shading to its colour from
+    /// 45 % down (`CARD` at 90 %), as if lit from ahead; and the shadow under the part picked as it lifts.
+    pub const PLATE_NOSE: Color32 = Color32::from_rgba_premultiplied(32, 32, 33, 140);
+    pub const PLATE: Color32 = Color32::from_rgba_premultiplied(40, 40, 41, 230);
+    pub const LIFT_SHADOW: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 110);
+
     /// Chart colours (docs/DESIGN.md › Data colours), for charts only: a status colour never stands for a series, and
     /// a series colour never stands for a status.
     pub mod data {

@@ -324,10 +324,7 @@ pub fn show(ui: &mut Ui, rect: Rect, lay: &Layout, input: &MapIn) -> Option<Stri
         let bottom = lay.plate.iter().map(|q| q.y).fold(1.0, f32::max);
         for q in &lay.plate {
             let t = (q.y / bottom).clamp(0.0, 1.0);
-            let (a, b, k) = (pal::CARD_HI.gamma_multiply(0.55), pal::CARD.gamma_multiply(0.9), (t / 0.45).min(1.0));
-            let mix = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * k).round() as u8;
-            let c = Color32::from_rgba_premultiplied(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()), mix(a.a(), b.a()));
-            mesh.colored_vertex(*q + at, c);
+            mesh.colored_vertex(*q + at, pal::PLATE_NOSE.lerp_to_gamma(pal::PLATE, (t / 0.45).min(1.0)));
         }
         for i in 1..lay.plate.len() as u32 - 1 {
             mesh.add_triangle(0, i, i + 1);
@@ -365,7 +362,7 @@ pub fn show(ui: &mut Ui, rect: Rect, lay: &Layout, input: &MapIn) -> Option<Stri
             _ => corner::ROUND,
         };
         if lift > 0.0 {
-            p.add(Shadow { offset: [0, 8], blur: 22, spread: 0, color: Color32::from_black_alpha((110.0 * lift) as u8) }.as_shape(r, round));
+            p.add(Shadow { offset: [0, 8], blur: 22, spread: 0, color: pal::LIFT_SHADOW.gamma_multiply(lift) }.as_shape(r, round));
         }
         let fill = if selected {
             pal::ACCENT_BG
