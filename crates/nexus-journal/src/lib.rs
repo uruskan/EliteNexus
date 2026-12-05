@@ -22,7 +22,7 @@ pub use events::Event;
 pub use index::{IndexEntry, JournalIndex};
 pub use paths::{default_bindings_dir, default_journal_dir, list_journal_files, options_dir, set_journal_dir_in_use, steam_libraries, JournalFile};
 pub use raw::{LineSource, RawEvent};
-pub use reader::{load_history, FileEvents, LoadedEvent};
+pub use reader::{load_history, CommanderIds, FileEvents, LoadedEvent};
 pub use time::Timestamp;
 pub use watcher::{LiveEvent, WatchMsg, Watcher, WatcherConfig};
 

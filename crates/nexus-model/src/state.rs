@@ -19,7 +19,7 @@ use nexus_journal::companion::{
     flags, Companion, FCMaterialsFile, MarketFile, ModulesInfoFile, OutfittingFile, RouteHop, ShipyardFile, Status,
 };
 use nexus_journal::events::{self as ev, Event};
-use nexus_journal::{EventCtx, Timestamp};
+use nexus_journal::{CommanderIds, EventCtx, Timestamp};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
@@ -1570,6 +1570,7 @@ pub struct Model {
     pub commanders: BTreeMap<String, GameState>,
     pub active: Option<String>,
     pending_header: Option<ev::Fileheader>,
+    commander_ids: CommanderIds,
     pub events_applied: u64,
     pub last_event: Timestamp,
     /// Rhino drops recorded on earlier runs ([`Mining::drops`]), set before the journal is read: every commander's
@@ -1592,6 +1593,12 @@ impl Model {
         Model { exobio_cleared: cleared, ..self }
     }
 
+    /// Supplies identities from all journals before replay, so name-only history goes into the
+    /// same state as later FID-bearing events. The lookup never changes an event's actual FID.
+    pub fn with_commander_ids(self, commander_ids: CommanderIds) -> Model {
+        Model { commander_ids, ..self }
+    }
+
     /// Clears `cmdr`'s unsold exobiology list up to `upto` (Exobiology › Clear list; [`ExoBio::clear`]) and keeps how
     /// far for a commander's state made later.
     pub fn clear_exobio_unsold(&mut self, cmdr: &str, upto: Timestamp) {
@@ -1610,8 +1617,16 @@ impl Model {
         self.active.as_ref().and_then(|k| self.commanders.get_mut(k))
     }
 
-    fn switch_to(&mut self, fid: &str, name: &str) {
-        let key = if fid.is_empty() { name.to_string() } else { fid.to_string() };
+    fn switch_to(&mut self, fid: &str, name: &str, live: bool) {
+        // Explicit identities always win. Use the historical lookup only for replay: a live
+        // event without a FID must not acquire an identity from older journals for uploads.
+        let key = if !fid.is_empty() {
+            fid
+        } else if !live {
+            self.commander_ids.unique_fid(name).unwrap_or(name)
+        } else {
+            name
+        }.to_string();
         if key.is_empty() {
             return;
         }
@@ -1635,8 +1650,8 @@ impl Model {
             Event::Fileheader(h) => {
                 self.pending_header = Some((**h).clone());
             }
-            Event::Commander(c) | Event::NewCommander(c) => self.switch_to(&c.fid, &c.name),
-            Event::LoadGame(l) => self.switch_to(&l.fid, &l.commander),
+            Event::Commander(c) | Event::NewCommander(c) => self.switch_to(&c.fid, &c.name, ctx.live),
+            Event::LoadGame(l) => self.switch_to(&l.fid, &l.commander, ctx.live),
             _ => {}
         }
         if let Some(gs) = self.active_mut() {

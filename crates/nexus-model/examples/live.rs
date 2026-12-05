@@ -3,7 +3,7 @@
 //!
 //!     cargo run --release -p nexus-model --example live -- [minutes=30] [journal dir]
 
-use nexus_journal::{list_journal_files, load_history, EventCtx, WatchMsg, Watcher, WatcherConfig};
+use nexus_journal::{list_journal_files, load_history, CommanderIds, EventCtx, WatchMsg, Watcher, WatcherConfig};
 use nexus_model::{Alerts, Model};
 use std::io::Write;
 use std::time::{Duration, Instant};
@@ -12,7 +12,7 @@ fn main() {
     let minutes: u64 = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(30);
     let dir = std::env::args().nth(2).map(Into::into).or_else(nexus_journal::default_journal_dir).expect("journal dir");
     let files = list_journal_files(&dir).expect("list");
-    let mut model = Model::default();
+    let mut model = Model::default().with_commander_ids(CommanderIds::from_journals(&files));
     let mut quiet = Alerts::disabled();
     let mut resume = None;
     load_history(&files, 32, |f, fe| {

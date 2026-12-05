@@ -6,6 +6,11 @@ the game live. Run it before or after the game — order doesn't matter. On Linu
 journals in the game's Proton prefix (see [Linux](#linux)). On a Mac, open `Elite Nexus.app`: it finds them in the
 game's NotProton, CrossOver or Whisky prefix (see [macOS](#macos)).
 
+Journals from before Elite Dangerous 3.3 (December 2018) name the commander without a Frontier ID. If the journals
+contain exactly one ID for that same name, Elite Nexus includes the older history in that commander’s statistics.
+If no matching ID is known or the name has more than one ID, the name-only history stays separate. The original
+journal files are never changed, and historical events are not uploaded.
+
 Each start shows a small **support card** in the middle of the window: the GitHub
 Sponsors and Buy Me a Coffee buttons (each opens its page in your browser), why support matters and what it pays
 for, such as early-access ships to test in the game, and a thank-you to the supporters and contributors named in the
