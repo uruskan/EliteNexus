@@ -245,6 +245,7 @@ impl GameState {
                 }
                 self.location.ride = None;
                 self.location.multicrew = false;
+                self.location.crewing = false;
                 self.game_closed = false;
                 self.at_main_menu = false;
                 let mode = l.game_mode.as_deref().map(|m| format!(" ({m})")).unwrap_or_default();
@@ -549,9 +550,13 @@ impl GameState {
                         self.exploration.on_footfall(d.system_address, body_id);
                     }
             }
-            Event::JoinACrew(_) => {
+            Event::JoinACrew(c) => {
+                // Crewing another commander's ship (a captain named as themselves isn't: Elite Nexus's uploads read it
+                // the same way). Only this, not the events' Multicrew field, stops their own ship counting.
+                let crewing = !c.captain.eq_ignore_ascii_case(&self.cmdr.name);
+                self.location.crewing = crewing;
                 // Their own ship stays where they were when they joined.
-                if self.fleet.left_at.is_none() && self.fleet.current_ship_id.is_some() {
+                if crewing && self.fleet.left_at.is_none() && self.fleet.current_ship_id.is_some() {
                     let loc = &self.location;
                     let station = loc.station.as_ref().filter(|_| loc.docked);
                     self.fleet.left_at = Some(ShipLocation {
@@ -566,7 +571,10 @@ impl GameState {
                 self.location.multicrew = true;
             }
             // Back to their own ship: the next arrival (Location) says where it is.
-            Event::QuitACrew(_) => self.location.multicrew = false,
+            Event::QuitACrew(_) => {
+                self.location.multicrew = false;
+                self.location.crewing = false;
+            }
             Event::LaunchSRV(v) => {
                 self.location.in_srv = true;
                 self.location.srv_type = v.srv_type.clone();
@@ -603,13 +611,16 @@ impl GameState {
                 self.history.deaths.push(DeathRecord { ts, system: self.location.system.clone(), killers: killers.clone() });
                 self.exploration.on_death();
                 self.exobio.on_death();
-                // Killed aboard a taxi or another commander's ship, their own ship and its hold are where they left them.
-                if !self.location.riding() {
+                // Killed aboard a taxi or another commander's ship, their own ship and its hold are where they left them,
+                // and it wasn't their ship that was destroyed.
+                let ride = self.location.ride_words();
+                if ride.is_none() {
                     self.inventory.cargo.items.clear();
                 }
-                self.feed(ts, "Died", format!("Ship destroyed{}", if killers.is_empty() { String::new() } else { format!(" by {}", killers.join(", ")) }));
+                let what = ride.map_or_else(|| "Ship destroyed".to_string(), |r| format!("Died aboard {r}"));
+                self.feed(ts, "Died", format!("{what}{}", if killers.is_empty() { String::new() } else { format!(" by {}", killers.join(", ")) }));
                 alerts.push_with(|| {
-                    Alert::new(ts, AlertKind::Combat, Priority::Critical, "Ship destroyed")
+                    Alert::new(ts, AlertKind::Combat, Priority::Critical, what.clone())
                         .detail(format!("Unsold data lost: about {} Cr", compact_credits(lost)))
                 });
             }
@@ -638,10 +649,11 @@ impl GameState {
                 self.location.ride = Some(if matches!(event, Event::BookDropship(_)) { Ride::Dropship } else { Ride::Taxi });
                 self.money(ts, LedgerCategory::Taxi, -t.cost, "Transport")
             }
+            Event::CancelTaxi(_) | Event::CancelDropship(_) => self.location.ride = None,
 
             // ---------------------------------------------------------------- ships
             // Crewing, a loadout would be the host's ship (taxis and suits the fleet skips itself).
-            Event::Loadout(l) if !self.location.multicrew => self.fleet.on_loadout(l, ctx.line, ts),
+            Event::Loadout(l) if !self.location.crewing => self.fleet.on_loadout(l, ctx.line, ts),
             Event::ShipyardBuy(b) => {
                 // Named before the ship sold in part exchange leaves the fleet.
                 self.name_ships();
@@ -1188,7 +1200,7 @@ impl GameState {
     /// In its SRV or its fighter, the ship that carries them.
     pub fn aboard(&self) -> Option<u64> {
         let l = &self.location;
-        if l.on_foot || l.in_taxi || l.multicrew { None } else { self.fleet.current_ship_id }
+        if l.on_foot || l.riding() { None } else { self.fleet.current_ship_id }
     }
 
     /// The commander's own ship what they do counts for: the one they're in, or the one they stepped out of while
@@ -1515,7 +1527,7 @@ impl GameState {
         {
             l.system = Some(a.star_system.clone());
         }
-        if a.taxi != Some(true) && a.multicrew != Some(true) && a.on_foot != Some(true) {
+        if a.taxi != Some(true) && !self.location.crewing && a.on_foot != Some(true) {
             self.fleet.left_at = None;
         }
     }

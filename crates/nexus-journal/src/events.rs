@@ -3041,6 +3041,8 @@ journal_events! {
     HullDamage => HullDamage,
     BookTaxi => BookTaxi,
     BookDropship => BookTaxi,
+    CancelTaxi => Empty,
+    CancelDropship => Empty,
     // ship & fleet
     Loadout => Loadout,
     ShipyardBuy => ShipyardBuy,

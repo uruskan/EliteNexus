@@ -150,8 +150,15 @@ pub struct Location {
     pub in_taxi: bool,
     /// Which one was booked last (`BookTaxi` / `BookDropship`), to tell the rides apart; None when not known.
     pub ride: Option<Ride>,
-    /// Crewing another commander's ship.
+    /// In a multicrew session: the events' `Multicrew` field and Status.json's InMulticrew bit. Which side of it (host or
+    /// crew) they don't say for sure, so it doesn't stop the commander's own ship counting: [`crewing`](Self::crewing)
+    /// does.
     pub multicrew: bool,
+    /// Crewing another commander's ship: from `JoinACrew` naming another captain until `QuitACrew` or a new login.
+    /// Only those two events set it; a host never writes them (`CrewMemberJoins`, `KickCrewMember`, `EndCrewSession`
+    /// are the host's). Status.json's InMulticrew bit alone doesn't set it, as no journal at hand shows what a host's
+    /// Status.json says.
+    pub crewing: bool,
     pub supercruise: bool,
     pub hyperspace: bool,
     pub lat_lon: Option<(f64, f64)>,
@@ -175,12 +182,12 @@ impl Location {
     /// Aboard a ship that isn't theirs: an Apex taxi, a Frontline dropship or another commander's ship. What the game
     /// writes of fuel, hull and cargo then belongs to that ship, not to the commander's own.
     pub fn riding(&self) -> bool {
-        self.in_taxi || self.multicrew
+        self.in_taxi || self.crewing
     }
 
     /// What they ride, in words ("an Apex taxi"), while [`riding`](Self::riding).
     pub fn ride_words(&self) -> Option<&'static str> {
-        if self.multicrew {
+        if self.crewing {
             Some("another commander's ship")
         } else if self.in_taxi {
             Some(match self.ride {

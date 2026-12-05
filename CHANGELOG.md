@@ -36,7 +36,10 @@ the summary it opens with (the lines before its first group), with a link to the
   showed your own ship's name with the taxi's fuel, as the game writes the ride's tank, hold and hull while you're
   aboard. Your own ship now keeps its fuel, cargo and hull as you left them, the card says you're aboard a taxi, a
   dropship or another commander's ship (and where your ship is, when your journal says), the overlay leaves out the
-  fuel then, and the ride's tank sets off no fuel-low or "next star is not scoopable" alert.
+  fuel then, and the ride's tank sets off no fuel-low or "next star is not scoopable" alert. Crewing another
+  commander's ship counts from joining their crew to leaving it; hosting a crew in your own ship changes nothing.
+  Killed aboard a ride, the activity feed and the alert say "Died aboard an Apex taxi" (and so on), not "Ship
+  destroyed", and your ship's hold stays as it was.
 - **"Name:#index=1" for Operations' ships** (reported by NetworX on the Frontier Forums): the Frontline Runner, the
   Derelict Megaship and other stations the game names by a symbol showed that symbol's end in the activity feed, the
   docking log and the Dashboard. They now take the game's own name for them, and a line without one shows the

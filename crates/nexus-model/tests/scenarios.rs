@@ -992,6 +992,156 @@ fn a_taxi_ride_leaves_your_own_ship_as_it_was() {
     assert_eq!((gs.fleet.fuel_main, gs.inventory.cargo.total()), (59.0, 2));
 }
 
+fn status_now(m: &mut Model, ts: &str, flags: u32, flags2: u32, fuel: f64) -> Vec<nexus_model::Alert> {
+    let text = format!(r#"{{ "timestamp":"{ts}", "event":"Status", "Flags":{flags}, "Flags2":{flags2}, "Fuel":{{ "FuelMain":{fuel}, "FuelReservoir":0.5 }}, "Cargo":0.0 }}"#);
+    let st = nexus_journal::Companion::parse(nexus_journal::CompanionKind::Status, &text).expect("Status.json");
+    let mut alerts = Alerts::live();
+    m.apply_companion(&st, true, &mut alerts);
+    alerts.items
+}
+
+fn own_ship(m: &Model) -> (f64, u32, f64) {
+    let gs = m.active().unwrap();
+    (gs.fleet.fuel_main, gs.inventory.cargo.total() as u32, gs.fleet.ships[&22].hull_health)
+}
+
+const IN_SHIP: u32 = 0x0100_0000 | 0x8;
+const LOW_FUEL: u32 = 0x0008_0000;
+const IN_MULTICREW: u32 = 4;
+
+/// The events' `Multicrew` field and Status.json's InMulticrew bit don't say on which side of a crew the commander is.
+/// Hosting a crew in their own ship, its fuel, hull and alerts stay live; only `JoinACrew` (another captain) until
+/// `QuitACrew` leaves their own ship untouched, and it counts again after. (Review of NetworX's taxi fix.)
+#[test]
+fn hosting_a_crew_keeps_your_ship_live_crewing_leaves_it_alone() {
+    // Hosting: every line says Multicrew, no JoinACrew.
+    let mut m = Model::default();
+    feed(&mut m, LOGIN);
+    status_now(&mut m, "2026-10-01T10:00:10Z", IN_SHIP | IN_MULTICREW, IN_MULTICREW, 60.0);
+    feed(&mut m, &[r#"{ "timestamp":"2026-10-01T10:01:00Z", "event":"CrewMemberJoins", "Crew":"Bob", "Telepresence":true }"#]);
+    feed(&mut m, &[r#"{ "timestamp":"2026-10-01T10:05:00Z", "event":"FSDJump", "Taxi":false, "Multicrew":true, "StarSystem":"Beta", "SystemAddress":200, "StarPos":[10.0,0.0,0.0], "Population":0, "JumpDist":10.0, "FuelUsed":10.0, "FuelLevel":50.0 }"#]);
+    assert_eq!(m.active().unwrap().fleet.fuel_main, 50.0, "the host's own jump");
+    status_now(&mut m, "2026-10-01T10:06:00Z", IN_SHIP, IN_MULTICREW, 3.0);
+    let low = status_now(&mut m, "2026-10-01T10:06:10Z", IN_SHIP | LOW_FUEL, IN_MULTICREW, 0.5);
+    let hull = feed(&mut m, &[r#"{ "timestamp":"2026-10-01T10:07:00Z", "event":"HullDamage", "Health":0.2, "PlayerPilot":true, "Fighter":false }"#]);
+    assert!(low.iter().any(|a| a.title == "Fuel low") && hull.iter().any(|a| a.title == "Hull critical"));
+    let gs = m.active().unwrap();
+    assert_eq!((gs.fleet.fuel_main, gs.fleet.ships[&22].hull_health), (0.5, 0.2));
+    assert!(!gs.location.riding() && gs.location.ride_words().is_none());
+    assert_eq!(gs.aboard(), Some(22));
+
+    // Crewing Bob's ship: his tank, hull, hold and loadout aren't yours, and a death there isn't your ship's.
+    let mut m = Model::default();
+    feed(&mut m, LOGIN);
+    feed(&mut m, &[r#"{ "timestamp":"2026-10-01T10:00:30Z", "event":"Cargo", "Vessel":"Ship", "Count":4, "Inventory":[ { "Name":"gold", "Count":4, "Stolen":0 } ] }"#]);
+    status_now(&mut m, "2026-10-01T10:00:40Z", IN_SHIP, 0, 60.0);
+    let before = own_ship(&m);
+    feed(
+        &mut m,
+        &[
+            r#"{ "timestamp":"2026-10-01T11:00:00Z", "event":"JoinACrew", "Captain":"Bob", "Telepresence":true }"#,
+            r#"{ "timestamp":"2026-10-01T11:01:00Z", "event":"Location", "Docked":false, "Multicrew":true, "StarSystem":"Gamma", "SystemAddress":300, "StarPos":[20.0,0.0,0.0], "Population":0, "Body":"Gamma", "BodyID":0, "BodyType":"Star" }"#,
+            r#"{ "timestamp":"2026-10-01T11:01:10Z", "event":"Loadout", "Ship":"anaconda", "ShipID":99, "ShipName":"Bob's", "ShipIdent":"BOB-01", "HullHealth":1.0, "CargoCapacity":128, "MaxJumpRange":30.0, "FuelCapacity":{ "Main":32.0, "Reserve":1.0 }, "Rebuy":9000000, "Modules":[ ] }"#,
+        ],
+    );
+    status_now(&mut m, "2026-10-01T11:02:00Z", IN_SHIP, IN_MULTICREW, 3.0);
+    let alerts = status_now(&mut m, "2026-10-01T11:02:10Z", IN_SHIP | LOW_FUEL, IN_MULTICREW, 0.5);
+    let more = feed(
+        &mut m,
+        &[
+            r#"{ "timestamp":"2026-10-01T11:03:00Z", "event":"Cargo", "Vessel":"Ship", "Count":0, "Inventory":[ ] }"#,
+            r#"{ "timestamp":"2026-10-01T11:04:00Z", "event":"FSDJump", "Multicrew":true, "StarSystem":"Delta", "SystemAddress":400, "StarPos":[30.0,0.0,0.0], "Population":0, "JumpDist":10.0, "FuelUsed":1.0, "FuelLevel":2.0 }"#,
+            r#"{ "timestamp":"2026-10-01T11:05:00Z", "event":"HullDamage", "Health":0.2, "PlayerPilot":true, "Fighter":false }"#,
+            r#"{ "timestamp":"2026-10-01T11:06:00Z", "event":"Died", "KillerName":"Pirate", "KillerShip":"viper", "KillerRank":"Elite" }"#,
+        ],
+    );
+    let gs = m.active().unwrap();
+    assert_eq!(own_ship(&m), before, "your own ship's fuel, hold and hull stay as you left them");
+    assert!(!gs.fleet.ships.contains_key(&99), "the captain's ship isn't in your fleet");
+    assert_eq!(gs.fleet.current_ship_id, Some(22));
+    assert!(alerts.iter().chain(&more).all(|a| a.title != "Fuel low" && a.title != "Hull critical" && a.title != "Ship destroyed"));
+    assert!(more.iter().any(|a| a.title == "Died aboard another commander's ship"));
+    assert!(gs.feed.iter().any(|f| f.text == "Died aboard another commander's ship by Pirate"));
+    assert_eq!(gs.aboard(), None);
+    // Back to their own ship: it counts again.
+    feed(
+        &mut m,
+        &[
+            r#"{ "timestamp":"2026-10-01T11:30:00Z", "event":"QuitACrew", "Captain":"Bob", "Telepresence":true }"#,
+            r#"{ "timestamp":"2026-10-01T11:30:05Z", "event":"Location", "Docked":false, "Multicrew":false, "Taxi":false, "StarSystem":"Alpha", "SystemAddress":100, "StarPos":[0.0,0.0,0.0], "Population":0, "Body":"Alpha", "BodyID":0, "BodyType":"Star" }"#,
+        ],
+    );
+    status_now(&mut m, "2026-10-01T11:30:10Z", IN_SHIP, 0, 58.0);
+    let gs = m.active().unwrap();
+    assert_eq!((gs.fleet.fuel_main, gs.aboard(), gs.location.riding()), (58.0, Some(22), false));
+}
+
+/// More of the ride: a fuel scoop and Cargo.json in the taxi leave the own ship alone; a cancelled booking forgets
+/// which ride it was; the taxi's empty hold written before the journal says you boarded it is taken for your own
+/// (nothing in that line tells them apart: a known limit), and your ship's next Cargo puts it right.
+#[test]
+fn taxi_scoops_cargo_files_cancellations_and_boarding_order() {
+    let step = |event: &str, ts: &str, taxi: bool| {
+        format!(r#"{{ "timestamp":"{ts}", "event":"{event}", "SRV":false, "Taxi":{taxi}, "Multicrew":false, "StarSystem":"Alpha", "SystemAddress":100, "Body":"Alpha Port", "BodyID":3, "OnStation":true, "OnPlanet":false, "StationName":"Alpha Port", "StationType":"Coriolis", "MarketID":5001 }}"#)
+    };
+    let cargo_file = |m: &mut Model, ts: &str, count: u32| {
+        let inv = if count > 0 { format!(r#"{{ "Name":"gold", "Count":{count}, "Stolen":0 }}"#) } else { String::new() };
+        let text = format!(r#"{{ "timestamp":"{ts}", "event":"Cargo", "Vessel":"Ship", "Count":{count}, "Inventory":[ {inv} ] }}"#);
+        let c = nexus_journal::Companion::parse(nexus_journal::CompanionKind::Cargo, &text).expect("Cargo.json");
+        m.apply_companion(&c, true, &mut Alerts::live());
+    };
+    let mut m = Model::default();
+    feed(&mut m, LOGIN);
+    cargo_file(&mut m, "2026-10-01T10:00:30Z", 4);
+    status_now(&mut m, "2026-10-01T10:00:40Z", IN_SHIP | 0x1, 0, 60.0);
+    let before = own_ship(&m);
+    assert_eq!((before.0, before.1), (60.0, 4));
+
+    // Booked, cancelled, then aboard: which ride it is isn't known any more.
+    let (out, aboard) = (step("Disembark", "2026-10-01T10:01:00Z", false), step("Embark", "2026-10-01T10:03:00Z", true));
+    feed(
+        &mut m,
+        &[
+            out.as_str(),
+            r#"{ "timestamp":"2026-10-01T10:01:30Z", "event":"BookDropship", "Retreat":false, "Cost":0, "DestinationSystem":"Beta", "DestinationLocation":"Beta Hub" }"#,
+            r#"{ "timestamp":"2026-10-01T10:02:00Z", "event":"CancelDropship", "Refund":0 }"#,
+            aboard.as_str(),
+        ],
+    );
+    assert_eq!(m.active().unwrap().location.ride_words(), Some("an Apex taxi or a Frontline dropship"));
+    feed(&mut m, &[r#"{ "timestamp":"2026-10-01T10:10:00Z", "event":"FuelScoop", "Scooped":2.0, "Total":5.0 }"#]);
+    cargo_file(&mut m, "2026-10-01T10:10:10Z", 0);
+    assert_eq!(own_ship(&m), before, "the taxi's scoop and hold file leave your ship alone");
+
+    // Out of the taxi; the next taxi's empty hold arrives before its Embark.
+    let (off, again, back_off, home) =
+        (step("Disembark", "2026-10-01T10:20:00Z", true), step("Embark", "2026-10-01T10:22:00Z", true), step("Disembark", "2026-10-01T10:40:00Z", true), step("Embark", "2026-10-01T10:41:00Z", false));
+    feed(&mut m, &[off.as_str(), r#"{ "timestamp":"2026-10-01T10:21:00Z", "event":"BookTaxi", "Cost":0, "DestinationSystem":"Alpha", "DestinationLocation":"Alpha Port" }"#]);
+    feed(&mut m, &[r#"{ "timestamp":"2026-10-01T10:21:59Z", "event":"Cargo", "Vessel":"Ship", "Count":0, "Inventory":[ ] }"#, again.as_str()]);
+    assert_eq!(own_ship(&m).1, 0, "a known limit: before the Embark, the line can't be told from your own ship's");
+    feed(&mut m, &[back_off.as_str(), home.as_str(), r#"{ "timestamp":"2026-10-01T10:41:10Z", "event":"Cargo", "Vessel":"Ship", "Count":4, "Inventory":[ { "Name":"gold", "Count":4, "Stolen":0 } ] }"#]);
+    assert_eq!(own_ship(&m).1, 4, "your ship's own Cargo puts it right");
+}
+
+/// On foot beside their ship, a station is the same one by its market id even when the two lines name it differently
+/// (one with the game's own text for a symbol, one without).
+#[test]
+fn the_ship_beside_you_goes_by_the_stations_market_id() {
+    use nexus_model::fleet::ShipPlace;
+    let mut m = Model::default();
+    feed(&mut m, LOGIN);
+    feed(
+        &mut m,
+        &[
+            r#"{ "timestamp":"2026-10-01T10:01:00Z", "event":"Docked", "StationName":"$Megaship_Runner_Name:#index=1;", "StationType":"MegaShip", "StarSystem":"Alpha", "SystemAddress":100, "MarketID":129000002 }"#,
+            r#"{ "timestamp":"2026-10-01T10:02:00Z", "event":"Disembark", "SRV":false, "Taxi":false, "Multicrew":false, "StarSystem":"Alpha", "SystemAddress":100, "OnStation":true, "OnPlanet":false, "StationName":"$Megaship_Runner_Name:#index=1;", "StationName_Localised":"Frontline Runner", "StationType":"MegaShip", "MarketID":129000002 }"#,
+        ],
+    );
+    let gs = m.active().unwrap();
+    assert_ne!(gs.location.station.as_ref().map(|s| s.name.as_str()), gs.fleet.left_at.as_ref().and_then(|l| l.station.as_deref()), "named two ways");
+    assert_eq!(gs.ship_place(&gs.fleet.ships[&22]), ShipPlace::WithYou);
+}
+
 /// Suit loadouts follow what the game says happened to them: deleted ones go, renames and weapon changes show.
 #[test]
 fn suit_loadouts_follow_deletions_renames_and_weapons() {
