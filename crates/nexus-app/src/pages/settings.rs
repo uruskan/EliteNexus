@@ -256,7 +256,7 @@ const LEVELS: [&str; 4] = ["Low", "Normal", "High", "Critical"];
 const SPEAK_THESE: &str = "An alert is spoken when its row is on and it is at least as important as Speak from priority. \
 Speak from priority is the quick setting: a row below it stays silent whatever its switch says, and says so.\n\n\
 Every row is on at first, so nothing that was spoken before is silent until you switch it off. A scan that is notable \
-for its kind and worth more than High-value body too is in two rows: it's spoken if either is on.\n\n\
+for its kind and worth at least High-value body too is in two rows: it's spoken if either is on.\n\n\
 Alerts shown on screen only (docking, codex entries, carrier jumps) have nothing to say, so they aren't listed.";
 
 /// Settings › Voice › Speak these: the topics of the alerts that speak ([`nexus_model::TOPICS`]), in their groups, each
@@ -275,6 +275,8 @@ fn speak_these(g: &mut Group, s: &mut Settings, reveal: bool) -> bool {
     for (n, kind) in kinds.into_iter().enumerate() {
         let rows: Vec<&nexus_model::TopicInfo> = TOPICS.iter().filter(|i| i.spoken && i.kind == kind).collect();
         let on = rows.iter().filter(|i| s.topic_on(i.topic)).count();
+        // On, but every alert of it below Speak from priority.
+        let silenced = rows.iter().filter(|i| s.topic_on(i.topic) && crate::settings::priority_level(i.priority.1) < min).count();
         let id = egui::Id::new(("speak-these-open", kind.label()));
         let mut open = g.ui.data_mut(|d| d.get_persisted::<bool>(id)).unwrap_or(false) || (reveal && n == 0);
         g.content(|ui| {
@@ -282,7 +284,7 @@ fn speak_these(g: &mut Group, s: &mut Settings, reveal: bool) -> bool {
                 .horizontal(|ui| {
                     widgets::disclosure(ui, &mut open, kind.label());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(role::SECONDARY.text(format!("{on} of {} on", rows.len())));
+                        ui.label(role::SECONDARY.text(group_count(on, rows.len(), silenced)));
                     });
                 })
                 .response;
@@ -314,12 +316,25 @@ fn priority_note((lo, hi): (nexus_model::Priority, nexus_model::Priority), min: 
     let name = |p| LEVELS[level(p) as usize];
     let what = if lo == hi { format!("Priority {}", name(lo)) } else { format!("Priority {} or {}", name(lo), name(hi)) };
     let m = LEVELS[min.min(3) as usize];
-    if level(hi) < min {
+    let note = if level(hi) < min {
         format!("{what}: silent while Speak from priority is {m}.")
     } else if level(lo) < min {
         format!("{what}: only the {m} ones are spoken while Speak from priority is {m}.")
     } else {
         format!("{what}.")
+    };
+    if hi == nexus_model::Priority::Critical {
+        format!("{note} A critical alert: switched off, it's silent even at Critical.")
+    } else {
+        note
+    }
+}
+
+/// A Speak these group's count: its rows on, and of those how many Speak from priority silences.
+fn group_count(on: usize, rows: usize, silenced: usize) -> String {
+    match silenced {
+        0 => format!("{on} of {rows} on"),
+        n => format!("{on} of {rows} on, {n} silenced by priority"),
     }
 }
 

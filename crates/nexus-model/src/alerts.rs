@@ -113,7 +113,7 @@ use Priority::{Critical, High, Low, Normal};
 
 /// Every topic, in the order Settings lists them: by group, then as a commander meets them.
 pub const TOPICS: &[TopicInfo] = &[
-    t(Topic::NotableWorld, "exploration.notable_world", K::Exploration, "Earth-like, water and ammonia worlds, terraformables", "A scan finds one of these, whatever it's worth: \u{201c}Earth-like world. Worth about 3.2 million credits when mapped.\u{201d}", (High, High), true),
+    t(Topic::NotableWorld, "exploration.notable_world", K::Exploration, "Earth-like, water and ammonia worlds, terraformables", "A scan finds one of these, whatever it's worth: \u{201c}Earth-like world, High value. Worth about 3.2 million credits when mapped.\u{201d}", (High, High), true),
     t(Topic::LifeGiant, "exploration.life_giant", K::Exploration, "Gas giants with life", "A scan finds a gas giant with water- or ammonia-based life; most are worth little: \u{201c}Gas giant with life. Worth about 13 thousand credits when mapped.\u{201d}", (High, High), true),
     t(Topic::HighValue, "exploration.high_value", K::Exploration, "Bodies over High-value body", "A scan finds a body worth at least Settings › Exploration › High-value body when mapped, of any kind: \u{201c}High value. Worth about 1.4 million credits when mapped.\u{201d}", (High, High), true),
     t(Topic::BodiesFound, "exploration.bodies_found", K::Exploration, "Discovery scan", "How many bodies the discovery scan found: \u{201c}Discovery scan: 31 bodies.\u{201d}", (Low, Low), true),
