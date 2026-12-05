@@ -4285,7 +4285,7 @@ mod tests {
 #[cfg(test)]
 mod real_data {
     use super::*;
-    use nexus_journal::{EventCtx, list_journal_files, load_history};
+    use nexus_journal::{CommanderIds, EventCtx, list_journal_files, load_history};
     use nexus_model::Alerts;
 
     /// Runs the local-data tools over this PC's real journals (prints the results).
@@ -4295,7 +4295,7 @@ mod real_data {
     fn real_journals() {
         let Some(dir) = nexus_journal::default_journal_dir() else { return };
         let files = list_journal_files(&dir).unwrap_or_default();
-        let mut model = Model::default();
+        let mut model = Model::default().with_commander_ids(CommanderIds::from_journals(&files));
         let mut index = JournalIndex::default();
         let mut quiet = Alerts::disabled();
         load_history(&files, 32, |f, fe| {
@@ -4346,7 +4346,7 @@ mod real_data {
     fn real_system_bodies() {
         let Some(dir) = nexus_journal::default_journal_dir() else { return };
         let files = list_journal_files(&dir).unwrap_or_default();
-        let mut model = Model::default();
+        let mut model = Model::default().with_commander_ids(CommanderIds::from_journals(&files));
         let mut quiet = Alerts::disabled();
         let t = crate::testutil::TempDb::new("ai-real-bodies");
         let db = t.db().clone();

@@ -2,13 +2,13 @@
 //!
 //!     cargo run --release -p nexus-model --example predictions
 
-use nexus_journal::{list_journal_files, load_history, EventCtx};
+use nexus_journal::{list_journal_files, load_history, CommanderIds, EventCtx};
 use nexus_model::{Alerts, Model};
 
 fn main() {
     let dir = nexus_journal::default_journal_dir().expect("journal dir");
     let files = list_journal_files(&dir).expect("list");
-    let mut model = Model::default();
+    let mut model = Model::default().with_commander_ids(CommanderIds::from_journals(&files));
     let mut quiet = Alerts::disabled();
     load_history(&files, 32, |_f, fe| {
         for e in &fe.events {

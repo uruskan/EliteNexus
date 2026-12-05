@@ -35,6 +35,9 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ### Fixed
 
+- **Journal history before Elite Dangerous 3.3 could be missing from your commander’s statistics**: older journals
+  name the commander without a Frontier ID. When later journals identify that exact name with a single ID, their
+  history is replayed together. Names with no ID or with conflicting IDs keep their separate history.
 - **Market › Station: one or two markets ran under the legend in a low window**: a single row of markets kept the
   height of five goods rows even when the window couldn't give it, so a market ran past the bottom with its rows under
   the freshness legend (one market in a 1000 × 760 window under the Roomy header, for one). A single row now takes the

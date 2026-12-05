@@ -4,7 +4,7 @@
 //!
 //! The sizes are the records themselves (`size_of`), without what their strings and lists hold on the heap.
 
-use nexus_journal::{list_journal_files, load_history, EventCtx, IndexEntry};
+use nexus_journal::{list_journal_files, load_history, CommanderIds, EventCtx, IndexEntry};
 use nexus_model::exploration::{Body, FssSignal, SystemScan};
 use nexus_model::history::{DeedRecord, DockRecord, JumpRecord, LedgerEntry, VisitedSystem};
 use nexus_model::{Alerts, FeedItem, Model};
@@ -23,7 +23,7 @@ fn main() {
     println!("feed item             {:>5} bytes", size_of::<FeedItem>());
     let Some(dir) = std::env::args().nth(1) else { return };
     let files = list_journal_files(std::path::Path::new(&dir)).expect("list");
-    let mut model = Model::default();
+    let mut model = Model::default().with_commander_ids(CommanderIds::from_journals(&files));
     let mut alerts = Alerts::disabled();
     let mut events = 0usize;
     load_history(&files, 32, |_f, fe| {
