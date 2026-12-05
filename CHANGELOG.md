@@ -6,6 +6,21 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+## [0.9.0-beta.2] - 2026-12-05
+
+**Fixes for the first beta, from a day of testing it.** Nothing new to learn; the pages sit where they did.
+
+- **A window that opened tiny**: closed while minimised, Elite Nexus could come back 64 points square in the screen's
+  corner at every start. It keeps its size now, and a copy that saved the tiny window opens at the usual size.
+- **The same 16-point gap between cards on every page**, and cards that ran past the header's right edge or stopped
+  short of it (Market's lists, the Logbook, the Galaxy map, Accounts & sync) now end with it.
+- **Small windows**: Market › Station with one row of markets no longer runs under its legend, and Fleet › Plan a
+  loadout's open slot stays inside its column.
+- **Roomy is a header of its own again** (Settings › Display › Header and tabs): the page's title large, its tabs as
+  words under it. Compact, the bar, stays the default.
+- **Market › Sell my cargo** warns when the best buyer wants fewer tonnes than you carry, and names the best buyer
+  that takes the whole lot.
+
 ### Changed
 
 - **Roomy is a header of its own again**: **Settings › Display › Header and tabs** now has two choices. **Compact**,
