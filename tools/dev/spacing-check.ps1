@@ -51,7 +51,7 @@ $views = @(
     'Exploration|unsold', 'Exploration|history', 'Exploration|codex',
     'Exobiology|', 'Exobiology|clear-unsold', 'GalaxyMap|', 'GalaxyMap|galaxy',
     'Navigation|', 'Navigation|carrier', 'Navigation|exact', 'Navigation|neutron',
-    'Mining|', 'Mining|where-idle',
+    'Mining|', 'Mining|where-idle', 'Mining|hotspots-idle',
     'Market|commodity', 'Market|browse', 'Market|pick', 'Market|plan', 'Market|services', 'Market|alerts',
     'Market|database', 'Colonisation|', 'Carrier|',
     'Engineering|', 'Engineering|materials', 'Engineering|engineers', 'Engineering|engineers:selene',

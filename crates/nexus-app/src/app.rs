@@ -203,12 +203,20 @@ impl NexusApp {
         let live_run = ov.journal_dir.is_none() && shot.is_none();
         let sync = if live_run { crate::sync::SyncService::start(&core, &settings.accounts, &data_dir, rt.handle()) } else { crate::sync::SyncService::disabled() };
         let shots = if live_run { crate::screenshots::ScreenshotService::start(&core, &settings.screenshots, &cc.egui_ctx) } else { crate::screenshots::ScreenshotService::disabled() };
+        let mut mining_ui = pages::mining::MiningUi::new(ov.tab.as_deref(), shot.is_some());
+        let moved = hotspots_moved(&settings.market, page, start_page.is_some() || ov.tab.is_some());
+        let page = if moved { Page::Mining } else { page };
+        if moved {
+            mining_ui.tab = pages::mining::Tab::Hotspots;
+        }
         let mut market_ui = pages::market::MarketUi::new(settings.market.clone());
+        // `--tab hotspots`: Mining › Ring hotspots searches on the first frame.
+        market_ui.hotspots_autorun = shot.is_some() && ov.tab.as_deref() == Some("hotspots");
         if let Some(t) = ov.tab.as_deref().and_then(pages::market::Tab::from_name) {
             market_ui.tab = t;
-            // Trade routes and Mining hotspots search, the Station tab opens this system's markets side by side, `browse`
-            // opens Find commodity's whole list and `pick` picks its first row.
-            market_ui.autorun = shot.is_some() && matches!(t, pages::market::Tab::Routes | pages::market::Tab::Docked | pages::market::Tab::Hotspots);
+            // Trade routes search, the Station tab opens this system's markets side by side, `browse` opens Find
+            // commodity's whole list and `pick` picks its first row.
+            market_ui.autorun = shot.is_some() && matches!(t, pages::market::Tab::Routes | pages::market::Tab::Docked);
             market_ui.browse = shot.is_some() && ov.tab.as_deref().is_some_and(|n| n.eq_ignore_ascii_case("browse"));
             market_ui.pick_first = shot.is_some() && ov.tab.as_deref().is_some_and(|n| n.eq_ignore_ascii_case("pick"));
         }
@@ -293,7 +301,7 @@ impl NexusApp {
             settings_dirty: live_run.then(Instant::now),
             explo: pages::exploration::ExplorationUi::new(ov.tab.as_deref(), shot.is_some()),
             exo: pages::exobio::ExobioUi::new(ov.tab.as_deref(), shot.is_some()),
-            mining_ui: pages::mining::MiningUi::new(ov.tab.as_deref(), shot.is_some()),
+            mining_ui,
             fleet: pages::fleet::FleetUi::new(ov.tab.as_deref(), shot.is_some()),
             eng: pages::engineering::EngineeringUi::new(ov.tab.as_deref()),
             missions: pages::missions::MissionsUi::default(),
@@ -1054,7 +1062,7 @@ impl NexusApp {
         // Whose unsold exobiology list a Clear on the Exobiology page clears, as the model keys its commanders.
         let cmdr_key = model.active.clone();
         let mut clear_exobio = None;
-        let scroll = !matches!(self.page, Page::Ask | Page::Exploration | Page::Logbook | Page::GalaxyMap | Page::Fleet | Page::Navigation | Page::Bindings | Page::Market);
+        let scroll = !matches!(self.page, Page::Ask | Page::Exploration | Page::Logbook | Page::GalaxyMap | Page::Fleet | Page::Navigation | Page::Bindings | Page::Market | Page::Mining);
         let page = self.page;
         let high_value = self.settings.high_value_threshold;
         let mut settings_changed = false;
@@ -1063,8 +1071,10 @@ impl NexusApp {
         let mut refresh_voices = false;
         let mut map_action = None;
         let mut follow = None;
-        // A "where to get it" panel (Engineering, Missions) opens the Market page on its answer.
+        // A "where to get it" panel (Engineering, Missions) opens the Market page on its answer (Ring hotspots: the
+        // Mining page).
         let mut market_goto = None;
+        let mut to_market = false;
         // The Fleet carrier page asks Navigation for a route to the carrier, or its planner.
         let mut carrier_action = None;
         // A link on the Dashboard opens the page it names.
@@ -1086,13 +1096,21 @@ impl NexusApp {
                     Some(p) => p.waypoints.last().map(|w| w.system.clone()),
                     None => gs.route_remaining().last().map(|h| h.star_system.clone()),
                 };
-                let (changed, action, route) = pages::mining::show(ui, gs, &mut self.settings.mining, &mut self.mining_ui, &self.spansh, self.rt.handle(), route_end.as_deref());
-                settings_changed |= changed;
-                if action.is_some() {
-                    map_action = action;
+                let market = (&self.market, &mut self.market_ui);
+                let out = pages::mining::show(ui, gs, &mut self.settings.mining, &mut self.mining_ui, &self.spansh, self.rt.handle(), route_end.as_deref(), market);
+                settings_changed |= out.changed;
+                if out.plot.is_some() {
+                    map_action = out.plot;
                 }
-                if route.is_some() {
-                    follow = route;
+                if out.follow.is_some() {
+                    follow = out.follow;
+                }
+                // Ring hotspots' link to a market or commodity, or a pin, opens the Market page.
+                to_market = out.to_market;
+                // Ring hotspots' choices and the pins are the Market page's, kept for the next run.
+                if self.market_ui.prefs != self.settings.market {
+                    self.settings.market.clone_from(&self.market_ui.prefs);
+                    self.settings_dirty = Some(Instant::now());
                 }
             }
             Page::Colonisation => settings_changed |= pages::colonisation::show(ui, gs, &self.market, &mut self.colo, &mut self.settings.colonisation, &self.settings.carrier_hold),
@@ -1225,7 +1243,16 @@ impl NexusApp {
             self.speaker.refresh_voices();
         }
         if let Some(to) = market_goto {
+            let hotspots = matches!(to, pages::where_to_get::Goto::Hotspots(_));
             self.market_ui.open_source(self.market.db.as_ref(), to);
+            if hotspots {
+                self.mining_ui.tab = pages::mining::Tab::Hotspots;
+                self.page = Page::Mining;
+            } else {
+                self.page = Page::Market;
+            }
+        }
+        if to_market {
             self.page = Page::Market;
         }
         if let Some(pages::galaxy_map::MapAction::PlotTo(system)) = map_action {
@@ -1910,6 +1937,14 @@ fn page_heading(page: Page, gs: &nexus_model::GameState) -> (String, String) {
     (page.label().to_string(), sub)
 }
 
+/// Whether this start opens Mining › Ring hotspots in place of the Market page: Mining hotspots was a Market tab, and a
+/// commander who left the app on it finds it on the Mining page now (the Market page itself opens on Find commodity,
+/// and the prefs saved after that no longer hold the old tab, so it happens once). `saved_page`: the page the app
+/// starts on; `asked`: a page or tab named on the command line, which is left alone.
+fn hotspots_moved(market: &pages::market::MarketPrefs, saved_page: Page, asked: bool) -> bool {
+    !asked && saved_page == Page::Market && market.tab == pages::market::Tab::Hotspots
+}
+
 /// The line under a page's title that doesn't depend on the commander.
 fn page_about(page: Page) -> &'static str {
     match page {
@@ -1917,7 +1952,7 @@ fn page_about(page: Page) -> &'static str {
         Page::Navigation => "Your plotted route, and planners for longer trips",
         Page::GalaxyMap => "Everywhere you've been, from your journals",
         Page::Market => "Prices from EDDN, your journal and Spansh, kept on this PC",
-        Page::Mining => "Your mining sessions, from your journals",
+        Page::Mining => "Your mining sessions, and where to mine next",
         Page::Colonisation => "Construction depots, what they need and where to buy it",
         Page::Carrier => "Your fleet carrier and your squadron's",
         Page::Bgs => "What you did for which faction, from your journals",
@@ -2281,7 +2316,22 @@ mod tests {
         assert!(!jumped(&mut last, "F1", 5000), "another folder's journals, with more jumps");
     }
 
-    /// How many rows of tabs the Roomy header gives Market's 11 tabs `w` wide, and how far down the content starts
+    /// A saved Market "Hotspots" tab opens Mining › Ring hotspots once: the prefs the Market page then keeps (and
+    /// saves) no longer hold it. A page or tab asked for on the command line, or another saved page, is left alone.
+    #[test]
+    fn a_saved_hotspots_tab_opens_mining_once() {
+        use super::Page;
+        use crate::pages::market::{MarketPrefs, MarketUi, Tab};
+        let saved = MarketPrefs { tab: Tab::Hotspots, ..Default::default() };
+        assert!(super::hotspots_moved(&saved, Page::Market, false));
+        assert!(!super::hotspots_moved(&saved, Page::Market, true), "--page Market stays on Market");
+        assert!(!super::hotspots_moved(&saved, Page::Exploration, false));
+        let kept = MarketUi::new(saved).prefs;
+        assert_eq!(kept.tab, Tab::Commodity);
+        assert!(!super::hotspots_moved(&kept, Page::Market, false), "the next start opens Market as saved");
+    }
+
+    /// How many rows of tabs the Roomy header gives Market's 10 tabs `w` wide, and how far down the content starts
     /// under them (from the tabs' top).
     fn roomy_rows(ctx: &egui::Context, w: f32) -> (usize, f32) {
         let tabs = crate::widgets::bar_tabs(&crate::pages::market::TABS, crate::pages::market::TABS[0].0);
@@ -2311,7 +2361,7 @@ mod tests {
         // Market on one row in a wide window, on several in a narrow one (1000x760: 862 points beside the rail).
         assert_eq!(roomy_rows(&ctx, 1500.0).0, 1);
         assert!(roomy_rows(&ctx, 862.0).0 >= 2, "{}", roomy_rows(&ctx, 862.0).0);
-        assert!(roomy_rows(&ctx, 400.0).0 >= 4);
+        assert!(roomy_rows(&ctx, 400.0).0 >= 3);
         // Dragged back and forth: the same width, the same rows.
         for _ in 0..2 {
             let back: Vec<usize> = widths.iter().rev().map(|w| roomy_rows(&ctx, *w).0).collect();

@@ -120,7 +120,7 @@ a layout changes.
   (`engineers:selene`: with that engineer's whole way open, any part of a name without spaces), `suits`, `synthesis`,
   `merc`, `rolls`, `list`, `get` (Engineering; `rolls`: four hull reinforcement packages with the rolls at each grade
   open; `list`: two sample plans shown in place of an empty wishlist, never saved, for the shopping list;
-  `get`: four hull reinforcement packages with Where to get open on a material they're short of), `where`, `where:Monazite`, `where-route`, `where-idle` (Mining > Where to mine: near
+  `get`: four hull reinforcement packages with Where to get open on a material they're short of), `where`, `where:Monazite`, `where-route`, `where-idle` (Mining > Where to mine (Rhino): near
   you, near you for that material, along a route towards Colonia, or near you before Search), `career`, `activity`, `ships`, `all` (Statistics;
   `activity-7`, `activity-all`, `ships-all`: that period; `activity-table`: Activity's charts as tables), `journal`,
   `journal-open`, `journal-search:Sol`, `travel`, `docking`, `ledger` (Logbook: that tab; `journal-open`: Every event
@@ -135,8 +135,8 @@ names or as the icon rail whatever the window's size, never saved; add `-hover` 
   the theme, `,matrix` for the nine numbers, `,share` for the pasted-theme box or `,bottom` for the page scrolled to its end; `cockpit,install` and
   `cockpit,remove` show what Install and Remove ask first; nothing is written). `find`, `untouched`, `known`, `buy`,
   `buy-one`, the `where` tabs but `where-idle`, `route-carrier`, `route-neutron` and `plan-carrier` start their search on the first frame: add
-  `-Delay 15` to `-Delay 25` for Spansh to answer. `routes` (Market › Trade routes) and `hotspots` (Market › Mining
-  hotspots) search the local database on the first frame too, `station` (Market › Station) opens four markets side by
+  `-Delay 15` to `-Delay 25` for Spansh to answer. `routes` (Market › Trade routes) and `hotspots` (Mining › Ring
+  hotspots; `hotspots-idle` waits for Find hotspots) search the local database on the first frame too, `station` (Market › Station) opens four markets side by
   side: your system's, then the nearest, `browse` opens Market › Find commodity with its search field's whole list
   open, `pick` opens it with its first row picked (the market's card), and `trip` opens Market › Shopping trip,
   planned for the goods the settings hold (`market.trip`).
@@ -159,7 +159,7 @@ names or as the icon rail whatever the window's size, never saved; add `-hover` 
   compact bar), at 125 % and with `-Tab sidebar-icons`; the content starts 16 under the bar (12 compact).
 * `-Tab header-roomy` (any page): the Roomy header (Settings › Display › Header and tabs) for the screenshot, never
   saved: the title large over its line, the tabs under it on as many rows as they need. Check a header change in it
-  too, at 1600x1000 and 1000x760 (Market's 11 tabs take two rows there); the content starts 16 under its tabs.
+  too, at 1600x1000 and 1000x760 (Market's 10 tabs take two rows there); the content starts 16 under its tabs.
 * `-Demo` adds a sample Ask conversation, an alert banner, sample alerts in the alert history and ten minutes of the
   toolbar's EDDN trend line; `-Tab bell` with it opens the history (the list under the toolbar's bell).
 * `-Overlay <moment>` shows an overlay moment compact and expanded, see-through, as its own window (see-through off) and in VR's panel (`jump`, `hyperspace`, `route` (the stops after the next one, long names, near the route's end), `arrival`, `fss` (every body found, more planets worth mapping than fit), `approach`, `approach-trade` (a market pinned in the system: the order beside the body's card and at its end), `sampling`, `close`, `mining`, `trade`, `trade-unlisted` (a pinned carrier not listed yet, a long commodity), `idle` (Keep it when idle: a market pinned elsewhere), `docking`, `docked`, `station` (docked where an order is pinned, as it stays in the station's menus), `carrier`, `cooldown` (the carrier's cooldown after a jump), `carriers` (both carriers timing: the squadron's cooldown with your own beside it), `two`, `two-cooldown` (the side capsule during the cooldown), `alert`, `quiet`).

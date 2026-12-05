@@ -71,6 +71,15 @@ the summary it opens with (the lines before its first group), with a link to the
 - Overlay: the small island shares its width differently in every moment: the part on the right can always take at
   least half when it needs it, where it used to get at most 60 %.
 
+### Changed
+
+- **Mining hotspots moved to the Mining page** (GitHub issue #4, asked for by nhok0169): Market › Mining hotspots is now
+  Mining › Ring hotspots, beside the Rhino's Where to mine, now called Where to mine (Rhino). The search, its results,
+  the pins and the links to a buyer's market work as before, and a "where to get it" panel's Ring hotspots link opens
+  it there. Each finder now says before its first search what it finds and from where: Ring hotspots, rings for
+  mining from your ship, from Elite Nexus's own database; Where to mine, bodies for the Rhino, from Spansh. Left open
+  on the Market page, it opens on the Mining page next time.
+
 ### Fixed
 
 - **Overlay: a fleet carrier's planned route on the ship's jump island**: a route planned on Navigation for your

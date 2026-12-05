@@ -2,7 +2,7 @@
 //! search), in your system (your own scans), and what your own runs gave on each ground. See surface_finder.rs for
 //! what the data can and can't say.
 //!
-//! Laid out as the redesign's searches are (docs/DESIGN.md; Market › Mining hotspots is its sibling): the filters in a
+//! Laid out as the redesign's searches are (docs/DESIGN.md; Mining › Ring hotspots is its sibling): the filters in a
 //! card with Search at the end, a results line, the bodies or stops in a panel with a hairline table, then In this
 //! system and Your grounds as panels, and the notes on the data at the end.
 
@@ -123,9 +123,10 @@ pub enum Action {
 
 const NO_PROMISE: &str = "No journal or feed says what a mining location holds: the game records what the Rhino's refinery made, not what was in the deposit. A ground, its odds and your own runs are leads, not promises.";
 
-/// What each search does, before it has run.
-const NEAR_INTRO: &str = "Landable bodies with planetary mining locations around you, nearest first, from the scans commanders share.";
-const ROUTE_INTRO: &str = "Stops on the way to a destination: in each stretch of the trip, the system nearby with the most mining locations.";
+/// What each search does, before it has run: what it finds and where from, so it doesn't read as Ring hotspots, the
+/// page's other finder.
+const NEAR_INTRO: &str = "Landable bodies with planetary mining locations for the Rhino around you, nearest first, asked of Spansh's body search (the scans commanders share). For rings with hotspots to mine from your ship, use Ring hotspots.";
+const ROUTE_INTRO: &str = "Stops on the way to a destination: in each stretch of the trip, the system nearby with the most mining locations for the Rhino, asked of Spansh. For rings with hotspots, use Ring hotspots.";
 
 /// The steps of Along a route's distance from the line and its stops: the round values the planner offered, then on to
 /// the most Spansh's own planners take.
@@ -375,7 +376,8 @@ fn near_you(ui: &mut Ui, gs: &GameState, st: &mut WhereUi, spansh: &nexus_spansh
     let WhereUi { near, near_query, order, shown, .. } = st;
     match &near.last {
         None if busy => widgets::loading(ui, true, looking, "", |_| {}),
-        None => widgets::results_note(ui, "mining.where-start", NEAR_INTRO, "", ""),
+        // A new key: the note says more than before (what it finds and from where), so it shows again once.
+        None => widgets::results_note(ui, "mining.where-intro", NEAR_INTRO, "", ""),
         Some(Err(e)) => widgets::loading(ui, busy, looking, "", |ui| widgets::banner(ui, Tone::Warn, "The search failed.", e)),
         Some(Ok(found)) => {
             let Some(q) = near_query.as_ref() else { return };
@@ -692,7 +694,7 @@ fn along_route(
     match &st.route.last {
         None if busy => widgets::loading(ui, true, looking, "", |_| {}),
         None => {
-            widgets::results_note(ui, "mining.route-start", ROUTE_INTRO, "", "");
+            widgets::results_note(ui, "mining.route-intro", ROUTE_INTRO, "", "");
             if to.is_none() {
                 ui.add_space(space::S8);
                 footnote(ui, "Type a destination, or plot a route in the game's galaxy map or on the Navigation page: its end is used.");
