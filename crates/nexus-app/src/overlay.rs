@@ -1251,12 +1251,11 @@ fn jump_card(j: &Jump, c: &Context) -> Card {
         rows.push(Row::Lines(ahead.iter().map(stop_line).collect()));
     }
     // Where the route ends, and how far that is. A planned stop can be several jumps (a neutron route's): only one jump
-    // left makes it the last jump. Listed just above, it isn't named twice.
+    // left makes it the last jump. Named even when it's the last stop listed above: VR's panel leaves the list out.
     if let Some(d) = &j.destination {
         let name = match (d.system.eq_ignore_ascii_case(system), j.jumps_left) {
             (true, Some(1)) => "Last jump of the route".to_string(),
             (true, _) => "Last stop of the route".to_string(),
-            (false, _) if ahead.last().is_some_and(|s| s.system.eq_ignore_ascii_case(&d.system)) => "End of the route".to_string(),
             (false, _) => d.system.clone(),
         };
         let mut groups = vec![vec![Piece::Glyph(icon(glyph::FLAG_CHECKERED, Tint::Dim, 16)), text(name, Style::Label, Tint::White)]];
@@ -1915,14 +1914,9 @@ mod tests {
         // The FSD targets a system off the route: the route says nothing about what comes after it.
         gs.location.fsd_target = Some(nexus_model::location::FsdTarget { name: "Achenar".into(), system_address: 99, star_class: "B".into(), remaining_jumps: None });
         assert!(read_jump(&gs, &src).expect("a target").ahead.is_empty());
-        // A planned stop with no star given isn't called "Not scoopable", and one several jumps on says so; the last one
-        // listed being the route's end, the end isn't named twice.
+        // A planned stop with no star given isn't called "Not scoopable", and one several jumps on says so.
         let planned = Stop { system: "Far".into(), star_class: String::new(), scoopable: None, jumps: 4 };
         assert_eq!(stop_line(&planned).iter().map(|g| words(g)).collect::<Vec<_>>(), ["Far", "4 jumps · Star not known"]);
-        let near_end = Jump { ahead: vec![planned], destination: Some(Destination { system: "Far".into(), tenths_ly: Some(500) }), ..jump() };
-        let card = jump_card(&near_end, &ctx(Activity::Supercruise));
-        let Some(Row::Spread(groups)) = card.expanded.as_ref().and_then(|e| e.rows.last()) else { panic!("the destination row") };
-        assert_eq!(groups.iter().map(|g| words(g)).collect::<Vec<_>>(), ["End of the route", "50.0 ly away"]);
     }
 
     fn sampling(stage: u8, nearest: u32) -> Sampling {
@@ -2418,10 +2412,7 @@ mod tests {
         i.context.focus = GuiFocus::GalaxyMap;
         let v = r.view(&i, false, 1.0);
         let Some(Row::Spread(groups)) = v.expanded.as_ref().and_then(|e| e.rows.last()) else { panic!("the destination row") };
-        assert_eq!(groups.iter().map(|g| words(g)).collect::<Vec<_>>(), ["End of the route", "23.4 ly away"], "Orrere is listed just above it");
-        let alone = jump_card(&Jump { ahead: Vec::new(), ..j.clone() }, &i.context);
-        let Some(Row::Spread(groups)) = alone.expanded.as_ref().and_then(|e| e.rows.last()) else { panic!("the destination row") };
-        assert_eq!(groups.iter().map(|g| words(g)).collect::<Vec<_>>(), ["Orrere", "23.4 ly away"], "not listed: named");
+        assert_eq!(groups.iter().map(|g| words(g)).collect::<Vec<_>>(), ["Orrere", "23.4 ly away"], "named even though listed above: VR leaves the list out");
         // The last jump: the row says so rather than naming the system twice.
         let last = Jump { system: "Orrere".into(), jumps_left: Some(1), ..j.clone() };
         let v = jump_card(&last, &i.context);
