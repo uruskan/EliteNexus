@@ -7,9 +7,12 @@ journals in the game's Proton prefix (see [Linux](#linux)). On a Mac, open `Elit
 game's NotProton, CrossOver or Whisky prefix (see [macOS](#macos)).
 
 Journals from before Elite Dangerous 3.3 (December 2018) name the commander without a Frontier ID. If the journals
-contain exactly one ID for that same name, Elite Nexus includes the older history in that commander’s statistics.
+contain exactly one ID for that same name, Elite Nexus includes the older history in that commander's statistics.
 If no matching ID is known or the name has more than one ID, the name-only history stays separate. The original
-journal files are never changed, and historical events are not uploaded.
+journal files are never changed, and historical events are not uploaded. Exploration files each scan under its system
+and the body's number: a scan that names no system goes to the system you were in, and scans from journals too old to
+number the bodies are left out of Exploration. Systems that the game's early journals name without an address are
+kept by name among your visited systems.
 
 Each start shows a small **support card** in the middle of the window: the GitHub
 Sponsors and Buy Me a Coffee buttons (each opens its page in your browser), why support matters and what it pays

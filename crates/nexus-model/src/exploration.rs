@@ -764,11 +764,24 @@ impl Exploration {
         s
     }
 
+    /// The system an event belongs to: the one its line names, or the one the commander is in when the line names none
+    /// (older versions of the game left the address out of several of these lines). None when neither is known:
+    /// nothing is filed under a system 0, where every such system's bodies would land on top of each other.
+    fn filed_under(&self, address: u64) -> Option<u64> {
+        if address != 0 { Some(address) } else { self.current }
+    }
+
     pub fn current_system(&self) -> Option<&SystemScan> {
         self.current.and_then(|a| self.systems.get(&a))
     }
 
     pub fn enter_system(&mut self, address: u64, name: &str, pos: Option<[f64; 3]>, ts: Timestamp) {
+        // Journals from before the game gave systems an address: nothing to file the system under (every one of them
+        // would be system 0).
+        if address == 0 {
+            self.current = None;
+            return;
+        }
         let s = self.system_mut(address, name, ts);
         s.last_visit = ts;
         if pos.is_some() {
@@ -819,23 +832,28 @@ impl Exploration {
     }
 
     pub fn on_fss_discovery(&mut self, f: &ev::FSSDiscoveryScan, ts: Timestamp) {
-        let sys = self.system_mut(f.system_address, &f.system_name, ts);
+        let Some(address) = self.filed_under(f.system_address) else { return };
+        let sys = self.system_mut(address, &f.system_name, ts);
         sys.fss_body_count = Some(f.body_count);
         sys.fss_non_body_count = Some(f.non_body_count);
         sys.fss_progress = f.progress.clamp(0.0, 1.0);
     }
 
-    pub fn on_all_bodies_found(&mut self, f: &ev::FSSAllBodiesFound, ts: Timestamp) {
-        let sys = self.system_mut(f.system_address, &f.system_name, ts);
+    /// Returns the address of the system it was filed under.
+    pub fn on_all_bodies_found(&mut self, f: &ev::FSSAllBodiesFound, ts: Timestamp) -> Option<u64> {
+        let address = self.filed_under(f.system_address)?;
+        let sys = self.system_mut(address, &f.system_name, ts);
         sys.all_bodies_found = true;
         sys.fss_progress = 1.0;
         if sys.fss_body_count.is_none() {
             sys.fss_body_count = Some(f.count);
         }
+        Some(address)
     }
 
     pub fn on_body_signals(&mut self, b: &ev::BodySignals, from_dss: bool, ts: Timestamp) {
-        let sys = self.system_mut(b.system_address, "", ts);
+        let Some(address) = self.filed_under(b.system_address) else { return };
+        let sys = self.system_mut(address, "", ts);
         // Ring hotspots are reported against the ring's own name/ID.
         if b.body_name.ends_with(" Ring") {
             let ring_name = b.body_name.clone();
@@ -874,7 +892,7 @@ impl Exploration {
                 body.mining_locations = s.count;
             }
         }
-        let (addr, id) = (b.system_address, b.body_id);
+        let (addr, id) = (address, b.body_id);
         if from_dss {
             for g in &b.genuses {
                 let name = g.genus_localised.clone().unwrap_or_else(|| nexus_data::names::humanize_symbol(&g.genus));
@@ -887,10 +905,12 @@ impl Exploration {
         self.update_predictions(addr, Some(id));
     }
 
-    pub fn on_saa_complete(&mut self, s: &ev::SAAScanComplete, ts: Timestamp) {
+    /// Returns the address of the system it was filed under.
+    pub fn on_saa_complete(&mut self, s: &ev::SAAScanComplete, ts: Timestamp) -> Option<u64> {
+        let address = self.filed_under(s.system_address)?;
         let activity = self.scan_activity(ts, ScanActivityKind::Mapping);
         let odyssey = self.odyssey;
-        let sys = self.system_mut(s.system_address, "", ts);
+        let sys = self.system_mut(address, "", ts);
         let body = sys.body_mut(s.body_id, &s.body_name);
         body.record_scan_activity(activity);
         body.mapped = true;
@@ -903,10 +923,12 @@ impl Exploration {
             body.unsold = true;
             sys.sold = false;
         }
+        Some(address)
     }
 
     pub fn on_fss_signal(&mut self, f: &ev::FSSSignalDiscovered, system_name: &str, ts: Timestamp) {
-        let sys = self.system_mut(f.system_address, system_name, ts);
+        let Some(address) = self.filed_under(f.system_address) else { return };
+        let sys = self.system_mut(address, system_name, ts);
         let signal = FssSignal {
             key: format!("{}|{}|{}", f.signal_name, f.uss_type.as_deref().unwrap_or_default(), f.threat_level.map(|t| t.to_string()).unwrap_or_default()),
             name: f.signal_name_localised.clone().unwrap_or_else(|| f.signal_name.clone()),
@@ -925,7 +947,8 @@ impl Exploration {
     }
 
     pub fn on_nav_beacon(&mut self, n: &ev::NavBeaconScan, system_name: &str, ts: Timestamp) {
-        let sys = self.system_mut(n.system_address, system_name, ts);
+        let Some(address) = self.filed_under(n.system_address) else { return };
+        let sys = self.system_mut(address, system_name, ts);
         sys.nav_beacon = true;
         if sys.fss_body_count.is_none() {
             sys.fss_body_count = Some(n.num_bodies);

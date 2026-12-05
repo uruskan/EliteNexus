@@ -20,6 +20,7 @@ use nexus_journal::companion::{
 };
 use nexus_journal::events::{self as ev, Event};
 use nexus_journal::{CommanderIds, EventCtx, Timestamp};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
@@ -701,7 +702,11 @@ impl GameState {
             }
 
             // ---------------------------------------------------------------- exploration
-            Event::Scan(s) => self.on_scan(s, ts, alerts),
+            Event::Scan(s) => {
+                if let Some(s) = self.filed_scan(s, ctx.line) {
+                    self.on_scan(&s, ts, alerts);
+                }
+            }
             Event::FSSDiscoveryScan(f) => {
                 self.exploration.on_fss_discovery(f, ts);
                 self.feed(ts, "FSSDiscoveryScan", format!("Honk: {} bodies, {} non-body signals", f.body_count, f.non_body_count));
@@ -712,8 +717,8 @@ impl GameState {
                 });
             }
             Event::FSSAllBodiesFound(f) => {
-                self.exploration.on_all_bodies_found(f, ts);
-                let value = self.exploration.systems.get(&f.system_address).map(|s| s.value()).unwrap_or(0);
+                let filed = self.exploration.on_all_bodies_found(f, ts);
+                let value = filed.and_then(|a| self.exploration.systems.get(&a)).map(|s| s.value()).unwrap_or(0);
                 self.feed(ts, "FSSAllBodiesFound", format!("{}: all {} bodies found", f.system_name, f.count));
                 alerts.push_with(|| {
                     Alert::new(ts, AlertKind::Exploration, Priority::Low, "System scan complete")
@@ -723,10 +728,10 @@ impl GameState {
             Event::FSSBodySignals(b) => self.on_body_signals(b, false, ts, alerts),
             Event::SAASignalsFound(b) => self.on_body_signals(b, true, ts, alerts),
             Event::SAAScanComplete(s) => {
-                self.exploration.on_saa_complete(s, ts);
+                let filed = self.exploration.on_saa_complete(s, ts);
                 self.session.bodies_mapped += 1;
                 // Not rings: probing one finds its hotspots, which isn't mapping a body.
-                if let Some(b) = self.exploration.systems.get(&s.system_address).and_then(|sys| sys.bodies.get(&s.body_id))
+                if let Some(b) = filed.and_then(|a| self.exploration.systems.get(&a)).and_then(|sys| sys.bodies.get(&s.body_id))
                     && b.kind != BodyKind::Ring
                     && b.kind != BodyKind::BeltCluster
                 {
@@ -1210,6 +1215,24 @@ impl GameState {
                     .speak("Warning. Next star is not scoopable.")
             });
         }
+    }
+
+    /// The scan as Exploration can file it: under a system's address and the body's id. A scan that names no system
+    /// (journals from before the game wrote it into each scan) belongs to the system the commander is in. None when it
+    /// can't be filed: a scan without a body id (older journals still), or made where the journal gives the system no
+    /// address either. Filed under address 0 and body 0, such scans piled up as one nameless system whose data
+    /// stayed unsold for good.
+    fn filed_scan<'a>(&self, s: &'a ev::Scan, line: &str) -> Option<Cow<'a, ev::Scan>> {
+        if s.system_address != 0 {
+            return Some(Cow::Borrowed(s));
+        }
+        if self.location.system_address == 0 || !line.contains("\"BodyID\"") {
+            return None;
+        }
+        let mut here = s.clone();
+        here.system_address = self.location.system_address;
+        here.star_system = self.location.system.clone();
+        Some(Cow::Owned(here))
     }
 
     fn on_scan(&mut self, s: &ev::Scan, ts: Timestamp, alerts: &mut Alerts) {

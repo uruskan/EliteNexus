@@ -273,7 +273,7 @@ impl Summary {
         s.days_played = s.days.values().filter(|d| d.play_secs > 0).count();
         let mut systems: HashSet<u64> = HashSet::new();
         for j in h.jumps.iter().filter(|j| w.contains(j.ts)) {
-            systems.insert(j.address);
+            systems.insert(h.visit_key(j.address, &j.system));
             if j.carrier {
                 s.carrier_jumps += 1;
             } else {
@@ -286,7 +286,8 @@ impl Summary {
         s.first_visits = systems.iter().filter(|a| h.visited.get(a).is_some_and(|v| w.contains(v.first))).count();
         let docks: Vec<_> = h.docks.iter().filter(|d| w.contains(d.ts)).collect();
         s.docks = docks.len();
-        s.stations = docks.iter().map(|d| d.market_id).collect::<HashSet<_>>().len();
+        // The game's early journals give a station no market ID: those count by name.
+        s.stations = docks.iter().map(|d| (d.market_id, if d.market_id == 0 { d.station.as_str() } else { "" })).collect::<HashSet<_>>().len();
         s.deaths = h.deaths.iter().filter(|d| w.contains(d.ts)).count();
         for d in h.deeds.iter().filter(|d| w.contains(d.ts)) {
             match d.deed {

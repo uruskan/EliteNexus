@@ -6,6 +6,27 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+### Fixed
+
+- **History from before December 2018 was missing** (GitHub pull request #33 by CallumCarmicheal): journals written
+  before Elite Dangerous 3.3 name the commander without a Frontier ID, so Elite Nexus kept what they hold as a second
+  commander that never showed, and Statistics, the Logbook and the ledger began in December 2018. When later journals
+  give that exact name one Frontier ID, the older journals now count for that commander. A name with no ID, or with
+  more than one, stays apart as before. The journals themselves are never changed, and none of it is uploaded.
+- **Exploration: scans that name no system** (found while checking the fix above): older journals write a scan, a
+  discovery scan or a mapping without the system it belongs to. Those were filed together as one nameless system,
+  and its data stayed "unsold" for good. Each now goes to the system you were in when you made it. Scans older
+  still, from journals that give bodies no number, can't be told apart and are left out of Exploration.
+- **Systems from your oldest journals counted as one** (found the same way): the game's early journals name a system
+  without its address, so all of them shared one place among your visited systems: one dot on the galaxy map and one
+  system in "Systems visited" and in Statistics › Activity. They're now kept apart by name, a system you came back
+  to later counts once, and the stations of those journals count by name in a period's figures too.
+- **Inara: a valid key rejected with commander identity protection on** (GitHub pull request #34 by
+  CallumCarmicheal): asked on its own who the key belongs to, Elite Nexus left out the commander's name and Frontier
+  ID, which Inara wants from accounts with that protection. The check now carries them, from your journals, and waits
+  until they are known. **Check again** retries a rejected check too,
+  within Inara's request spacing and rate limit.
+
 ## [0.9.0-beta.2] - 2026-12-05
 
 **Fixes for the first beta, from a day of testing it.** Nothing new to learn; the pages sit where they did.
@@ -35,13 +56,6 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ### Fixed
 
-- **Journal history before Elite Dangerous 3.3 could be missing from your commander’s statistics**: older journals
-  name the commander without a Frontier ID. When later journals identify that exact name with a single ID, their
-  history is replayed together. Names with no ID or with conflicting IDs keep their separate history.
-- **Inara could reject a valid API key with commander protection enabled**: the separate account check now uses
-  the commander name and Frontier ID from the journals, waiting until the identity is known. Check again can
-  retry a rejected check without skipping the request interval or rate limit. Old journal events still expire
-  before they can be uploaded.
 - **Market › Station: one or two markets ran under the legend in a low window**: a single row of markets kept the
   height of five goods rows even when the window couldn't give it, so a market ran past the bottom with its rows under
   the freshness legend (one market in a 1000 × 760 window under the Roomy header, for one). A single row now takes the

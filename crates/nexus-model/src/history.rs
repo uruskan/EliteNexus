@@ -144,7 +144,12 @@ pub struct LedgerEntry {
 #[derive(Debug, Clone, Default)]
 pub struct History {
     pub jumps: Vec<JumpRecord>,
+    /// Every system the commander has been in, by [`History::visit_key`].
     pub visited: FxHashMap<u64, VisitedSystem>,
+    /// How many of `visited` are kept under a key made from the name (see [`History::visit_key`]).
+    unaddressed: usize,
+    /// A key made from a system's name, to the address a later journal gave that system.
+    addressed: FxHashMap<u64, u64>,
     pub total_distance_ly: f64,
     pub docks: Vec<DockRecord>,
     pub deaths: Vec<DeathRecord>,
@@ -189,6 +194,16 @@ pub struct ShipRecord {
     pub bought: Option<(Timestamp, i64)>,
     /// When it was sold, and for what when the game said (selling it in part exchange for another doesn't).
     pub sold: Option<(Timestamp, Option<i64>)>,
+}
+
+/// A key for a system known by its name only: above every address the game gives (those fit in 55 bits).
+fn name_key(name: &str) -> u64 {
+    use std::hash::Hasher;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for b in name.bytes() {
+        h.write_u8(b.to_ascii_lowercase());
+    }
+    (1 << 63) | h.finish()
 }
 
 impl History {
@@ -298,14 +313,46 @@ impl History {
         .min()
     }
 
+    /// The key a system has in `visited`: its address. The game's early journals name a system without one (`address`
+    /// is 0 then): such a system is kept under a key made from its name, which no address can equal, until a later
+    /// journal gives its address; from then on that address is its key here too.
+    pub fn visit_key(&self, address: u64, name: &str) -> u64 {
+        if address != 0 {
+            return address;
+        }
+        let key = name_key(name);
+        self.addressed.get(&key).copied().unwrap_or(key)
+    }
+
     pub fn visit(&mut self, address: u64, name: &str, pos: Option<[f64; 3]>, ts: Timestamp) {
-        let v = self.visited.entry(address).or_insert_with(|| VisitedSystem {
+        // Known by its name only so far, and here is its address: one system, not two.
+        let mut earlier = None;
+        if address != 0 && self.unaddressed > 0 {
+            let key = name_key(name);
+            if let Some(v) = self.visited.remove(&key) {
+                self.unaddressed -= 1;
+                self.addressed.insert(key, address);
+                earlier = Some(v);
+            }
+        }
+        let key = self.visit_key(address, name);
+        if key != address && !self.visited.contains_key(&key) {
+            self.unaddressed += 1;
+        }
+        let v = self.visited.entry(key).or_insert_with(|| VisitedSystem {
             name: name.to_string(),
             pos,
             first: ts,
             last: ts,
             visits: 0,
         });
+        if let Some(e) = earlier {
+            v.first = v.first.min(e.first);
+            v.visits += e.visits;
+            if v.pos.is_none() {
+                v.pos = e.pos;
+            }
+        }
         v.visits += 1;
         v.last = ts;
         if v.pos.is_none() {
