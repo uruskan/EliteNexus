@@ -28,9 +28,10 @@ the summary it opens with (the lines before its first group), with a link to the
   within Inara's request spacing and rate limit.
 - **"Jumping to" that stayed after the jump** (GitHub issue #35, reported by zykzv8bmpz-blip): the overlay could keep
   saying "Jumping to" through supercruise and up to docking, and the Dashboard "In hyperspace", until the next jump
-  ended. The game's status file can still carry its jump flag after the journal has recorded the arrival, and Elite
-  Nexus then took that for a new jump with nothing to end it. Whether you are in hyperspace now comes from the
-  journal alone: from the start of a hyperspace jump to the arrival. Entering supercruise is never shown as a jump.
+  ended, or for good when you fly within one system. Elite Nexus took the jump flag in the game's status file for a
+  hyperspace jump, and only an arrival in a system ended it; the reporter saw it on entering supercruise without
+  having jumped at all. Whether you are in hyperspace now comes from the journal alone: from the start of a
+  hyperspace jump to the arrival. Entering supercruise is never shown as a jump.
 
 ## [0.9.0-beta.2] - 2026-12-05
 
