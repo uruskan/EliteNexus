@@ -869,6 +869,9 @@ mod tests {
         let d = Dir::new("round");
         let mut s = Settings { journal_dir: Some(PathBuf::from(r"\\192.168.1.50\Elite Dangerous")), tts_rate: 1.25, ..Default::default() };
         s.accounts.inara_api_key = "dpapi:AAAA".into();
+        let mut fix = nexus_model::carrier::HoldCorrection::default();
+        fix.set("Steel", 650, nexus_journal::Timestamp(1_790_000_000));
+        s.carrier_hold.insert(3_716_323_840, fix);
         s.save(&d.0);
         let (back, problem) = Settings::load(&d.0);
         assert!(problem.is_none());
@@ -880,6 +883,7 @@ mod tests {
         assert_eq!(back.journal_dir, s.journal_dir);
         assert_eq!(back.tts_rate, 1.25);
         assert_eq!(back.accounts.inara_api_key, "dpapi:AAAA");
+        assert_eq!(back.carrier_hold, s.carrier_hold, "corrections to a carrier's hold, by its id");
         assert!(kept_copies(&d).is_empty());
     }
 

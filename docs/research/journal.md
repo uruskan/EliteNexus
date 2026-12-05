@@ -518,8 +518,11 @@ EDD also synthesises its own `EDD*` events; ignore them.
   1,500,000; shipyard 6,500,000; outfitting, pioneersupplies 5,000,000; blackmarket 2,000,000; exploration,
   voucherredemption 1,850,000; bartender 1,750,000); `servicesCost` is their sum (the week runs Thursday 07:30 to
   Thursday 07:00 UTC, so 167.5/168 of it, billed by the hour a service runs), and `jumpsCost` 100,000 a jump.
-  Captain, commodities and the tritium depot cost nothing beyond the core. CAPI samples from 2023 to July 2026 and
-  community tables agree on all of these; no change since the 2020 carrier beta was found. **Not confirmed:** what a
+  Captain, commodities and the tritium depot cost nothing beyond the core. Core and the services in CAPI samples up to
+  July 2026 (refuel, repair, rearm, black market, cartographics, redemption, Vista Genomics, pioneer supplies, bar)
+  match community tables; shipyard and outfitting appear only in an undated test fixture and a 2023 sample that may
+  be hand-edited, matching the tables too. No change since the 2020 carrier beta was found. (Read from those
+  fixtures on 2026-12-05; not re-checked since.) **Not confirmed:** what a
   suspended service costs (community tables give a lower rate, a CAPI sample shows a suspended service at its full
   salary), a squadron carrier's core (one community source says 10,000,000), and the debt threshold (CAPI
   -300,000,000; the community wiki says 250 million).

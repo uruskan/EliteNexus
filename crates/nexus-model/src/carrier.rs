@@ -114,8 +114,8 @@ pub mod upkeep {
 pub struct Upkeep {
     /// Credits a week: the core and the services running, suspended ones at their full rate (see `suspended`).
     pub weekly: i64,
-    /// Services that are installed but suspended. They cost less than when they run, but how much less isn't known,
-    /// so `weekly` counts them in full: then it's the most the week can cost, and the weeks covered the fewest.
+    /// Services that are installed but suspended. They may cost less than when they run (community tables say so), but
+    /// Frontier's data doesn't confirm it, so `weekly` counts them in full.
     pub suspended: Vec<String>,
     /// Services the table doesn't know: with any, there's no figure.
     pub unknown: Vec<String>,
@@ -336,7 +336,8 @@ impl Carrier {
         self.finance = s.finance.clone();
         self.crew = s.crew.clone();
         self.stats_updated = ts;
-        if s.space_usage.cargo == 0 {
+        // An empty hold, from a CarrierStats that has its space (one without would read as 0 too).
+        if s.space_usage.total_capacity > 0 && s.space_usage.cargo == 0 {
             self.hold_empty_at = Some(ts);
         }
     }

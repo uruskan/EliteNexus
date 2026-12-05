@@ -1743,3 +1743,22 @@ fn carrier_hold_ignores_other_stations() {
     );
     assert!(m.active().unwrap().carrier.hold(None).is_empty());
 }
+/// A session that starts docked on the carrier (`Location`), and a jump ridden aboard (`CarrierJump`): transfers count
+/// there too. A carrier management screen without its space doesn't count as an empty hold.
+#[test]
+fn carrier_hold_from_location_and_carrier_jump() {
+    let mut m = Model::default();
+    feed(&mut m, &LOGIN[..3]);
+    feed(
+        &mut m,
+        &[
+            r#"{ "timestamp":"2026-10-01T10:00:03Z", "event":"Location", "Docked":true, "StationName":"KFK-L3V", "StationType":"FleetCarrier", "MarketID":3716323840, "StarSystem":"Alpha", "SystemAddress":100, "StarPos":[0.0,0.0,0.0], "Population":0, "Body":"Alpha", "BodyID":0, "BodyType":"Star" }"#,
+            OWN_STATS,
+            r#"{ "timestamp":"2026-10-01T10:06:00Z", "event":"CargoTransfer", "Transfers":[ { "Type":"steel", "Count":100, "Direction":"tocarrier" } ] }"#,
+            r#"{ "timestamp":"2026-10-01T10:30:00Z", "event":"CarrierJump", "Docked":true, "StationName":"KFK-L3V", "StationType":"FleetCarrier", "MarketID":3716323840, "StarSystem":"Beta", "SystemAddress":200, "StarPos":[10.0,0.0,0.0], "Population":0, "Body":"Beta", "BodyID":0, "BodyType":"Star" }"#,
+            r#"{ "timestamp":"2026-10-01T10:31:00Z", "event":"CargoTransfer", "Transfers":[ { "Type":"steel", "Count":30, "Direction":"toship" } ] }"#,
+            r#"{ "timestamp":"2026-10-01T10:40:00Z", "event":"CarrierStats", "CarrierID":3716323840, "CarrierType":"FleetCarrier", "Callsign":"KFK-L3V", "Name":"TCG BARBAROS", "FuelLevel":500, "PendingDecommission":false }"#,
+        ],
+    );
+    assert_eq!(m.active().unwrap().carrier.hold_count("steel", None), 70);
+}

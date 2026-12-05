@@ -501,7 +501,7 @@ fn covered_for(kind: CarrierKind, c: &Carrier) -> Option<(String, String)> {
     let parts = if services.is_empty() { String::new() } else { format!(" + {}", services.join(", ")) };
     let years = if weeks >= 104.0 { format!(", about {:.0} years", weeks / 52.0) } else { String::new() };
     let mut tip = format!(
-        "The balance, {}, pays the upkeep for {:.1} weeks{years}.\n\nThe journal doesn't record the upkeep: Elite Nexus works it out from the services carrier management reported, at Frontier's weekly rates: {} for the carrier{parts}, {} a week in all.\n\nAn estimate: the balance is as the game last reported it ({}), each jump adds {} to that week's bill, and a service switched on or off mid-week is billed for the hours it ran.",
+        "The balance, {}, pays the upkeep for {:.1} weeks{years}.\n\nThe journal doesn't record the upkeep: Elite Nexus works it out from the services carrier management reported, at Frontier's weekly rates: {} for the carrier{parts}, {} a week in all.\n\nAn estimate: the balance is as the game last reported it ({}), each jump adds {} to that week's bill, and a service switched on or off mid-week is billed for the hours it ran. The weekly bills paid since aren't in the journal either, so the figure stays as it is until the game reports the balance again.",
         widgets::credits(balance),
         weeks,
         widgets::short_credits(upkeep::CORE),
@@ -514,7 +514,7 @@ fn covered_for(kind: CarrierKind, c: &Carrier) -> Option<(String, String)> {
     } else {
         let names: Vec<String> = u.suspended.iter().map(|r| split_camel(r)).collect();
         tip.push_str(&format!(
-            "\n\nSuspended: {}. A suspended service costs less, but how much less isn't known, so it's counted at its full rate: the balance lasts at least this long.",
+            "\n\nSuspended: {}. A suspended service may cost less, but Frontier's data doesn't confirm it, so it's counted at its full rate: before jumps, the balance lasts at least this long.",
             names.join(", ")
         ));
         "≥"
@@ -764,7 +764,7 @@ const HOLD_SOURCES: &str = "Elite Nexus keeps this list from your journals: what
 struct HoldEdit {
     open: bool,
     commodity: String,
-    tonnes: String,
+    tonnes: u32,
     confirm_empty: bool,
 }
 
@@ -783,7 +783,7 @@ fn cargo_panel(ui: &mut Ui, kind: CarrierKind, c: &Carrier, fix: &mut HoldCorrec
     let mut ed: HoldEdit = ui.data(|d| d.get_temp(id)).unwrap_or_default();
     let shot = ui.data_mut(|d| d.remove_temp::<bool>(egui::Id::new(SHOT_CARGO)));
     if let (Some(true), Some(l)) = (shot, lines.first()) {
-        ed = HoldEdit { open: true, commodity: nexus_data::commodities::display_name(&l.symbol), tonnes: l.count.to_string(), confirm_empty: false };
+        ed = HoldEdit { open: true, commodity: nexus_data::commodities::display_name(&l.symbol), tonnes: u32::try_from(l.count).unwrap_or(0), confirm_empty: false };
     }
     widgets::panel(ui, "Cargo", &note, |_| {}, |ui| {
         if shot.is_some() {
@@ -798,7 +798,7 @@ fn cargo_panel(ui: &mut Ui, kind: CarrierKind, c: &Carrier, fix: &mut HoldCorrec
         hold_check(ui, kind, c, fix);
         widgets::block_gap(ui);
         if ed.open {
-            hold_editor(ui, &mut ed, fix, now);
+            hold_editor(ui, c, &mut ed, fix, now);
         } else if ed.confirm_empty {
             widgets::callout(ui, Tone::Warn, "Start from empty?", "Every commodity goes to 0 now; the journal's changes from here on count again.", "");
             ui.add_space(space::S8);
@@ -878,7 +878,7 @@ fn hold_table(ui: &mut Ui, lines: &[HoldLine], ed: &mut HoldEdit) {
                             if widgets::icon_button(ui, icon::PENCIL_SIMPLE, "Correct this figure").clicked() {
                                 // The English name, which the commodity field's list holds whatever the game's language.
                                 let name = nexus_data::commodities::display_name(&l.symbol);
-                                *ed = HoldEdit { open: true, commodity: name, tonnes: l.count.to_string(), confirm_empty: false };
+                                *ed = HoldEdit { open: true, commodity: name, tonnes: u32::try_from(l.count).unwrap_or(0), confirm_empty: false };
                             }
                         });
                     });
@@ -919,9 +919,10 @@ fn hold_check(ui: &mut Ui, kind: CarrierKind, c: &Carrier, fix: &HoldCorrection)
 }
 
 /// Sets a commodity's tonnes: a commodity field with the game's whole list, the tonnes, Save and Cancel.
-fn hold_editor(ui: &mut Ui, ed: &mut HoldEdit, fix: &mut HoldCorrection, now: Timestamp) {
+fn hold_editor(ui: &mut Ui, c: &Carrier, ed: &mut HoldEdit, fix: &mut HoldCorrection, now: Timestamp) {
     let symbol = commodity_of(&ed.commodity);
-    let tonnes = ed.tonnes.trim().replace([',', '.', ' '], "").parse::<i64>().ok().filter(|t| *t >= 0);
+    // Up to a squadron carrier's 60,000 t, or more if carrier management reports a bigger hold.
+    let most = u32::try_from(c.space.total_capacity).unwrap_or(0).max(60_000);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(space::S8, space::S8);
         widgets::combobox(ui, "carrier-hold-commodity", &mut ed.commodity, "Commodity", 220.0, |text| {
@@ -933,13 +934,12 @@ fn hold_editor(ui: &mut Ui, ed: &mut HoldEdit, fix: &mut HoldCorrection, now: Ti
                 .map(|c| widgets::Suggestion { text: c.name.clone(), detail: c.category.clone(), starred: c.rare })
                 .collect()
         });
-        widgets::text_field(ui, &mut ed.tonnes, "Tonnes", 96.0);
-        let ready = symbol.is_some() && tonnes.is_some();
-        let save = ui.add_enabled_ui(ready, |ui| widgets::primary_button(ui, "Save")).inner;
+        widgets::whole_field(ui, &mut ed.tonnes, 0..=most, widgets::Steps::By(10.0), " t");
+        let save = ui.add_enabled_ui(symbol.is_some(), |ui| widgets::primary_button(ui, "Save")).inner;
         if save.clicked()
-            && let (Some(s), Some(t)) = (&symbol, tonnes)
+            && let Some(s) = &symbol
         {
-            fix.set(s, t, now);
+            fix.set(s, i64::from(ed.tonnes), now);
             *ed = HoldEdit::default();
         }
         if widgets::ghost_button(ui, "Cancel").clicked() {
