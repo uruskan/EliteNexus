@@ -83,6 +83,51 @@ pub mod timing {
     pub const CANCEL_CUTOFF_SECS: i64 = 10 * 60;
 }
 
+/// A personal fleet carrier's weekly upkeep, which the journal doesn't record. The figures are Frontier's own, as its
+/// carrier data shows them (the Companion API's `/fleetcarrier`: `coreCost`, each service crew's `salary`, `jumpsCost`;
+/// samples from 2023 to July 2026 agree). Sources and what isn't known are in `docs/research/journal.md` (§5.4).
+pub mod upkeep {
+    /// The carrier itself, every week, whatever runs on it.
+    pub const CORE: i64 = 5_000_000;
+    /// Each jump, added to that week's bill.
+    pub const JUMP: i64 = 100_000;
+
+    /// A service's weekly cost while it runs, by its journal `CrewRole`: 0 for those every carrier has (captain,
+    /// commodity market, tritium depot), None for one this table doesn't know. What a suspended service costs isn't in
+    /// Frontier's data, so it isn't here.
+    pub fn active(role: &str) -> Option<i64> {
+        Some(match role.to_ascii_lowercase().as_str() {
+            "captain" | "commodities" | "carrierfuel" => 0,
+            "refuel" | "repair" | "rearm" | "vistagenomics" => 1_500_000,
+            "shipyard" => 6_500_000,
+            "outfitting" | "pioneersupplies" => 5_000_000,
+            "blackmarket" => 2_000_000,
+            "exploration" | "voucherredemption" => 1_850_000,
+            "bartender" => 1_750_000,
+            _ => return None,
+        })
+    }
+}
+
+/// A personal carrier's weekly upkeep from the services carrier management reported.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Upkeep {
+    /// Credits a week: the core and the services running, suspended ones at their full rate (see `suspended`).
+    pub weekly: i64,
+    /// Services that are installed but suspended. They cost less than when they run, but how much less isn't known,
+    /// so `weekly` counts them in full: then it's the most the week can cost, and the weeks covered the fewest.
+    pub suspended: Vec<String>,
+    /// Services the table doesn't know: with any, there's no figure.
+    pub unknown: Vec<String>,
+}
+
+impl Upkeep {
+    /// How many weeks `balance` pays for; None when a service's cost isn't known or there's nothing to pay.
+    pub fn weeks(&self, balance: i64) -> Option<f64> {
+        (self.unknown.is_empty() && self.weekly > 0).then(|| balance.max(0) as f64 / self.weekly as f64)
+    }
+}
+
 /// The jump the carrier made last, kept for the cooldown that follows it.
 #[derive(Debug, Clone, Default)]
 pub struct LastJump {
@@ -375,6 +420,27 @@ impl Carrier {
     pub fn hold_count(&self, symbol: &str, fix: Option<&HoldCorrection>) -> i64 {
         let symbol = commodity_symbol(symbol);
         self.hold(fix).into_iter().find(|l| l.symbol == symbol).map_or(0, |l| l.count)
+    }
+
+    /// The weekly upkeep from the services carrier management reported; None before it was opened. For a personal
+    /// carrier only: a squadron carrier's core cost isn't confirmed.
+    pub fn upkeep(&self) -> Option<Upkeep> {
+        if self.stats_updated.is_zero() || self.crew.is_empty() {
+            return None;
+        }
+        let mut u = Upkeep { weekly: upkeep::CORE, ..Default::default() };
+        for m in self.crew.iter().filter(|m| m.activated) {
+            match upkeep::active(&m.crew_role) {
+                Some(cost) => {
+                    u.weekly += cost;
+                    if m.enabled == Some(false) && cost > 0 {
+                        u.suspended.push(m.crew_role.clone());
+                    }
+                }
+                None => u.unknown.push(m.crew_role.clone()),
+            }
+        }
+        Some(u)
     }
 
     /// The list's total against carrier management's: its last total with the journal's changes since added.
@@ -805,6 +871,39 @@ mod tests {
         // A new order for the same commodity replaces the old one.
         c.on_trade_order(&order("tritium", Some("Tritium"), Some(1000), false), at(5));
         assert_eq!((c.trade_orders.len(), c.trade_orders["tritium"].purchase), (2, Some(1000)));
+    }
+
+    fn crew(role: &str, activated: bool, enabled: Option<bool>) -> ev::CarrierCrewMember {
+        ev::CarrierCrewMember { crew_role: role.into(), activated, enabled, ..Default::default() }
+    }
+
+    #[test]
+    fn upkeep_from_the_services_running() {
+        let mut c = own();
+        assert_eq!(c.upkeep(), None, "before carrier management");
+        c.stats_updated = at(0);
+        // As carrier management lists them: the core crew, three services running, the rest not installed.
+        c.crew = vec![
+            crew("Captain", true, Some(true)),
+            crew("Commodities", true, Some(true)),
+            crew("CarrierFuel", true, Some(true)),
+            crew("Refuel", true, Some(true)),
+            crew("Repair", true, Some(true)),
+            crew("Rearm", true, Some(true)),
+            crew("Shipyard", false, None),
+            crew("BlackMarket", false, None),
+        ];
+        let u = c.upkeep().expect("upkeep");
+        assert_eq!((u.weekly, u.suspended.len(), u.unknown.len()), (9_500_000, 0, 0));
+        assert_eq!(u.weeks(95_000_000), Some(10.0));
+        assert_eq!(u.weeks(-5), Some(0.0), "a carrier in debt covers nothing");
+        // A suspended service counts in full: the most the week can cost.
+        c.crew.push(crew("Shipyard", true, Some(false)));
+        let u = c.upkeep().expect("upkeep");
+        assert_eq!((u.weekly, u.suspended.as_slice()), (16_000_000, ["Shipyard".to_string()].as_slice()));
+        // A service the table doesn't know: no figure.
+        c.crew.push(crew("Hairdresser", true, Some(true)));
+        assert_eq!(c.upkeep().and_then(|u| u.weeks(1_000_000_000)), None);
     }
 
     #[test]

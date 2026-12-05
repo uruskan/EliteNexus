@@ -12,7 +12,7 @@ use egui_phosphor::regular as icon;
 use nexus_data::names::{group_digits, split_camel};
 use nexus_journal::time::LocalDays;
 use nexus_journal::Timestamp;
-use nexus_model::carrier::{timing, Carrier, CarrierKind, HoldCorrection, HoldLine, JumpTimer};
+use nexus_model::carrier::{timing, upkeep, Carrier, CarrierKind, HoldCorrection, HoldLine, JumpTimer};
 use nexus_model::location::distance;
 use nexus_model::GameState;
 use std::collections::BTreeMap;
@@ -260,6 +260,9 @@ pub fn show(ui: &mut Ui, gs: &GameState, choice: &mut CarrierKind, holds: &mut B
         }
         return (false, None);
     };
+    if ui.data_mut(|d| d.remove_temp::<bool>(egui::Id::new(SHOT_TOP))).is_some() {
+        ui.scroll_to_cursor(Some(egui::Align::TOP));
+    }
     let mut changed = carrier_tabs(ui, gs, choice, now);
     if live.len() > 1 {
         widgets::page_gap(ui);
@@ -306,7 +309,7 @@ fn carrier_view(ui: &mut Ui, gs: &GameState, kind: CarrierKind, c: &Carrier, fix
         return action;
     }
     widgets::cards(ui, 2, 400.0, |col| {
-        col.add(|ui| finance_card(ui, c));
+        col.add(|ui| finance_card(ui, kind, c));
         col.add(|ui| space_panel(ui, c));
     });
     widgets::page_gap(ui);
@@ -474,23 +477,72 @@ fn docking_words(access: &str) -> String {
     }
 }
 
-/// The carrier's money: its balance, what's free to spend and what's held back, its tariffs, and what the journal
-/// doesn't say.
-fn finance_card(ui: &mut Ui, c: &Carrier) {
+/// How many weeks of upkeep the balance pays for, for the Finance card: the figure ("≈ 96 weeks", "≥ 80 weeks" with a
+/// suspended service, "—" when it can't be worked out) and its tooltip, which says how the upkeep is known. None for a
+/// squadron carrier, whose core cost isn't confirmed.
+fn covered_for(kind: CarrierKind, c: &Carrier) -> Option<(String, String)> {
+    if kind == CarrierKind::Squadron {
+        return None;
+    }
+    let u = c.upkeep()?;
+    let balance = c.finance.carrier_balance;
+    if !u.unknown.is_empty() {
+        let names: Vec<String> = u.unknown.iter().map(|r| split_camel(r)).collect();
+        let tip = format!("Elite Nexus has no weekly rate for {}, so it can't work out the upkeep. Carrier management's finance screen shows it.", names.join(", "));
+        return Some(("—".into(), tip));
+    }
+    let weeks = u.weeks(balance)?;
+    let services: Vec<String> = c
+        .crew
+        .iter()
+        .filter(|m| m.activated)
+        .filter_map(|m| upkeep::active(&m.crew_role).filter(|v| *v > 0).map(|v| format!("{} {}", split_camel(&m.crew_role), widgets::short_credits(v))))
+        .collect();
+    let parts = if services.is_empty() { String::new() } else { format!(" + {}", services.join(", ")) };
+    let years = if weeks >= 104.0 { format!(", about {:.0} years", weeks / 52.0) } else { String::new() };
+    let mut tip = format!(
+        "The balance, {}, pays the upkeep for {:.1} weeks{years}.\n\nThe journal doesn't record the upkeep: Elite Nexus works it out from the services carrier management reported, at Frontier's weekly rates: {} for the carrier{parts}, {} a week in all.\n\nAn estimate: the balance is as the game last reported it ({}), each jump adds {} to that week's bill, and a service switched on or off mid-week is billed for the hours it ran.",
+        widgets::credits(balance),
+        weeks,
+        widgets::short_credits(upkeep::CORE),
+        widgets::credits(u.weekly),
+        ago(c.stats_updated),
+        widgets::credits(upkeep::JUMP),
+    );
+    let sign = if u.suspended.is_empty() {
+        "≈"
+    } else {
+        let names: Vec<String> = u.suspended.iter().map(|r| split_camel(r)).collect();
+        tip.push_str(&format!(
+            "\n\nSuspended: {}. A suspended service costs less, but how much less isn't known, so it's counted at its full rate: the balance lasts at least this long.",
+            names.join(", ")
+        ));
+        "≥"
+    };
+    let whole = weeks.floor() as i64;
+    let unit = if whole == 1 { "week" } else { "weeks" };
+    Some((format!("{sign} {} {unit}", group_digits(whole)), tip))
+}
+
+/// The carrier's money: its balance, what's free to spend and what's held back, how long the balance covers the
+/// upkeep, its tariffs, and what the journal doesn't say.
+fn finance_card(ui: &mut Ui, kind: CarrierKind, c: &Carrier) {
     let f = &c.finance;
     widgets::card(ui, "Finance", |ui| {
         let balance = widgets::short_credits(f.carrier_balance);
         let available = widgets::short_credits(f.available_balance);
         let reserved = widgets::short_credits(f.reserve_balance);
         let (balance_tip, available_tip, reserved_tip) = (widgets::credits(f.carrier_balance), widgets::credits(f.available_balance), widgets::credits(f.reserve_balance));
-        widgets::figure_row(
-            ui,
-            &[
-                Figure::new(&balance, "Balance").zero(f.carrier_balance == 0).tip(&balance_tip),
-                Figure::new(&available, "Available").zero(f.available_balance == 0).tip(&available_tip),
-                Figure::new(&reserved, "Reserved").zero(f.reserve_balance == 0).tip(&reserved_tip),
-            ],
-        );
+        let covered = covered_for(kind, c);
+        let mut figures = vec![
+            Figure::new(&balance, "Balance").zero(f.carrier_balance == 0).tip(&balance_tip),
+            Figure::new(&available, "Available").zero(f.available_balance == 0).tip(&available_tip),
+            Figure::new(&reserved, "Reserved").zero(f.reserve_balance == 0).tip(&reserved_tip),
+        ];
+        if let Some((value, tip)) = &covered {
+            figures.push(Figure::new(value, "Covered for").tip(tip));
+        }
+        widgets::figure_row(ui, &figures);
         if let Some(p) = f.reserve_percent {
             widgets::block_gap(ui);
             widgets::kv_list(ui, [("Reserve", RichText::new(format!("{p:.0}% of the balance")))]);
@@ -503,7 +555,12 @@ fn finance_card(ui: &mut Ui, c: &Carrier) {
             widgets::facts(ui, rates.iter().map(|(name, rate)| (*name, RichText::new(rate))));
         }
         widgets::block_gap(ui);
-        widgets::card_bottom(ui, |ui| widgets::footnote(ui, "The journal doesn't record the carrier's upkeep: carrier management's finance screen shows it."));
+        let foot = if covered.is_some() {
+            "The journal doesn't record the upkeep: Covered for works it out from the services running (hover it). Carrier management's finance screen shows the bill itself."
+        } else {
+            "The journal doesn't record the carrier's upkeep: carrier management's finance screen shows it."
+        };
+        widgets::card_bottom(ui, |ui| widgets::footnote(ui, foot));
     });
 }
 
@@ -675,16 +732,19 @@ fn services_panel(ui: &mut Ui, c: &Carrier) {
     });
 }
 
-/// For a screenshot (`--tab carrier-cargo`): the page scrolled to the Cargo panel; `carrier-cargo-edit` opens its editor
-/// on the first commodity too.
+/// For a screenshot: `--tab carrier-top` shows the page from its top (a run keeps the last run's scroll),
+/// `carrier-cargo` scrolls to the Cargo panel, `carrier-cargo-edit` opens its editor on the first commodity too.
 pub fn open_tab(ctx: &egui::Context, name: Option<&str>) {
-    let edit = match name {
-        Some("carrier-cargo") => false,
-        Some("carrier-cargo-edit") => true,
+    let (id, edit) = match name {
+        Some("carrier-top") => (SHOT_TOP, false),
+        Some("carrier-cargo") => (SHOT_CARGO, false),
+        Some("carrier-cargo-edit") => (SHOT_CARGO, true),
         _ => return,
     };
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new(SHOT_CARGO), edit));
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(id), edit));
 }
+
+const SHOT_TOP: &str = "carrier-shot-top";
 
 const SHOT_CARGO: &str = "carrier-shot-cargo";
 
