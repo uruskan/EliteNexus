@@ -20,6 +20,7 @@ use nexus_data::exploration::is_scoopable;
 use nexus_data::names::{compact_credits, group_digits};
 use nexus_journal::companion::GuiFocus;
 use nexus_journal::Timestamp;
+use nexus_model::carrier::timing::COOLDOWN_SECS;
 use nexus_model::carrier::JumpTimer;
 use nexus_model::context::{Activity, Context, Vehicle};
 use nexus_model::location::{surface_bearing, surface_distance};
@@ -418,11 +419,32 @@ impl Docked {
     }
 }
 
+/// A carrier's jump: its countdown, or the cooldown after it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CarrierJump {
+    /// Where it jumps to, or (cooling down) where it jumped.
     pub to: String,
-    /// Unix seconds.
+    /// Unix seconds: the departure, and when it can jump again (the departure or arrival plus the game's usual
+    /// cooldown, [`nexus_model::carrier::timing::COOLDOWN_SECS`]: a fixed figure, the journal doesn't write it).
     pub departs: i64,
+    pub ready: i64,
+    /// Jumped: the cooldown runs.
+    pub cooling: bool,
+    /// Counted from the departure (the journal didn't see the arrival): the cooldown ends a little later.
+    pub estimated: bool,
+}
+
+impl CarrierJump {
+    /// The time that counts down now: to the departure, or to the end of the cooldown.
+    fn left(&self, now: i64) -> i64 {
+        if self.cooling { self.ready - now } else { self.departs - now }
+    }
+
+    /// The countdown as the island says it: "≈" before a cooldown counted from the departure.
+    fn clock(&self, now: i64) -> String {
+        let approx = if self.cooling && self.estimated { "≈" } else { "" };
+        format!("{approx}{}", countdown(self.left(now)))
+    }
 }
 
 /// What [`Inputs::read`] needs besides the model.
@@ -758,12 +780,20 @@ fn read_docked(gs: &GameState, pins: &[Pin]) -> Option<Docked> {
     })
 }
 
+/// The carrier's countdown, or its cooldown: a countdown first, so one carrier's cooldown doesn't hide the other's jump.
 fn read_carrier(gs: &GameState, now: i64) -> Option<CarrierJump> {
     let t = Timestamp(now);
-    gs.carriers(t).into_iter().find_map(|(_, c)| match c.jump_timer(t)? {
-        JumpTimer::Countdown { to, departs: Some(d), .. } => Some(CarrierJump { to, departs: d.0 }),
-        _ => None,
-    })
+    let timers: Vec<CarrierJump> = gs
+        .carriers(t)
+        .into_iter()
+        .filter_map(|(_, c)| match c.jump_timer(t)? {
+            JumpTimer::Countdown { to, departs: Some(d), .. } => Some(CarrierJump { to, departs: d.0, ready: d.0 + COOLDOWN_SECS, cooling: false, estimated: true }),
+            JumpTimer::Cooldown { at, ready, estimated, .. } => Some(CarrierJump { to: at, departs: ready.0 - COOLDOWN_SECS, ready: ready.0, cooling: true, estimated }),
+            JumpTimer::Countdown { departs: None, .. } => None,
+        })
+        .collect();
+    let first = timers.iter().position(|c| !c.cooling).unwrap_or(0);
+    timers.into_iter().nth(first)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -776,6 +806,7 @@ const OPEN_MINING: f64 = 4.0;
 const OPEN_DOCKED: f64 = 6.0;
 const OPEN_TRADE: f64 = 5.0;
 const OPEN_ALERT: f64 = 4.0;
+const OPEN_CARRIER: f64 = 5.0;
 /// It opens by itself at most once every this many seconds.
 const OPEN_GAP: f64 = 2.0;
 /// Within this of a deposit, you've reached it.
@@ -806,6 +837,8 @@ struct Seen {
     at_deposit: bool,
     facing_ship: bool,
     docked: Option<u64>,
+    /// The carrier's timer: cooling down or not.
+    carrier_cooling: Option<bool>,
 }
 
 /// Alerts the island opens for (and XSOverlay shows): the important ones, except sampling progress (the Sampling
@@ -879,12 +912,7 @@ impl Rhythm {
         }
         let Some(card) = card else { return IslandView { next_change: next, ..quiet(keep_minimal) } };
         let opened = self.open.is_some_and(|(m, from, until)| m == card.moment && (from..until).contains(&t));
-        let side = i.carrier.as_ref().filter(|_| card.moment != Moment::Carrier).map(|cj| Side {
-            icon: glyph::ANCHOR,
-            tint: Tint::Indigo,
-            label: "Carrier".into(),
-            value: countdown(cj.departs - i.now),
-        });
+        let side = i.carrier.as_ref().filter(|_| card.moment != Moment::Carrier).map(|cj| carrier_side(cj, i.now));
         if card.expanded.is_some() && (lasting(c, card.moment) || opened) {
             return expanded(card, next);
         }
@@ -934,6 +962,15 @@ impl Rhythm {
             }
             None if c.activity != Activity::Docked => self.seen.docked = None,
             None => {}
+        }
+        // The carrier jumped: its cooldown starts (seen live; a cooldown already running at start doesn't open it).
+        match &i.carrier {
+            Some(cj) => {
+                if self.seen.carrier_cooling.replace(cj.cooling) == Some(false) && cj.cooling {
+                    open = Some((Moment::Carrier, OPEN_CARRIER));
+                }
+            }
+            None => self.seen.carrier_cooling = None,
         }
         // Dropping out of supercruise where a pinned stop is.
         let dropped = self.seen.activity == Some(Activity::Supercruise) && c.activity == Activity::Space;
@@ -1348,12 +1385,54 @@ pub fn countdown(secs: i64) -> String {
     if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
 }
 
+/// The game's usual cooldown, in words.
+fn cooldown_words() -> String {
+    format!("{} min", COOLDOWN_SECS / 60)
+}
+
+/// The carrier beside the island: its countdown, or its cooldown in cyan (the Carrier page's colour for it).
+fn carrier_side(cj: &CarrierJump, now: i64) -> Side {
+    let (label, tint) = if cj.cooling { ("Cooldown", Tint::Cyan) } else { ("Carrier", Tint::Indigo) };
+    Side { icon: glyph::ANCHOR, tint, label: label.into(), value: cj.clock(now) }
+}
+
+/// The carrier's jump: the countdown to departure with the cooldown that follows it, or the cooldown running. The
+/// cooldown's length is the game's usual figure, not something the journal writes, and the card says so.
 fn carrier_card(cj: &CarrierJump, now: i64) -> Card {
-    let compact = Compact {
-        lead: vec![Piece::Glyph(icon(glyph::ANCHOR, Tint::Indigo, 20)), text(format!("Carrier → {}", cj.to), Style::Label, Tint::Dim)],
-        trail: vec![text(countdown(cj.departs - now), Style::Value, Tint::Indigo)],
+    let clock = cj.clock(now);
+    let (compact, top, figure, under, tint) = if cj.cooling {
+        (
+            Compact { lead: vec![Piece::Glyph(icon(glyph::ANCHOR, Tint::Cyan, 20)), text("Carrier cooldown", Style::Label, Tint::Dim)], trail: vec![text(clock.clone(), Style::Value, Tint::Cyan)] },
+            "Carrier cooldown · jumped to",
+            clock,
+            "until it can jump",
+            Tint::Cyan,
+        )
+    } else {
+        (
+            Compact {
+                lead: vec![Piece::Glyph(icon(glyph::ANCHOR, Tint::Indigo, 20)), text(format!("Carrier → {}", cj.to), Style::Label, Tint::Dim)],
+                trail: vec![text(clock.clone(), Style::Value, Tint::Indigo), text(format!("+ {} cooldown", cooldown_words()), Style::Caption, Tint::Dim)],
+            },
+            "Carrier jump to",
+            clock,
+            "to departure",
+            Tint::Indigo,
+        )
     };
-    Card { moment: Moment::Carrier, compact, expanded: None }
+    let right = vec![vec![text(figure, Style::Figure, tint)], vec![text(under, Style::Caption, Tint::Dim)]];
+    let mut rows = vec![Row::Header { lead: Some(icon(glyph::ANCHOR, tint, 30)), top: span(top, Style::Caption, Tint::Dim), bottom: span(cj.to.clone(), Style::Title, Tint::White), right }];
+    if cj.cooling {
+        let how = if cj.estimated { "counted from the departure: it ends a little later" } else { "counted from the arrival" };
+        rows.push(Row::Spread(vec![vec![text(format!("The game's usual {}, {how}", cooldown_words()), Style::Caption, Tint::Dim)]]));
+    } else {
+        rows.push(Row::Spread(vec![
+            vec![text("Then cooldown", Style::Label, Tint::White), text(cooldown_words(), Style::Value, Tint::Cyan)],
+            vec![text("Can jump again in", Style::Caption, Tint::Dim), text(countdown(cj.ready - now), Style::Value, Tint::White)],
+        ]));
+        rows.push(Row::Spread(vec![vec![text("The cooldown is the game's usual figure; the journal doesn't write it", Style::Caption, Tint::Dim)]]));
+    }
+    Card { moment: Moment::Carrier, compact, expanded: Some(Expanded { rows }) }
 }
 
 fn alert_glyph(a: &Alert) -> Glyph {
@@ -1395,7 +1474,7 @@ fn alert_card(a: &Alert) -> Card {
 // Demo moments (`--overlay <moment>`)
 
 /// The moments `--overlay` shows with sample data.
-pub const DEMOS: &[&str] = &["jump", "hyperspace", "arrival", "approach", "sampling", "close", "mining", "trade", "docking", "docked", "carrier", "two", "alert", "quiet"];
+pub const DEMOS: &[&str] = &["jump", "hyperspace", "arrival", "approach", "sampling", "close", "mining", "trade", "docking", "docked", "carrier", "cooldown", "two", "two-cooldown", "alert", "quiet"];
 
 /// A moment with sample data, compact and expanded: what `--overlay <name>` shows. None for an unknown name.
 pub fn demo(name: &str) -> Option<(IslandView, IslandView)> {
@@ -1431,11 +1510,10 @@ pub fn demo(name: &str) -> Option<(IslandView, IslandView)> {
         (compact, expanded)
     };
     let now = 1_000_000;
-    let carrier = CarrierJump { to: "Colonia".into(), departs: now + 7 * 60 + 42 };
+    let carrier = CarrierJump { to: "Colonia".into(), departs: now + 7 * 60 + 42, ready: now + 12 * 60 + 42, cooling: false, estimated: true };
     let card = match name {
         "jump" => jump_card(&jump, &in_game(Activity::Supercruise)),
-        "hyperspace" => jump_card(&jump, &in_game(Activity::Hyperspace)),
-        "arrival" => arrival_card(&Arrival {
+        "hyperspace" => jump_card(&jump, &in_game(Activity::Hyperspace)),        "arrival" => arrival_card(&Arrival {
             system_address: 1,
             system: "Brestla AB-C d1-23".into(),
             scanned: 19,
@@ -1457,7 +1535,7 @@ pub fn demo(name: &str) -> Option<(IslandView, IslandView)> {
             mapping: false,
             mapped_value: 1_200_000,
         }),
-        "sampling" | "two" => sampling_card(&sampling(true)),
+        "sampling" | "two" | "two-cooldown" => sampling_card(&sampling(true)),
         "close" => sampling_card(&sampling(false)),
         "mining" => mining_card(&Mining {
             deposit: Some(Target { label: "Bauxite".into(), dist_m: 1_200, bearing: 237, turn: 30 }),
@@ -1497,6 +1575,7 @@ pub fn demo(name: &str) -> Option<(IslandView, IslandView)> {
             orders: Vec::new(),
         }),
         "carrier" => carrier_card(&carrier, now),
+        "cooldown" => carrier_card(&CarrierJump { to: "Pru Aescs NC-M d7-192".into(), departs: now - 48, ready: now + 252, cooling: true, estimated: true }, now),
         // The pad stays small until you dock; the alert that came with it opened the island.
         "docking" => {
             let (compact, _) = card_views(docking_card(&Pad { station: "Jameson Memorial".into(), number: Some(36) }), None);
@@ -1510,7 +1589,11 @@ pub fn demo(name: &str) -> Option<(IslandView, IslandView)> {
         }
         _ => return None,
     };
-    let side = (name == "two").then(|| Side { icon: glyph::ANCHOR, tint: Tint::Indigo, label: "Carrier".into(), value: countdown(carrier.departs - now) });
+    let side = match name {
+        "two" => Some(carrier_side(&carrier, now)),
+        "two-cooldown" => Some(carrier_side(&CarrierJump { cooling: true, estimated: false, ready: now + 252, ..carrier.clone() }, now)),
+        _ => None,
+    };
     Some(card_views(card, side))
 }
 
@@ -1758,16 +1841,63 @@ mod tests {
     fn a_second_thing_gets_a_side_capsule() {
         let mut r = Rhythm::default();
         let now = 1_000;
-        let i = Inputs { context: ctx(Activity::OnFootPlanet), now, sampling: Some(sampling(2, 129)), carrier: Some(CarrierJump { to: "Colonia".into(), departs: now + 462 }), ..Inputs::default() };
+        let i = Inputs { context: ctx(Activity::OnFootPlanet), now, sampling: Some(sampling(2, 129)), carrier: Some(counting(now)), ..Inputs::default() };
         r.view(&i, false, 0.0);
         let v = r.view(&i, false, 5.0);
         assert_eq!((v.moment, v.size), (Some(Moment::Sampling), Size::Compact));
         let side = v.side.expect("the carrier beside it");
         assert_eq!((side.label.as_str(), side.value.as_str()), ("Carrier", "7:42"));
-        let alone = Inputs { context: ctx(Activity::Supercruise), now, carrier: Some(CarrierJump { to: "Colonia".into(), departs: now + 462 }), ..Inputs::default() };
+        let alone = Inputs { context: ctx(Activity::Supercruise), now, carrier: Some(counting(now)), ..Inputs::default() };
         let v = r.view(&alone, false, 6.0);
         assert_eq!((v.moment, v.side.is_none()), (Some(Moment::Carrier), true));
-        assert_eq!(compact_words(&v), ("Carrier → Colonia".into(), "7:42".into()));
+        assert_eq!(compact_words(&v), ("Carrier → Colonia".into(), "7:42 + 5 min cooldown".into()));
+    }
+
+    fn counting(now: i64) -> CarrierJump {
+        CarrierJump { to: "Colonia".into(), departs: now + 462, ready: now + 462 + COOLDOWN_SECS, cooling: false, estimated: true }
+    }
+
+    /// Alvarrune, forum #54: "Carrier cooldown timer" beside the time to the jump.
+    #[test]
+    fn the_carrier_counts_down_then_its_cooldown_and_opens_when_it_jumps() {
+        let mut r = Rhythm::default();
+        let now = 1_000;
+        let mut i = Inputs { context: ctx(Activity::Supercruise), now, carrier: Some(counting(now)), ..Inputs::default() };
+        let v = r.view(&i, false, 0.0);
+        assert_eq!((v.moment, v.size), (Some(Moment::Carrier), Size::Compact), "a countdown doesn't open it");
+        let card = carrier_card(i.carrier.as_ref().expect("carrier"), now);
+        let rows = &card.expanded.as_ref().expect("open").rows;
+        let Some(Row::Spread(groups)) = rows.get(1) else { panic!("the cooldown after it") };
+        assert_eq!(groups.iter().map(|g| words(g)).collect::<Vec<_>>(), ["Then cooldown 5 min", "Can jump again in 12:42"]);
+        // Departed: the cooldown, counted from the departure (the commander wasn't aboard).
+        i.now = now + 500;
+        i.carrier = Some(CarrierJump { cooling: true, ..counting(now) });
+        let v = r.view(&i, false, 10.0);
+        assert_eq!((v.moment, v.size), (Some(Moment::Carrier), Size::Expanded), "the jump opens it");
+        assert_eq!(compact_words(&v), ("Carrier cooldown".into(), "≈4:22".into()));
+        let Some(Row::Spread(groups)) = v.expanded.as_ref().and_then(|e| e.rows.get(1)) else { panic!("where the figure comes from") };
+        assert_eq!(words(&groups[0]), "The game's usual 5 min, counted from the departure: it ends a little later");
+        assert_eq!(r.view(&i, false, 15.0).size, Size::Compact, "then settles");
+        // Beside something else: the side capsule says which it is.
+        let side = carrier_side(i.carrier.as_ref().expect("carrier"), i.now);
+        assert_eq!((side.label.as_str(), side.value.as_str(), side.tint), ("Cooldown", "≈4:22", Tint::Cyan));
+        // A cooldown already running when the overlay starts doesn't open it.
+        let mut fresh = Rhythm::default();
+        assert_eq!(fresh.view(&i, false, 0.0).size, Size::Compact);
+    }
+
+    #[test]
+    fn reads_the_carriers_countdown_then_its_cooldown_from_the_model() {
+        use nexus_journal::events as ev;
+        let mut gs = GameState::default();
+        let at = |s: &str| Timestamp::parse(s).expect("time");
+        gs.carrier.id = Some(3_716_323_840);
+        gs.carrier.on_jump_request(&ev::CarrierJumpRequest { carrier_id: 3_716_323_840, system_name: "Beta".into(), system_address: 200, departure_time: Some("2026-10-01T10:25:00Z".into()), ..Default::default() }, at("2026-10-01T10:10:00Z"));
+        let cj = read_carrier(&gs, at("2026-10-01T10:20:00Z").0).expect("countdown");
+        assert_eq!((cj.to.as_str(), cj.cooling, cj.departs - at("2026-10-01T10:20:00Z").0, cj.ready - cj.departs), ("Beta", false, 300, COOLDOWN_SECS));
+        let cj = read_carrier(&gs, at("2026-10-01T10:26:00Z").0).expect("cooldown");
+        assert_eq!((cj.cooling, cj.estimated, cj.ready), (true, true, at("2026-10-01T10:30:00Z").0));
+        assert!(read_carrier(&gs, at("2026-10-01T10:31:00Z").0).is_none(), "free to jump");
     }
 
     #[test]
