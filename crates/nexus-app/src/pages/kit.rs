@@ -602,7 +602,58 @@ fn choosing(ui: &mut Ui, st: &mut KitUi) {
                 });
             });
         });
+        c.add(|ui| {
+            widgets::card(ui, "Choices that say what they do", |ui| {
+                label(ui, "Choice tiles: a few side by side, each with what it gains or costs and its price");
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let tile = Vec2::new(((ui.available_width() - 4.0 * 6.0) / 5.0).floor(), 66.0);
+                    for (rating, gain, ink, price, on) in [("E", "\u{2212}28.8 ly", pal::BAD_TEXT, "624 k Cr", false), ("D", "\u{2212}3.0 ly", pal::BAD_TEXT, "2.0 M Cr", false), ("C", "\u{2212}6.6 ly", pal::BAD_TEXT, "2.0 M Cr", false), ("B", "\u{2212}6.6 ly", pal::BAD_TEXT, "2.0 M Cr", false), ("A", "fitted", pal::DIM, "6.1 M Cr", true)] {
+                        if widgets::choice_tile(ui, tile, on, rating, (gain, ink), price).clicked() {
+                            clicked(ui, rating);
+                        }
+                    }
+                });
+                ui.add_space(space::S12);
+                label(ui, "Choice rows: one of a list, its gain at the right, a tick when picked");
+                ui.spacing_mut().item_spacing.y = space::S4;
+                for (name, gain, on) in [("Faster FSD Boot Sequence", "+9.1 ly", false), ("Increased FSD Range", "+26.9 ly", true), ("Shielded FSD", "+8.3 ly", false)] {
+                    if widgets::choice_row(ui, on, name, (gain, pal::GOOD)).clicked() {
+                        clicked(ui, name);
+                    }
+                }
+            });
+        });
     });
+    widgets::page_gap(ui);
+    label(ui, "Figures strip (instruments): figures that stay in view while what they measure is changed; a change in its colour, a figure a pointed-at choice would change in ACCENT_SOFT, the one whose detail is open on CARD_HI");
+    ui.add_space(space::S4);
+    let figure = |label: &str, value: f64, decimals: usize, unit: &str, change: Option<(&str, bool)>, more: &str| widgets::Instrument {
+        label: label.into(),
+        value,
+        decimals,
+        unit: unit.into(),
+        change: change.map(|(t, good)| (t.to_string(), good)),
+        change_note: "against your ship".into(),
+        same: "no change".into(),
+        more: more.into(),
+        ..widgets::Instrument::default()
+    };
+    let mut items = vec![
+        figure("Jump range", 73.2, 1, "ly", Some(("+31.1", true)), "full tank 67.2 · laden 67.2"),
+        figure("Speed", 296.0, 0, "m/s", Some(("\u{2212}1", false)), "boost 370 m/s"),
+        figure("Shields", 308.0, 0, "MJ", None, "kin 40 % · therm \u{2212}20 %"),
+        figure("Armour", 1454.0, 0, "", None, "hull 230 · hardness 55"),
+        figure("Power, deployed", 12.5, 1, "/ 15.3 MW", Some(("+0.2", false)), "82 % · retracted 11.7"),
+        figure("Cost", 26.0, 1, "M Cr", Some(("+4.1", false)), "mass 293.3 t · rebuy 1.3 M"),
+    ];
+    items[0].selected = true;
+    items[1].preview = true;
+    items[1].change_note = "if you pick it".into();
+    items[4].meter = Some((0.82, widgets::neutral()));
+    if let Some(i) = widgets::instruments(ui, "kit", &items) {
+        clicked(ui, &items[i].label);
+    }
 }
 
 /// A text field with its label above and its help, or its error, below.

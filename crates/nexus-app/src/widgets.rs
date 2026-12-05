@@ -4181,6 +4181,208 @@ fn stat_strip(ui: &mut Ui, s: &StatStrip<'_>) {
     crate::layout_dump::frame(ui, "strip", shown.response.rect, shown.inner);
 }
 
+/// An [`instruments`] figure: between `PAGE_TITLE` and `FIGURE`, so six sit side by side; in a narrow strip, [`STAT_VALUE`].
+const INSTRUMENT_VALUE: Role = Role { size: 34.0, line: 40.0, tracking: -0.03, ..role::FIGURE };
+/// The tile width under which an [`instruments`] strip is compact: smaller figures, no last line.
+const INSTRUMENT_COMPACT_BELOW: f32 = 170.0;
+
+/// One figure of an [`instruments`] strip.
+#[derive(Clone, Debug, Default)]
+pub struct Instrument {
+    /// What it is ("Jump range").
+    pub label: String,
+    /// The figure, counted up or down to when it changes, written with `decimals` places; `text` in its place when
+    /// there's no number to show ("None", "Too heavy").
+    pub value: f64,
+    pub decimals: usize,
+    pub text: Option<String>,
+    /// After the figure, smaller and `DIM` ("ly", "/ 15.3 MW").
+    pub unit: String,
+    /// How it changed, with its sign ("+31.1"), and whether that's for the better; none: `same` in `DIM` ("no change").
+    pub change: Option<(String, bool)>,
+    /// After the change, in `DIM`: what it's against ("against your ship").
+    pub change_note: String,
+    pub same: String,
+    /// A 4-pt meter under the change: how full, and its colour ([`neutral`] until a threshold).
+    pub meter: Option<(f32, Color32)>,
+    /// A last line in `DIM`, dropped in a compact strip ("full tank 38.6 · laden 38.6").
+    pub more: String,
+    /// The figure shows what a choice not made yet would do: in `ACCENT_SOFT`.
+    pub preview: bool,
+    /// Its detail is open: on `CARD_HI`.
+    pub selected: bool,
+    pub tip: String,
+}
+
+/// How tall an [`instruments`] strip of `width` with `n` figures is.
+pub fn instruments_height(width: f32, n: usize) -> f32 {
+    if width / n.max(1) as f32 >= INSTRUMENT_COMPACT_BELOW { 144.0 } else { 100.0 }
+}
+
+/// A strip of figures that stays in view while what they measure is changed (Fleet › Plan a loadout): one card, the
+/// figures in equal columns with hairlines between, each its label, the figure (34 pt, its unit `DIM`) counting to a
+/// new value, how it changed in the colour that says which way, an optional meter and a last line. A figure takes a
+/// click (its detail) and is on `CARD_HI` while that is open; while a choice is pointed at, the figures it would change
+/// are in `ACCENT_SOFT`. The one place a card holds more than one big figure: showing them together is its job.
+/// Returns the figure clicked.
+pub fn instruments(ui: &mut Ui, id: &str, items: &[Instrument]) -> Option<usize> {
+    let n = items.len().max(1);
+    let width = ui.available_width();
+    let height = instruments_height(width, n);
+    let compact = width / n as f32 > 0.0 && width / (n as f32) < INSTRUMENT_COMPACT_BELOW;
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+    crate::layout_dump::frame(ui, "strip", rect, rect.shrink(space::S16));
+    let base = egui::Id::new(("instruments", id));
+    let mut clicked = None;
+    if !ui.is_rect_visible(rect) {
+        return None;
+    }
+    ui.painter().rect_filled(rect, corner::CARD, pal::CARD);
+    let tile_w = width / n as f32;
+    let (pad_x, pad_y) = if compact { (space::S12, 10.0) } else { (18.0, space::S16) };
+    let value_role = if compact { STAT_VALUE } else { INSTRUMENT_VALUE };
+    for (i, it) in items.iter().enumerate() {
+        let tile = Rect::from_min_size(Pos2::new(rect.left() + i as f32 * tile_w, rect.top()), Vec2::new(tile_w, height));
+        let resp = ui.interact(tile, base.with(i), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        resp.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, it.selected, &it.label));
+        if resp.clicked() {
+            clicked = Some(i);
+        }
+        let p = ui.painter_at(tile);
+        if it.selected || resp.hovered() {
+            let round = CornerRadius { nw: if i == 0 { 14 } else { 0 }, sw: if i == 0 { 14 } else { 0 }, ne: if i + 1 == n { 14 } else { 0 }, se: if i + 1 == n { 14 } else { 0 } };
+            p.rect_filled(tile, round, if it.selected { pal::CARD_HI } else { pal::CARD_HI.gamma_multiply(0.4) });
+        }
+        if i > 0 {
+            // On the card's own painter: a tile's clip would cut half the line away.
+            ui.painter().vline(tile.left().round(), tile.y_range(), Stroke::new(1.0, pal::CARD_HI));
+        }
+        let room = tile_w - 2.0 * pad_x;
+        let x = tile.left() + pad_x;
+        let mut y = tile.top() + pad_y;
+        let line = |p: &egui::Painter, y: f32, mut job: egui::text::LayoutJob| {
+            job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+            let g = p.layout_job(job);
+            let h = g.size().y;
+            p.galley(Pos2::new(x, y), g, pal::TEXT);
+            h
+        };
+        y += line(&p, y, egui::text::LayoutJob::single_section(it.label.clone(), role::LABEL.format())) + 2.0;
+        // The figure counts to its new value.
+        let ink = if it.preview { pal::ACCENT_SOFT } else { pal::TEXT };
+        let mut job = egui::text::LayoutJob::default();
+        match &it.text {
+            Some(t) => job.append(t, 0.0, value_role.with_color(if it.preview { ink } else { pal::DIM }).format()),
+            None => {
+                let shown = ui.ctx().animate_value_with_time(base.with((i, "v")), it.value as f32, 0.22);
+                // Settled, the exact value: an f32 can't carry every figure's last digit.
+                let v = if (f64::from(shown) - it.value).abs() < 0.5 * 10f64.powi(-(it.decimals as i32)) { it.value } else { f64::from(shown) };
+                job.append(&grouped(v, it.decimals), 0.0, value_role.with_color(ink).format());
+            }
+        }
+        if !it.unit.is_empty() {
+            job.append(&it.unit, if compact { 4.0 } else { 5.0 }, unit_format(ui.ctx(), if compact { CAPTION } else { UNIT }, value_role));
+        }
+        y += line(&p, y, job) + 2.0;
+        let mut job = egui::text::LayoutJob::default();
+        let small = if compact { CAPTION } else { role::SECONDARY };
+        match &it.change {
+            Some((text, good)) => {
+                job.append(text, 0.0, small.semibold().tabular().with_color(if *good { pal::GOOD } else { pal::BAD_TEXT }).format());
+                // A narrow tile has room for the change alone.
+                if !it.change_note.is_empty() && !compact {
+                    job.append(&it.change_note, 5.0, small.format());
+                }
+            }
+            None => job.append(&it.same, 0.0, small.format()),
+        }
+        y += line(&p, y, job);
+        if let Some((frac, fill)) = it.meter {
+            y += 6.0;
+            let track = Rect::from_min_size(Pos2::new(x, y), Vec2::new(room, 4.0));
+            p.rect_filled(track, CornerRadius::same(2), pal::CARD_HI);
+            p.rect_filled(Rect::from_min_size(track.min, Vec2::new(room * frac.clamp(0.0, 1.0), 4.0)), CornerRadius::same(2), fill);
+            y += 4.0;
+        }
+        if !compact && !it.more.is_empty() {
+            line(&p, y + 4.0, egui::text::LayoutJob::single_section(it.more.clone(), CAPTION.format()));
+        }
+        if !it.tip.is_empty() {
+            resp.on_hover_text(&it.tip);
+        }
+    }
+    clicked
+}
+
+/// A choice as a tile, one of a few side by side (a module's ratings E to A): `title` large (20 pt), under it what
+/// picking it gains or costs (`gain`, in the colour that says which way; `DIM` for "fitted") and a last line in `DIM`
+/// (its price). `CARD_HI`, a step lighter under the pointer; the one picked on `ACCENT_BG` with the accent's ring.
+pub fn choice_tile(ui: &mut Ui, size: Vec2, selected: bool, title: &str, gain: (&str, Color32), under: &str) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    resp.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, ui.is_enabled(), selected, title));
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter_at(rect);
+        let fill = if selected { pal::ACCENT_BG } else if resp.hovered() { pal::CONTROL } else { pal::CARD_HI };
+        p.rect_filled(rect, corner::CALLOUT, fill);
+        if selected {
+            p.rect_stroke(rect, corner::CALLOUT, Stroke::new(2.0, pal::ACCENT), egui::StrokeKind::Inside);
+        }
+        let fit = |text: &str, r: Role| {
+            let mut job = egui::text::LayoutJob::single_section(text.to_owned(), r.format());
+            job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 6.0);
+            p.layout_job(job)
+        };
+        let lines = [fit(title, role::HEADING), fit(gain.0, CAPTION.tabular().with_color(gain.1)), fit(under, CAPTION.tabular())];
+        let total: f32 = lines.iter().filter(|g| !g.is_empty()).map(|g| g.size().y).sum();
+        let mut y = rect.center().y - total / 2.0;
+        for g in lines {
+            if g.is_empty() {
+                continue;
+            }
+            let h = g.size().y;
+            p.galley(Pos2::new(rect.center().x - g.size().x / 2.0, y), g, pal::TEXT);
+            y += h;
+        }
+    }
+    resp
+}
+
+/// A choice as a row, one of a list (a blueprint, a kind of module): its `name` in 14 pt SemiBold at the left, `value`
+/// at the right in the colour that says what it does ("+26.9 ly" in `GOOD`), a tick after it when picked. As a
+/// [`choice_tile`]: `CARD_HI`, lighter under the pointer, `ACCENT_BG` with the accent's ring when picked.
+pub fn choice_row(ui: &mut Ui, selected: bool, name: &str, value: (&str, Color32)) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    resp.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, ui.is_enabled(), selected, name));
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter_at(rect);
+        let fill = if selected { pal::ACCENT_BG } else if resp.hovered() { pal::CONTROL } else { pal::CARD_HI };
+        p.rect_filled(rect, corner::CALLOUT, fill);
+        if selected {
+            p.rect_stroke(rect, corner::CALLOUT, Stroke::new(2.0, pal::ACCENT), egui::StrokeKind::Inside);
+        }
+        let mut right = rect.right() - space::S12;
+        if selected {
+            let g = p.layout_no_wrap(egui_phosphor::regular::CHECK.to_owned(), FontId::proportional(14.0), pal::DIM);
+            right -= g.size().x;
+            p.galley(Pos2::new(right, rect.center().y - g.size().y / 2.0), g, pal::DIM);
+            right -= space::S8;
+        }
+        if !value.0.is_empty() {
+            let g = p.layout_no_wrap(value.0.to_owned(), role::SECONDARY.tabular().font(), value.1);
+            right -= g.size().x;
+            p.galley(Pos2::new(right, rect.center().y - g.size().y / 2.0), g, value.1);
+            right -= space::S8;
+        }
+        let mut job = egui::text::LayoutJob::single_section(name.to_owned(), role::BODY.semibold().format());
+        job.wrap = egui::text::TextWrapping::truncate_at_width((right - rect.left() - space::S12).max(20.0));
+        let g = p.layout_job(job);
+        p.galley(Pos2::new(rect.left() + space::S12, rect.center().y - g.size().y / 2.0), g, pal::TEXT);
+    }
+    resp
+}
+
 /// A [`facts`] grid's value: 13 pt Medium.
 const FACT_VALUE: Role = Role { weight: Weight::Medium, color: pal::TEXT, ..role::SECONDARY };
 
