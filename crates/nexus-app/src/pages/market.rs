@@ -4593,10 +4593,6 @@ pub fn show_hotspots(ui: &mut Ui, gs: &GameState, svc: &MarketService, st: &mut 
     opened || st.tab != tab
 }
 
-/// What Ring hotspots searches, before its first search: the counterpart of the note on Mining › Where to mine
-/// (Rhino), so the two finders on one page don't read as the same thing.
-const HOTSPOTS_INTRO: &str = "Planetary rings with hotspots, for mining from your ship, from Elite Nexus's own database: the ring scans (DSS) commanders share over the live feed, your own, and a Spansh dump if you imported one. For bodies to mine on with the Rhino, use Where to mine (Rhino).";
-
 /// Mining hotspots (`Market.dc.html`'s anatomy): which commodity, how many hotspots one ring needs and how far, in a card
 /// that ends with Find hotspots; what the results are under it; the rings with hotspots of it, nearest first, and where
 /// it sells best within twice that distance, each in a table card; where hotspots come from at the end. The search
@@ -4658,7 +4654,7 @@ fn hotspots_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, h
         st.hotspots_for = p.hotspot_signal.clone();
     }
     let busy = st.hotspots.busy() || st.hotspot_prices.busy();
-    let notes = ["Hotspots come from the ring scans (DSS) commanders share over the live feed, and your own. For galaxy-wide searches use Navigation › Spansh.".to_string()];
+    let notes = ["Hotspots come from Elite Nexus's own database on this PC, not Spansh: the ring scans (DSS) commanders share over the live feed, your own, and a Spansh dump if you imported one. A ring nobody has mapped, or whose scan never reached Elite Nexus, isn't listed.".to_string()];
     const FINDING: &str = "Finding hotspots";
     let rings = match &st.hotspots.last {
         None if busy => {
@@ -4666,12 +4662,12 @@ fn hotspots_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, h
             return None;
         }
         None => {
-            widgets::results_note(ui, "mining.hotspots-start", HOTSPOTS_INTRO, "", "");
+            // What it finds and from where, so it doesn't read as Where to mine (Rhino), the page's other finder.
             message_card(
                 ui,
                 icon::DIAMOND,
                 "Find mining hotspots",
-                "Pick a commodity and press Find hotspots: the rings with hotspots of it, nearest first, and where it sells best within twice that distance, with prices up to 72 h old.",
+                "Pick a commodity and press Find hotspots: the rings with hotspots of it, for mining from your ship, nearest first, and where it sells best within twice that distance, with prices up to 72 h old. It searches Elite Nexus's own database; for planets to mine with the Rhino, use Where to mine (Rhino).",
             );
             if !notes.is_empty() {
                 widgets::page_gap(ui);

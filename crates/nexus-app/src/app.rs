@@ -203,12 +203,10 @@ impl NexusApp {
         let live_run = ov.journal_dir.is_none() && shot.is_none();
         let sync = if live_run { crate::sync::SyncService::start(&core, &settings.accounts, &data_dir, rt.handle()) } else { crate::sync::SyncService::disabled() };
         let shots = if live_run { crate::screenshots::ScreenshotService::start(&core, &settings.screenshots, &cc.egui_ctx) } else { crate::screenshots::ScreenshotService::disabled() };
-        // Mining hotspots was a Market tab: left open there, it opens on the Mining page now (the Market page itself
-        // opens on Find commodity).
-        let hotspots_left_open = settings.market.tab == pages::market::Tab::Hotspots && page == Page::Market;
-        let page = if hotspots_left_open { Page::Mining } else { page };
         let mut mining_ui = pages::mining::MiningUi::new(ov.tab.as_deref(), shot.is_some());
-        if hotspots_left_open && ov.tab.is_none() {
+        let moved = hotspots_moved(&settings.market, page, start_page.is_some() || ov.tab.is_some());
+        let page = if moved { Page::Mining } else { page };
+        if moved {
             mining_ui.tab = pages::mining::Tab::Hotspots;
         }
         let mut market_ui = pages::market::MarketUi::new(settings.market.clone());
@@ -1939,6 +1937,14 @@ fn page_heading(page: Page, gs: &nexus_model::GameState) -> (String, String) {
     (page.label().to_string(), sub)
 }
 
+/// Whether this start opens Mining › Ring hotspots in place of the Market page: Mining hotspots was a Market tab, and a
+/// commander who left the app on it finds it on the Mining page now (the Market page itself opens on Find commodity,
+/// and the prefs saved after that no longer hold the old tab, so it happens once). `saved_page`: the page the app
+/// starts on; `asked`: a page or tab named on the command line, which is left alone.
+fn hotspots_moved(market: &pages::market::MarketPrefs, saved_page: Page, asked: bool) -> bool {
+    !asked && saved_page == Page::Market && market.tab == pages::market::Tab::Hotspots
+}
+
 /// The line under a page's title that doesn't depend on the commander.
 fn page_about(page: Page) -> &'static str {
     match page {
@@ -2308,6 +2314,21 @@ mod tests {
         // Reload journals or another journal folder: the app forgets the count.
         last = None;
         assert!(!jumped(&mut last, "F1", 5000), "another folder's journals, with more jumps");
+    }
+
+    /// A saved Market "Hotspots" tab opens Mining › Ring hotspots once: the prefs the Market page then keeps (and
+    /// saves) no longer hold it. A page or tab asked for on the command line, or another saved page, is left alone.
+    #[test]
+    fn a_saved_hotspots_tab_opens_mining_once() {
+        use super::Page;
+        use crate::pages::market::{MarketPrefs, MarketUi, Tab};
+        let saved = MarketPrefs { tab: Tab::Hotspots, ..Default::default() };
+        assert!(super::hotspots_moved(&saved, Page::Market, false));
+        assert!(!super::hotspots_moved(&saved, Page::Market, true), "--page Market stays on Market");
+        assert!(!super::hotspots_moved(&saved, Page::Exploration, false));
+        let kept = MarketUi::new(saved).prefs;
+        assert_eq!(kept.tab, Tab::Commodity);
+        assert!(!super::hotspots_moved(&kept, Page::Market, false), "the next start opens Market as saved");
     }
 
     /// How many rows of tabs the Roomy header gives Market's 10 tabs `w` wide, and how far down the content starts

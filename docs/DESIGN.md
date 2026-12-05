@@ -460,7 +460,8 @@ order, each step its own change:
      Placing rigs as a `figure_row` of rigs over widths; Surface mining sites as a `filter_card` (Gave, a `select`)
      over a `results_line` and a panel whose table has `NameCell`s and tags that wrap with the note under them; Previous
      sessions as a table. Where to mine (Rhino) is Ring hotspots' sibling, on the same page; each says before its
-     first search what it finds and from where (a `results_note`), so the two finders don't read as one: one `filter_card` (Search, a `segmented`,
+     first search what it finds and from where (Where to mine in its `results_note`, Ring hotspots in its empty
+     state's text), so the two finders don't read as one: one `filter_card` (Search, a `segmented`,
      first; the ground as `select`s; Off the line and Stops as `whole_field`s stepping through the old picks up to
      Spansh's limits, so Options is gone; Sort once there are results; the material's grounds as pills on a row of
      their own after Search), a `results_line` with the count and Spansh's time, Bodies and Stops as panels with

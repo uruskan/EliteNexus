@@ -25,7 +25,7 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ### Changed
 
-- **Mining hotspots moved to the Mining page** (asked for by nhok0169 on GitHub): Market › Mining hotspots is now
+- **Mining hotspots moved to the Mining page** (GitHub issue #4, asked for by nhok0169): Market › Mining hotspots is now
   Mining › Ring hotspots, beside the Rhino's Where to mine, now called Where to mine (Rhino). The search, its results,
   the pins and the links to a buyer's market work as before, and a "where to get it" panel's Ring hotspots link opens
   it there. Each finder now says before its first search what it finds and from where: Ring hotspots, rings for
