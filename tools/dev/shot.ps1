@@ -59,7 +59,8 @@
 #        switched on (give Fights near you -Delay 5: a journal's systems reach the galaxy database
 #        after the first query, so a fresh data folder needs a second run).
 #        With -Page Bgs: merits-table shows Merits by day as its table.
-#        With -Page Settings: display scrolls to the Display card (Hide explanations, Show closed texts again).
+#        With -Page Settings: display scrolls to the Display card (Hide explanations, Show closed texts again);
+#        voice scrolls to Voice's Speak these with its first group (Exploration) open.
 #        With -Page Accounts: sync shows every service switched on with sample states (an upload
 #        accepted, one paused, an error, Inara's key confirmed), from a copy never saved or applied.
 #        On any page: welcome shows the first-run welcome sheet (a fresh data folder hasn't seen it).

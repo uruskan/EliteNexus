@@ -1,4 +1,4 @@
-//! Which scanned bodies raise an exploration alert and with which spoken line (NetworX, Frontier
+//! Which scanned bodies raise an exploration alert, with which topics and which spoken line (NetworX, Frontier
 //! Forums: a gas giant was spoken at "worth 10k credits", an Earth-like world or a high metal content world was
 //! not). Made-up journal lines, as the FSS and the discovery scan write them.
 //!
@@ -9,7 +9,7 @@
 //! alert never read: it counted from a fixed 1 M Cr.
 
 use nexus_journal::{raw::scan_line, Event, EventCtx};
-use nexus_model::{Alert, Alerts, Model, Priority};
+use nexus_model::{Alert, Alerts, Model, Priority, Topic};
 
 fn feed(model: &mut Model, lines: &[String], high_value: i64) -> Vec<Alert> {
     let mut alerts = Alerts::live().with_high_value(high_value);
@@ -60,9 +60,8 @@ const BODIES: &[(&str, &str, f64)] = &[
     ("Metal rich body", "", 1.0),
 ];
 
-/// A body's outcome: the scan's alert as what its title says and its spoken line, the alerts from mapping, its mapped
-/// value.
-type Row = (Option<(String, String)>, usize, i64);
+/// A body's outcome: the scan's alert as its topics and spoken line, the alerts from mapping, its mapped value.
+type Row = (Option<(Vec<Topic>, String)>, usize, i64);
 
 /// Each body scanned (FSS), then mapped.
 fn run(scan_type: &str, high_value: i64) -> Vec<Row> {
@@ -80,22 +79,23 @@ fn run(scan_type: &str, high_value: i64) -> Vec<Row> {
                 assert_eq!(a.priority, Priority::High, "{class}");
             }
             let value = m.active().expect("commander").exploration.systems[&100].bodies[&id].value.mapped;
-            (fss.first().map(|a| (a.title.split_once(": ").map_or(a.title.clone(), |x| x.1.to_string()), a.speech.clone().unwrap_or_default())), dss.len(), value)
+            (fss.first().map(|a| (a.topics().collect(), a.speech.clone().unwrap_or_default())), dss.len(), value)
         })
         .collect()
 }
 
-fn topics(r: &[Row]) -> Vec<Option<&str>> {
-    r.iter().map(|x| x.0.as_ref().map(|a| a.0.as_str())).collect()
+fn topics(r: &[Row]) -> Vec<Option<Vec<Topic>>> {
+    r.iter().map(|x| x.0.as_ref().map(|a| a.0.clone())).collect()
 }
 
 #[test]
 fn which_worlds_are_announced() {
+    use Topic::{HighValue as Hv, LifeGiant as Life, NotableWorld as Kind};
     // At the default 1 M Cr, as NetworX has it.
     let r = run("Detailed", 1_000_000);
     assert_eq!(
         topics(&r),
-        [None, None, Some("Gas giant with life"), Some("Earth-like world, High value"), Some("Water world, High value"), Some("Water world, Terraformable, High value"), Some("Ammonia world, High value"), None, Some("Terraformable, High value"), None]
+        [None, None, Some(vec![Life]), Some(vec![Kind, Hv]), Some(vec![Kind, Hv]), Some(vec![Kind, Hv]), Some(vec![Kind, Hv]), None, Some(vec![Kind, Hv]), None]
     );
     // The gas giant with life that NetworX heard, and an Earth-like world, which is announced too.
     assert_eq!(r[2].0.as_ref().map(|a| a.1.as_str()), Some("Gas giant with life. Worth about 13 thousand credits when mapped."));
@@ -113,11 +113,11 @@ fn which_worlds_are_announced() {
     let low = run("Detailed", 200_000);
     assert_eq!(
         topics(&low),
-        [None, Some("High value"), Some("Gas giant with life"), Some("Earth-like world, High value"), Some("Water world, High value"), Some("Water world, Terraformable, High value"), Some("Ammonia world, High value"), Some("High value"), Some("Terraformable, High value"), Some("High value")]
+        [None, Some(vec![Hv]), Some(vec![Life]), Some(vec![Kind, Hv]), Some(vec![Kind, Hv]), Some(vec![Kind, Hv]), Some(vec![Kind, Hv]), Some(vec![Hv]), Some(vec![Kind, Hv]), Some(vec![Hv])]
     );
     assert_eq!(low[7].0.as_ref().map(|a| a.1.as_str()), Some("High value. Worth about 205 thousand credits when mapped."));
 
     // At 5 M Cr an Earth-like world worth 4.4 M is still announced for its kind, no longer as high value.
     let high = run("Detailed", 5_000_000);
-    assert_eq!(high[3].0.as_ref().map(|a| (a.0.clone(), a.1.as_str())), Some(("Earth-like world".to_string(), "Earth-like world. Worth about 4.4 million credits when mapped.")));
+    assert_eq!(high[3].0.as_ref().map(|a| (a.0.clone(), a.1.as_str())), Some((vec![Kind], "Earth-like world. Worth about 4.4 million credits when mapped.")));
 }

@@ -1,6 +1,6 @@
 //! `GameState` (one commander) and `Model` (all commanders found in the journals).
 
-use crate::alerts::{Alert, AlertKind, Alerts, Priority};
+use crate::alerts::{Alert, AlertKind, Alerts, Priority, Topic};
 use crate::bgs::{Bgs, BgsKind, Here};
 use crate::carrier::{Carrier, CarrierKind};
 use crate::colonisation::Colonisation;
@@ -277,7 +277,7 @@ impl GameState {
                         let text = format!("{} rank: {}", k.label(), k.name_of(v));
                         self.feed(ts, "Promotion", text.clone());
                         alerts.push_with(|| {
-                            Alert::new(ts, AlertKind::Commander, Priority::Normal, "Promotion!")
+                            Alert::new(ts, AlertKind::Commander, Priority::Normal, "Promotion!").about(Topic::Promotion)
                                 .detail(text.clone())
                                 .speak(format!("Congratulations commander. {text}"))
                         });
@@ -391,7 +391,7 @@ impl GameState {
                 self.feed_in(ts, "FSDJump", &format!("Jumped {dist:.2} ly to "), &a.star_system, &pop);
                 let star = self.pending_star_class.as_ref().filter(|(s, _)| *s == a.star_system).map(|(_, c)| nexus_data::exploration::star_description(c));
                 alerts.push_with(|| {
-                    Alert::new(ts, AlertKind::Navigation, Priority::Low, format!("Arrived in {}", a.star_system))
+                    Alert::new(ts, AlertKind::Navigation, Priority::Low, format!("Arrived in {}", a.star_system)).about(Topic::Arrived)
                         .detail(format!("{}{}", star.clone().unwrap_or_default(), if a.population > 0 { format!(" · population {}", compact_credits(a.population as i64)) } else { " · uninhabited".into() }))
                         .speak(match &star {
                             Some(s) => format!("Arrived in {}. {s}.", a.star_system),
@@ -470,7 +470,7 @@ impl GameState {
                 let station = station_name(&d.station_name, d.station_name_localised.as_deref());
                 self.location.docking = None;
                 self.feed(ts, "DockingDenied", format!("Docking denied at {station}: {reason}"));
-                alerts.push_with(|| Alert::new(ts, AlertKind::Navigation, Priority::Normal, "Docking denied").detail(format!("{station}: {reason}")));
+                alerts.push_with(|| Alert::new(ts, AlertKind::Navigation, Priority::Normal, "Docking denied").about(Topic::Docking).detail(format!("{station}: {reason}")));
             }
             Event::DockingGranted(d) => {
                 let station = station_name(&d.station_name, d.station_name_localised.as_deref());
@@ -480,7 +480,7 @@ impl GameState {
                     None => station,
                 };
                 self.feed(ts, "DockingGranted", format!("Docking granted: {detail}"));
-                alerts.push_with(|| Alert::new(ts, AlertKind::Navigation, Priority::Normal, "Docking granted").detail(detail));
+                alerts.push_with(|| Alert::new(ts, AlertKind::Navigation, Priority::Normal, "Docking granted").about(Topic::Docking).detail(detail));
             }
             Event::DockingCancelled(_) | Event::DockingTimeout(_) => self.location.docking = None,
             Event::ApproachBody(b) => {
@@ -507,7 +507,7 @@ impl GameState {
                         let n = site.key.location.unwrap_or_default();
                         let mined: Vec<String> = site.by_tonnes().iter().take(2).map(|(c, tonnes)| format!("{tonnes} t {c}")).collect();
                         let mined = mined.join(", ");
-                        Alert::new(ts, AlertKind::Mining, Priority::Low, format!("Back at mining location {n}"))
+                        Alert::new(ts, AlertKind::Mining, Priority::Low, format!("Back at mining location {n}")).about(Topic::MiningSite)
                             .detail(format!("You refined {mined} here ({})", site.last.to_local_string("%d %b")))
                             .speak(format!("Mining location {n}. You refined {mined} here before."))
                     });
@@ -625,7 +625,7 @@ impl GameState {
                 let what = ride.map_or_else(|| "Ship destroyed".to_string(), |r| format!("Died aboard {r}"));
                 self.feed(ts, "Died", format!("{what}{}", if killers.is_empty() { String::new() } else { format!(" by {}", killers.join(", ")) }));
                 alerts.push_with(|| {
-                    Alert::new(ts, AlertKind::Combat, Priority::Critical, what.clone())
+                    Alert::new(ts, AlertKind::Combat, Priority::Critical, what.clone()).about(Topic::Destroyed)
                         .detail(format!("Unsold data lost: about {} Cr", compact_credits(lost)))
                 });
             }
@@ -634,7 +634,7 @@ impl GameState {
                 let who = i.interdictor.clone().unwrap_or_else(|| "unknown".into());
                 self.feed(ts, "Interdicted", format!("Interdicted by {who}"));
                 alerts.push_with(|| {
-                    Alert::new(ts, AlertKind::Combat, Priority::High, "Interdiction")
+                    Alert::new(ts, AlertKind::Combat, Priority::High, "Interdiction").about(Topic::Interdicted)
                         .detail(format!("By {who}{}", if i.is_player { " (player)" } else { "" }))
                 });
             }
@@ -643,7 +643,7 @@ impl GameState {
                 self.fleet.on_hull_damage(h);
                 if h.health < 0.25 && h.player_pilot.unwrap_or(true) {
                     alerts.push_with(|| {
-                        Alert::new(ts, AlertKind::Combat, Priority::Critical, "Hull critical")
+                        Alert::new(ts, AlertKind::Combat, Priority::Critical, "Hull critical").about(Topic::HullCritical)
                             .detail(format!("Hull at {:.0}%", h.health * 100.0))
                             .speak("Warning. Hull integrity critical.")
                     });
@@ -743,7 +743,7 @@ impl GameState {
                 self.exploration.on_fss_discovery(f, ts);
                 self.feed(ts, "FSSDiscoveryScan", format!("Honk: {} bodies, {} non-body signals", f.body_count, f.non_body_count));
                 alerts.push_with(|| {
-                    Alert::new(ts, AlertKind::Exploration, Priority::Low, format!("{} bodies detected", f.body_count))
+                    Alert::new(ts, AlertKind::Exploration, Priority::Low, format!("{} bodies detected", f.body_count)).about(Topic::BodiesFound)
                         .detail(format!("{} non-body signals", f.non_body_count))
                         .speak(format!("Discovery scan: {} bodies.", f.body_count))
                 });
@@ -753,7 +753,7 @@ impl GameState {
                 let value = filed.and_then(|a| self.exploration.systems.get(&a)).map(|s| s.value()).unwrap_or(0);
                 self.feed(ts, "FSSAllBodiesFound", format!("{}: all {} bodies found", f.system_name, f.count));
                 alerts.push_with(|| {
-                    Alert::new(ts, AlertKind::Exploration, Priority::Low, "System scan complete")
+                    Alert::new(ts, AlertKind::Exploration, Priority::Low, "System scan complete").about(Topic::SystemScanned)
                         .detail(format!("{} bodies, ~{} Cr", f.count, compact_credits(value)))
                 });
             }
@@ -786,7 +786,7 @@ impl GameState {
                     let name = c.name_localised.clone().unwrap_or_else(|| c.name.clone());
                     self.feed(ts, "CodexEntry", format!("New codex entry: {name}"));
                     alerts.push_with(|| {
-                        Alert::new(ts, AlertKind::Exploration, Priority::Normal, "New codex entry")
+                        Alert::new(ts, AlertKind::Exploration, Priority::Normal, "New codex entry").about(Topic::CodexEntry)
                             .detail(format!("{name} ({})", c.region_localised.clone().unwrap_or_default()))
                     });
                 }
@@ -882,7 +882,7 @@ impl GameState {
                 if let Some(m) = p.motherlode_material_localised.as_ref().or(p.motherlode_material.as_ref()) {
                     let m = m.clone();
                     alerts.push_with(|| {
-                        Alert::new(ts, AlertKind::Mining, Priority::High, "Motherlode!")
+                        Alert::new(ts, AlertKind::Mining, Priority::High, "Motherlode!").about(Topic::Motherlode)
                             .detail(format!("{m} core ({})", p.content_localised.clone().unwrap_or_default()))
                             .speak(format!("Motherlode detected. {m}."))
                     });
@@ -891,7 +891,7 @@ impl GameState {
                         let name = best.name_localised.clone().unwrap_or_else(|| best.name.clone());
                         let prop = best.proportion;
                         alerts.push_with(|| {
-                            Alert::new(ts, AlertKind::Mining, Priority::Normal, "Rich asteroid")
+                            Alert::new(ts, AlertKind::Mining, Priority::Normal, "Rich asteroid").about(Topic::RichAsteroid)
                                 .detail(format!("{name} {prop:.0}%"))
                                 .speak(format!("{name}, {prop:.0} percent"))
                         });
@@ -1048,7 +1048,7 @@ impl GameState {
                     let text = format!("{} — return to {}", m.title, m.destination_station.clone().unwrap_or_else(|| m.faction.clone()));
                     self.feed(ts, "MissionRedirected", text.clone());
                     alerts.push_with(|| {
-                        Alert::new(ts, AlertKind::Missions, Priority::Normal, "Mission objective complete").detail(text)
+                        Alert::new(ts, AlertKind::Missions, Priority::Normal, "Mission objective complete").about(Topic::ObjectiveDone).detail(text)
                     });
                 }
             }
@@ -1060,7 +1060,7 @@ impl GameState {
                     if let Some(m) = self.missions.active.get(&id) {
                         let text = format!("{} for {}", m.title, m.faction);
                         alerts.push_with(|| {
-                            Alert::new(ts, AlertKind::Missions, Priority::High, "Massacre mission complete")
+                            Alert::new(ts, AlertKind::Missions, Priority::High, "Massacre mission complete").about(Topic::MassacreDone)
                                 .detail(text.clone())
                                 .speak("Massacre mission complete.")
                         });
@@ -1107,7 +1107,7 @@ impl GameState {
                 let when = r.departure_time.as_deref().and_then(Timestamp::parse).map(|t| t.to_local_string("%H:%M")).unwrap_or_default();
                 self.feed_in(ts, "CarrierJumpRequest", &format!("{what} jump to "), &r.system_name, &format!(" at {when}"));
                 alerts.push_with(|| {
-                    Alert::new(ts, AlertKind::Carrier, Priority::Normal, format!("{what} jump scheduled"))
+                    Alert::new(ts, AlertKind::Carrier, Priority::Normal, format!("{what} jump scheduled")).about(Topic::CarrierJump)
                         .detail(format!("{} — departs {}", r.system_name, when))
                 });
             }
@@ -1251,13 +1251,13 @@ impl GameState {
             .unwrap_or(1.0);
         if matches!(class, "N" | "H") || class.starts_with('D') {
             alerts.push_with(|| {
-                Alert::new(ts, AlertKind::Navigation, Priority::Normal, format!("Next: {desc}"))
+                Alert::new(ts, AlertKind::Navigation, Priority::Normal, format!("Next: {desc}")).about(Topic::StarAhead)
                     .detail(system.to_string())
                     .speak(format!("Caution, {desc} ahead."))
             });
         } else if !scoopable && fuel_frac < 0.5 {
             alerts.push_with(|| {
-                Alert::new(ts, AlertKind::Navigation, Priority::High, "Next star is not scoopable")
+                Alert::new(ts, AlertKind::Navigation, Priority::High, "Next star is not scoopable").about(Topic::NotScoopable)
                     .detail(format!("{system} — {desc}; fuel {:.0}%", fuel_frac * 100.0))
                     .speak("Warning. Next star is not scoopable.")
             });
@@ -1304,6 +1304,11 @@ impl GameState {
             .filter(|t| matches!(t, Interest::EarthLike | Interest::WaterWorld | Interest::AmmoniaWorld | Interest::Terraformable | Interest::GasGiantLife))
             .map(|t| t.label())
             .collect();
+        let kind = if tags.contains(&Interest::GasGiantLife) {
+            Some(Topic::LifeGiant)
+        } else {
+            (!labels.is_empty()).then_some(Topic::NotableWorld)
+        };
         let high = body.value.mapped.max(body.value.current) >= alerts.high_value;
         if high {
             labels.push(Interest::HighValue.label());
@@ -1312,8 +1317,12 @@ impl GameState {
             let short = body.short_name(&sys.name).to_string();
             let label = labels.join(", ");
             let value = body.value.mapped;
+            let mut a = Alert::new(ts, AlertKind::Exploration, Priority::High, format!("{short}: {label}")).about(kind.unwrap_or(Topic::HighValue));
+            if high {
+                a = a.also(Topic::HighValue);
+            }
             alerts.push(
-                Alert::new(ts, AlertKind::Exploration, Priority::High, format!("{short}: {label}"))
+                a
                     .detail(format!(
                         "Mapped value ~{} Cr{}",
                         compact_credits(value),
@@ -1349,14 +1358,14 @@ impl GameState {
                 b.genuses.iter().map(|g| g.genus_localised.clone().unwrap_or_else(|| g.genus.clone())).collect();
             self.feed(ts, "SAASignalsFound", format!("{short}: {}", genera.join(", ")));
             alerts.push_with(|| {
-                Alert::new(ts, AlertKind::Exobiology, if expected >= 20_000_000 { Priority::High } else { Priority::Normal }, format!("{short}: {bio} biological"))
+                Alert::new(ts, AlertKind::Exobiology, if expected >= 20_000_000 { Priority::High } else { Priority::Normal }, format!("{short}: {bio} biological")).about(Topic::BioGenera)
                     .detail(format!("{}{}", genera.join(", "), if expected > 0 { format!(" · ≈{} Cr", compact_credits(expected)) } else { String::new() }))
                     .speak(if expected > 0 { format!("{} genera mapped. Worth about {}.", genera.len(), spoken_credits(expected)) } else { format!("{} genera mapped.", genera.len()) })
             });
         } else {
             self.feed(ts, "FSSBodySignals", format!("{short}: {bio} biological signals"));
             alerts.push_with(|| {
-                Alert::new(ts, AlertKind::Exobiology, if expected >= 20_000_000 { Priority::High } else { Priority::Normal }, format!("{short}: {bio} biological signals"))
+                Alert::new(ts, AlertKind::Exobiology, if expected >= 20_000_000 { Priority::High } else { Priority::Normal }, format!("{short}: {bio} biological signals")).about(Topic::BioSignals)
                     .detail(if likely.is_empty() { String::new() } else { format!("Likely {} · ≈{} Cr", likely.join(", "), compact_credits(expected)) })
                     .speak(if expected > 0 { format!("{bio} biological signals on {}. Likely worth {}.", spoken_body(&short), spoken_credits(expected)) } else { format!("{bio} biological signals on {}", spoken_body(&short)) })
             });
@@ -1410,7 +1419,7 @@ impl GameState {
                 let range = self.exobio.current.as_ref().and_then(|c| c.colony_range_m);
                 self.feed(ts, "ScanOrganic", format!("Sample 1/3: {species}"));
                 alerts.push_with(|| {
-                    let mut a = Alert::new(ts, AlertKind::Exobiology, Priority::Normal, format!("{species}: sample 1 of 3"));
+                    let mut a = Alert::new(ts, AlertKind::Exobiology, Priority::Normal, format!("{species}: sample 1 of 3")).about(Topic::FirstSample);
                     if let Some(r) = range {
                         a = a.detail(format!("Move at least {r} m before the next sample")).speak(format!("Sample one logged. Move {r} metres."));
                     }
@@ -1419,7 +1428,7 @@ impl GameState {
             }
             ScanOutcome::Progress(n) => {
                 self.feed(ts, "ScanOrganic", format!("Sample {n}/3: {species}"));
-                alerts.push_with(|| Alert::new(ts, AlertKind::Exobiology, Priority::Low, format!("{species}: sample {n} of 3")));
+                alerts.push_with(|| Alert::new(ts, AlertKind::Exobiology, Priority::Low, format!("{species}: sample {n} of 3")).about(Topic::LaterSample));
             }
             ScanOutcome::Completed(rec) => {
                 self.session.organics_analysed += 1;
@@ -1427,7 +1436,7 @@ impl GameState {
                 let payout = rec.expected_payout();
                 self.feed(ts, "ScanOrganic", format!("Analysed {species}: ~{} Cr", compact_credits(payout)));
                 alerts.push_with(|| {
-                    Alert::new(ts, AlertKind::Exobiology, Priority::High, format!("Analysis complete: {species}"))
+                    Alert::new(ts, AlertKind::Exobiology, Priority::High, format!("Analysis complete: {species}")).about(Topic::Analysed)
                         .detail(format!(
                             "{} Cr{}",
                             group_digits(rec.value),
@@ -1517,16 +1526,16 @@ impl GameState {
             let ts = st.timestamp;
             if rising(flags::LOW_FUEL) && !riding {
                 alerts.push(
-                    Alert::new(ts, AlertKind::Navigation, Priority::High, "Fuel low")
+                    Alert::new(ts, AlertKind::Navigation, Priority::High, "Fuel low").about(Topic::FuelLow)
                         .detail(format!("{:.1} t remaining", self.fleet.fuel_main))
                         .speak("Warning. Fuel low."),
                 );
             }
             if rising(flags::BEING_INTERDICTED) {
-                alerts.push(Alert::new(ts, AlertKind::Combat, Priority::High, "Being interdicted").speak("Interdiction attempt."));
+                alerts.push(Alert::new(ts, AlertKind::Combat, Priority::High, "Being interdicted").about(Topic::BeingInterdicted).speak("Interdiction attempt."));
             }
             if rising(flags::OVER_HEATING) {
-                alerts.push(Alert::new(ts, AlertKind::Combat, Priority::Normal, "Overheating"));
+                alerts.push(Alert::new(ts, AlertKind::Combat, Priority::Normal, "Overheating").about(Topic::Overheating));
             }
         }
         self.prev_flags = st.flags;

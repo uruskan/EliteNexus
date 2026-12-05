@@ -303,7 +303,7 @@ impl NexusApp {
             binds: Default::default(),
             hud: pages::hud::HudUi::new(ov.tab.as_deref()),
             // The `display` screenshot run shows Settings' Display card (Hide explanations, Show closed texts again).
-            settings_ui: pages::settings::SettingsUi::new(shot_tab.as_deref() == Some("display")),
+            settings_ui: pages::settings::SettingsUi::new(shot_tab.as_deref()),
             nav: pages::navigation::NavUi::new(ov.tab.as_deref()),
             rt,
             spansh: nexus_spansh::Spansh::new(),
@@ -405,7 +405,7 @@ impl NexusApp {
                 Ok(()) => {
                     // The route's Next says "copied" while this is still next.
                     self.nav.copied = Some(next.clone());
-                    self.notify(Alert::new(nexus_journal::Timestamp::now(), nexus_model::AlertKind::Navigation, Priority::Low, format!("Next: {next}")).detail("Copied to clipboard"));
+                    self.notify(Alert::new(nexus_journal::Timestamp::now(), nexus_model::AlertKind::Navigation, Priority::Low, format!("Next: {next}")).about(nexus_model::Topic::NextCopied).detail("Copied to clipboard"));
                 }
                 Err(e) => tracing::warn!("clipboard: {e}"),
             }
@@ -525,13 +525,7 @@ impl NexusApp {
         let mut incoming: Vec<Alert> = self.core.alerts.try_iter().collect();
         incoming.extend(self.market.alerts.try_iter());
         for a in incoming {
-            let prio = match a.priority {
-                Priority::Low => 0,
-                Priority::Normal => 1,
-                Priority::High => 2,
-                Priority::Critical => 3,
-            };
-            if self.settings.tts_enabled && !self.overrides.mute && prio >= self.settings.tts_min_priority
+            if !self.overrides.mute && self.settings.speaks(&a)
                 && let Some(s) = &a.speech {
                     self.speaker.say(s.clone());
                 }
@@ -1947,7 +1941,7 @@ impl eframe::App for NexusApp {
         if let Some(route) = planned {
             let first = route.waypoints.first().map(|w| w.system.clone());
             self.notify(
-                Alert::new(nexus_journal::Timestamp::now(), nexus_model::AlertKind::Navigation, Priority::Low, format!("{} route ready", route.kind))
+                Alert::new(nexus_journal::Timestamp::now(), nexus_model::AlertKind::Navigation, Priority::Low, format!("{} route ready", route.kind)).about(nexus_model::Topic::RouteReady)
                     .detail(first.map(|s| format!("{} · first stop {s} (see Navigation)", route.summary)).unwrap_or_else(|| route.summary.clone())),
             );
             self.nav.planned = Some(route);

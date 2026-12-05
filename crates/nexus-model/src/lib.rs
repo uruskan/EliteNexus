@@ -23,5 +23,5 @@ pub mod session;
 pub mod ships;
 pub mod state;
 
-pub use alerts::{Alert, AlertKind, Alerts, Priority};
+pub use alerts::{Alert, AlertKind, Alerts, Priority, Topic, TopicInfo, TOPICS};
 pub use state::{FeedItem, GameGone, GameState, Model};

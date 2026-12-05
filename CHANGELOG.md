@@ -22,6 +22,12 @@ the summary it opens with (the lines before its first group), with a link to the
   before jumps.
 - **Colonisation counts your carrier's hold**: beside what your ship carries, each construction's list shows what
   your carrier holds of it and what's still to get, each as its own figure.
+- **Settings › Voice: Speak these** (asked for by NetworX on the Frontier Forums): choose which alerts are spoken by
+  what they're about, each with a switch, what it announces and an example. Scans have three rows of their own:
+  Earth-like, water and ammonia worlds and terraformables; gas giants with life (most are worth little); and bodies
+  over High-value body, so a cheap gas giant can stay quiet while an Earth-like world is still announced. An alert
+  is spoken when its row is on and it reaches Speak from priority. Every row starts on, so nothing changes until you
+  switch one off.
 
 ### Fixed
 

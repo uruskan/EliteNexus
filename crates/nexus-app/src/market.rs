@@ -294,6 +294,7 @@ fn check_rule(w: &PriceWatch, symbol: &str, u: &MarketUpdate, m: &StationMarket,
     let spoken_dist = dist.map(|d| format!(", {d:.0} light years away")).unwrap_or_default();
     Some(
         Alert::new(Timestamp::now(), AlertKind::Trade, Priority::High, format!("{} {verb} {} Cr", row.name, digits(price)))
+            .about(nexus_model::Topic::PriceAlert)
             .detail(format!("{where_} · {qty_word} {}{carrier}", digits(qty)))
             .speak(format!("{} {verb} {} at {}{spoken_dist}.", row.name, spoken_credits(price), u.station)),
     )

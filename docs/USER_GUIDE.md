@@ -229,6 +229,18 @@ Alerts are spoken through Windows speech (on Linux through speech-dispatcher's `
 distributions include, or `espeak-ng` / `espeak` without it; with none of them alerts are shown, not spoken; on macOS
 through the system's `say`). Settings › **Test voice** says which one spoke, or why none could.
 
+Two settings choose what is spoken. **Speak from priority** is the quick one: alerts less important than it aren't
+spoken. **Speak these**, under it, lists the alerts that speak by what they're about, in groups that fold open
+(Exploration, Exobiology, Navigation, Combat, Mining, Missions, Trade, Commander), each row with a switch, what it
+announces and an example of what is said, and its priority. An alert is spoken when its row is on **and** it is at
+least as important as Speak from priority; a row below that priority says it's silent. Every row starts on, so
+nothing changes until you switch one off. Exploration has three rows for scans: **Earth-like, water and ammonia
+worlds, terraformables** (announced for their kind, whatever they're worth), **Gas giants with life** (most are worth
+little), and **Bodies over High-value body** (any body worth at least Settings › Exploration › High-value body when
+mapped, a high metal content world too when the setting is low enough). A world that is both, an Earth-like world
+worth 3 M Cr say, is spoken while either of its rows is on. Every scan alert is High priority. Alerts shown on screen
+only (docking, codex entries, carrier jumps) have nothing to say and aren't listed.
+
 On Windows, Settings › **Speech engine** chooses between **Windows speech** (the default: the voices of Windows
 Settings › Time & language › Speech) and **SAPI** (Windows' classic speech engine: its desktop voices and the voices
 other programs install for it, such as IVONA or CereProc, which Windows speech doesn't list). **Voice** picks one of

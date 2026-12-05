@@ -45,6 +45,119 @@ impl AlertKind {
     }
 }
 
+/// What an alert is about, fixed whatever its words: Settings › Voice › Speak these switches speech by it. Each has one
+/// row in [`TOPICS`]; its key is what settings.json keeps, so a key never changes once released.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Topic {
+    NotableWorld,
+    LifeGiant,
+    HighValue,
+    BodiesFound,
+    SystemScanned,
+    CodexEntry,
+    BioSignals,
+    BioGenera,
+    FirstSample,
+    LaterSample,
+    Analysed,
+    Arrived,
+    StarAhead,
+    NotScoopable,
+    FuelLow,
+    Docking,
+    NextCopied,
+    RouteReady,
+    HullCritical,
+    Destroyed,
+    BeingInterdicted,
+    Interdicted,
+    Overheating,
+    Motherlode,
+    RichAsteroid,
+    MiningSite,
+    MassacreDone,
+    ObjectiveDone,
+    CarrierJump,
+    PriceAlert,
+    Promotion,
+    /// Not raised from the journal (a sample in a screenshot run): follows Speak from priority alone.
+    Other,
+}
+
+/// A topic's row in Settings › Voice › Speak these.
+#[derive(Debug, Clone, Copy)]
+pub struct TopicInfo {
+    pub topic: Topic,
+    /// Kept in settings.json: `group.what`, never changed once released.
+    pub key: &'static str,
+    /// The group it's listed under (its alerts' kind).
+    pub kind: AlertKind,
+    /// The row's name.
+    pub name: &'static str,
+    /// What it announces, in plain words, with an example of what is said.
+    pub says: &'static str,
+    /// The priorities its alerts have, lowest first (the same twice when it has one).
+    pub priority: (Priority, Priority),
+    /// Its alerts have words to speak. Those that don't (shown on screen only) aren't listed in Speak these.
+    pub spoken: bool,
+    /// Spoken unless the commander switched it off. Every topic is, so that no one's voice changed when the list came.
+    pub default: bool,
+}
+
+const fn t(topic: Topic, key: &'static str, kind: AlertKind, name: &'static str, says: &'static str, priority: (Priority, Priority), spoken: bool) -> TopicInfo {
+    TopicInfo { topic, key, kind, name, says, priority, spoken, default: true }
+}
+
+use AlertKind as K;
+use Priority::{Critical, High, Low, Normal};
+
+/// Every topic, in the order Settings lists them: by group, then as a commander meets them.
+pub const TOPICS: &[TopicInfo] = &[
+    t(Topic::NotableWorld, "exploration.notable_world", K::Exploration, "Earth-like, water and ammonia worlds, terraformables", "A scan finds one of these, whatever it's worth: \u{201c}Earth-like world. Worth about 3.2 million credits when mapped.\u{201d}", (High, High), true),
+    t(Topic::LifeGiant, "exploration.life_giant", K::Exploration, "Gas giants with life", "A scan finds a gas giant with water- or ammonia-based life; most are worth little: \u{201c}Gas giant with life. Worth about 13 thousand credits when mapped.\u{201d}", (High, High), true),
+    t(Topic::HighValue, "exploration.high_value", K::Exploration, "Bodies over High-value body", "A scan finds a body worth at least Settings › Exploration › High-value body when mapped, of any kind: \u{201c}High value. Worth about 1.4 million credits when mapped.\u{201d}", (High, High), true),
+    t(Topic::BodiesFound, "exploration.bodies_found", K::Exploration, "Discovery scan", "How many bodies the discovery scan found: \u{201c}Discovery scan: 31 bodies.\u{201d}", (Low, Low), true),
+    t(Topic::SystemScanned, "exploration.system_scanned", K::Exploration, "System scan complete", "", (Low, Low), false),
+    t(Topic::CodexEntry, "exploration.codex_entry", K::Exploration, "New codex entry", "", (Normal, Normal), false),
+    t(Topic::BioSignals, "exobiology.signals", K::Exobiology, "Biological signals found", "The FSS finds life on a planet, with what it's likely worth: \u{201c}3 biological signals on A 1. Likely worth 12 million credits.\u{201d}", (Normal, High), true),
+    t(Topic::BioGenera, "exobiology.genera", K::Exobiology, "Genera mapped", "Mapping a planet names its genera: \u{201c}3 genera mapped. Worth about 12 million credits.\u{201d}", (Normal, High), true),
+    t(Topic::FirstSample, "exobiology.first_sample", K::Exobiology, "First sample: how far to move", "After a species' first sample, how far away the next must be: \u{201c}Sample one logged. Move 150 metres.\u{201d}", (Normal, Normal), true),
+    t(Topic::LaterSample, "exobiology.later_sample", K::Exobiology, "Second sample", "", (Low, Low), false),
+    t(Topic::Analysed, "exobiology.analysed", K::Exobiology, "Analysis complete", "A species' third sample, with what it pays: \u{201c}Analysis complete. Stratum Tectonicas. 19 million credits.\u{201d}", (High, High), true),
+    t(Topic::Arrived, "navigation.arrived", K::Navigation, "Arrived in a system", "After each jump, the system and its star: \u{201c}Arrived in Lave. K (orange).\u{201d}", (Low, Low), true),
+    t(Topic::StarAhead, "navigation.star_ahead", K::Navigation, "Neutron star, black hole or white dwarf next", "Before a jump to one of these: \u{201c}Caution, Neutron star ahead.\u{201d}", (Normal, Normal), true),
+    t(Topic::NotScoopable, "navigation.not_scoopable", K::Navigation, "Next star can't be scooped", "Before a jump to a star you can't scoop from, with the tank under half full: \u{201c}Warning. Next star is not scoopable.\u{201d}", (High, High), true),
+    t(Topic::FuelLow, "navigation.fuel_low", K::Navigation, "Fuel low", "The game says fuel is low: \u{201c}Warning. Fuel low.\u{201d}", (High, High), true),
+    t(Topic::Docking, "navigation.docking", K::Navigation, "Docking granted or denied", "", (Normal, Normal), false),
+    t(Topic::NextCopied, "navigation.next_copied", K::Navigation, "Next system copied", "", (Low, Low), false),
+    t(Topic::RouteReady, "navigation.route_ready", K::Navigation, "Route ready", "", (Low, Low), false),
+    t(Topic::HullCritical, "combat.hull_critical", K::Combat, "Hull critical", "The hull falls to a critical level: \u{201c}Warning. Hull integrity critical.\u{201d}", (Critical, Critical), true),
+    t(Topic::BeingInterdicted, "combat.being_interdicted", K::Combat, "Interdiction attempt", "Someone starts to pull you out of supercruise: \u{201c}Interdiction attempt.\u{201d}", (High, High), true),
+    t(Topic::Destroyed, "combat.destroyed", K::Combat, "Ship destroyed", "", (Critical, Critical), false),
+    t(Topic::Interdicted, "combat.interdicted", K::Combat, "Interdiction", "", (High, High), false),
+    t(Topic::Overheating, "combat.overheating", K::Combat, "Overheating", "", (Normal, Normal), false),
+    t(Topic::Motherlode, "mining.motherlode", K::Mining, "Motherlode", "A prospector finds a core: \u{201c}Motherlode detected. Void Opal.\u{201d}", (High, High), true),
+    t(Topic::RichAsteroid, "mining.rich_asteroid", K::Mining, "Rich asteroid", "A prospector finds a rich share of a valuable material: \u{201c}Platinum, 42 percent.\u{201d}", (Normal, Normal), true),
+    t(Topic::MiningSite, "mining.site", K::Mining, "Back at a mining location", "Arriving where you've mined before: \u{201c}Mining location 2. You refined 120 tonnes here before.\u{201d}", (Low, Low), true),
+    t(Topic::MassacreDone, "missions.massacre_done", K::Missions, "Massacre mission complete", "Enough kills for a massacre mission: \u{201c}Massacre mission complete.\u{201d}", (High, High), true),
+    t(Topic::ObjectiveDone, "missions.objective_done", K::Missions, "Mission objective complete", "", (Normal, Normal), false),
+    t(Topic::PriceAlert, "trade.price_alert", K::Trade, "Price alerts", "A market matches one of your price alerts (Market › Price alerts): \u{201c}Tritium sells for 52 thousand credits at Hub, 12 light years away.\u{201d}", (High, High), true),
+    t(Topic::CarrierJump, "carrier.jump", K::Carrier, "Carrier jump scheduled", "", (Normal, Normal), false),
+    t(Topic::Promotion, "commander.promotion", K::Commander, "Promotion", "A new rank: \u{201c}Congratulations commander. Exploration rank: Pioneer.\u{201d}", (Normal, Normal), true),
+];
+
+impl Topic {
+    /// Its row in [`TOPICS`].
+    pub fn info(self) -> Option<&'static TopicInfo> {
+        TOPICS.iter().find(|i| i.topic == self)
+    }
+
+    /// The key settings.json keeps it by; empty for [`Topic::Other`].
+    pub fn key(self) -> &'static str {
+        self.info().map_or("", |i| i.key)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Alert {
     pub ts: Timestamp,
@@ -54,11 +167,33 @@ pub struct Alert {
     pub detail: String,
     /// Text for text-to-speech; `None` means the alert is visual only.
     pub speech: Option<String>,
+    /// What it's about ([`Alert::about`]).
+    pub topic: Topic,
+    /// A second topic it's about as well (a scan's Earth-like world over the High-value setting): spoken when either is
+    /// switched on.
+    pub also: Option<Topic>,
 }
 
 impl Alert {
     pub fn new(ts: Timestamp, kind: AlertKind, priority: Priority, title: impl Into<String>) -> Self {
-        Alert { ts, kind, priority, title: title.into(), detail: String::new(), speech: None }
+        Alert { ts, kind, priority, title: title.into(), detail: String::new(), speech: None, topic: Topic::Other, also: None }
+    }
+
+    /// What the alert is about (Settings › Voice › Speak these).
+    pub fn about(mut self, topic: Topic) -> Self {
+        self.topic = topic;
+        self
+    }
+
+    /// A second topic the alert is about as well.
+    pub fn also(mut self, topic: Topic) -> Self {
+        self.also = Some(topic).filter(|t| *t != self.topic);
+        self
+    }
+
+    /// Its topics: one, or two.
+    pub fn topics(&self) -> impl Iterator<Item = Topic> + '_ {
+        std::iter::once(self.topic).chain(self.also)
     }
 
     pub fn detail(mut self, detail: impl Into<String>) -> Self {
@@ -103,6 +238,13 @@ impl Alerts {
 
     #[inline]
     pub fn push(&mut self, a: Alert) {
+        debug_assert!(a.topic != Topic::Other, "an alert from the journal has a topic: {}", a.title);
+        // Settings lists a topic, and the priority it shows, from its row: the alert must match it.
+        debug_assert!(
+            a.topics().filter_map(Topic::info).all(|i| (a.speech.is_none() || i.spoken) && (i.priority.0..=i.priority.1).contains(&a.priority)),
+            "{}: its words or priority don't match its topic's row",
+            a.title
+        );
         if self.enabled {
             self.items.push(a);
         }
@@ -112,7 +254,45 @@ impl Alerts {
     #[inline]
     pub fn push_with(&mut self, f: impl FnOnce() -> Alert) {
         if self.enabled {
-            self.items.push(f());
+            self.push(f());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One row per topic but Other, each key unique and in its group, and something said for every spoken one.
+    #[test]
+    fn the_registry_is_whole() {
+        let mut keys = std::collections::HashSet::new();
+        for i in TOPICS {
+            assert!(keys.insert(i.key), "{} twice", i.key);
+            assert_eq!(i.topic.info().map(|x| x.key), Some(i.key));
+            let group = i.key.split('.').next().unwrap_or_default();
+            assert_eq!(group, i.kind.label().to_ascii_lowercase(), "{}", i.key);
+            assert_eq!(i.spoken, !i.says.is_empty(), "{}", i.key);
+            assert!(i.priority.0 <= i.priority.1, "{}", i.key);
+            assert!(i.default, "{}: every topic spoke before the list came", i.key);
+        }
+        assert_eq!(TOPICS.len(), Topic::Other as usize, "every topic but Other has its row");
+        assert!(Topic::Other.info().is_none());
+        // The groups stay together, so Settings can list them in this order.
+        let mut seen: Vec<AlertKind> = Vec::new();
+        for i in TOPICS {
+            if seen.last() != Some(&i.kind) {
+                assert!(!seen.contains(&i.kind), "{} is apart from its group", i.key);
+                seen.push(i.kind);
+            }
+        }
+    }
+
+    #[test]
+    fn a_second_topic_is_kept_apart_from_the_first() {
+        let a = Alert::new(Timestamp(0), AlertKind::Exploration, Priority::High, "A 1").about(Topic::NotableWorld).also(Topic::HighValue);
+        assert_eq!(a.topics().collect::<Vec<_>>(), [Topic::NotableWorld, Topic::HighValue]);
+        let b = Alert::new(Timestamp(0), AlertKind::Exploration, Priority::High, "A 1").about(Topic::HighValue).also(Topic::HighValue);
+        assert_eq!(b.topics().collect::<Vec<_>>(), [Topic::HighValue]);
     }
 }
