@@ -127,7 +127,8 @@ mod tests {
         assert_eq!(clean_station_name("$EXT_PANEL_ColonisationShip;"), "Colonisation Ship");
         assert_eq!(clean_station_name(" Jameson Memorial "), "Jameson Memorial");
         assert_eq!(clean_station_name("K9H-55M"), "K9H-55M");
-        // Operations' ships (NetworX, forum): a symbol with an index shows as "Name:#index=1" no more.
+        // Operations' ships (NetworX, forum): a symbol with an index shows as "Name:#index=1" no more. The symbols here
+        // are made up in the reported pattern (`…_Name:#index=1;`): no real line with one was at hand.
         assert_eq!(clean_station_name("$Megaship_FrontlineRunner_Name:#index=1;"), "Frontline Runner");
         assert_eq!(clean_station_name("$Station_Name:#index=1;"), "Station");
         assert_eq!(clean_station_name("$:#index=1;"), "$:#index=1;", "nothing readable left: the symbol as written");

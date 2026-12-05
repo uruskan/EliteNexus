@@ -1262,7 +1262,8 @@ fn claimed_and_delivered_constructions_are_yours() {
 
 /// Operations' ships have a symbol for a name (NetworX, forum: "Docked at Name:#index=1"). The game's own text
 /// (`StationName_Localised`) names them in the activity feed and the docking log; a line without it still gives
-/// something readable. Uploads keep the journal's name.
+/// something readable. Uploads keep the journal's name. The symbols are made up in the reported pattern
+/// (`…_Name:#index=1;`): no real line with one was at hand.
 #[test]
 fn a_ship_named_by_a_symbol_shows_the_games_name() {
     let symbol = "$Megaship_Derelict_Name:#index=1;";
