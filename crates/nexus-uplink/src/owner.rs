@@ -24,19 +24,36 @@ use std::path::Path;
 #[serde(default)]
 pub struct KnownCommander {
     pub name: String,
-    /// Frontier ID (`F123456`); empty in journals too old to give one.
+    /// Frontier ID (`F123456`); empty in journals too old to give one. Never shown on the page.
     pub fid: String,
+    /// What tells two commanders of one name apart on the page ("last played 30 Nov 2026, in a Krait Phantom"); empty
+    /// when the app has nothing to say.
+    pub note: String,
 }
 
 impl KnownCommander {
     pub fn new(name: &str, fid: &str) -> Self {
-        KnownCommander { name: name.trim().to_string(), fid: fid.trim().to_string() }
+        KnownCommander { name: name.trim().to_string(), fid: fid.trim().to_string(), note: String::new() }
+    }
+
+    pub fn with_note(self, note: impl Into<String>) -> Self {
+        KnownCommander { note: note.into(), ..self }
     }
 
     /// Is this the commander called `name` with Frontier ID `fid`? By the FID when both have one, else by name.
     pub fn is(&self, name: &str, fid: &str) -> bool {
         if !self.fid.is_empty() && !fid.trim().is_empty() { self.fid == fid.trim() } else { same_name(&self.name, name) }
     }
+}
+
+/// The commanders a key can be for. Journals from before December 2018 name the commander without a Frontier ID; a name
+/// from them that never comes back with one (renamed in game since, or reset under a new name) stays FID-less beside the
+/// FID'd commander it may well be. So once any commander has a FID, the FID-less names are left out: they never count
+/// towards "two commanders" and are never picked as the owner. Every commander playing since then has a FID, and only
+/// a live player's events are ever sent. Journals that hold no FID at all keep their names.
+pub(crate) fn candidates(known: &[KnownCommander]) -> Vec<&KnownCommander> {
+    let fidded: Vec<&KnownCommander> = known.iter().filter(|k| !k.fid.is_empty()).collect();
+    if fidded.is_empty() { known.iter().collect() } else { fidded }
 }
 
 /// Commander names compare as the game does: trimmed, case ignored.
@@ -64,6 +81,10 @@ pub(crate) fn merge(list: &mut Vec<KnownCommander>, c: KnownCommander) -> bool {
             // Only a line with the FID speaks for a rename; a FID-less one matched by its name.
             if !c.fid.is_empty() && !c.name.is_empty() && k.name != c.name {
                 k.name = c.name;
+                changed = true;
+            }
+            if !c.note.is_empty() && k.note != c.note {
+                k.note = c.note;
                 changed = true;
             }
             changed
@@ -165,14 +186,16 @@ impl Bindings {
         let stored = self.stored(key);
         let previous = || stored.as_ref().map(|(c, _)| c.name.clone());
         let Some(known) = known else { return Resolution::Unknown { previous: previous() } };
+        let known = candidates(known);
+        let known = known.as_slice();
         if let ServiceName::Gave(Some(name)) = service {
             let mut named = known.iter().filter(|k| same_name(&k.name, name));
             if let (Some(k), None) = (named.next(), named.next()) {
-                return Resolution::Owner(k.clone(), OwnerHow::Name);
+                return Resolution::Owner((*k).clone(), OwnerHow::Name);
             }
         }
         // A stored owner counts only while it is one of the journals' commanders.
-        let still = stored.as_ref().and_then(|(c, how)| known.iter().find(|k| k.is(&c.name, &c.fid)).map(|k| (k, *how)));
+        let still = stored.as_ref().and_then(|(c, how)| known.iter().copied().find(|k| k.is(&c.name, &c.fid)).map(|k| (k, *how)));
         match still {
             Some((k, Some(OwnerHow::Chosen))) => return Resolution::Owner(k.clone(), OwnerHow::Chosen),
             Some((k, Some(OwnerHow::Name | OwnerHow::Remembered))) if matches!(service, ServiceName::Unasked) => {
@@ -184,7 +207,7 @@ impl Bindings {
         if let [only] = known
             && stored.as_ref().is_none_or(|(c, _)| only.is(&c.name, &c.fid))
         {
-            return Resolution::Owner(only.clone(), OwnerHow::Only);
+            return Resolution::Owner((*only).clone(), OwnerHow::Only);
         }
         Resolution::Unknown { previous: previous() }
     }
@@ -250,6 +273,38 @@ mod tests {
         assert_eq!(owner(&b.resolve("edsm:1", Some(&list), ServiceName::Gave(Some("jameson_on_edsm")))), None);
         // Nor does the name pick one of them: it fits both.
         assert_eq!(owner(&b.resolve("edsm:1", Some(&list), ServiceName::Gave(Some("Jameson")))), None);
+    }
+
+    /// A veteran's journals from before FIDs keep the name they played under then (renamed since, or reset under a new
+    /// name) without a FID, beside the FID'd commander of today. That old name is never a second commander and never the
+    /// owner, whatever the EDSM name is.
+    #[test]
+    fn an_old_fidless_name_beside_a_fidded_commander_counts_for_nothing() {
+        let veteran = [k("Old Name", ""), k("New Name", "F1")];
+        assert_eq!(candidates(&veteran), vec![&veteran[1]], "one commander");
+        let b = Bindings::default();
+        let gave = |n: &'static str| ServiceName::Gave(Some(n));
+        assert_eq!(owner(&b.resolve("edsm:1", Some(&veteran), gave("Old Name"))), Some(("New Name", OwnerHow::Only)), "the old name's EDSM account: the one commander's");
+        assert_eq!(owner(&b.resolve("edsm:1", Some(&veteran), gave("New Name"))), Some(("New Name", OwnerHow::Name)));
+        assert_eq!(owner(&b.resolve("edsm:1", Some(&veteran), gave("someone_on_edsm"))), Some(("New Name", OwnerHow::Only)));
+        assert_eq!(owner(&b.resolve("inara:2", Some(&veteran), ServiceName::Gave(Some("Old Name")))), Some(("New Name", OwnerHow::Only)));
+        // Two real commanders, one of whom also has old FID-less journals: both played since FIDs, so both have one
+        // (the journals' FID'd lines fill it in) and they are two.
+        let mut two = Vec::new();
+        for c in [k("Alt Account", ""), k("Jameson", "F1"), k("Alt Account", "F2")] {
+            merge(&mut two, c);
+        }
+        assert_eq!(candidates(&two).len(), 2);
+        assert_eq!(owner(&b.resolve("edsm:1", Some(&two), gave("someone_on_edsm"))), None, "two: the user chooses");
+        assert_eq!(owner(&b.resolve("edsm:1", Some(&two), gave("Alt Account"))), Some(("Alt Account", OwnerHow::Name)));
+        // An alt that never played since FIDs is left out like any old name: the FID'd commander is the only one. Its
+        // events can't be uploaded anyway (only live play is), so nothing of the alt's can go to the main's account.
+        let never_since = [k("Alt Account", ""), k("Jameson", "F1")];
+        assert_eq!(owner(&b.resolve("edsm:1", Some(&never_since), gave("Alt Account"))), Some(("Jameson", OwnerHow::Only)));
+        // Journals with no FID at all (every commander from before FIDs) keep their names.
+        let old = [k("Jameson", ""), k("Alt Account", "")];
+        assert_eq!(candidates(&old).len(), 2);
+        assert_eq!(owner(&b.resolve("edsm:1", Some(&old), gave("Jameson"))), Some(("Jameson", OwnerHow::Name)));
     }
 
     #[test]

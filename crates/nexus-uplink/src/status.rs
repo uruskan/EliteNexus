@@ -53,6 +53,10 @@ pub struct KeyOwner {
     /// Their Frontier IDs, in the same order (empty where the journals give none): two commanders of one name are told
     /// apart by it, and [`crate::Uplink::choose_commander`] takes one.
     pub fids: Vec<String>,
+    /// What tells them apart when two share a name (from the app: last played, ship), in the same order.
+    pub notes: Vec<String>,
+    /// The owner's Frontier ID (empty from journals that give none): which of two same-named commanders it is.
+    pub cmdr_fid: Option<String>,
     /// Whom the key uploaded for before, when that is no longer sure (a hint for the choice).
     pub previous: Option<String>,
     /// No `cmdr` yet because Inara hasn't answered whose key it is (the check is on its way).

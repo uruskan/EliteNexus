@@ -28,6 +28,8 @@ pub struct AccountsUi {
     pub choose: Option<(KeyService, Option<String>)>,
     /// Change was clicked: the commanders are offered (EDSM, Inara).
     changing: [bool; 2],
+    /// Screenshot runs (`sync…,inara`): the page scrolled down to Inara's card.
+    to_inara: bool,
 }
 
 /// Which commander a key uploads for, and the question when nobody knows: with two or more commanders in the journals,
@@ -40,6 +42,26 @@ fn owner_rows(g: &mut Group, o: &KeyOwner, s: &ServiceStatus, service: KeyServic
     if o.cmdr.is_some() && o.commanders.len() < 2 && s.skipped == 0 {
         return;
     }
+    // Stopped by a rejection (a wrong key, say): that is the news, in the service's own words below; whose key it is can
+    // be asked once the key works.
+    if o.cmdr.is_none() && s.paused.is_some() {
+        return;
+    }
+    // Two commanders of one name (two accounts) are told apart by what the app knows of them, never by the Frontier ID.
+    let twin = |name: &str| o.commanders.iter().filter(|n| n.eq_ignore_ascii_case(name)).count() > 1;
+    let label = |i: usize| {
+        let name = &o.commanders[i];
+        match o.notes.get(i).filter(|n| !n.is_empty()) {
+            Some(note) if twin(name) => format!("CMDR {name} ({note})"),
+            None if twin(name) => format!("CMDR {name} (account {})", i + 1),
+            _ => format!("CMDR {name}"),
+        }
+    };
+    let owner_fid = o.cmdr_fid.as_deref().filter(|f| !f.is_empty());
+    let is_owner = |i: usize| match owner_fid {
+        Some(f) => o.fids.get(i).map(String::as_str) == Some(f),
+        None => o.cmdr.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(&o.commanders[i])),
+    };
     let (site, what) = match service {
         KeyService::Edsm => ("EDSM", "EDSM account"),
         KeyService::Inara => ("Inara", "Inara key"),
@@ -66,7 +88,8 @@ fn owner_rows(g: &mut Group, o: &KeyOwner, s: &ServiceStatus, service: KeyServic
                     Some(OwnerHow::Chosen) => "You chose them.",
                     _ => "Your journals hold this one commander.",
                 };
-                widgets::status_dot(ui, pal::GOOD, &format!("This {what} uploads for CMDR {c}"));
+                let who = (0..o.commanders.len()).find(|&i| is_owner(i)).filter(|_| twin(c)).map(label).unwrap_or_else(|| format!("CMDR {c}"));
+                widgets::status_dot(ui, pal::GOOD, &format!("This {what} uploads for {who}"));
                 let left_out = match (s.skipped, &s.skipped_cmdr) {
                     (n, Some(other)) if n > 0 => {
                         let events = if n == 1 { "event" } else { "events" };
@@ -124,11 +147,10 @@ fn owner_rows(g: &mut Group, o: &KeyOwner, s: &ServiceStatus, service: KeyServic
                 ui.spacing_mut().item_spacing.x = space::S8;
                 for (i, name) in o.commanders.iter().enumerate() {
                     let fid = o.fids.get(i).map(String::as_str).unwrap_or_default();
-                    // Two commanders of one name (two accounts) are told apart by their Frontier ID.
-                    let twin = !fid.is_empty() && o.commanders.iter().filter(|n| n.eq_ignore_ascii_case(name)).count() > 1;
-                    let label = if twin { format!("CMDR {name} ({fid})") } else { format!("CMDR {name}") };
-                    if o.cmdr.as_ref() != Some(name) && widgets::button(ui, &label).on_hover_text(format!("This {what} uploads for {label} only")).clicked() {
-                        st.choose = Some((service, Some(if twin { fid.to_string() } else { name.clone() })));
+                    let label = label(i);
+                    if !is_owner(i) && widgets::button(ui, &label).on_hover_text(format!("This {what} uploads for {label} only")).clicked() {
+                        // The Frontier ID picks one of two of a name; it is never shown.
+                        st.choose = Some((service, Some(if twin(name) && !fid.is_empty() { fid.to_string() } else { name.clone() })));
                         st.changing[slot] = false;
                     }
                 }
@@ -404,6 +426,10 @@ fn inara(ui: &mut Ui, acc: &mut Accounts, st: &mut AccountsUi, status: &StatusVi
     let refused = inara_refused(s);
     let ready = !acc.inara_api_key.is_empty();
     let tag = (acc.inara_enabled && ready, acc.inara_paused);
+    let top = ui.cursor().min;
+    if std::mem::take(&mut st.to_inara) {
+        ui.scroll_to_rect(egui::Rect::from_min_size(top, egui::vec2(1.0, 1.0)), Some(egui::Align::TOP));
+    }
     widgets::settings_card(ui, "Inara · commander profile", move |ui| state_tag(ui, tag.0, tag.1, s, "Syncing"), |g| {
         changed |= g.switch(&mut acc.inara_enabled, "Sync my commander profile to Inara", "");
         sends(
@@ -514,9 +540,13 @@ fn inara(ui: &mut Ui, acc: &mut Accounts, st: &mut AccountsUi, status: &StatusVi
 /// upload accepted, one paused, an error, Inara's key confirmed), drawn from a copy that is never saved or applied, so
 /// no data folder ever has a service switched on.
 /// `variant`: `sync` (two commanders: EDSM's card asks which commander its account is for), `sync-owner` (EDSM's says
-/// whom it uploads for, chosen, with Change and Reset; Inara's waits for Inara's answer) or `sync-one` (one commander:
-/// the cards as they always were).
-pub fn show_sample(ui: &mut Ui, st: &mut AccountsUi, variant: &str) {
+/// whom it uploads for, chosen, with Change and Reset; Inara's waits for Inara's answer), `sync-one` (one commander:
+/// the cards as they always were), `sync-inara` (Inara refused a check naming nobody: its card asks) or `sync-twins`
+/// (two commanders of one name, told apart by last played and ship).
+pub fn show_sample(ui: &mut Ui, st: &mut AccountsUi, tab: &str) {
+    let mut parts = tab.split(',');
+    let variant = parts.next().unwrap_or_default();
+    st.to_inara = parts.any(|p| p == "inara");
     let mut acc = Accounts {
         eddn_listen: true,
         eddn_upload: true,
@@ -576,9 +606,31 @@ pub fn show_sample(ui: &mut Ui, st: &mut AccountsUi, variant: &str) {
         uplink.edsm.skipped_cmdr = Some("Second Pilot".into());
         uplink.inara.account = None;
         uplink.inara.checking = true;
-        uplink.inara.owner = Some(KeyOwner { commanders: pilots_owned, asking_inara: true, ..Default::default() });
+        uplink.inara.owner = Some(KeyOwner { commanders: pilots_owned.clone(), asking_inara: true, ..Default::default() });
         uplink.inara.skipped = 0;
         uplink.inara.skipped_cmdr = None;
+    }
+    if variant == "sync-inara" {
+        // Two commanders; Inara refused to say whose key it is when asked naming nobody: its card asks the user.
+        uplink.edsm.owner = Some(KeyOwner { cmdr: Some("Test Pilot".into()), how: Some(OwnerHow::Name), commanders: pilots_owned.clone(), ..Default::default() });
+        uplink.edsm.held_expired = 0;
+        uplink.inara.account = None;
+        uplink.inara.sent = 0;
+        uplink.inara.last_success = None;
+        uplink.inara.queued = 4;
+        uplink.inara.owner = Some(KeyOwner { commanders: pilots_owned.clone(), inara_needs_name: true, ..Default::default() });
+        uplink.inara.skipped = 0;
+        uplink.inara.skipped_cmdr = None;
+    }
+    if variant == "sync-twins" {
+        // Two commanders of one name on two accounts, told apart by when they last played and in which ship.
+        let twins = vec!["Test Pilot".to_string(), "Test Pilot".to_string()];
+        let fids = vec!["F1".to_string(), "F2".to_string()];
+        let notes = vec!["last played 2026-12-05 · Krait Phantom".to_string(), "last played 2026-11-20 · Python".to_string()];
+        uplink.edsm.owner = Some(KeyOwner { commanders: twins.clone(), fids: fids.clone(), notes: notes.clone(), ..Default::default() });
+        uplink.edsm.held_expired = 0;
+        uplink.inara.owner = Some(KeyOwner { cmdr: Some("Test Pilot".into()), cmdr_fid: Some("F1".into()), how: Some(OwnerHow::Chosen), commanders: twins, fids, notes, ..Default::default() });
+        uplink.inara.skipped_cmdr = Some("Test Pilot".into());
     }
     let status = StatusView { eddn_feed: Some("63 msgs/min · 2,140 received · 812 updates stored".into()), uplink };
     show(ui, &mut acc, st, "Test Pilot", &status);

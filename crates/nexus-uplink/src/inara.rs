@@ -1225,6 +1225,15 @@ pub fn profile_response(resp: &HttpResponse) -> Result<crate::status::Account, I
     }
 }
 
+/// Is a header rejection Inara's commander identity protection (the account wants the commander's name and Frontier
+/// ID with every request; pull request 34 met it as a 400 "about commander identity protection")? Inara's exact wording
+/// isn't documented, so this looks for its words; a wrong or revoked key, "no access allowed" and the rate limit are
+/// other rejections.
+pub fn wants_commander_identity(text: &str) -> bool {
+    let t = text.to_ascii_lowercase();
+    t.contains("protect") || t.contains("identity")
+}
+
 pub fn classify_response(resp: &HttpResponse) -> InaraOutcome {
     if !resp.is_success() {
         return InaraOutcome::Retry(format!("HTTP {}", resp.status));

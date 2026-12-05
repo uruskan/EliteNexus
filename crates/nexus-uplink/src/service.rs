@@ -305,17 +305,21 @@ impl Shared {
     /// What the page shows about whose key it is.
     fn key_owner(&self, service: KeyService) -> Option<KeyOwner> {
         let (_, r) = self.resolve(service)?;
-        let (told, commanders, fids) = {
+        // The commanders a key can be for (FID-less names from old journals left out, as the rules leave them out).
+        let (told, commanders, fids, notes) = {
             let c = self.commanders.read();
-            let named: Vec<&KnownCommander> = c.list.iter().filter(|k| !k.name.is_empty()).collect();
-            (c.told, named.iter().map(|k| k.name.clone()).collect::<Vec<_>>(), named.iter().map(|k| k.fid.clone()).collect::<Vec<_>>())
+            let named: Vec<&KnownCommander> = crate::owner::candidates(&c.list).into_iter().filter(|k| !k.name.is_empty()).collect();
+            let field = |f: fn(&KnownCommander) -> &String| named.iter().map(|k| f(k).clone()).collect::<Vec<_>>();
+            (c.told, field(|k| &k.name), field(|k| &k.fid), field(|k| &k.note))
         };
         Some(match r {
-            Resolution::Owner(k, how) => KeyOwner { cmdr: Some(k.name), how: Some(how), commanders, fids, ..Default::default() },
+            Resolution::Owner(k, how) => KeyOwner { cmdr: Some(k.name), cmdr_fid: Some(k.fid), how: Some(how), commanders, fids, notes, ..Default::default() },
             Resolution::Unknown { previous } => KeyOwner {
                 cmdr: None,
+                cmdr_fid: None,
                 how: None,
                 fids,
+                notes,
                 // Only while a check is really on its way (not paused; asked naming nobody, so no name is waited for).
                 asking_inara: told
                     && service == KeyService::Inara
@@ -540,8 +544,10 @@ impl Uplink {
             Some(name) => {
                 // A Frontier ID (two commanders of one name), else a name.
                 let list = self.shared.commanders.read();
-                let by_fid = list.list.iter().find(|k| !k.fid.is_empty() && k.fid == name.trim());
-                let Some(k) = by_fid.or_else(|| list.list.iter().find(|k| same_name(&k.name, name))).cloned() else { return };
+                let offered = crate::owner::candidates(&list.list);
+                let by_fid = offered.iter().find(|k| !k.fid.is_empty() && k.fid == name.trim());
+                let Some(k) = by_fid.or_else(|| offered.iter().find(|k| same_name(&k.name, name))).map(|k| (*k).clone()) else { return };
+                drop(offered);
                 drop(list);
                 self.shared.bindings.lock().store(&key, &k, OwnerHow::Chosen, dir);
             }
@@ -1457,7 +1463,7 @@ async fn run_inara(shared: Arc<Shared>) {
                     }
                     // Refused when it named nobody (commander protection wants a name): never retried with someone's
                     // name; whose key it is, the user says on Accounts & sync.
-                    Err(InaraOutcome::Rejected(text)) if anonymous => {
+                    Err(InaraOutcome::Rejected(text)) if anonymous && inara::wants_commander_identity(&text) => {
                         tracing::info!(%text, "uplink: Inara won't say whose key this is without a commander's name");
                         shared.inara_check.store(false, Ordering::Relaxed);
                         *shared.inara_named.lock() = Some(None);

@@ -26,8 +26,22 @@ pub struct SyncService {
 }
 
 /// The commanders the journals hold, for the uplink to tell whose EDSM account and Inara key is whose.
+/// Each carries what tells two of one name apart on Accounts & sync (when last played, in which ship): never the FID.
 pub fn known_commanders(m: &Model) -> Vec<KnownCommander> {
-    m.commanders.values().map(|gs| KnownCommander::new(&gs.cmdr.name, &gs.cmdr.fid)).filter(|k| !k.name.is_empty() || !k.fid.is_empty()).collect()
+    m.commanders
+        .values()
+        .map(|gs| {
+            let mut note = Vec::new();
+            if gs.last_event.0 > 0 {
+                note.push(format!("last played {}", gs.last_event.to_iso().get(..10).unwrap_or_default()));
+            }
+            if let Some(ship) = gs.fleet.current() {
+                note.push(ship.display_name());
+            }
+            KnownCommander::new(&gs.cmdr.name, &gs.cmdr.fid).with_note(note.join(" · "))
+        })
+        .filter(|k| !k.name.is_empty() || !k.fid.is_empty())
+        .collect()
 }
 
 impl SyncService {

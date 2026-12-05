@@ -693,8 +693,9 @@ fn inara_refusing_a_nameless_check_leaves_the_choice_to_the_user() {
             return simulated_response(r);
         }
         let sent: Value = serde_json::from_str(&r.body_text()).unwrap_or(Value::Null);
+        // Made-up wording: what Inara really answers a nameless check under commander protection isn't known.
         if sent["header"]["commanderName"] != "Jameson" {
-            return Ok(HttpResponse::new(200, r#"{"header":{"eventStatus":400,"eventStatusText":"Invalid commander update"}}"#));
+            return Ok(HttpResponse::new(200, r#"{"header":{"eventStatus":400,"eventStatusText":"Commander identity protection is enabled for this account."}}"#));
         }
         simulated_response(r)
     });
@@ -723,6 +724,48 @@ fn inara_refusing_a_nameless_check_leaves_the_choice_to_the_user() {
     assert!(inara_posts(&h.transport.requests()).iter().all(|(cmdr, _)| cmdr == "Jameson" || cmdr.is_empty()), "the alt's name never went");
 }
 
+/// Two commanders and a wrong (or revoked) key: Inara's own words are the news, with Inara stopped as for one commander;
+/// the "whose key is it" question never shows for it.
+#[test]
+fn inara_wrong_key_with_two_commanders_is_a_key_error() {
+    for text in ["Invalid API key.", "No access allowed."] {
+        let t = RecordingTransport::new(move |r| {
+            if r.url == inara::API_URL {
+                Ok(HttpResponse::new(200, json!({"header": {"eventStatus": 400, "eventStatusText": text}}).to_string()))
+            } else {
+                simulated_response(r)
+            }
+        });
+        let mut h = Harness::new(inara_cfg(), t);
+        h.two_commanders();
+        h.alt_session();
+        h.uplink().flush();
+        let st = wait_status(&h, |s| s.paused.is_some());
+        assert!(st.paused.as_deref().unwrap_or_default().contains(text.trim_end_matches('.')), "[{text}] {st:?}");
+        let owner = st.owner.clone().expect("a key");
+        assert!(!owner.inara_needs_name && owner.cmdr.is_none(), "[{text}] not the question: {st:?}");
+        h.settle();
+        assert!(inara_uploads(&h.transport.requests()).is_empty());
+    }
+}
+
+/// A veteran: old journals keep a FID-less name (renamed since), today's commander has a FID. One commander, whatever the
+/// EDSM name is: today's commander uploads, and its events are never held for a choice.
+#[test]
+fn an_old_fidless_name_never_makes_two_commanders() {
+    for (edsm_name, how) in [("Old Name", OwnerHow::Only), ("Jameson", OwnerHow::Name), ("someone_on_edsm", OwnerHow::Only)] {
+        let cfg = UplinkConfig { edsm: Some(EdsmCredentials { commander_name: edsm_name.into(), api_key: "k".into() }), ..UplinkConfig::default() };
+        let mut h = Harness::new(cfg, RecordingTransport::simulated());
+        h.uplink().set_commanders(vec![KnownCommander::new("Old Name", ""), jameson()]);
+        h.session();
+        h.uplink().flush();
+        assert!(h.wait_for(|r| edsm_logins(r) == ["Jameson"]), "[{edsm_name}] today's commander uploads");
+        let st = h.uplink().status().edsm;
+        assert_eq!(owner_of(&st), Some(("Jameson".into(), Some(how))), "[{edsm_name}]");
+        assert_eq!(st.owner.map(|o| o.commanders), Some(vec!["Jameson".to_string()]), "[{edsm_name}] the old name isn't offered");
+    }
+}
+
 /// Two commanders of one name on two accounts: they count as two, the EDSM name fits both, so nothing goes until the
 /// user picks one by its Frontier ID.
 #[test]
@@ -738,6 +781,8 @@ fn two_commanders_of_one_name_are_two() {
     assert_eq!(owner.fids, ["F1", "F9"]);
     h.uplink().choose_commander(KeyService::Edsm, Some("F1"));
     assert!(h.wait_for(|r| edsm_logins(r) == ["Jameson"]), "the one chosen by its Frontier ID uploads");
+    let owner = h.uplink().status().edsm.owner.expect("a key");
+    assert_eq!((owner.cmdr.as_deref(), owner.cmdr_fid.as_deref()), (Some("Jameson"), Some("F1")), "the page tells which of the two by the owner's FID");
 }
 
 /// Events that waited for a choice and expired are counted apart from failures.

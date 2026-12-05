@@ -127,7 +127,9 @@ a layout changes.
   with the newest event's JSON open; `journal-search:Sol`: with a search of every line for those words, run on the
   first frame), `sync` (Accounts & sync with every service on and sample states, from a copy never saved or
   applied: EDSM asks which of two commanders its account is for; `sync-owner`: EDSM's says whom it uploads for and
-  Inara's waits for Inara's answer; `sync-one`: one commander, the cards as they always were), `welcome` (any page: the first-run welcome sheet), `sidebar-full`, `sidebar-icons` (any page: the sidebar with page
+  Inara's waits for Inara's answer; `sync-one`: one commander, the cards as they always were; `sync-inara`: Inara refused a check naming no commander and
+  its card asks; `sync-twins`: two commanders of one name, told apart by last played and ship; add `,inara` to any of
+  them to scroll down to Inara's card), `welcome` (any page: the first-run welcome sheet), `sidebar-full`, `sidebar-icons` (any page: the sidebar with page
 names or as the icon rail whatever the window's size, never saved; add `-hover` for its edge's arrow drawn hovered), `support`, `support-close` (any page: the support card shown at
   each start, which screenshot runs otherwise never show; its countdown running, or over with Close showing), `update`,
   `update-blocked`, `update-download`, `update-ready`, `update-failed`, `update-notes`, `updated` (any page: the update

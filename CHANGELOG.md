@@ -34,7 +34,8 @@ the summary it opens with (the lines before its first group), with a link to the
   goes to that service until you answer. The EDSM and Inara cards say which commander a key uploads for, with
   **Change** and **Reset**; events that wait for the answer are kept for 7 days. While nobody knows whose an Inara
   key is, the key check names no commander. Players with one commander see no change, unless an older version bound a
-  key to a commander their journals no longer hold, or to their name before a rename in game: then the card asks once. If your EDSM name isn't your in-game name and you have two
+  key to a commander their journals no longer hold, or to their name before a rename in game: then the card asks once. A name only your oldest journals hold (from before Frontier IDs, such as the name you
+  had before a rename) doesn't count as a second commander. If your EDSM name isn't your in-game name and you have two
   commanders, uploads to EDSM wait for that one click, even where they went to the right account before.
 - **History from before December 2018 was missing** (GitHub pull request #33 by CallumCarmicheal): journals written
   before Elite Dangerous 3.3 name the commander without a Frontier ID, so Elite Nexus kept what they hold as a second
