@@ -138,6 +138,10 @@ fn main() -> eframe::Result {
         std::process::exit(mcp::stdio::run());
     }
     #[cfg(target_os = "linux")]
+    if std::env::args().skip(1).any(|a| a == "--overlay-x11") {
+        return overlay::worker::run();
+    }
+    #[cfg(target_os = "linux")]
     if let Some(code) = desktop_entry_cli() {
         std::process::exit(code);
     }

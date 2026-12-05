@@ -52,7 +52,7 @@ pub enum Anchor {
 }
 
 /// How the island looks (Settings › Overlay).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Look {
     /// The overlay's own scale, 1 to 2.5.
     pub scale: f32,

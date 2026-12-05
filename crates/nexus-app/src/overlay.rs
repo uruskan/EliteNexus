@@ -8,6 +8,8 @@
 pub mod draw;
 pub mod platform;
 pub mod window;
+#[cfg(target_os = "linux")]
+pub mod worker;
 pub mod xsoverlay;
 
 use crate::finder::{carriers_here, presence, Presence};
@@ -24,13 +26,27 @@ use nexus_model::carrier::JumpTimer;
 use nexus_model::context::{Activity, Context, Vehicle};
 use nexus_model::location::{surface_bearing, surface_distance};
 use nexus_model::{Alert, AlertKind, GameState, Priority};
+use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
+
+fn intern(s: String) -> &'static str {
+    use std::collections::HashSet;
+    use std::sync::{LazyLock, Mutex};
+    static ICONS: LazyLock<Mutex<HashSet<&'static str>>> = LazyLock::new(Default::default);
+    let mut set = ICONS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(&existing) = set.get(s.as_str()) {
+        return existing;
+    }
+    let leaked: &'static str = Box::leak(s.into_boxed_str());
+    set.insert(leaked);
+    leaked
+}
 
 // ---------------------------------------------------------------------------------------------
 // What the island shows
 
 /// The moment the island is about.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Moment {
     NextJump,
     Arrival,
@@ -61,7 +77,7 @@ impl Moment {
 }
 
 /// How much of the island there is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Size {
     /// Faded away.
     #[default]
@@ -75,7 +91,7 @@ pub enum Size {
 }
 
 /// One tint per activity; green, yellow and red only mean go, attention and danger.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Tint {
     White,
     /// Secondary text.
@@ -127,7 +143,7 @@ impl StarTone {
 }
 
 /// The island's type styles: Inter, as the app's stand-in for SF Pro.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Style {
     /// Medium 13: secondary lines.
     Caption,
@@ -144,14 +160,14 @@ pub enum Style {
 }
 
 /// Text in one style and tint. Values get tabular figures, so they don't shift as they change.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Span {
     pub text: String,
     pub style: Style,
     pub tint: Tint,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub enum Glyph {
     /// A filled Phosphor icon (`egui_phosphor::fill`), `size` points.
     Icon { icon: &'static str, tint: Tint, size: u8 },
@@ -163,7 +179,26 @@ pub enum Glyph {
     Dot { tint: Tint, hollow: bool },
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Deserialize)]
+enum GlyphWire {
+    Icon { icon: String, tint: Tint, size: u8 },
+    Star { class: String, size: u8 },
+    Arrow { turn: i16, tint: Tint, size: u8 },
+    Dot { tint: Tint, hollow: bool },
+}
+
+impl<'de> Deserialize<'de> for Glyph {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(match GlyphWire::deserialize(d)? {
+            GlyphWire::Icon { icon, tint, size } => Glyph::Icon { icon: intern(icon), tint, size },
+            GlyphWire::Star { class, size } => Glyph::Star { class, size },
+            GlyphWire::Arrow { turn, tint, size } => Glyph::Arrow { turn, tint, size },
+            GlyphWire::Dot { tint, hollow } => Glyph::Dot { tint, hollow },
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Piece {
     Text(Span),
     Glyph(Glyph),
@@ -172,14 +207,14 @@ pub enum Piece {
 }
 
 /// The compact island: pieces on the left, pieces on the right.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Compact {
     pub lead: Vec<Piece>,
     pub trail: Vec<Piece>,
 }
 
 /// One row of the expanded island.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Row {
     /// A glyph, two lines (they truncate), and lines of pieces aligned right.
     Header { lead: Option<Glyph>, top: Span, bottom: Span, right: Vec<Vec<Piece>> },
@@ -191,19 +226,19 @@ pub enum Row {
     Dial { dial: Dial, lines: Vec<Vec<Piece>>, ring: Option<(u8, u8)> },
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Chip {
     pub text: String,
     pub done: bool,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Expanded {
     pub rows: Vec<Row>,
 }
 
 /// A radar centred on you, turned so that up is the way you're facing.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Dial {
     /// Rings evenly spaced out to the edge.
     pub rings: u8,
@@ -213,14 +248,14 @@ pub struct Dial {
 }
 
 /// A mark on the dial, in hundredths of its radius from the centre (y up).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DialMark {
     pub x: i16,
     pub y: i16,
     pub kind: DialKind,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DialKind {
     /// An earlier sample and its colony range (hundredths of the radius); `close` while you're inside it.
     Sample { range: u8, close: bool },
@@ -231,7 +266,7 @@ pub enum DialKind {
 }
 
 /// The small capsule beside the island for a second thing going on.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Side {
     pub icon: &'static str,
     pub tint: Tint,
@@ -239,8 +274,23 @@ pub struct Side {
     pub value: String,
 }
 
+#[derive(Deserialize)]
+struct SideWire {
+    icon: String,
+    tint: Tint,
+    label: String,
+    value: String,
+}
+
+impl<'de> Deserialize<'de> for Side {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let w = SideWire::deserialize(d)?;
+        Ok(Side { icon: intern(w.icon), tint: w.tint, label: w.label, value: w.value })
+    }
+}
+
 /// Everything the window needs to draw the island.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct IslandView {
     pub moment: Option<Moment>,
     pub size: Size,

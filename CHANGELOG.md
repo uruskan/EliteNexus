@@ -288,6 +288,11 @@ worse than it did (GitHub issues or discussions). Smaller releases follow this o
   own.
 
 ### Added
+- **Native Wayland overlay (`wlr-layer-shell`) and automatic XWayland fallback** (Linux): on Wayland desktops
+  supporting `zwlr_layer_shell_v1` (KDE Plasma, Sway, Hyprland, COSMIC), the in-game overlay now stays on top, anchors
+  at the top of the screen, and avoids stealing focus natively without needing `WAYLAND_DISPLAY= ./EliteNexus`. On
+  Wayland desktops without it (GNOME), Elite Nexus keeps the main window on Wayland and opens only the overlay through
+  XWayland automatically.
 - **Texts you've read can go.** The sentences under a page's filters (what the view shows, and facts about the result
   such as "The best 200 are listed") end in a small ×: closed, they go together with their line, and an info icon
   moves up with the result count into the filters' card, showing them when you hover it and bringing them back when you
@@ -303,6 +308,16 @@ worse than it did (GitHub issues or discussions). Smaller releases follow this o
 
 ### Fixed
 
+- **Overlay stacking and dragging on X11 and XWayland** (Linux): undecorated always-on-top overlay windows now
+  use `override_redirect` with pointer-delta dragging so they appear reliably above fullscreen and borderless
+  windows on X11 and XWayland (including the GNOME XWayland fallback) and can be dragged when unlocked.
+- **Auto-copy next system on Wayland** (Linux): background clipboard updates on a jump now support Wayland's
+  data-control protocol (`zwlr-data-control-v1`) in addition to X11/XWayland.
+- **Window icon on Wayland** (Linux): desktops supporting `xdg-toplevel-icon-v1` (such as KDE Plasma) now show the
+  Elite Nexus icon in the taskbar and window switcher directly, without needing the app-menu entry installed first.
+- **Overlay focus detection on Wayland** (Linux): when running under Wayland or XWayland, switching from the game or
+  Elite Nexus to a native Wayland window now hides the overlay when the game is in XWayland or not running, and
+  returning from an XWayland window to a native-Wayland game brings it back.
 - **The window grew and closed when moved between screens** (Windows 11): dragged between monitors set to different
   display scales, the window could get bigger with every move until Elite Nexus closed. It now takes the size and
   place Windows suggests. Older Windows versions keep the old behaviour.
