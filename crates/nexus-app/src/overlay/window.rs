@@ -237,8 +237,9 @@ impl Key {
             events: gs.events_applied,
             status: gs.status_writes,
             pins: hash(src.pins.iter().map(|p| (p.market_id, p.pinned_unix, p.sell_here, p.price, p.qty)).collect::<Vec<_>>()),
-            // The stops ahead, where they start and where the route ends (not every stop: a route can have thousands).
-            route: hash(src.route.map(|r| (r.remaining().len(), r.waypoints.len(), r.remaining().first().map(|w| w.system.as_str()), r.waypoints.last().map(|w| w.system.as_str())))),
+            // The stops ahead, the first three (the island lists them) and where the route ends (not every stop: a route
+            // can have thousands).
+            route: hash(src.route.map(|r| (r.remaining().len(), r.waypoints.len(), r.remaining().iter().take(3).map(|w| w.system.as_str()).collect::<Vec<_>>(), r.waypoints.last().map(|w| w.system.as_str())))),
             deposits: src.mining.deposits.len(),
             auto_copy: src.auto_copy,
             high_value: src.high_value,

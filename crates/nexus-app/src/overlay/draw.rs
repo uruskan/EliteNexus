@@ -423,7 +423,7 @@ fn row_height(row: &Row) -> f32 {
         Row::Header { lead: Some(Glyph::Star { size, .. }), .. } => f32::from(*size).max(44.0),
         Row::Header { .. } => 44.0,
         Row::Spread(_) => 20.0,
-        Row::Lines(lines) => lines.len() as f32 * (LINE + LINE_GAP) - LINE_GAP,
+        Row::Lines(lines) => (lines.len() as f32 * (LINE + LINE_GAP) - LINE_GAP).max(0.0),
         Row::Chips(_) => 22.0,
         Row::Dial { .. } => 88.0,
     }

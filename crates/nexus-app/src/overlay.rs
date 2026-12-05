@@ -21,7 +21,7 @@ use nexus_data::names::{compact_credits, group_digits};
 use nexus_journal::companion::GuiFocus;
 use nexus_journal::Timestamp;
 use nexus_model::carrier::timing::COOLDOWN_SECS;
-use nexus_model::carrier::JumpTimer;
+use nexus_model::carrier::{CarrierKind, JumpTimer};
 use nexus_model::context::{Activity, Context, Vehicle};
 use nexus_model::location::{surface_bearing, surface_distance};
 use nexus_model::{Alert, AlertKind, GameState, Priority};
@@ -275,7 +275,10 @@ pub struct Inputs {
     /// The pad a station granted, until the ship docks.
     pub docking: Option<Pad>,
     pub docked: Option<Docked>,
+    /// A carrier's countdown or cooldown: the latest departure's cooldown first, else the countdown that ends first.
     pub carrier: Option<CarrierJump>,
+    /// The other carrier's (your own and your squadron's can both be jumping).
+    pub other_carrier: Option<CarrierJump>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -433,8 +436,8 @@ pub struct Mining {
     pub ship: Option<Target>,
     pub landing: Option<Target>,
     pub dial: Dial,
-    /// Tonnes in the hold of the vehicle you're in (Status.json `Cargo`: the Rhino's, driving it). Its size isn't
-    /// written anywhere.
+    /// Tonnes in the Rhino's hold, when its cargo list and Status.json agree ([`rhino_hold`]). Its size isn't written
+    /// anywhere.
     pub hold_t: Option<u32>,
 }
 
@@ -463,7 +466,9 @@ pub struct Pinned {
     pub commodity: String,
     /// The station, or a carrier's callsign.
     pub station: String,
+    /// Where it was pinned: a carrier may have jumped since.
     pub system: String,
+    pub carrier: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -498,9 +503,22 @@ pub struct CarrierJump {
     pub cooling: bool,
     /// Counted from the departure (the journal didn't see the arrival): the cooldown ends a little later.
     pub estimated: bool,
+    /// The squadron's carrier, not your own.
+    pub squadron: bool,
+    /// Both carriers have a timer: the island says which one this is.
+    pub both: bool,
 }
 
 impl CarrierJump {
+    /// Which carrier, in a word: "Carrier" when there's only one, else "Your carrier" or "Squadron".
+    fn whose(&self) -> &'static str {
+        match (self.both, self.squadron) {
+            (false, _) => "Carrier",
+            (true, false) => "Your carrier",
+            (true, true) => "Squadron",
+        }
+    }
+
     /// The time that counts down now: to the departure, or to the end of the cooldown.
     fn left(&self, now: i64) -> i64 {
         if self.cooling { self.ready - now } else { self.departs - now }
@@ -530,6 +548,7 @@ impl Inputs {
     pub fn read(gs: &GameState, src: &Sources<'_>) -> Inputs {
         let context = Context::of(gs);
         let here = position(gs);
+        let mut carriers = read_carriers(gs, src.now).into_iter();
         Inputs {
             jump: read_jump(gs, src),
             arrival: read_arrival(gs, src.high_value),
@@ -542,10 +561,12 @@ impl Inputs {
                 commodity: p.name.clone(),
                 station: if p.carrier { p.station.trim().to_ascii_uppercase() } else { p.station.clone() },
                 system: p.system.clone(),
+                carrier: p.carrier,
             }),
             docking: gs.location.docking.as_ref().map(|d| Pad { station: d.station.clone(), number: d.pad }),
             docked: read_docked(gs, src.pins),
-            carrier: read_carrier(gs, src.now),
+            carrier: carriers.next(),
+            other_carrier: carriers.next(),
             now: src.now,
             context,
         }
@@ -601,8 +622,18 @@ fn read_jump(gs: &GameState, src: &Sources<'_>) -> Option<Jump> {
         system: s.to_string(),
         tenths_ly: pos.zip(loc.star_pos).map(|(a, b)| (nexus_model::location::distance(a, b) * 10.0).round().clamp(0.0, f64::from(u32::MAX)) as u32),
     });
-    let stops: Vec<Stop> = match src.route {
-        Some(p) => p
+    // The stops after the system the island names: in hyperspace the one being jumped to (the game has already moved the
+    // FSD's target on to the hop after it, before the arrival), else the FSD's target or the route's next stop. The
+    // game's route first: its hops are the jumps the ship makes, where a planned route's stops can be several jumps
+    // apart, and the FSD's target is the game's next hop, rarely a planned stop. Then a route planned for the ship (a
+    // carrier's plan says nothing about the ship's jumps).
+    let shown = arriving.as_ref().map_or(system.as_str(), |(s, _)| s.as_str());
+    let game: Vec<Stop> = gs.route_remaining().iter().take(32).map(|h| Stop { system: h.star_system.clone(), scoopable: (!h.star_class.is_empty()).then(|| is_scoopable(&h.star_class)), star_class: h.star_class.clone(), jumps: 1 }).collect();
+    let mut ahead = ahead_of(&game, shown);
+    if ahead.is_empty()
+        && let Some(p) = src.route.filter(|p| p.carrier().is_none())
+    {
+        let planned: Vec<Stop> = p
             .remaining()
             .iter()
             .take(32)
@@ -610,12 +641,9 @@ fn read_jump(gs: &GameState, src: &Sources<'_>) -> Option<Jump> {
                 let class = w.star_class.clone().unwrap_or_default();
                 Stop { scoopable: w.scoopable.or_else(|| (!class.is_empty()).then(|| is_scoopable(&class))), star_class: class, system: w.system.clone(), jumps: w.jumps.max(1) }
             })
-            .collect(),
-        None => gs.route_remaining().iter().take(32).map(|h| Stop { system: h.star_system.clone(), scoopable: (!h.star_class.is_empty()).then(|| is_scoopable(&h.star_class)), star_class: h.star_class.clone(), jumps: 1 }).collect(),
-    };
-    // After the system the island names: in hyperspace the one being jumped to (the game has already moved the FSD's
-    // target on to the hop after it, before the arrival), else the FSD's target or the route's next stop.
-    let ahead = ahead_of(&stops, arriving.as_ref().map_or(system.as_str(), |(s, _)| s.as_str()));
+            .collect();
+        ahead = ahead_of(&planned, shown);
+    }
     Some(Jump {
         on_clipboard: src.auto_copy && next.is_some_and(|(s, _)| s.eq_ignore_ascii_case(&system)),
         jumps_left: (jumps > 0).then_some(jumps).or_else(|| fsd.and_then(|t| t.remaining_jumps)),
@@ -837,8 +865,18 @@ fn read_mining(gs: &GameState, prefs: &MiningPrefs) -> Option<Mining> {
         ship: nearest(MarkKind::Ship).map(|m| as_target(m, "Ship")),
         landing: nearest(MarkKind::Landing).map(|m| as_target(m, "Landed")),
         dial: Dial { rings: 3, north: north(v.heading), marks },
-        hold_t: gs.status.as_ref().and_then(|s| s.cargo).filter(|t| t.is_finite() && *t >= 0.0).map(|t| t.round().min(f64::from(u32::MAX)) as u32),
+        hold_t: rhino_hold(gs),
     })
+}
+
+/// Tonnes in the Rhino's hold: its own cargo list (the game's SRV cargo, as Cargo.json writes it), shown only while
+/// Status.json's figure for the vehicle you're in agrees with it. The list alone can be from an earlier drive; the
+/// Status figure alone can be the ship's for a moment after you board or deploy.
+fn rhino_hold(gs: &GameState) -> Option<u32> {
+    let srv = &gs.inventory.srv_cargo;
+    let status = gs.status.as_ref()?.cargo.filter(|t| t.is_finite() && *t >= 0.0)?;
+    let listed = srv.total();
+    (srv.updated.0 > 0 && (status.round() as i64) == listed).then(|| u32::try_from(listed).unwrap_or(u32::MAX))
 }
 
 fn read_trade(gs: &GameState, src: &Sources<'_>) -> Option<Trade> {
@@ -888,20 +926,28 @@ fn read_docked(gs: &GameState, pins: &[Pin]) -> Option<Docked> {
     })
 }
 
-/// The carrier's countdown, or its cooldown: a countdown first, so one carrier's cooldown doesn't hide the other's jump.
-fn read_carrier(gs: &GameState, now: i64) -> Option<CarrierJump> {
+/// The carriers' countdowns and cooldowns: the latest departure's cooldown first (the island opens for it), then the
+/// countdown that ends first. With two, the island shows the first and the other beside it, so neither hides the other.
+fn read_carriers(gs: &GameState, now: i64) -> Vec<CarrierJump> {
     let t = Timestamp(now);
-    let timers: Vec<CarrierJump> = gs
+    let mut timers: Vec<CarrierJump> = gs
         .carriers(t)
         .into_iter()
-        .filter_map(|(_, c)| match c.jump_timer(t)? {
-            JumpTimer::Countdown { to, departs: Some(d), .. } => Some(CarrierJump { to, departs: d.0, ready: d.0 + COOLDOWN_SECS, cooling: false, estimated: true }),
-            JumpTimer::Cooldown { at, ready, estimated, .. } => Some(CarrierJump { to: at, departs: ready.0 - COOLDOWN_SECS, ready: ready.0, cooling: true, estimated }),
-            JumpTimer::Countdown { departs: None, .. } => None,
+        .filter_map(|(kind, c)| {
+            let squadron = kind == CarrierKind::Squadron;
+            match c.jump_timer(t)? {
+                JumpTimer::Countdown { to, departs: Some(d), .. } => Some(CarrierJump { to, departs: d.0, ready: d.0 + COOLDOWN_SECS, cooling: false, estimated: true, squadron, both: false }),
+                JumpTimer::Cooldown { at, ready, estimated, .. } => Some(CarrierJump { to: at, departs: ready.0 - COOLDOWN_SECS, ready: ready.0, cooling: true, estimated, squadron, both: false }),
+                JumpTimer::Countdown { departs: None, .. } => None,
+            }
         })
         .collect();
-    let first = timers.iter().position(|c| !c.cooling).unwrap_or(0);
-    timers.into_iter().nth(first)
+    timers.sort_by_key(|c| (!c.cooling, if c.cooling { -c.departs } else { c.departs }, c.squadron));
+    let both = timers.len() > 1;
+    for c in &mut timers {
+        c.both = both;
+    }
+    timers
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -947,10 +993,9 @@ struct Seen {
     at_deposit: bool,
     facing_ship: bool,
     docked: Option<u64>,
-    /// The carrier's timer: cooling down or not.
-    carrier_cooling: Option<bool>,
-    /// The FSS was open, and the system whose planets worth mapping were shown as it closed.
-    in_fss: bool,
+    /// Each carrier's timer, your own and then the squadron's: cooling down or not.
+    carrier_cooling: [Option<bool>; 2],
+    /// The system whose planets worth mapping the island has opened for.
     listed: Option<u64>,
 }
 
@@ -986,7 +1031,9 @@ impl Rhythm {
             self.seen.activity = Some(c.activity);
             return quiet(keep_minimal);
         }
-        self.watch(i, t);
+        // Kept when idle, the island keeps something worth seeing rather than an empty capsule.
+        let card = main_card(i).or_else(|| if keep_minimal { idle_card(i) } else { None });
+        self.watch(i, card.as_ref().map(|c| c.moment), t);
         if self.showing.as_ref().is_some_and(|(_, until)| t >= *until) {
             self.showing = None;
         }
@@ -1015,8 +1062,6 @@ impl Rhythm {
                 _ => IslandView { next_change: next, ..IslandView::default() },
             };
         }
-        // Kept when idle, the island keeps something worth seeing rather than an empty capsule.
-        let card = main_card(i).or_else(|| idle_card(i).filter(|_| keep_minimal));
         // A cockpit panel or the station's menus: the capsule keeps its words (it's no taller than an empty one), but it
         // doesn't open, and alerts wait for the panel to close.
         let in_panel = c.in_panel();
@@ -1025,41 +1070,53 @@ impl Rhythm {
         }
         let Some(card) = card else { return IslandView { next_change: next, ..quiet(keep_minimal) } };
         let opened = self.open.is_some_and(|(m, from, until)| m == card.moment && (from..until).contains(&t));
-        let side = i.carrier.as_ref().filter(|_| card.moment != Moment::Carrier).map(|cj| carrier_side(cj, i.now));
+        // Beside a body's card, a market pinned in this system; beside one carrier's card, the other's timer; else a
+        // carrier's countdown (before a cooldown: what's still to come).
+        let side = match (card.moment, &i.trade) {
+            (Moment::Approach, Some(t)) => Some(trade_side(t)),
+            (Moment::Carrier, _) => i.other_carrier.as_ref().map(|cj| carrier_side(cj, i.now)),
+            _ => [&i.carrier, &i.other_carrier].into_iter().flatten().find(|c| !c.cooling).or(i.carrier.as_ref()).map(|cj| carrier_side(cj, i.now)),
+        };
         if !in_panel && card.expanded.is_some() && (lasting(c, card.moment) || opened) {
             return expanded(card, next);
         }
         IslandView { moment: Some(card.moment), size: Size::Compact, compact: Some(card.compact), expanded: None, side, next_change: next }
     }
 
-    /// Opens the island for the moments that just happened.
-    fn watch(&mut self, i: &Inputs, t: f64) {
+    /// Opens the island for the moments that just happened, when the moment is the island's card (`shown`): an opening
+    /// for another moment would open the island on something else.
+    fn watch(&mut self, i: &Inputs, shown: Option<Moment>, t: f64) {
         let c = &i.context;
         let mut open: Option<(Moment, f64)> = None;
+        let mut offer = |moment: Moment, secs: f64| {
+            let take = shown == Some(moment);
+            if take {
+                open = Some((moment, secs));
+            }
+            take
+        };
         if let Some(a) = i.arrival.as_ref().filter(|a| a.worth_it)
             && self.seen.arrival != Some(a.system_address)
         {
             self.seen.arrival = Some(a.system_address);
-            open = Some((Moment::Arrival, OPEN_ARRIVAL));
+            offer(Moment::Arrival, OPEN_ARRIVAL);
         }
-        // The FSS closed with every body found: the planets worth mapping, once per system.
-        let in_fss = c.focus == GuiFocus::Fss;
+        // Every body found, outside the FSS (as it closes, or found some other way): the planets worth mapping, once per
+        // system, when the island can show them.
         if let Some(a) = i.arrival.as_ref().filter(|a| a.complete && !a.to_map.is_empty())
-            && self.seen.in_fss
-            && !in_fss
+            && c.focus != GuiFocus::Fss
             && self.seen.listed != Some(a.system_address)
+            && offer(Moment::Arrival, OPEN_LIST)
         {
             self.seen.listed = Some(a.system_address);
-            open = Some((Moment::Arrival, OPEN_LIST));
         }
-        self.seen.in_fss = in_fss;
         match &i.sampling {
             Some(s) => {
                 let was = self.seen.sample.replace((s.species.clone(), s.stage, s.far_enough));
                 let sampled = was.as_ref().is_none_or(|(sp, st, _)| *sp != s.species || *st != s.stage);
                 let now_far = s.far_enough == Some(true) && was.as_ref().is_some_and(|(sp, st, far)| *sp == s.species && *st == s.stage && *far != Some(true));
                 if (sampled || now_far) && s.stage > 0 {
-                    open = Some((Moment::Sampling, OPEN_SAMPLE));
+                    offer(Moment::Sampling, OPEN_SAMPLE);
                 }
             }
             None => self.seen.sample = None,
@@ -1067,39 +1124,45 @@ impl Rhythm {
         if let Some(m) = i.mining.as_ref().filter(|_| c.activity == Activity::Srv(Vehicle::Rhino)) {
             let at = m.deposit.as_ref().is_some_and(|d| d.dist_m <= AT_DEPOSIT_M);
             if at && !self.seen.at_deposit {
-                open = Some((Moment::Mining, OPEN_MINING));
+                offer(Moment::Mining, OPEN_MINING);
             }
             self.seen.at_deposit = at;
             // Heading back: facing the ship from afar (with some slack before it counts again).
             let facing = m.ship.as_ref().is_some_and(|s| s.dist_m >= 500 && if self.seen.facing_ship { s.turn.abs() <= 45 } else { s.turn.abs() <= 15 });
             if facing && !self.seen.facing_ship {
-                open = Some((Moment::Mining, OPEN_MINING));
+                offer(Moment::Mining, OPEN_MINING);
             }
             self.seen.facing_ship = facing;
         }
         match i.docked.as_ref().filter(|_| c.activity == Activity::Docked) {
             Some(d) => {
                 if self.seen.docked != Some(d.market_id) && d.has_news() {
-                    open = Some((Moment::Docked, OPEN_DOCKED));
+                    offer(Moment::Docked, OPEN_DOCKED);
                 }
                 self.seen.docked = Some(d.market_id);
             }
             None if c.activity != Activity::Docked => self.seen.docked = None,
             None => {}
         }
-        // The carrier jumped: its cooldown starts (seen live; a cooldown already running at start doesn't open it).
-        match &i.carrier {
-            Some(cj) => {
-                if self.seen.carrier_cooling.replace(cj.cooling) == Some(false) && cj.cooling {
-                    open = Some((Moment::Carrier, OPEN_CARRIER));
-                }
+        // A carrier jumped: its cooldown starts (seen live; a cooldown already running at start doesn't open it). Each
+        // carrier's own: one's cancelled countdown doesn't make the other's old cooldown look new.
+        let mut timing = [false; 2];
+        for cj in [&i.carrier, &i.other_carrier].into_iter().flatten() {
+            let k = usize::from(cj.squadron);
+            timing[k] = true;
+            if self.seen.carrier_cooling[k].replace(cj.cooling) == Some(false) && cj.cooling {
+                offer(Moment::Carrier, OPEN_CARRIER);
             }
-            None => self.seen.carrier_cooling = None,
+        }
+        for (seen, timing) in self.seen.carrier_cooling.iter_mut().zip(timing) {
+            if !timing {
+                *seen = None;
+            }
         }
         // Dropping out of supercruise where a pinned stop is.
         let dropped = self.seen.activity == Some(Activity::Supercruise) && c.activity == Activity::Space;
         if dropped && i.trade.is_some() {
-            open = Some((Moment::Trade, OPEN_TRADE));
+            offer(Moment::Trade, OPEN_TRADE);
         }
         self.seen.activity = Some(c.activity);
         if let Some((moment, secs)) = open {
@@ -1158,8 +1221,9 @@ fn main_card(i: &Inputs) -> Option<Card> {
         (Activity::ChargingJump | Activity::Hyperspace, _) | (_, GuiFocus::GalaxyMap) => jump(),
         (_, GuiFocus::Fss | GuiFocus::SystemMap | GuiFocus::Orrery) => arrival(),
         (Activity::Docked, _) => i.docked.as_ref().filter(|d| d.has_news()).map(docked_card),
-        // A pad to find comes first; a surface port is approached near its body, a pinned one too.
-        (Activity::NearBody | Activity::Glide, _) => docking().or_else(trade).or_else(approach),
+        // A pad to find comes first; a surface port is approached near its body. The body's own card comes before a
+        // market pinned in this system (which may not be on it: a pin doesn't say which body), which goes beside it.
+        (Activity::NearBody | Activity::Glide, _) => docking().or_else(approach).or_else(trade),
         (Activity::Landed | Activity::Srv(_) | Activity::OnFootPlanet, _) => surface(),
         (Activity::Supercruise, _) => trade().or_else(worth).or_else(jump),
         (Activity::Space, _) => docking().or_else(trade).or_else(worth),
@@ -1250,12 +1314,20 @@ fn jump_card(j: &Jump, c: &Context) -> Card {
     }
     // The stops after this one, when the header shows the route's next stop (in hyperspace, the one being jumped to).
     let after = j.arriving.as_ref().map_or(j.system.as_str(), |(s, _)| s.as_str());
-    let ahead: &[Stop] = if system.eq_ignore_ascii_case(after) { &j.ahead } else { &[] };
+    let mut ahead: &[Stop] = if system.eq_ignore_ascii_case(after) { &j.ahead } else { &[] };
+    // The route's end among them is named once, on the flag's row below (which VR's panel keeps), with its star.
+    let mut last: Option<&Stop> = None;
+    if let (Some((end, rest)), Some(d)) = (ahead.split_last(), &j.destination)
+        && end.system.eq_ignore_ascii_case(&d.system)
+    {
+        last = Some(end);
+        ahead = rest;
+    }
     if !ahead.is_empty() {
         rows.push(Row::Lines(ahead.iter().map(stop_line).collect()));
     }
     // Where the route ends, and how far that is. A planned stop can be several jumps (a neutron route's): only one jump
-    // left makes it the last jump. Named even when it's the last stop listed above: VR's panel leaves the list out.
+    // left makes it the last jump.
     if let Some(d) = &j.destination {
         let name = match (d.system.eq_ignore_ascii_case(system), j.jumps_left) {
             (true, Some(1)) => "Last jump of the route".to_string(),
@@ -1263,6 +1335,10 @@ fn jump_card(j: &Jump, c: &Context) -> Card {
             (false, _) => d.system.clone(),
         };
         let mut groups = vec![vec![Piece::Glyph(icon(glyph::FLAG_CHECKERED, Tint::Dim, 16)), text(name, Style::Label, Tint::White)]];
+        if let Some(s) = last {
+            let (word, tint) = stop_word(s);
+            groups.push(vec![text(word, Style::Label, tint)]);
+        }
         if let Some(ly) = d.ly() {
             groups.push(vec![text(ly_words(ly), Style::Value, Tint::White), text("away", Style::Caption, Tint::Dim)]);
         }
@@ -1544,16 +1620,22 @@ fn trade_card(t: &Trade) -> Card {
     Card { moment: Moment::Trade, compact, expanded: Some(Expanded { rows }) }
 }
 
+/// A market pinned in this system, beside a body's card: "Buy Tritium".
+fn trade_side(t: &Trade) -> Side {
+    Side { icon: glyph::PACKAGE, tint: Tint::Blue, label: if t.buy { "Buy" } else { "Sell" }.into(), value: t.commodity.clone() }
+}
+
 /// "Buy Tritium", "Sell Gold".
 fn order_words(buy: bool, commodity: &str) -> String {
     format!("{} {commodity}", if buy { "Buy" } else { "Sell" })
 }
 
-/// A market pinned elsewhere, kept when idle: what to do there, and the system to go to.
+/// A market pinned elsewhere, kept when idle: what to do there, and the system to go to; for a carrier its callsign,
+/// since it may have jumped from where it was pinned.
 fn pinned_card(p: &Pinned) -> Card {
     let compact = Compact {
         lead: vec![Piece::Glyph(icon(glyph::PACKAGE, Tint::Blue, 20)), text(order_words(p.buy, &p.commodity), Style::Label, Tint::White)],
-        trail: vec![text(p.system.clone(), Style::Value, Tint::White)],
+        trail: vec![text(if p.carrier { &p.station } else { &p.system }.clone(), Style::Value, Tint::White)],
     };
     Card { moment: Moment::Trade, compact, expanded: None }
 }
@@ -1610,8 +1692,10 @@ fn cooldown_words() -> String {
 }
 
 /// The carrier beside the island: its countdown, or its cooldown in cyan (the Carrier page's colour for it).
+/// With both carriers timing, the label says whose it is and the colour whether it's a cooldown.
 fn carrier_side(cj: &CarrierJump, now: i64) -> Side {
-    let (label, tint) = if cj.cooling { ("Cooldown", Tint::Cyan) } else { ("Carrier", Tint::Indigo) };
+    let tint = if cj.cooling { Tint::Cyan } else { Tint::Indigo };
+    let label = if cj.both { cj.whose() } else if cj.cooling { "Cooldown" } else { "Carrier" };
     Side { icon: glyph::ANCHOR, tint, label: label.into(), value: cj.clock(now) }
 }
 
@@ -1619,10 +1703,11 @@ fn carrier_side(cj: &CarrierJump, now: i64) -> Side {
 /// cooldown's length is the game's usual figure, not something the journal writes, and the card says so.
 fn carrier_card(cj: &CarrierJump, now: i64) -> Card {
     let clock = cj.clock(now);
+    let whose = cj.whose();
     let (compact, top, figure, under, tint) = if cj.cooling {
         (
-            Compact { lead: vec![Piece::Glyph(icon(glyph::ANCHOR, Tint::Cyan, 20)), text("Carrier cooldown", Style::Label, Tint::Dim)], trail: vec![text(clock.clone(), Style::Value, Tint::Cyan)] },
-            "Carrier cooldown · jumped to",
+            Compact { lead: vec![Piece::Glyph(icon(glyph::ANCHOR, Tint::Cyan, 20)), text(format!("{whose} cooldown"), Style::Label, Tint::Dim)], trail: vec![text(clock.clone(), Style::Value, Tint::Cyan)] },
+            format!("{whose} cooldown · jumped to"),
             clock,
             "until it can jump",
             Tint::Cyan,
@@ -1630,11 +1715,11 @@ fn carrier_card(cj: &CarrierJump, now: i64) -> Card {
     } else {
         (
             Compact {
-                lead: vec![Piece::Glyph(icon(glyph::ANCHOR, Tint::Indigo, 20)), text(format!("Carrier → {}", cj.to), Style::Label, Tint::Dim)],
+                lead: vec![Piece::Glyph(icon(glyph::ANCHOR, Tint::Indigo, 20)), text(format!("{whose} → {}", cj.to), Style::Label, Tint::Dim)],
                 // The cooldown after it, in its colour, short enough to leave the system its room.
                 trail: vec![text(clock.clone(), Style::Value, Tint::Indigo), text(format!("+{}", countdown(COOLDOWN_SECS)), Style::Caption, Tint::Cyan)],
             },
-            "Carrier jump to",
+            format!("{whose} jump to"),
             clock,
             "to departure",
             Tint::Indigo,
@@ -1648,7 +1733,8 @@ fn carrier_card(cj: &CarrierJump, now: i64) -> Card {
     } else {
         rows.push(Row::Spread(vec![
             vec![text("Then cooldown", Style::Label, Tint::White), text(cooldown_words(), Style::Value, Tint::Cyan)],
-            vec![text("Can jump again in", Style::Caption, Tint::Dim), text(countdown(cj.ready - now), Style::Value, Tint::White)],
+            // Before the departure the cooldown's end is an estimate: counted from the departure, it ends a little later.
+            vec![text("Can jump again in", Style::Caption, Tint::Dim), text(format!("≈{}", countdown(cj.ready - now)), Style::Value, Tint::White)],
         ]));
     }
     rows.push(Row::Spread(vec![vec![text(format!("The game's usual {} cooldown, not from the journal", cooldown_words()), Style::Caption, Tint::Dim)]]));
@@ -1694,7 +1780,7 @@ fn alert_card(a: &Alert) -> Card {
 // Demo moments (`--overlay <moment>`)
 
 /// The moments `--overlay` shows with sample data.
-pub const DEMOS: &[&str] = &["jump", "hyperspace", "route", "arrival", "fss", "approach", "sampling", "close", "mining", "trade", "trade-unlisted", "idle", "docking", "docked", "station", "carrier", "cooldown", "two", "two-cooldown", "alert", "quiet"];
+pub const DEMOS: &[&str] = &["jump", "hyperspace", "route", "arrival", "fss", "approach", "sampling", "close", "mining", "trade", "trade-unlisted", "idle", "docking", "docked", "station", "carrier", "cooldown", "carriers", "two", "two-cooldown", "alert", "quiet"];
 
 /// A moment with sample data, compact and expanded: what `--overlay <name>` shows. None for an unknown name.
 pub fn demo(name: &str) -> Option<(IslandView, IslandView)> {
@@ -1750,7 +1836,8 @@ pub fn demo(name: &str) -> Option<(IslandView, IslandView)> {
         (compact, expanded)
     };
     let now = 1_000_000;
-    let carrier = CarrierJump { to: "Colonia".into(), departs: now + 7 * 60 + 42, ready: now + 12 * 60 + 42, cooling: false, estimated: true };
+    let carrier = CarrierJump { to: "Colonia".into(), departs: now + 7 * 60 + 42, ready: now + 12 * 60 + 42, cooling: false, estimated: true, squadron: false, both: false };
+    let cooling = CarrierJump { to: "Pru Aescs NC-M d7-192".into(), departs: now - 48, ready: now + 252, cooling: true, estimated: true, squadron: false, both: false };
     let card = match name {
         "jump" => jump_card(&jump, &in_game(Activity::Supercruise)),
         "hyperspace" => jump_card(&jump, &in_game(Activity::Hyperspace)),
@@ -1847,7 +1934,7 @@ pub fn demo(name: &str) -> Option<(IslandView, IslandView)> {
             then: None,
         }),
         // Kept when idle: a market pinned elsewhere, a long commodity in a long-named system.
-        "idle" => pinned_card(&Pinned { buy: false, commodity: "Low Temperature Diamonds".into(), station: "Jameson Memorial".into(), system: "Eol Prou PC-K c9-4321".into() }),
+        "idle" => pinned_card(&Pinned { buy: false, commodity: "Low Temperature Diamonds".into(), station: "Jameson Memorial".into(), system: "Eol Prou PC-K c9-4321".into(), carrier: false }),
         // Docked in the station's menus with an order pinned here: what stays once it has settled.
         "station" => docked_card(&Docked { station: "Ray Gateway".into(), system: "Diaguandri".into(), market_id: 7, exobio: 0, carto: 0, orders: vec![(true, "Tritium".into(), 49_015)] }),
         "docked" => docked_card(&Docked {
@@ -1859,7 +1946,9 @@ pub fn demo(name: &str) -> Option<(IslandView, IslandView)> {
             orders: Vec::new(),
         }),
         "carrier" => carrier_card(&carrier, now),
-        "cooldown" => carrier_card(&CarrierJump { to: "Pru Aescs NC-M d7-192".into(), departs: now - 48, ready: now + 252, cooling: true, estimated: true }, now),
+        "cooldown" => carrier_card(&cooling, now),
+        // Both carriers timing: the squadron's just jumped, your own counts down beside it.
+        "carriers" => carrier_card(&CarrierJump { squadron: true, both: true, ..cooling.clone() }, now),
         // The pad stays small until you dock; the alert that came with it opened the island.
         "docking" => {
             let (compact, _) = card_views(docking_card(&Pad { station: "Jameson Memorial".into(), number: Some(36) }), None);
@@ -1876,6 +1965,7 @@ pub fn demo(name: &str) -> Option<(IslandView, IslandView)> {
     let side = match name {
         "two" => Some(carrier_side(&carrier, now)),
         "two-cooldown" => Some(carrier_side(&CarrierJump { cooling: true, estimated: false, ready: now + 252, ..carrier.clone() }, now)),
+        "carriers" => Some(carrier_side(&CarrierJump { both: true, ..carrier.clone() }, now)),
         _ => None,
     };
     Some(card_views(card, side))
@@ -2095,7 +2185,6 @@ mod tests {
         let card = mining_card(i.mining.as_ref().expect("mining"));
         let Some(Row::Spread(groups)) = card.expanded.as_ref().and_then(|e| e.rows.last()) else { panic!("the hold") };
         assert_eq!(groups.iter().map(|g| words(g)).collect::<Vec<_>>(), ["In the hold 12 t", "Its size isn't in the journal"]);
-        i.mining = Some(mining(1_200));
         i.mining = Some(mining(120));
         let v = r.view(&i, false, 30.0);
         assert_eq!(v.size, Size::Expanded, "reached the deposit");
@@ -2184,6 +2273,121 @@ mod tests {
         r.view(&i, false, 20.0);
         i.context.focus = GuiFocus::None;
         assert_eq!(r.view(&i, false, 30.0).size, Size::Compact, "once per system");
+        // Every body found without the FSS screen seen open (found from the honk, or the overlay started later): the
+        // list opens as soon as the island can show it. With a market pinned here the island is about that: the list
+        // waits rather than open on the order, and opens once the order is gone.
+        let mut r = Rhythm::default();
+        i.trade = Some(tritium());
+        assert_eq!(r.view(&i, false, 0.0).moment, Some(Moment::Trade));
+        assert_eq!(r.view(&i, false, 9.0).size, Size::Compact, "not opened on the order");
+        i.trade = None;
+        let v = r.view(&i, false, 10.0);
+        assert_eq!((v.moment, v.size), (Some(Moment::Arrival), Size::Expanded), "the list, once it can show");
+        assert!(matches!(v.expanded.as_ref().and_then(|e| e.rows.last()), Some(Row::Lines(_))));
+    }
+
+    /// Review, 2026-12-05: near a body with a market pinned in the system, the order took the body's card. The body comes
+    /// first and the order goes beside it.
+    #[test]
+    fn near_a_body_its_card_comes_first_and_a_pinned_order_goes_beside_it() {
+        let mut r = Rhythm::default();
+        let approach = Approach { body: "2 a".into(), conditions: vec!["0.31 g".into()], bio_signals: 4, genera: Vec::new(), value: 0, bonus: false, target: None, mapping: false, mapped_value: 0 };
+        let mut i = Inputs { context: ctx(Activity::NearBody), approach: Some(approach), trade: Some(tritium()), ..Inputs::default() };
+        let v = r.view(&i, false, 0.0);
+        assert_eq!((v.moment, v.size), (Some(Moment::Approach), Size::Expanded));
+        i.context.focus = GuiFocus::Saa;
+        let v = r.view(&i, false, 1.0);
+        let side = v.side.expect("the order beside it");
+        assert_eq!((side.label.as_str(), side.value.as_str()), ("Buy", "Tritium"));
+        i.approach = None;
+        assert_eq!(r.view(&i, false, 2.0).moment, Some(Moment::Trade), "no body known: the order");
+    }
+
+    /// Feeds journal lines and companion files to a model, as the app does.
+    fn model_from(lines: &[&str], route: Option<&str>) -> nexus_model::Model {
+        use nexus_journal::companion::{Companion, CompanionKind};
+        use nexus_journal::{raw::scan_line, Event, EventCtx};
+        use nexus_model::{Alerts, Model};
+        let mut m = Model::default();
+        let mut alerts = Alerts::live();
+        for (n, line) in lines.iter().enumerate() {
+            let (ts, name) = scan_line(line).expect("journal line");
+            let ev = Event::parse(name, line).expect("typed parse");
+            m.apply(&EventCtx { ts, name, line, live: true }, &ev, &mut alerts);
+            // The route file, as the game writes it after the location is known.
+            if n == 1
+                && let Some(text) = route
+            {
+                m.apply_companion(&Companion::parse(CompanionKind::NavRoute, text).expect("NavRoute.json"), true, &mut alerts);
+            }
+        }
+        m
+    }
+
+    /// Review, 2026-12-05: the list followed the FSD's target in hyperspace, which the game has already moved on to the
+    /// hop after the one being jumped to; and a route planned on the Navigation page gave no list at all when the FSD's
+    /// target (the game's next hop) wasn't one of its stops.
+    #[test]
+    fn the_jumps_ahead_count_from_the_system_being_jumped_to() {
+        use crate::pages::navigation::Waypoint;
+        let route = r#"{ "timestamp":"2026-11-04T10:00:03Z", "event":"NavRoute", "Route":[
+            { "StarSystem":"Leesti", "SystemAddress":1, "StarPos":[0.0,0.0,0.0], "StarClass":"K" },
+            { "StarSystem":"Uszaa", "SystemAddress":2, "StarPos":[14.0,0.0,0.0], "StarClass":"K" },
+            { "StarSystem":"Orrere", "SystemAddress":3, "StarPos":[23.0,0.0,0.0], "StarClass":"T" },
+            { "StarSystem":"Diso", "SystemAddress":4, "StarPos":[30.0,0.0,0.0], "StarClass":"DA" },
+            { "StarSystem":"Lave", "SystemAddress":5, "StarPos":[40.0,0.0,0.0], "StarClass":"G" } ] }"#;
+        let lines = [
+            r#"{ "timestamp":"2026-11-04T10:00:01Z", "event":"Commander", "FID":"F1", "Name":"Test" }"#,
+            r#"{ "timestamp":"2026-11-04T10:00:02Z", "event":"Location", "Docked":false, "StarSystem":"Leesti", "SystemAddress":1, "StarPos":[0.0,0.0,0.0], "Population":0, "Body":"Leesti", "BodyID":0, "BodyType":"Star" }"#,
+            r#"{ "timestamp":"2026-11-04T10:00:04Z", "event":"FSDTarget", "Name":"Uszaa", "SystemAddress":2, "StarClass":"K", "RemainingJumpsInRoute":4 }"#,
+            r#"{ "timestamp":"2026-11-04T10:01:00Z", "event":"StartJump", "JumpType":"Hyperspace", "StarSystem":"Uszaa", "SystemAddress":2, "StarClass":"K" }"#,
+            r#"{ "timestamp":"2026-11-04T10:01:01Z", "event":"FSDTarget", "Name":"Orrere", "SystemAddress":3, "StarClass":"T", "RemainingJumpsInRoute":3 }"#,
+        ];
+        let m = model_from(&lines, Some(route));
+        let gs = m.active().expect("a commander");
+        let mining = MiningPrefs::default();
+        fn src<'a>(route: Option<&'a PlannedRoute>, mining: &'a MiningPrefs) -> Sources<'a> {
+            Sources { route, pins: &[], mining, auto_copy: false, high_value: 1_000_000, now: 0 }
+        }
+        let names = |j: &Jump| j.ahead.iter().map(|s| s.system.clone()).collect::<Vec<_>>();
+        let j = read_jump(gs, &src(None, &mining)).expect("a jump");
+        assert_eq!((j.system.as_str(), j.arriving.as_ref().map(|(s, _)| s.as_str())), ("Orrere", Some("Uszaa")), "the target has moved on in hyperspace");
+        assert_eq!(names(&j), ["Orrere", "Diso"], "the two after Uszaa, the system being jumped to");
+        // A planned neutron route whose stops are several jumps apart: the game's route says what the next jumps are.
+        let stop = |s: &str, jumps: u32| Waypoint { system: s.into(), pos: None, star_class: None, jumps, neutron: false, refuel: false, scoopable: Some(true), value: None, note: String::new() };
+        let neutron = PlannedRoute::new("Neutron", String::new(), String::new(), vec![stop("Diso", 3), stop("Achenar", 9)]);
+        assert_eq!(names(&read_jump(gs, &src(Some(&neutron), &mining)).expect("a jump")), ["Orrere", "Diso"], "Uszaa isn't a planned stop");
+        // No route in the game: a planned route's stops, when the system is one of them.
+        let mut alone = gs.clone();
+        alone.nav_route.clear();
+        let planned = PlannedRoute::new("Exact", String::new(), String::new(), vec![stop("Uszaa", 1), stop("Zaonce", 1), stop("Achenar", 2)]);
+        let j = read_jump(&alone, &src(Some(&planned), &mining)).expect("a jump");
+        assert_eq!((names(&j), j.ahead.last().map(|s| s.jumps)), (vec!["Zaonce".to_string(), "Achenar".to_string()], Some(2)));
+        // A carrier's plan says nothing about the ship's jumps.
+        let carrier = PlannedRoute::new("Carrier", String::new(), String::new(), planned.waypoints.clone());
+        assert!(read_jump(&alone, &src(Some(&carrier), &mining)).expect("a jump").ahead.is_empty());
+    }
+
+    /// The Rhino's hold: its cargo list, while Status.json's figure agrees with it.
+    #[test]
+    fn the_rhinos_hold_shows_when_its_cargo_and_status_agree() {
+        use nexus_journal::companion::{Companion, CompanionKind};
+        use nexus_journal::events as ev;
+        let mut gs = GameState::default();
+        let status = |cargo: f64| {
+            let text = format!(r#"{{ "timestamp":"2026-11-04T10:00:00Z", "event":"Status", "Flags":67108864, "Cargo":{cargo:.6} }}"#);
+            match Companion::parse(CompanionKind::Status, &text) {
+                Some(Companion::Status(st)) => st,
+                _ => panic!("Status.json"),
+            }
+        };
+        gs.status = Some(status(12.0));
+        assert_eq!(rhino_hold(&gs), None, "no cargo list for the Rhino yet: the figure may be the ship's");
+        let item = |name: &str, count: i64| ev::CargoItem { name: name.into(), count, ..Default::default() };
+        gs.inventory.srv_cargo.snapshot(&[item("bauxite", 8), item("gold", 4)], Timestamp(1));
+        assert_eq!(rhino_hold(&gs), Some(12));
+        gs.status = Some(status(185.0));
+        assert_eq!(rhino_hold(&gs), None, "back in the ship: the list is from the drive before");
     }
 
     #[test]
@@ -2237,7 +2441,9 @@ mod tests {
     #[test]
     fn kept_when_idle_it_keeps_the_next_jump_or_a_pinned_market() {
         let mut r = Rhythm::default();
-        let pinned = Pinned { buy: false, commodity: "Gold".into(), station: "Jameson Memorial".into(), system: "Shinrarta Dezhra".into() };
+        let carrier = pinned_card(&Pinned { buy: true, commodity: "Tritium".into(), station: "Q2K-71N".into(), system: "Sol".into(), carrier: true });
+        assert_eq!(words(&carrier.compact.trail), "Q2K-71N", "a carrier by its callsign: it may have jumped from where it was pinned");
+        let pinned = Pinned { buy: false, commodity: "Gold".into(), station: "Jameson Memorial".into(), system: "Shinrarta Dezhra".into(), carrier: false };
         let mut i = Inputs { context: ctx(Activity::Space), pinned: Some(pinned), ..Inputs::default() };
         assert_eq!(r.view(&i, false, 0.0).size, Size::Gone, "not kept: it fades away");
         let v = r.view(&i, true, 1.0);
@@ -2251,7 +2457,7 @@ mod tests {
     }
 
     #[test]
-    fn panels_are_minimal_and_danger_shows_only_critical_alerts() {
+    fn panels_keep_the_words_and_danger_shows_only_critical_alerts() {
         let mut r = Rhythm::default();
         let mut i = Inputs { context: Context { activity: Activity::ChargingJump, focus: GuiFocus::InternalPanel, ..Context::default() }, jump: Some(jump()), ..Inputs::default() };
         let v = r.view(&i, false, 0.0);
@@ -2300,7 +2506,69 @@ mod tests {
     }
 
     fn counting(now: i64) -> CarrierJump {
-        CarrierJump { to: "Colonia".into(), departs: now + 462, ready: now + 462 + COOLDOWN_SECS, cooling: false, estimated: true }
+        CarrierJump { to: "Colonia".into(), departs: now + 462, ready: now + 462 + COOLDOWN_SECS, cooling: false, estimated: true, squadron: false, both: false }
+    }
+
+    /// Your own carrier counts down while the squadron's cools after a jump, then your jump is cancelled: the squadron's
+    /// old cooldown isn't news, so the island doesn't open "jumped to" for it.
+    #[test]
+    fn a_cancelled_jump_doesnt_open_the_other_carriers_old_cooldown() {
+        let mut r = Rhythm::default();
+        let now = 1_000;
+        let squadron = CarrierJump { to: "Sol".into(), departs: now - 120, ready: now + 180, cooling: true, estimated: false, squadron: true, both: true };
+        let mine = CarrierJump { both: true, ..counting(now) };
+        let mut i = Inputs { context: ctx(Activity::Supercruise), now, carrier: Some(squadron.clone()), other_carrier: Some(mine), ..Inputs::default() };
+        let v = r.view(&i, false, 0.0);
+        assert_eq!((v.moment, v.size), (Some(Moment::Carrier), Size::Compact));
+        assert_eq!(compact_words(&v).0, "Squadron cooldown", "which carrier, with two");
+        let side = v.side.expect("the other carrier beside it");
+        assert_eq!((side.label.as_str(), side.value.as_str()), ("Your carrier", "7:42"));
+        i.carrier = Some(CarrierJump { both: false, ..squadron });
+        i.other_carrier = None;
+        let v = r.view(&i, false, 5.0);
+        assert_eq!((v.size, compact_words(&v).0.as_str()), (Size::Compact, "Carrier cooldown"), "cancelled: nothing new, it stays closed");
+    }
+
+    /// Both carriers count down: each departure opens the island, for the carrier that just jumped, and the other's
+    /// timer stays beside it.
+    #[test]
+    fn each_carriers_departure_opens_the_island() {
+        let mut r = Rhythm::default();
+        let now = 1_000;
+        let mine = CarrierJump { departs: now + 60, ready: now + 60 + COOLDOWN_SECS, both: true, ..counting(now) };
+        let squadron = CarrierJump { to: "Sol".into(), departs: now + 600, ready: now + 600 + COOLDOWN_SECS, squadron: true, ..mine.clone() };
+        let mut i = Inputs { context: ctx(Activity::Supercruise), now, carrier: Some(mine.clone()), other_carrier: Some(squadron.clone()), ..Inputs::default() };
+        assert_eq!(r.view(&i, false, 0.0).size, Size::Compact, "countdowns don't open it");
+        i.now = now + 120;
+        i.carrier = Some(CarrierJump { cooling: true, ..mine });
+        let v = r.view(&i, false, 10.0);
+        assert_eq!((v.size, compact_words(&v).0.as_str()), (Size::Expanded, "Your carrier cooldown"), "the first departure opens it");
+        let v = r.view(&i, false, 20.0);
+        let side = v.side.expect("the squadron's countdown beside it");
+        assert_eq!((side.label.as_str(), side.value.as_str()), ("Squadron", "8:00"));
+        i.now = now + 700;
+        i.carrier = Some(CarrierJump { cooling: true, both: false, ..squadron });
+        i.other_carrier = None;
+        let v = r.view(&i, false, 30.0);
+        assert_eq!(v.size, Size::Expanded, "and the second");
+    }
+
+    #[test]
+    fn with_two_carriers_the_latest_departure_comes_first() {
+        use nexus_journal::events as ev;
+        let mut gs = GameState::default();
+        let at = |s: &str| Timestamp::parse(s).expect("time");
+        gs.carrier.id = Some(1);
+        gs.squadron_carrier.id = Some(2);
+        let request = |id: u64, to: &str, departs: &str| ev::CarrierJumpRequest { carrier_id: id, system_name: to.into(), system_address: 200, departure_time: Some(departs.into()), ..Default::default() };
+        gs.carrier.on_jump_request(&request(1, "Beta", "2026-10-01T10:25:00Z"), at("2026-10-01T10:10:00Z"));
+        gs.squadron_carrier.on_jump_request(&request(2, "Sol", "2026-10-01T10:22:00Z"), at("2026-10-01T10:07:00Z"));
+        let both = read_carriers(&gs, at("2026-10-01T10:15:00Z").0);
+        assert_eq!(both.iter().map(|c| (c.to.as_str(), c.cooling, c.both)).collect::<Vec<_>>(), [("Sol", false, true), ("Beta", false, true)], "the countdown that ends first first");
+        let both = read_carriers(&gs, at("2026-10-01T10:23:00Z").0);
+        assert_eq!(both.iter().map(|c| (c.to.as_str(), c.cooling)).collect::<Vec<_>>(), [("Sol", true), ("Beta", false)], "a departure's cooldown first, though the other's countdown ends sooner");
+        let both = read_carriers(&gs, at("2026-10-01T10:26:00Z").0);
+        assert_eq!(both.iter().map(|c| (c.to.as_str(), c.cooling)).collect::<Vec<_>>(), [("Beta", true), ("Sol", true)], "the latest departure first");
     }
 
     /// Alvarrune, forum #54: "Carrier cooldown timer" beside the time to the jump.
@@ -2314,7 +2582,7 @@ mod tests {
         let card = carrier_card(i.carrier.as_ref().expect("carrier"), now);
         let rows = &card.expanded.as_ref().expect("open").rows;
         let Some(Row::Spread(groups)) = rows.get(1) else { panic!("the cooldown after it") };
-        assert_eq!(groups.iter().map(|g| words(g)).collect::<Vec<_>>(), ["Then cooldown 5 min", "Can jump again in 12:42"]);
+        assert_eq!(groups.iter().map(|g| words(g)).collect::<Vec<_>>(), ["Then cooldown 5 min", "Can jump again in ≈12:42"], "an estimate before it has left");
         // Departed: the cooldown, counted from the departure (the commander wasn't aboard).
         i.now = now + 500;
         i.carrier = Some(CarrierJump { cooling: true, ..counting(now) });
@@ -2339,11 +2607,12 @@ mod tests {
         let at = |s: &str| Timestamp::parse(s).expect("time");
         gs.carrier.id = Some(3_716_323_840);
         gs.carrier.on_jump_request(&ev::CarrierJumpRequest { carrier_id: 3_716_323_840, system_name: "Beta".into(), system_address: 200, departure_time: Some("2026-10-01T10:25:00Z".into()), ..Default::default() }, at("2026-10-01T10:10:00Z"));
-        let cj = read_carrier(&gs, at("2026-10-01T10:20:00Z").0).expect("countdown");
-        assert_eq!((cj.to.as_str(), cj.cooling, cj.departs - at("2026-10-01T10:20:00Z").0, cj.ready - cj.departs), ("Beta", false, 300, COOLDOWN_SECS));
-        let cj = read_carrier(&gs, at("2026-10-01T10:26:00Z").0).expect("cooldown");
+        let first = |s: &str| read_carriers(&gs, at(s).0).into_iter().next();
+        let cj = first("2026-10-01T10:20:00Z").expect("countdown");
+        assert_eq!((cj.to.as_str(), cj.cooling, cj.departs - at("2026-10-01T10:20:00Z").0, cj.ready - cj.departs, cj.both), ("Beta", false, 300, COOLDOWN_SECS, false));
+        let cj = first("2026-10-01T10:26:00Z").expect("cooldown");
         assert_eq!((cj.cooling, cj.estimated, cj.ready), (true, true, at("2026-10-01T10:30:00Z").0));
-        assert!(read_carrier(&gs, at("2026-10-01T10:31:00Z").0).is_none(), "free to jump");
+        assert!(first("2026-10-01T10:31:00Z").is_none(), "free to jump");
     }
 
     #[test]
@@ -2444,7 +2713,8 @@ mod tests {
         i.context.focus = GuiFocus::GalaxyMap;
         let v = r.view(&i, false, 1.0);
         let Some(Row::Spread(groups)) = v.expanded.as_ref().and_then(|e| e.rows.last()) else { panic!("the destination row") };
-        assert_eq!(groups.iter().map(|g| words(g)).collect::<Vec<_>>(), ["Orrere", "23.4 ly away"], "named even though listed above: VR leaves the list out");
+        assert_eq!(groups.iter().map(|g| words(g)).collect::<Vec<_>>(), ["Orrere", "Scoopable", "23.4 ly away"], "named once, with its star");
+        assert!(!v.expanded.as_ref().expect("open").rows.iter().any(|r| matches!(r, Row::Lines(_))), "not listed above it as well");
         // The last jump: the row says so rather than naming the system twice.
         let last = Jump { system: "Orrere".into(), jumps_left: Some(1), ..j.clone() };
         let v = jump_card(&last, &i.context);
@@ -2461,7 +2731,7 @@ mod tests {
         assert_eq!(compact_words(&r.view(&i, false, 10.0)).1, "2 jumps left");
         let v = jump_card(&unknown, &i.context);
         let Some(Row::Spread(groups)) = v.expanded.as_ref().and_then(|e| e.rows.last()) else { panic!("the destination row") };
-        assert_eq!(groups.len(), 1, "no distance to show");
+        assert_eq!(groups.iter().map(|g| words(g)).collect::<Vec<_>>(), ["Orrere", "Scoopable"], "no distance to show");
         assert_eq!(ly_words(1_234.4), "1,234 ly");
     }
 }

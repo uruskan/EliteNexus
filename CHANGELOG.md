@@ -25,28 +25,48 @@ the summary it opens with (the lines before its first group), with a link to the
 - **Overlay: the carrier's cooldown** (asked for by Alvarrune on the Frontier Forums): the carrier's capsule counts
   down to the departure and says the cooldown that follows ("Carrier → Colonia 7:42 +5:00", the cooldown in cyan),
   then counts the cooldown itself until the carrier can jump again ("Carrier cooldown ≈4:12"); beside something else
-  its small capsule says "Cooldown". The island opens for five seconds when the carrier jumps. The journal doesn't write
-  the cooldown: the 5 minutes are the game's usual figure, and the open island says so. Counted from the departure
-  because you weren't aboard ("≈"), it ends a little later, by however long the jump took.
+  its small capsule says "Cooldown". The journal doesn't write the cooldown: the 5 minutes are the game's usual figure,
+  and the open island says so. Before the departure, when it can jump again is an estimate ("≈12:42"); counted from
+  the departure because you weren't aboard ("≈"), the cooldown ends a little later, by however long the jump took.
+  With your own carrier and your squadron's both jumping, the island says which is which and shows the other beside
+  it.
 - **Overlay: the next jumps of the route** (asked for by Alvarrune on the Frontier Forums): open for the next jump
   (charging, in hyperspace, in the galaxy map), the island lists the two stops after it too, each with its star and
-  whether you can scoop it, so you see the next three jumps. A planned stop with no star given says "Star not known"
-  rather than guessing, and one several jumps on (a neutron route's) says how many. The open island is a little taller
-  to fit them; VR's panel, which is shorter, leaves the list out.
+  whether you can scoop it, so you see the next three jumps; in hyperspace they follow the star you're arriving at, and
+  the route's last system is named once. They come from the galaxy map's route, else from a route planned for your ship
+  on Navigation. A planned stop with no star given says "Star not known" rather than guessing, and one several jumps on
+  (a neutron route's) says how many. The open island is a little taller to fit them; VR's panel, which is shorter,
+  leaves the list out.
 - **Overlay: what it says stays on screen** (asked for by NetworX on the Frontier Forums): a pinned market's order
   went away after a few seconds, and "Keep it when idle" kept an empty capsule. Now the trade stop's small island
-  keeps what to do there and where ("Buy Tritium · Ray Gateway") from supercruise to the pad, a surface port's too; in
+  keeps what to do there and where ("Buy Tritium · Ray Gateway") from supercruise to the pad; near a body it stays in
+  a small capsule beside the body's approach (a pin doesn't say which body its station is on); in
   a cockpit panel or the station's menus the island keeps its words ("Pinned here · Buy Tritium", "Pad 36") instead
   of turning into an empty capsule (it still doesn't open there, and alerts still wait for the panel to close); and
   **Keep it when idle** keeps your next jump, or else a market you pinned (here, or the first one elsewhere), with an
-  empty capsule only when there's neither.
+  empty capsule only when there's neither (a pinned fleet carrier by its callsign: it may have jumped since).
 - **Overlay: the Rhino's hold** (asked for by NetworX on the Frontier Forums): mining in the Rhino, the island says
-  the tonnes aboard ("Hold 12 t"), from Status.json. The game doesn't write how much the Rhino's hold takes, so it
-  can't say how full it is, and the open island says so.
+  the tonnes aboard ("Hold 12 t"): the Rhino's cargo list, shown while Status.json's figure agrees with it, so a list
+  from an earlier drive or the ship's hold never shows as the Rhino's. The game doesn't write how much the Rhino's hold
+  takes, so it can't say how full it is, and the open island says so.
 - **Overlay: the planets worth mapping after the FSS** (asked for by NetworX on the Frontier Forums): the open arrival
   island lists the planets worth at least your High-value body setting once mapped and not mapped yet, the most
   valuable first, with what each is and is worth; with more than fit, the last line says how many more and what
-  they're worth together. Closing the FSS once every body is found opens it with that list for eight seconds.
+  they're worth together. Once every body is found (closing the FSS, or found another way) it opens with that list
+  for eight seconds, once per system, as soon as the island is about the system.
+
+### Changed
+
+- Overlay: while a cockpit panel or the station's menus are open, the small island keeps its words instead of
+  turning into an empty capsule; it still doesn't open there.
+- Overlay: **Keep it when idle** now keeps your next jump or a pinned market in view, not only an empty capsule.
+- Overlay: the carrier's island stays through the cooldown after a jump, and opens for five seconds at each
+  departure when nothing else is going on.
+- Overlay: the trade stop's small island leads with the order ("Buy Tritium") rather than the station's name.
+- Overlay: an arrival's small island says how many planets are worth mapping ("2 worth mapping") before "First
+  discovery".
+- Overlay: the island opens only for the moment it is showing; an opening for something it isn't about no longer
+  opens it on something else.
 
 ### Fixed
 
