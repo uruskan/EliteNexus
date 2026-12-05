@@ -55,6 +55,8 @@ pub struct Settings {
     /// The carrier the Fleet carrier page and the carrier planner show, for commanders with both
     /// their own and a squadron carrier.
     pub carrier: nexus_model::carrier::CarrierKind,
+    /// The commander's corrections to their carriers' holds (Fleet carrier › Cargo), by carrier id.
+    pub carrier_hold: std::collections::BTreeMap<u64, nexus_model::carrier::HoldCorrection>,
     /// Colonisation: hidden depots, which groups are open.
     pub colonisation: crate::pages::colonisation::ColonisationPrefs,
     /// BGS & Powerplay: the period shown and the tick hour.
@@ -318,6 +320,7 @@ impl Default for Settings {
             hud_themes: Vec::new(),
             market: Default::default(),
             carrier: Default::default(),
+            carrier_hold: Default::default(),
             colonisation: Default::default(),
             bgs: Default::default(),
             missions: Default::default(),

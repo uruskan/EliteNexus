@@ -126,6 +126,91 @@ pub struct TradeOrder {
     pub updated: Timestamp,
 }
 
+/// What moved goods into or out of the carrier's hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HoldSource {
+    /// `CargoTransfer` while docked on the carrier: to the carrier, or back to the ship.
+    Transfer,
+    /// The commander sold to the carrier's market (`MarketSell` there): the goods go into its hold.
+    Sold,
+    /// The commander bought from the carrier's market (`MarketBuy` there): the goods leave its hold.
+    Bought,
+}
+
+/// One change to the carrier's hold that the journal recorded.
+#[derive(Debug, Clone)]
+pub struct HoldMove {
+    pub ts: Timestamp,
+    /// The journal's symbol, lowercase (`steel`).
+    pub symbol: String,
+    /// Tonnes in (positive) or out (negative).
+    pub delta: i64,
+    pub source: HoldSource,
+}
+
+/// The commander's corrections to the carrier's hold, kept in the settings by carrier id: the journal can't see what
+/// other commanders trade through the carrier's market, nor what was in the hold before the first journal read. Each
+/// correction is a value at a moment, and the journal's later changes count on top of it, so reading the journals again
+/// gives the same figures.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HoldCorrection {
+    /// "Start from empty": every commodity is 0 at this moment.
+    pub reset: Option<Timestamp>,
+    /// A commodity set by hand to so many tonnes at a moment, by symbol.
+    pub counts: BTreeMap<String, (i64, Timestamp)>,
+}
+
+impl HoldCorrection {
+    /// The commodity was set by hand to `count` t at `at`.
+    pub fn set(&mut self, symbol: &str, count: i64, at: Timestamp) {
+        self.counts.insert(commodity_symbol(symbol), (count.max(0), at));
+    }
+
+    /// Everything is 0 at `at`: the corrections before it no longer matter.
+    pub fn start_empty(&mut self, at: Timestamp) {
+        self.reset = Some(at);
+        self.counts.clear();
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.reset.is_none() && self.counts.is_empty()
+    }
+}
+
+/// One commodity in the carrier's hold, as far as the journal and the commander's corrections tell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HoldLine {
+    pub symbol: String,
+    /// In the game's language when the journal named it, else the English name.
+    pub name: String,
+    pub count: i64,
+    /// More went out than the journal saw come in: the hold had some before the journals Elite Nexus read, or others
+    /// sold some to the carrier. The count stopped at 0 there, so it may be low.
+    pub unknown_start: bool,
+    /// The count starts from a correction the commander made.
+    pub corrected: bool,
+    /// When it last changed.
+    pub changed: Timestamp,
+}
+
+/// The carrier's hold as the journal tells it, against carrier management's total.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HoldCheck {
+    /// Tonnes the list accounts for.
+    pub listed: i64,
+    /// Carrier management's total (`CarrierStats.SpaceUsage.Cargo`) with the changes the journal saw since added:
+    /// what the hold should hold now. None before carrier management was opened.
+    pub expected: Option<i64>,
+}
+
+impl HoldCheck {
+    /// Tonnes in the hold the list doesn't account for (negative: the list holds more than the hold).
+    pub fn gap(&self) -> Option<i64> {
+        self.expected.map(|e| e - self.listed)
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Carrier {
     pub id: Option<u64>,
@@ -156,6 +241,12 @@ pub struct Carrier {
     /// Market orders the commander set, by commodity symbol (`steel`).
     pub trade_orders: BTreeMap<String, TradeOrder>,
     pub stats_updated: Timestamp,
+    /// Every change to the hold the journal recorded, oldest first.
+    pub hold_moves: Vec<HoldMove>,
+    /// The commodities' names in the game's language, by symbol.
+    pub hold_names: BTreeMap<String, String>,
+    /// The last time carrier management reported an empty hold: nothing before it counts.
+    pub hold_empty_at: Option<Timestamp>,
 }
 
 impl Carrier {
@@ -200,6 +291,100 @@ impl Carrier {
         self.finance = s.finance.clone();
         self.crew = s.crew.clone();
         self.stats_updated = ts;
+        if s.space_usage.cargo == 0 {
+            self.hold_empty_at = Some(ts);
+        }
+    }
+
+    /// Goods moved between the ship and this carrier, while docked on it (`CargoTransfer` names no carrier: the caller
+    /// checks the station is this one). Transfers to the SRV aren't the carrier's.
+    pub fn on_cargo_transfer(&mut self, t: &ev::CargoTransfer, ts: Timestamp) {
+        for item in &t.transfers {
+            let delta = match item.direction.to_ascii_lowercase().as_str() {
+                "tocarrier" => item.count,
+                "toship" => -item.count,
+                _ => continue,
+            };
+            self.hold_move(ts, &item.kind, item.kind_localised.as_deref(), delta, HoldSource::Transfer);
+        }
+    }
+
+    /// The commander traded with this carrier's market: what they sold goes into its hold, what they bought leaves it.
+    pub fn on_market_trade(&mut self, kind: &str, localised: Option<&str>, delta: i64, ts: Timestamp) {
+        let source = if delta >= 0 { HoldSource::Sold } else { HoldSource::Bought };
+        self.hold_move(ts, kind, localised, delta, source);
+    }
+
+    fn hold_move(&mut self, ts: Timestamp, kind: &str, localised: Option<&str>, delta: i64, source: HoldSource) {
+        if delta == 0 {
+            return;
+        }
+        let symbol = commodity_symbol(kind);
+        if let Some(name) = localised.filter(|n| !n.is_empty()) {
+            self.hold_names.insert(symbol.clone(), name.to_string());
+        }
+        self.hold_moves.push(HoldMove { ts, symbol, delta, source });
+    }
+
+    /// What the hold holds, as far as the journal and `fix` tell: each commodity from its latest starting point (an
+    /// empty hold in carrier management, the commander's "start from empty", or a count they set), with the journal's
+    /// later changes on top. Most first; commodities at 0 are left out.
+    pub fn hold(&self, fix: Option<&HoldCorrection>) -> Vec<HoldLine> {
+        let base = [self.hold_empty_at, fix.and_then(|f| f.reset)].into_iter().flatten().max();
+        // A count set by hand after the base starts its commodity there; the others start at the base.
+        let set = |symbol: &str| fix.and_then(|f| f.counts.get(symbol)).filter(|(_, at)| base.is_none_or(|b| *at > b)).copied();
+        let mut lines: BTreeMap<&str, HoldLine> = BTreeMap::new();
+        for symbol in fix.map(|f| f.counts.keys()).into_iter().flatten() {
+            if let Some((count, at)) = set(symbol) {
+                lines.insert(symbol, HoldLine { symbol: symbol.clone(), name: String::new(), count, unknown_start: false, corrected: true, changed: at });
+            }
+        }
+        for m in &self.hold_moves {
+            let start = set(&m.symbol).map(|(_, at)| at).or(base);
+            if start.is_some_and(|s| m.ts <= s) {
+                continue;
+            }
+            let line = lines.entry(&m.symbol).or_insert_with(|| HoldLine {
+                symbol: m.symbol.clone(),
+                name: String::new(),
+                count: 0,
+                unknown_start: false,
+                corrected: false,
+                changed: m.ts,
+            });
+            let next = line.count + m.delta;
+            if next < 0 {
+                line.unknown_start = true;
+            }
+            line.count = next.max(0);
+            line.changed = line.changed.max(m.ts);
+        }
+        let mut out: Vec<HoldLine> = lines
+            .into_values()
+            .filter(|l| l.count > 0)
+            .map(|mut l| {
+                l.name = self.hold_names.get(&l.symbol).cloned().unwrap_or_else(|| nexus_data::commodities::display_name(&l.symbol));
+                l
+            })
+            .collect();
+        out.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.name.cmp(&b.name)));
+        out
+    }
+
+    /// Tonnes of one commodity in the hold, as [`Carrier::hold`] counts them.
+    pub fn hold_count(&self, symbol: &str, fix: Option<&HoldCorrection>) -> i64 {
+        let symbol = commodity_symbol(symbol);
+        self.hold(fix).into_iter().find(|l| l.symbol == symbol).map_or(0, |l| l.count)
+    }
+
+    /// The list's total against carrier management's: its last total with the journal's changes since added.
+    pub fn hold_check(&self, fix: Option<&HoldCorrection>) -> HoldCheck {
+        let listed = self.hold(fix).iter().map(|l| l.count).sum();
+        let expected = (!self.stats_updated.is_zero()).then(|| {
+            let since: i64 = self.hold_moves.iter().filter(|m| m.ts > self.stats_updated).map(|m| m.delta).sum();
+            (self.space.cargo + since).max(0)
+        });
+        HoldCheck { listed, expected }
     }
 
     /// A new carrier: nothing of an earlier one carries over.

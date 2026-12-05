@@ -501,6 +501,16 @@ EDD also synthesises its own `EDD*` events; ignore them.
 * Crew roles (`CarrierCrewServices.CrewRole` / `CarrierStats.Crew[].CrewRole`):
   * BlackMarket, Captain, Refuel, Repair, Rearm, Commodities, VoucherRedemption
   * Exploration (Universal Cartographics), Shipyard, Outfitting, CarrierFuel, VistaGenomics, PioneerSupplies, Bartender
+* The carrier's hold (checked 2026-12-05; used by `Carrier::hold`): no event lists it. `CarrierStats.SpaceUsage.Cargo`
+  is its total in tonnes, written only when carrier management opens. Per commodity it can be kept from
+  `CargoTransfer` (`tocarrier` / `toship`; the event names no carrier, so it counts only while docked on one whose
+  `CarrierID` is the station's `MarketID`; `tosrv` is the SRV's) and the owner's `MarketSell` / `MarketBuy` with the
+  carrier's `MarketID`. It drifts with other commanders' trades through the carrier's market (never in the owner's
+  journal), sessions whose journal is missing, and goods held before the first journal read. A carrier's
+  Market.json is its market (what its orders offer and ask); that it shows the whole hold isn't confirmed, so it isn't
+  used. `CarrierDepositFuel` doesn't say
+  whether the tritium came from the ship or the hold. Frontier's Companion API (`/fleetcarrier` › `cargo[]`) has the
+  real list; Elite Nexus has no CAPI client ID.
 * `FCMaterials` + FCMaterials.json is the carrier bartender price list.
 * `Market` at a carrier includes `CarrierDockingAccess`.
 

@@ -50,6 +50,8 @@
 #        With -Page Statistics: career, activity, ships or all opens that tab; activity-7,
 #        activity-all and ships-all open it for that period, activity-table with its charts as
 #        tables.
+#        With -Page Carrier: carrier-cargo scrolls to the Cargo panel, carrier-cargo-edit opens its
+#        editor on the first commodity too.
 #        With -Page Logbook: journal, travel, docking or ledger opens that tab; journal-open opens
 #        Every event with the newest event's JSON showing, journal-search:Sol with a search of
 #        every line for those words run.

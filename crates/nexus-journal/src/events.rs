@@ -1744,8 +1744,11 @@ pub struct Cargo {
 pub struct CargoTransferItem {
     #[serde(rename = "Type")]
     pub kind: String,
+    #[serde(rename = "Type_Localised")]
+    pub kind_localised: Option<String>,
     #[serde(rename = "Count")]
     pub count: i64,
+    /// `tocarrier`, `toship` or `tosrv`.
     #[serde(rename = "Direction")]
     pub direction: String,
 }

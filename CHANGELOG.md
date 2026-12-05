@@ -6,6 +6,17 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+### Added
+
+- **Fleet carrier › Cargo: what your carrier holds** (asked for by Alvarrune on the Frontier Forums): the goods you
+  moved to your carrier, took back, sold to its market or bought from it, kept from your journals, with when each last
+  changed. The game writes the hold's contents nowhere, and the journal doesn't record other commanders' trades
+  through the carrier's market or anything from before your first journal, so a line under the list compares it with
+  carrier management's total, and you can correct a commodity or start from empty; your corrections are kept and
+  later changes count on top of them.
+- **Colonisation counts your carrier's hold**: beside what your ship carries, each construction's list shows what
+  your carrier holds of it and what's still to get, each as its own figure.
+
 ### Fixed
 
 - **History from before December 2018 was missing** (GitHub pull request #33 by CallumCarmicheal): journals written
