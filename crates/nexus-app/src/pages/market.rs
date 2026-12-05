@@ -5024,10 +5024,19 @@ fn list_heading(ui: &mut Ui, text: &str, right: impl FnOnce(&mut Ui)) {
 }
 
 /// The line under a name in the Station tab's list: its words, and a freshness dot before them when they say how old
-/// its market is (`widgets::freshness`'s colours).
+/// its market is (`widgets::freshness`'s colours). `tail` ends the line and is never cut short: in a narrow list the
+/// words before it give up their room ("Planetary Outpost · 112 g… · 12 h ago"), so a long station kind can't hide how
+/// old the prices are.
 struct ListLine {
     text: String,
+    tail: String,
     dot: Option<Color32>,
+}
+
+impl ListLine {
+    fn whole(&self) -> String {
+        format!("{}{}", self.text, self.tail)
+    }
 }
 
 /// A row of the Station tab's list (the name cell's anatomy): its kind on a 28-pt icon tile, its name in Medium (a
@@ -5069,15 +5078,21 @@ fn list_row(ui: &mut Ui, name: &str, kind: &str, access: Option<Option<&str>>, l
     let ink = if open_able { pal::TEXT } else { pal::DIM };
     let title = one_line(ui, name, NAME.with_color(ink), room - tag_w);
     let dot_w = if line.dot.is_some() { 7.0 + 6.0 } else { 0.0 };
-    let sub = one_line(ui, &line.text, FOOT, room - dot_w);
-    let top = rect.center().y - (title.size().y + 2.0 + sub.size().y) / 2.0;
+    let tail = one_line(ui, &line.tail, FOOT, room - dot_w);
+    let sub = one_line(ui, &line.text, FOOT, (room - dot_w - tail.size().x).max(0.0));
+    let cut = title.elided || sub.elided || tail.elided;
+    let top = rect.center().y - (title.size().y + 2.0 + sub.size().y.max(tail.size().y)) / 2.0;
     let (title_w, title_h) = (title.size().x, title.size().y);
     p.galley(egui::pos2(left, top), title, ink);
     let under = top + title_h + 2.0;
     if let Some(dot) = line.dot {
-        p.circle_filled(egui::pos2(left + 3.5, under + sub.size().y / 2.0), 3.5, dot);
+        p.circle_filled(egui::pos2(left + 3.5, under + sub.size().y.max(tail.size().y) / 2.0), 3.5, dot);
     }
+    let sub_w = sub.size().x;
     p.galley(egui::pos2(left + dot_w, under), sub, pal::DIM);
+    p.galley(egui::pos2(left + dot_w + sub_w, under), tail, pal::DIM);
+    // Cut short: the whole name and line on hover.
+    let resp = if cut { resp.on_hover_text(format!("{name}\n{}", line.whole())) } else { resp };
     if let Some(a) = access {
         let size = widgets::badge_size(ui, access_tag(a).0);
         let at = egui::Rect::from_min_size(egui::pos2(left + title_w + space::S8, top + (title_h - size.y) / 2.0), size);
@@ -5091,14 +5106,14 @@ fn list_row(ui: &mut Ui, name: &str, kind: &str, access: Option<Option<&str>>, l
 /// its prices are, with the freshness dot.
 fn market_line(lead: &str, s: &StationInfo) -> ListLine {
     if s.market_updated_unix <= 0 {
-        return ListLine { text: format!("{lead}no market in the database"), dot: None };
+        return ListLine { text: format!("{lead}no market in the database"), tail: String::new(), dot: None };
     }
-    ListLine { text: format!("{lead}{} goods · {}", s.commodity_count, widgets::age_text(age_secs(s.market_updated_unix))), dot: Some(age(s.market_updated_unix).1) }
+    ListLine { text: format!("{lead}{} goods", s.commodity_count), tail: format!(" · {}", widgets::age_text(age_secs(s.market_updated_unix))), dot: Some(age(s.market_updated_unix).1) }
 }
 
 /// A plain line under a name in the list.
 fn plain(text: &str) -> ListLine {
-    ListLine { text: text.to_string(), dot: None }
+    ListLine { text: text.to_string(), tail: String::new(), dot: None }
 }
 
 /// A station's icon in the list, from its kind.
@@ -6938,6 +6953,35 @@ fn alerts_table(ui: &mut Ui, svc: &MarketService, watches: &mut Vec<PriceWatch>,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A station's line in the Station tab's list keeps how old its prices are, however long its name and kind
+    /// (nhok0169, issue 4: "Planetary Outpost · 112 goods · reported…" lost the age).
+    #[test]
+    fn a_long_station_line_keeps_its_age() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let line = ListLine { text: "Planetary Outpost · 112 goods".into(), tail: " · 12 h ago".into(), dot: Some(pal::DIM) };
+        let mut texts: Vec<(String, bool)> = Vec::new();
+        let mut whole_cut = false;
+        for _ in 0..2 {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(LIST_W, 200.0))), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                ui.set_width(LIST_W - 24.0);
+                list_row(ui, "Gallun's Inheritance of the Long Name", icon::HEXAGON, None, &line, false, true);
+                // As one line, as it was drawn before, the row's room cuts it at the end: the age.
+                let room = LIST_W - 24.0 - space::S8 - 28.0 - space::S12 - 34.0 - 13.0;
+                whole_cut = one_line(ui, &line.whole(), FOOT, room).elided;
+            });
+            out.textures_delta.clear();
+            texts = out.shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some((t.galley.text().to_string(), t.galley.elided)),
+                _ => None,
+            }).collect();
+        }
+        assert!(whole_cut, "the line is long enough to be cut");
+        assert!(texts.iter().any(|(t, cut)| t == " · 12 h ago" && !cut), "{texts:?}");
+        assert!(texts.iter().any(|(t, cut)| t.starts_with("Planetary") && *cut), "the kind gives up its room: {texts:?}");
+    }
 
     fn info(name: &str, symbol: &str, category: &str, rare: bool) -> CommodityInfo {
         CommodityInfo { symbol: symbol.into(), name: name.into(), category: category.into(), is_rare: rare }

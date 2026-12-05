@@ -35,6 +35,10 @@ the summary it opens with (the lines before its first group), with a link to the
   announced, but the scan alert counted from a fixed 1 M Cr. It now uses the setting, so with it at 0.2 M Cr a high
   metal content world is announced, and at 5 M Cr an Earth-like world is announced for its kind but no longer as
   high value. At the default 1 M Cr nothing changes.
+- **Market › Station: a long station kind hid how old its prices are** (reported by nhok0169 on GitHub): the line
+  under a market's name now shortens the kind and keeps the age whole, and a name or line cut short shows whole on
+  hover.
+
 - **History from before December 2018 was missing** (GitHub pull request #33 by CallumCarmicheal): journals written
   before Elite Dangerous 3.3 name the commander without a Frontier ID, so Elite Nexus kept what they hold as a second
   commander that never showed, and Statistics, the Logbook and the ledger began in December 2018. When later journals
