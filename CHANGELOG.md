@@ -15,8 +15,9 @@ the summary it opens with (the lines before its first group), with a link to the
   carrier management's total, and you can correct a commodity or start from empty; your corrections are kept and
   later changes count on top of them.
 - **Fleet carrier: Covered for** (asked for by ejms07 on the Frontier Forums): how many weeks of upkeep your
-  carrier's balance pays for, on the Finance card. The journal doesn't record the upkeep, so it's worked out from the
-  services running at Frontier's weekly rates, and marked as an estimate; hover it for the sum. A suspended service
+  carrier's balance pays for, on the Finance card. The journal doesn't record the upkeep, so it's estimated from the
+  services running, at the weekly costs Frontier's carrier data showed in 2025 and 2026 (shipyard and outfitting less
+  certain), and marked as such; hover it for the sum. A suspended service
   is counted at its full rate (whether it costs less isn't confirmed), so then the figure is the least it covers
   before jumps.
 - **Colonisation counts your carrier's hold**: beside what your ship carries, each construction's list shows what

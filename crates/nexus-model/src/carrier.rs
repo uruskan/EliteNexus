@@ -83,9 +83,10 @@ pub mod timing {
     pub const CANCEL_CUTOFF_SECS: i64 = 10 * 60;
 }
 
-/// A personal fleet carrier's weekly upkeep, which the journal doesn't record. The figures are Frontier's own, as its
-/// carrier data shows them (the Companion API's `/fleetcarrier`: `coreCost`, each service crew's `salary`, `jumpsCost`;
-/// samples from 2023 to July 2026 agree). Sources and what isn't known are in `docs/research/journal.md` (§5.4).
+/// A personal fleet carrier's weekly upkeep, which the journal doesn't record: the game's weekly costs as two samples of
+/// Frontier's carrier data show them (the Companion API's `/fleetcarrier`, May 2025 and July 2026: `coreCost`, each
+/// service crew's `salary`, `jumpsCost`); shipyard and outfitting are in the May 2025 one only. An estimate, not
+/// Frontier's published list. What was checked and what isn't known: `docs/research/journal.md` (§5.4).
 pub mod upkeep {
     /// The carrier itself, every week, whatever runs on it.
     pub const CORE: i64 = 5_000_000;
@@ -206,6 +207,13 @@ pub struct HoldCorrection {
     pub counts: BTreeMap<String, (i64, Timestamp)>,
 }
 
+/// The moment a correction made now stands for, on the journal's clock: the newest journal time read, so the changes the
+/// journal writes after it count on top and the ones before don't, whatever this computer's clock says (ahead, it would
+/// skip the next transfers; behind, it would count the last ones twice). The computer's clock only before any journal.
+pub fn correction_time(last_event: Timestamp, now: Timestamp) -> Timestamp {
+    if last_event.is_zero() { now } else { last_event }
+}
+
 impl HoldCorrection {
     /// The commodity was set by hand to `count` t at `at`.
     pub fn set(&mut self, symbol: &str, count: i64, at: Timestamp) {
@@ -285,7 +293,12 @@ pub struct Carrier {
     pub jumps: Vec<CarrierJumpRecord>,
     /// Market orders the commander set, by commodity symbol (`steel`).
     pub trade_orders: BTreeMap<String, TradeOrder>,
+    /// When carrier management last reported the carrier's space (`CarrierStats` with `SpaceUsage`).
     pub stats_updated: Timestamp,
+    /// When `space` was reported: None until a `CarrierStats` brings it (a carrier just bought has none yet).
+    pub space_at: Option<Timestamp>,
+    /// When the journal last gave the balance: `CarrierStats`, `CarrierFinance` or a bank transfer.
+    pub finance_at: Timestamp,
     /// Every change to the hold the journal recorded, oldest first.
     pub hold_moves: Vec<HoldMove>,
     /// The commodities' names in the game's language, by symbol.
@@ -332,13 +345,21 @@ impl Carrier {
         if !s.pending_decommission {
             self.decommission = None;
         }
-        self.space = s.space_usage.clone();
-        self.finance = s.finance.clone();
-        self.crew = s.crew.clone();
-        self.stats_updated = ts;
-        // An empty hold, from a CarrierStats that has its space (one without would read as 0 too).
-        if s.space_usage.total_capacity > 0 && s.space_usage.cargo == 0 {
-            self.hold_empty_at = Some(ts);
+        // Each block only when the event carries it: one left out keeps what an earlier event said.
+        if let Some(space) = &s.space_usage {
+            self.space = space.clone();
+            self.stats_updated = ts;
+            self.space_at = Some(ts);
+            if space.total_capacity > 0 && space.cargo == 0 {
+                self.hold_empty_at = Some(ts);
+            }
+        }
+        if let Some(f) = &s.finance {
+            self.finance = f.clone();
+            self.finance_at = ts;
+        }
+        if let Some(crew) = &s.crew {
+            self.crew = crew.clone();
         }
     }
 
@@ -426,7 +447,7 @@ impl Carrier {
     /// The weekly upkeep from the services carrier management reported; None before it was opened. For a personal
     /// carrier only: a squadron carrier's core cost isn't confirmed.
     pub fn upkeep(&self) -> Option<Upkeep> {
-        if self.stats_updated.is_zero() || self.crew.is_empty() {
+        if self.crew.is_empty() {
             return None;
         }
         let mut u = Upkeep { weekly: upkeep::CORE, ..Default::default() };
@@ -447,8 +468,8 @@ impl Carrier {
     /// The list's total against carrier management's: its last total with the journal's changes since added.
     pub fn hold_check(&self, fix: Option<&HoldCorrection>) -> HoldCheck {
         let listed = self.hold(fix).iter().map(|l| l.count).sum();
-        let expected = (!self.stats_updated.is_zero()).then(|| {
-            let since: i64 = self.hold_moves.iter().filter(|m| m.ts > self.stats_updated).map(|m| m.delta).sum();
+        let expected = self.space_at.map(|at| {
+            let since: i64 = self.hold_moves.iter().filter(|m| m.ts > at).map(|m| m.delta).sum();
             (self.space.cargo + since).max(0)
         });
         HoldCheck { listed, expected }
@@ -591,10 +612,11 @@ impl Carrier {
         }
     }
 
-    pub fn on_finance(&mut self, f: &ev::CarrierFinance) {
+    pub fn on_finance(&mut self, f: &ev::CarrierFinance, ts: Timestamp) {
         if !self.mine(f.carrier_id) {
             return;
         }
+        self.finance_at = ts;
         self.finance.carrier_balance = f.carrier_balance;
         self.finance.reserve_balance = f.reserve_balance;
         self.finance.available_balance = f.available_balance;
@@ -603,9 +625,10 @@ impl Carrier {
         }
     }
 
-    pub fn on_bank_transfer(&mut self, t: &ev::CarrierBankTransfer) {
+    pub fn on_bank_transfer(&mut self, t: &ev::CarrierBankTransfer, ts: Timestamp) {
         if self.mine(t.carrier_id) {
             self.finance.carrier_balance = t.carrier_balance;
+            self.finance_at = ts;
         }
     }
 
@@ -876,6 +899,24 @@ mod tests {
 
     fn crew(role: &str, activated: bool, enabled: Option<bool>) -> ev::CarrierCrewMember {
         ev::CarrierCrewMember { crew_role: role.into(), activated, enabled, ..Default::default() }
+    }
+
+    /// A carrier management event that leaves a block out keeps what the last one said, and only one with its space
+    /// moves the time the space was counted.
+    #[test]
+    fn stats_keep_the_blocks_an_event_leaves_out() {
+        let mut c = own();
+        let space = ev::CarrierSpaceUsage { total_capacity: 25_000, cargo: 900, ..Default::default() };
+        let finance = ev::CarrierFinanceInfo { carrier_balance: 2_000_000_000, ..Default::default() };
+        c.on_stats(&ev::CarrierStats { carrier_id: ID, space_usage: Some(space), finance: Some(finance), crew: Some(vec![crew("Refuel", true, Some(true))]), ..Default::default() }, at(0));
+        // Finance only: the space, its time and the crew stay.
+        let finance = ev::CarrierFinanceInfo { carrier_balance: 1_500_000_000, ..Default::default() };
+        c.on_stats(&ev::CarrierStats { carrier_id: ID, finance: Some(finance), ..Default::default() }, at(60));
+        assert_eq!((c.space.cargo, c.space_at, c.stats_updated, c.crew.len()), (900, Some(at(0)), at(0), 1));
+        assert_eq!((c.finance.carrier_balance, c.finance_at), (1_500_000_000, at(60)));
+        // Crew only: the finance stays.
+        c.on_stats(&ev::CarrierStats { carrier_id: ID, crew: Some(vec![]), ..Default::default() }, at(120));
+        assert_eq!((c.finance.carrier_balance, c.crew.len(), c.hold_empty_at), (1_500_000_000, 0, None), "no space block: not an empty hold");
     }
 
     #[test]

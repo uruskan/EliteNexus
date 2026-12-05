@@ -518,11 +518,14 @@ EDD also synthesises its own `EDD*` events; ignore them.
   1,500,000; shipyard 6,500,000; outfitting, pioneersupplies 5,000,000; blackmarket 2,000,000; exploration,
   voucherredemption 1,850,000; bartender 1,750,000); `servicesCost` is their sum (the week runs Thursday 07:30 to
   Thursday 07:00 UTC, so 167.5/168 of it, billed by the hour a service runs), and `jumpsCost` 100,000 a jump.
-  Captain, commodities and the tritium depot cost nothing beyond the core. Core and the services in CAPI samples up to
-  July 2026 (refuel, repair, rearm, black market, cartographics, redemption, Vista Genomics, pioneer supplies, bar)
-  match community tables; shipyard and outfitting appear only in an undated test fixture and a 2023 sample that may
-  be hand-edited, matching the tables too. No change since the 2020 carrier beta was found. (Read from those
-  fixtures on 2026-12-05; not re-checked since.) **Not confirmed:** what a
+  Captain, commodities and the tritium depot cost nothing beyond the core.
+  **Checked first-hand on 2026-12-05:** two real `/fleetcarrier` responses kept as test fixtures in an open-source
+  project (`jixxed/ed-odyssey-materials-helper`, `application/src/test/resources/parser/capifc/`): `test7.json`
+  (committed 2025-05-22; all eleven optional services, 7 jumps, `jumpsCost` 700,000) and `test10.json` (committed
+  2026-07-02; nine services, no shipyard or outfitting). Both show exactly the rates above and `coreCost` 5,000,000.
+  So shipyard and outfitting rest on one sample (May 2025), the rest on two. **Not checked first-hand** (reported by
+  a research helper only): the other samples, the 167.5/168 week, community tables agreeing, and that no patch since
+  the 2020 carrier beta changed the rates. **Not confirmed:** what a
   suspended service costs (community tables give a lower rate, a CAPI sample shows a suspended service at its full
   salary), a squadron carrier's core (one community source says 10,000,000), and the debt threshold (CAPI
   -300,000,000; the community wiki says 250 million).

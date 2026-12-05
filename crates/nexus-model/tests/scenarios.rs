@@ -1760,5 +1760,52 @@ fn carrier_hold_from_location_and_carrier_jump() {
             r#"{ "timestamp":"2026-10-01T10:40:00Z", "event":"CarrierStats", "CarrierID":3716323840, "CarrierType":"FleetCarrier", "Callsign":"KFK-L3V", "Name":"TCG BARBAROS", "FuelLevel":500, "PendingDecommission":false }"#,
         ],
     );
-    assert_eq!(m.active().unwrap().carrier.hold_count("steel", None), 70);
+    let c = &m.active().unwrap().carrier;
+    assert_eq!(c.hold_count("steel", None), 70);
+    // The stats without space, finance or crew kept the earlier ones: the check and the upkeep still stand.
+    let check = c.hold_check(None);
+    assert_eq!((check.listed, check.expected), (70, Some(1200 + 100 - 30)));
+    assert_eq!((c.space.cargo, c.finance.carrier_balance, c.crew.len()), (1200, 1_000_000_000, 1));
+    assert_eq!(c.upkeep().map(|u| u.weekly), Some(5_000_000), "the core: the captain costs nothing more");
+}
+
+/// A carrier just bought: nothing counted yet, so no check against a total carrier management never gave.
+#[test]
+fn carrier_hold_check_waits_for_carrier_management() {
+    let mut m = Model::default();
+    feed(&mut m, LOGIN);
+    feed(
+        &mut m,
+        &[r#"{ "timestamp":"2026-10-01T10:10:00Z", "event":"CarrierBuy", "CarrierType":"FleetCarrier", "CarrierID":3716323840, "BoughtAtMarket":128000001, "Location":"Alpha", "SystemAddress":100, "Price":5000000000, "Variant":"CarrierDockB", "Callsign":"KFK-L3V" }"#],
+    );
+    let c = &m.active().unwrap().carrier;
+    assert_eq!(c.hold_check(None).expected, None);
+}
+
+/// A correction is stamped on the journal's clock, so this computer's clock running ahead or behind changes nothing:
+/// ahead, the next transfers still count; behind, the last ones don't count twice.
+#[test]
+fn carrier_hold_correction_ignores_the_computer_clock() {
+    use nexus_journal::Timestamp;
+    use nexus_model::carrier::{correction_time, HoldCorrection};
+    let t = |s: &str| Timestamp::parse(s).expect("time");
+    let mut m = Model::default();
+    feed(&mut m, LOGIN);
+    feed(
+        &mut m,
+        &[
+            OWN_STATS,
+            r#"{ "timestamp":"2026-10-01T10:10:00Z", "event":"Docked", "StationName":"KFK-L3V", "StationType":"FleetCarrier", "StarSystem":"Alpha", "SystemAddress":100, "MarketID":3716323840, "StationServices":[ "dock" ], "DistFromStarLS":10.0 }"#,
+            r#"{ "timestamp":"2026-10-01T10:12:00Z", "event":"CargoTransfer", "Transfers":[ { "Type":"steel", "Count":100, "Direction":"tocarrier" } ] }"#,
+        ],
+    );
+    let last = m.active().unwrap().last_event;
+    for (clock, what) in [(t("2026-10-01T11:00:00Z"), "ahead"), (t("2026-10-01T09:00:00Z"), "behind")] {
+        // The commander sees 100 t and sets it to 400 t (the hold had 300 t before the journals).
+        let mut fix = HoldCorrection::default();
+        fix.set("steel", 400, correction_time(last, clock));
+        let mut later = m.active().unwrap().carrier.clone();
+        later.on_cargo_transfer(&serde_json::from_str(r#"{ "Transfers":[ { "Type":"steel", "Count":50, "Direction":"toship" } ] }"#).expect("transfer"), t("2026-10-01T10:13:00Z"));
+        assert_eq!(later.hold_count("steel", Some(&fix)), 350, "clock {what}");
+    }
 }

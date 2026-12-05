@@ -139,11 +139,16 @@ pub fn show(ui: &mut Ui, gs: &GameState, market: &MarketService, st: &mut Coloni
 /// Where a depot card's figures come from, at the card's end.
 const DEPOT_SOURCES: &str = "The game records a depot's progress only while you're docked there, so every figure is from your last visit. The journal \
      doesn't say whose project a depot is: Elite Nexus counts it as yours when your journals show you claimed its system or \
-     delivered to it.\n\n\
-     In your ship is your cargo now. On your carrier is your fleet carrier's hold as Fleet carrier › Cargo keeps it from \
-     your journals, which can be off (that list says how, and lets you correct it); neither counts as delivered until you \
-     deliver it. Every depot counts the carrier's whole stock, so two depots that need the same goods both count the same \
-     tonnes.";
+     delivered to it.";
+
+/// What the ship and carrier figures are, with a carrier of your own: an explanation of its own, so one closed before
+/// it existed still shows.
+const CARRIER_SOURCES: &str = "In your ship is your cargo now. On your carrier is your fleet carrier's hold as Fleet carrier › \
+     Cargo keeps it from your journals, which can be off (that list says how, and lets you correct it); neither counts as \
+     delivered until you deliver it. Still to get is what's left to go once both are delivered.\n\n\
+     The figures beside the progress count each good only up to what the depot still needs of it, so they can be lower \
+     than the table's columns, which show all you hold. Every depot counts the carrier's whole stock, so two depots that \
+     need the same goods both count the same tonnes.";
 
 /// A heading over a group of cards: its title in `role::PANEL_TITLE` and a `DIM` line under it.
 fn heading(ui: &mut Ui, title: &str, note: &str) {
@@ -211,6 +216,9 @@ fn depot_card(ui: &mut Ui, stock: &Stock, d: &Depot, inv: Involvement, now: Time
         }
         widgets::block_gap(ui);
         widgets::explain(ui, "colonisation-depot-sources", "Where these figures come from", DEPOT_SOURCES);
+        if stock.carrier.is_some() && !res.is_empty() {
+            widgets::explain(ui, "colonisation-carrier-stock", "Your ship and your carrier", CARRIER_SOURCES);
+        }
     });
     hide
 }
@@ -255,7 +263,8 @@ fn summary(ui: &mut Ui, stock: &Stock, d: &Depot, inv: Involvement, now: Timesta
         widgets::block_gap(ui);
         let t = |n: i64| format!("{} t", group_digits(n));
         let (ship, carrier, to_get) = (t(ship), t(carrier), t(to_get));
-        widgets::kv_list(ui, [("In your ship", egui::RichText::new(ship)), ("On your carrier", egui::RichText::new(carrier)), ("Still to get", egui::RichText::new(to_get))]);
+        // Each good counted only up to what it still needs: so these can be lower than the table's columns.
+        widgets::kv_list(ui, [("Your ship covers", egui::RichText::new(ship)), ("Your carrier covers", egui::RichText::new(carrier)), ("Still to get", egui::RichText::new(to_get))]);
     }
     if stale {
         widgets::block_gap(ui);
@@ -281,10 +290,11 @@ fn needs_table(ui: &mut Ui, stock: &Stock, d: &Depot, res: &[&DepotResource]) {
     };
     widgets::table(ui, &format!("depot-needs-{}", d.market_id), |t| {
         // Narrower figures with a carrier's two columns, so the names keep their room.
-        let (delivered, num, paid) = if with_carrier { (112.0, 88.0, 88.0) } else { (124.0, 96.0, 92.0) };
-        let mut t = t.vscroll(false).column(widgets::flex_column(130.0)).column(Column::exact(delivered)).column(Column::exact(num)).column(Column::exact(92.0));
+        // Without a carrier, the widths the table always had.
+        let (delivered, to_go, paid) = if with_carrier { (112.0, 88.0, 88.0) } else { (124.0, 104.0, 92.0) };
+        let mut t = t.vscroll(false).column(widgets::flex_column(130.0)).column(Column::exact(delivered)).column(Column::exact(to_go)).column(Column::exact(92.0));
         if with_carrier {
-            t = t.column(Column::exact(108.0)).column(Column::exact(num));
+            t = t.column(Column::exact(108.0)).column(Column::exact(88.0));
         }
         t.column(Column::exact(paid))
             .header(ROW_H, |mut h| {
@@ -292,7 +302,7 @@ fn needs_table(ui: &mut Ui, stock: &Stock, d: &Depot, res: &[&DepotResource]) {
                 h.col(|ui| widgets::right(ui, |ui| widgets::th(ui, "Delivered")));
                 h.col(|ui| widgets::right(ui, |ui| widgets::th(ui, "To go")));
                 h.col(|ui| {
-                    widgets::right(ui, |ui| widgets::th(ui, "In your ship"));
+                    widgets::right(ui, |ui| widgets::th(ui, if with_carrier { "In your ship" } else { "In your hold" }));
                 });
                 if with_carrier {
                     h.col(|ui| {

@@ -1095,13 +1095,13 @@ impl GameState {
             }
             Event::CarrierFinance(f) => {
                 if let Some(c) = self.carrier_for(f.carrier_type.as_deref(), f.carrier_id) {
-                    c.on_finance(f);
+                    c.on_finance(f, ts);
                 }
             }
             Event::CarrierBankTransfer(t) => {
                 let squadron = CarrierKind::of(t.carrier_type.as_deref(), t.carrier_id, self.squadron_carrier.id) == Some(CarrierKind::Squadron);
                 if let Some(c) = self.carrier_for(t.carrier_type.as_deref(), t.carrier_id) {
-                    c.on_bank_transfer(t);
+                    c.on_bank_transfer(t, ts);
                 }
                 // Credits on the commander's own carrier stay theirs; a squadron carrier's are the squadron's.
                 let amount = t.withdraw.unwrap_or(0) - t.deposit.unwrap_or(0);
