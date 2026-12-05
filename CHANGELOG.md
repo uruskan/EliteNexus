@@ -35,6 +35,8 @@ the summary it opens with (the lines before its first group), with a link to the
   announced, but the scan alert counted from a fixed 1 M Cr. It now uses the setting, so with it at 0.2 M Cr a high
   metal content world is announced, and at 5 M Cr an Earth-like world is announced for its kind but no longer as
   high value. At the default 1 M Cr nothing changes.
+- **BGS & Powerplay: the merits chart's tooltip grew as the pointer moved** (reported by nhok0169 on GitHub): gone
+  since the chart was redrawn in 0.9.0; a test now holds each tooltip to its words.
 - **Market › Station: a long station kind hid how old its prices are** (reported by nhok0169 on GitHub): the line
   under a market's name now shortens the kind and keeps the age whole, and a name or line cut short shows whole on
   hover.
