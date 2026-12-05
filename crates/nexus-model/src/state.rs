@@ -1296,24 +1296,21 @@ impl GameState {
         if !alerts.enabled {
             return;
         }
+        // Notable by its kind, and worth at least Settings › Exploration › High-value body when mapped (the setting
+        // says so; the alert used to count from a fixed 1 M Cr whatever it was set to).
         let tags = interesting(body, sys);
-        let notable: Vec<&Interest> = tags
+        let mut labels: Vec<&str> = tags
             .iter()
-            .filter(|t| {
-                matches!(
-                    t,
-                    Interest::EarthLike
-                        | Interest::WaterWorld
-                        | Interest::AmmoniaWorld
-                        | Interest::Terraformable
-                        | Interest::GasGiantLife
-                        | Interest::HighValue
-                )
-            })
+            .filter(|t| matches!(t, Interest::EarthLike | Interest::WaterWorld | Interest::AmmoniaWorld | Interest::Terraformable | Interest::GasGiantLife))
+            .map(|t| t.label())
             .collect();
-        if !notable.is_empty() {
+        let high = body.value.mapped.max(body.value.current) >= alerts.high_value;
+        if high {
+            labels.push(Interest::HighValue.label());
+        }
+        if !labels.is_empty() {
             let short = body.short_name(&sys.name).to_string();
-            let label = notable.iter().map(|t| t.label()).collect::<Vec<_>>().join(", ");
+            let label = labels.join(", ");
             let value = body.value.mapped;
             alerts.push(
                 Alert::new(ts, AlertKind::Exploration, Priority::High, format!("{short}: {label}"))

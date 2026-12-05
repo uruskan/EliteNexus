@@ -73,19 +73,32 @@ impl Alert {
 }
 
 /// Sink for alerts. Historical replays use a disabled sink so nothing fires for old events.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Alerts {
     pub enabled: bool,
     pub items: Vec<Alert>,
+    /// Settings › Exploration › High-value body: a scanned body worth at least this (mapped) is announced as high value.
+    pub high_value: i64,
+}
+
+impl Default for Alerts {
+    fn default() -> Self {
+        Alerts { enabled: false, items: Vec::new(), high_value: crate::exploration::HIGH_VALUE_THRESHOLD }
+    }
 }
 
 impl Alerts {
     pub fn live() -> Self {
-        Alerts { enabled: true, items: Vec::new() }
+        Alerts { enabled: true, ..Default::default() }
     }
 
     pub fn disabled() -> Self {
-        Alerts { enabled: false, items: Vec::new() }
+        Alerts::default()
+    }
+
+    /// With Settings › Exploration › High-value body.
+    pub fn with_high_value(self, credits: i64) -> Self {
+        Alerts { high_value: credits, ..self }
     }
 
     #[inline]

@@ -519,6 +519,8 @@ impl NexusApp {
     }
 
     fn drain_alerts(&mut self) {
+        // The scan alerts count from Settings › Exploration › High-value body.
+        self.core.high_value.store(self.settings.high_value_threshold, std::sync::atomic::Ordering::Relaxed);
         // Journal alerts first, then price alerts from the market watcher.
         let mut incoming: Vec<Alert> = self.core.alerts.try_iter().collect();
         incoming.extend(self.market.alerts.try_iter());
