@@ -6,6 +6,12 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+### Fixed
+
+- **Overlay focus detection on Wayland** (Linux): when running under Wayland or XWayland, switching from the game or
+  Elite Nexus to a native Wayland window now hides the overlay when the game is in XWayland or not running, and
+  returning from an XWayland window to a native-Wayland game brings it back.
+
 ## [0.9.0-beta.4] - 2026-12-06
 
 **Two things that missed beta 3.** Fleet › Plan a loadout is now a map of the ship, and Find commodity's summary and
