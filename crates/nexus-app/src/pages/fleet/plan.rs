@@ -526,7 +526,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut PlanUi) -> Option<PlanOut> {
     // Pinned: what scrolls over it ends above it (tools\dev\spacing-check.ps1).
     crate::layout_dump::mark(ui, "pinned", strip);
     let mut strip_ui = ui.new_child(egui::UiBuilder::new().max_rect(strip).layout(Layout::top_down(Align::Min)));
-    let items = instruments(hull, &figures, against.as_ref(), preview.as_ref(), &against_words(&with), st.sheet.and(st.tile));
+    let items = instruments(hull, &figures, against.as_ref(), preview.as_ref(), &against_words(&with), st.sheet.and(st.tile), width / 6.0 < 130.0);
     if let Some(i) = widgets::instruments(&mut strip_ui, "plan", &items) {
         let panel = TILE_PANELS[i.min(5)];
         if st.tile == Some(i) && st.sheet.is_some() {
@@ -587,7 +587,8 @@ fn moved(now: f64, was: f64, decimals: usize, more_is_better: bool) -> Option<(S
 
 /// The strip's six figures: the plan's (`f`), each with its change against `against`; or, while a choice is pointed
 /// at, what it would make them (`preview`), each with what it would change.
-fn instruments(hull: &Hull, f: &Figures, against: Option<&Figures>, preview: Option<&Figures>, against_note: &str, open: Option<usize>) -> Vec<Instrument> {
+/// `tight`: tiles too narrow for "Power, deployed" and what the plant makes; the meter still shows the share.
+fn instruments(hull: &Hull, f: &Figures, against: Option<&Figures>, preview: Option<&Figures>, against_note: &str, open: Option<usize>, tight: bool) -> Vec<Instrument> {
     let v = preview.unwrap_or(f);
     let (note, same) = if preview.is_some() { ("if you pick it".to_string(), "no change".to_string()) } else { (against_note.to_string(), "no change".to_string()) };
     // The change of one figure: the preview's against the plan, or the plan's against what it's measured from.
@@ -632,7 +633,7 @@ fn instruments(hull: &Hull, f: &Figures, against: Option<&Figures>, preview: Opt
     let plant = v.power_generated.max(0.01);
     let share = v.power_deployed / plant;
     let over = v.power_deployed > v.power_generated + 1e-9;
-    let mut power = tile(4, "Power, deployed", v.power_deployed, 1, &format!("/ {:.1} MW", v.power_generated), change(&|x| x.power_deployed, 1, false), if over { "more than the plant makes".into() } else { format!("{:.0} % · retracted {:.1}", share * 100.0, v.power_retracted) });
+    let mut power = tile(4, if tight { "Power" } else { "Power, deployed" }, v.power_deployed, 1, &if tight { "MW".to_string() } else { format!("/ {:.1} MW", v.power_generated) }, change(&|x| x.power_deployed, 1, false), if over { "more than the plant makes".into() } else { format!("{:.0} % · retracted {:.1}", share * 100.0, v.power_retracted) });
     power.meter = Some((share.min(1.0) as f32, if over { pal::BAD } else if share > 0.9 { pal::WARN } else { widgets::neutral() }));
     // In the unit the cost reads best in.
     let total = v.total_cost();
@@ -1723,4 +1724,37 @@ fn whats_new_rows(ui: &mut Ui, hull: &Hull, reference: Option<&Plan>, owned: boo
             );
     });
     anything
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Undo and Redo step through the changes one at a time, a change that changes nothing isn't a step, a new change
+    /// drops what Redo held, and "As it was" brings the core modules back.
+    #[test]
+    fn undo_and_redo_step_through_the_changes() {
+        let hull = fitting::hulls().iter().find(|h| h.name == "Python").expect("the Python");
+        let stock = Plan::stock(hull);
+        let mut st = PlanUi { plan: Some(stock.clone()), start: Some(stock.clone()), ..PlanUi::default() };
+        let light = card::with_core(Some(&stock), hull, &stock, Some('D'));
+        assert_ne!(light, stock);
+        st.commit(light.clone());
+        st.commit(light.clone());
+        assert_eq!(st.past.len(), 1);
+        let best = card::with_core(Some(&stock), hull, &light, Some('A'));
+        assert_ne!(best, light);
+        st.commit(best.clone());
+        st.undo();
+        assert_eq!(st.plan.as_ref(), Some(&light));
+        st.undo();
+        assert_eq!(st.plan.as_ref(), Some(&stock));
+        st.undo();
+        assert_eq!(st.plan.as_ref(), Some(&stock));
+        st.redo();
+        assert_eq!(st.plan.as_ref(), Some(&light));
+        st.commit(best.clone());
+        assert!(st.future.is_empty());
+        assert_eq!(card::with_core(Some(&stock), hull, &best, None), stock);
+    }
 }

@@ -22,10 +22,10 @@ a Market section (`abnormal`, `database`, …; `routes` finds trade routes on th
 `unsold`), Exobiology › Find planets (`untouched`, `known`; these three searches start on the first frame of a
 screenshot run), Fleet › Where to buy (`buy`: a screenshot run starts from the current ship's build, every row ticked as for a second
 ship like it, and searches on the first frame; `buy-one`: it searches for one module, a 6A frame shift drive), Fleet ›
-Plan a loadout (`plan`: the current ship; `plan-fsd`: with its frame shift drive's list open and engineering planned
-for it; `plan-new`: its start, with saved builds and every hull; `plan-hull`: a new Python; `plan-defence`,
-`plan-weapons`, `plan-power`, `plan-travel`, `plan-compare`: the current ship on that panel, Compare beside the hull
-as a shipyard sells it, Weapons against an Anaconda as sold), a Statistics tab (`career`, `activity`, `ships`, `all`), Navigation's
+Plan a loadout (`plan`: the map of the current ship; `plan-fsd`: with its frame shift drive picked and engineering
+planned for it; `plan-new`: its start, with saved builds and every hull; `plan-hull`: a new Python; `plan-overview`,
+`plan-defence`, `plan-weapons`, `plan-power`, `plan-travel`, `plan-compare`: that figure's detail, Compare beside the
+hull as a shipyard sells it, Weapons against an Anaconda as sold; AGENTS.md lists the tabs for the card's states), a Statistics tab (`career`, `activity`, `ships`, `all`), Navigation's
 planners (`carrier`, `exact`, `neutron`; on the first frame `route-carrier` plots a route for the ship to the carrier,
 `route-neutron` a neutron route to the Witch Head Nebula and `plan-carrier` the carrier's jumps there),
 HUD & cockpit's tabs (`glare`, `cockpit`) or a HUD colours preset to start from (`mocha`,
@@ -102,9 +102,15 @@ UI pages ──► background jobs (jobs.rs) ──► galaxy read pool / Spansh
   journal's engineered values, else its own. `fitting/combat.rs` has pips, capacitors, weapons, heat and power groups.
   `to_loadout` (Where to buy, saved builds) carries the engineering the game reported; `to_loadout_planned` (Share:
   EDSY, Coriolis, Copy build, SLEF) also writes planned goals as the game writes engineering (`journal_label`, the
-  reverse of the labels `from_loadout` reads), marked `EliteNexusPlanned` so `from_loadout` turns them back into goals. The page (`plan/panels.rs` for the right side's Overview, Defence, Weapons, Power & heat and
-  Travel, `plan/compare.rs` for Compare, `plan/hulls.rs` for the table of every hull) compares with the commander's
-  ship as it is, or with the hull as a shipyard sells it (`Plan::stock`), and hands a plan to Where to buy as a build,
+  reverse of the labels `from_loadout` reads), marked `EliteNexusPlanned` so `from_loadout` turns them back into goals. The page is a map of the ship
+  (`plan/map.rs`: `layout`, a pure function from a hull's slots and the room to a place for each, tested over every
+  hull; `show` paints it), a card beside it for the part picked (`plan/card.rs`: ratings, modules, engineering, what
+  changed, what to buy, saving; `Gains` caches what each choice would gain) and `widgets::instruments` pinned under
+  both, which previews the choice under the pointer. Every change goes through `PlanUi::commit`, so Undo and Redo
+  step through them. A figure's detail opens in the map's place (`plan/panels.rs` for Overview, Defence, Weapons,
+  Power & heat and Travel, `plan/compare.rs` for Compare); `plan/hulls.rs` is the start's table of every hull. It
+  compares with what "Against" names: the commander's
+  ship as it is, the hull as a shipyard sells it (`Plan::stock`), a saved build or another ship, and hands a plan to Where to buy as a build,
   where `shopping::needs` leaves out what a new hull comes with. `plan/saved.rs` keeps saved builds in
   `builds.json` in the data folder (each a Loadout with its planned goals and the ship it came from), written whole
   through a temporary file.
