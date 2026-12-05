@@ -142,13 +142,23 @@ What it shows depends on what you're doing:
 * **Next jump**: in supercruise with a route, the next star and whether you can scoop it, and the jumps left with
   the straight-line distance to where the route ends ("Scoopable · 12 jumps · 231 ly"). It opens while the FSD
   charges a hyperspace jump, in hyperspace (the star you're arriving at) and in the galaxy map: the next system's
-  name (on your clipboard when "copy next system" is on), the next neutron star on the route, your fuel, and the
-  route's last system with how far it is ("Orrere · 23.4 ly away", or "Last jump of the route"). The route is the
-  one plotted in the galaxy map, or one planned on Navigation; a planned stop Spansh gave no position for shows
-  without a distance.
+  name (on your clipboard when "copy next system" is on), the next neutron star on the route, your fuel, the two stops
+  after it (in hyperspace, after the star you're arriving at), each with its star and whether you can scoop it, and
+  the route's last system with how far it is ("Orrere · 23.4 ly away", or "Last jump of the route"); when the last
+  system is one of those two, it's named once, on that last line, with its star. The route is the one plotted in the
+  galaxy map, or one planned on Navigation; the stops come from the galaxy map's route, whose stops are your jumps, and
+  from the planned route when the next system is one of its stops (a carrier's planned route isn't used for them). A
+  planned stop Spansh gave no position for shows without a distance, one it gave no star for says "Star not known", and
+  one several jumps on says how many. When the FSD targets a system off the route, the stops after it aren't listed:
+  the route doesn't say what comes next.
 * **Arrival**: it opens for five seconds when you arrive somewhere worth it (a body worth at least the high-value
   setting, biology, an Earth-like, water or ammonia world, or a first discovery) and stays open while the FSS, system
-  map or orrery is; then it settles to the bodies with biology and what the system is worth once mapped.
+  map or orrery is; then it settles to the bodies with biology and what the system is worth once mapped. Open, it lists
+  the planets worth at least the high-value setting once mapped that you haven't mapped yet, the most valuable first,
+  with what each is and is worth ("A 4 · High metal content · terraformable · 2.3 M"): three lines at most, the last
+  saying how many more there are and what they're worth together. Once every body in the system is found (closing the
+  FSS, or found another way), it opens with that list for eight seconds, once per system; when the island is about
+  something else just then (a market pinned here, say), the list waits until it can show.
 * **Approach**: open in orbital cruise and while gliding: the body's gravity, atmosphere and temperature, the genera
   there (struck through once analysed), what its biology is likely worth (×5 when the first-logged bonus is likely)
   and, when Elite Nexus knows one, where to land: the settlement you're approaching, the nearest deposit the Rhino
@@ -159,25 +169,43 @@ What it shows depends on what you're doing:
   far enough, with a radar of your earlier samples and their colony ranges, turned so that up is the way you're
   facing. Positions come from Status.json while Elite Nexus runs; samples taken without it have none, and it says so.
 * **Rhino mining**: in the Rhino near deposits it refined at, the nearest deposit (its number on the body and its
-  mining location), how far, and which way to turn. It opens when you reach a deposit and when you turn back to your
-  ship, with the radar of numbered deposits, your ship and where it landed.
-* **Trade stop**: a market you pinned in this system. A pinned fleet carrier shows its callsign (the navigation panel
-  lists carriers by it) and whether the game has listed it here yet. It opens when you drop out of supercruise there:
-  what to buy or sell, how much, the price when you pinned it, and the route's next stop.
+  mining location), how far, which way to turn, and the tonnes in the Rhino's hold ("Hold 12 t": the Rhino's cargo
+  list, shown while Status.json's figure for the vehicle you're in agrees with it, so a list from an earlier drive or
+  the ship's hold never shows as the Rhino's).
+  It opens when you reach a deposit and when you turn back to your ship, with the radar of numbered deposits, your
+  ship and where it landed. The game doesn't write how much the Rhino's hold takes, so it shows what's aboard, not
+  how full it is.
+* **Trade stop**: a market you pinned in this system, from supercruise to its pad: what to buy or sell there and
+  where ("Buy Tritium · Ray Gateway"). Near a body, the body's approach comes first (a pin doesn't say which body its
+  station is on): open, it ends with the order; small, the order sits in a capsule beside it ("Buy Tritium"). A
+  pinned fleet carrier
+  shows its callsign (the navigation panel lists carriers by it) and, until the game has listed it here, says so ("Not
+  listed yet", or "Not here" when the game listed others). It opens when you drop out of supercruise there: how much, the price when you pinned it, and
+  the route's next stop. Docked there, it keeps the order ("Pinned here · Buy Tritium").
 * **Docking**: when a station grants docking, it opens for four seconds with your landing pad and the station (once
   you close the panel you asked from), then keeps the pad ("Pad 36") until you dock, the permission runs out or you
   leave. A denied request opens it too, with the reason in plain words ("too far away: ask again within 7.5 km").
 * **Docked**: it opens for six seconds as you dock: the exploration and exobiology data this station buys, and what
   it's worth, and orders you pinned here.
-* **Carrier**: your carrier's jump countdown ("Carrier → Colonia 7:42"); when something else is going on, in a small
-  capsule of its own beside the island.
+* **Carrier**: your carrier's jump countdown and the cooldown after it ("Carrier → Colonia 7:42 +5:00", the cooldown
+  in cyan), then the cooldown itself until the carrier can jump again ("Carrier cooldown 4:12"); when something else
+  is going on, in a small capsule of its own beside the island ("Carrier 7:42", "Cooldown 4:12"). It opens for five
+  seconds when the carrier jumps, when nothing else is going on. The journal doesn't write the cooldown: its 5 minutes
+  are the game's usual figure. Before the departure, when it can jump again is an estimate ("Can jump again in
+  ≈12:42"); when you weren't aboard, the journal doesn't see the arrival, so the cooldown is counted from the departure
+  ("≈") and ends a little later, by however long the jump took. With your own carrier and your squadron's both
+  jumping, it says which is which ("Squadron cooldown", "Your carrier → Colonia"), shows the one that jumped last
+  (else the next to leave) and the other beside it.
 * **Alerts**: an important alert opens the island for four seconds, then it goes back to what it was. One that comes
   while a cockpit panel is open waits until the panel closes.
 
-While a cockpit panel or the station's menus are open it's a small empty capsule, and in danger or while being
-interdicted it disappears (only a critical alert shows). It shows only while Elite Dangerous or Elite Nexus is the
-window in front; **Visible over every window** keeps it. When there's nothing to say it fades away; **Keep it when
-idle** keeps the small capsule.
+While a cockpit panel or the station's menus are open it stays small, with its words ("Buy Tritium", "Pad 36",
+"Pinned here"), and doesn't open; alerts wait until the panel closes. In danger or while being interdicted it
+disappears (only a critical alert shows). It shows only while Elite Dangerous or Elite Nexus is the window in front;
+**Visible over every window** keeps it. When there's nothing to say it fades away; **Keep it when idle** keeps it, with
+your next jump when a route is plotted, else a market you pinned (in this system, or the first one pinned elsewhere:
+"Sell Gold · Shinrarta Dezhra"; a fleet carrier by its callsign, since it may have jumped since you pinned it), and a
+small empty capsule only when there's neither.
 
 **Locked** (the lock in the toolbar, or Settings › Overlay), clicks go through it to the game and it never takes the
 focus, so the game keeps your keyboard and joystick. Unlock it to drag it elsewhere; a click on it then opens its page
@@ -208,8 +236,9 @@ What each system can do:
 ### VR
 
 **VR mode** (Settings › Overlay) makes the overlay an opaque black panel of fixed size that never hides, with nothing
-smaller than 14 pt, so a tool that mirrors desktop windows into your headset always has it to show. Elite Nexus draws
-nothing inside VR itself. Tools that mirror a window ("Elite Nexus overlay"):
+smaller than 14 pt, so a tool that mirrors desktop windows into your headset always has it to show. The panel is
+shorter than the tallest island: the lists (the route's next stops, the planets worth mapping) and the Rhino's hold
+are left out there. Elite Nexus draws nothing inside VR itself. Tools that mirror a window ("Elite Nexus overlay"):
 
 * **Desktop+** (free), **OVR Toolkit** and **XSOverlay** (both paid), with the game in SteamVR: add the window and pin
   it to your view or to a place in the cockpit.

@@ -69,8 +69,8 @@
 #        update-notes or updated shows the update banner in that state, for a made-up next
 #        version with notes from CHANGELOG.md (with -Page Settings, About's Updates row too).
 # -JournalDir: read a test journal folder instead of the real one (test runs never upload).
-# -Overlay: an overlay moment with sample content, compact and expanded (jump, hyperspace, arrival, approach,
-#        sampling, close, mining, trade, docking, docked, carrier, two, alert, quiet).
+# -Overlay: an overlay moment with sample content, compact and expanded (jump, hyperspace, route, arrival, fss, approach, approach-trade,
+#        sampling, close, mining, trade, trade-unlisted, idle, docking, docked, station, carrier, cooldown, carriers, two, two-cooldown, alert, quiet).
 # -Demo: a sample Ask conversation, an alert banner, sample alerts in the alert history and ten
 #        minutes of the toolbar's EDDN trend line; with -Tab bell the history (the list under the
 #        toolbar's bell) is open.

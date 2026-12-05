@@ -31,6 +31,12 @@ const PAD_X: f32 = 24.0;
 const PAD_Y: f32 = 18.0;
 const ROW_GAP: f32 = 14.0;
 const CORNER: f32 = 44.0;
+/// A [`Row::Lines`] line's height and the gap between its lines.
+const LINE: f32 = 18.0;
+const LINE_GAP: f32 = 4.0;
+/// The open island at its tallest: the canvas keeps room under it for the shadow and, unlocked, the hint at its foot.
+const TALLEST: f32 = 210.0;
+const _: () = assert!(TOP + TALLEST + 24.0 <= CANVAS.y, "room under the tallest island for its shadow");
 /// The capsule's height, the minimal island's width, and the space between pieces.
 const TALL: f32 = 37.0;
 const MINIMAL_W: f32 = 126.0;
@@ -237,11 +243,14 @@ impl Lay {
         (9.0 + 14.0 + 16.0 + (self.width(&c.lead) + self.width(&c.trail)) / self.k).clamp(196.0, 300.0)
     }
 
-    /// The compact row: the lead pieces from the left, the trail ones against the right.
+    /// The compact row: the lead pieces from the left, the trail ones against the right. Too long together, the trail
+    /// gets what the lead leaves but at least half, so a long place ("Eol Prou PC-K c9-4321") doesn't crowd out what to
+    /// do there, nor a long lead the value.
     fn compact(&self, c: &Compact, rect: Rect) {
         let k = self.k;
         let y = rect.center().y;
-        let trail = self.width(&c.trail).min(rect.width() * 0.6);
+        let room = rect.width() - 35.0 * k;
+        let trail = self.width(&c.trail).min((room - self.width(&c.lead)).max(room * 0.5));
         self.pieces(&c.trail, rect.right() - 14.0 * k - trail, y, trail);
         self.pieces(&c.lead, rect.left() + 9.0 * k, y, rect.width() - 23.0 * k - trail - 12.0 * k);
     }
@@ -265,14 +274,46 @@ impl Lay {
         self.pieces(&side_pieces(s), rect.left() + 10.0 * k + w + GAP * k, rect.center().y, rect.width());
     }
 
-    /// The expanded island's rows inside `rect` (its padding already taken off).
+    /// The expanded island's rows inside `rect` (its padding already taken off). When they don't all fit (VR's panel is
+    /// shorter than the tallest island), the lists ([`Row::Lines`]) go first, then any row that still doesn't fit, and
+    /// the rows after it move up.
     fn rows(&self, e: &Expanded, rect: Rect) {
         let k = self.k;
+        let all: Vec<&Row> = e.rows.iter().collect();
+        let height = |rows: &[&Row]| rows.iter().map(|r| row_height(r)).sum::<f32>() + ROW_GAP * rows.len().saturating_sub(1) as f32;
+        let rows: Vec<&Row> = if height(&all) * k <= rect.height() + 0.5 * k { all } else { all.into_iter().filter(|r| !matches!(r, Row::Lines(_))).collect() };
         let mut y = rect.top();
-        for row in &e.rows {
+        for row in rows {
             let h = row_height(row) * k;
+            if y + h > rect.bottom() + 0.5 * k {
+                continue;
+            }
             self.row(row, Rect::from_min_size(Pos2::new(rect.left(), y), Vec2::new(rect.width(), h)));
             y += h + ROW_GAP * k;
+        }
+    }
+
+    /// Groups spread across `rect`: the first at the left, the last at the right.
+    fn spread(&self, groups: &[Vec<Piece>], rect: Rect) {
+        let k = self.k;
+        let cy = rect.center().y;
+        let mut widths: Vec<f32> = groups.iter().map(|g| self.width(g)).collect();
+        let n = groups.len();
+        // Too wide: the first group (a name, say) is cut short, so the values after it stay whole.
+        let others: f32 = widths.iter().skip(1).sum::<f32>() + 12.0 * k * n.saturating_sub(1) as f32;
+        let mut cut = None;
+        if let Some(first) = widths.first_mut()
+            && *first > rect.width() - others
+        {
+            *first = (rect.width() - others).max(0.0);
+            cut = Some(*first);
+        }
+        let gap = if n > 1 { ((rect.width() - widths.iter().sum::<f32>()) / (n - 1) as f32).max(12.0 * k) } else { 0.0 };
+        let mut x = rect.left();
+        for (i, (g, w)) in groups.iter().zip(widths).enumerate() {
+            let room = if i == 0 { cut.unwrap_or(rect.right() - x) } else { rect.right() - x };
+            self.pieces(g, x, cy, room.max(0.0));
+            x += w + gap;
         }
     }
 
@@ -303,24 +344,12 @@ impl Lay {
                     ry += h + gap;
                 }
             }
-            Row::Spread(groups) => {
-                let mut widths: Vec<f32> = groups.iter().map(|g| self.width(g)).collect();
-                let n = groups.len();
-                // Too wide: the first group (a name, say) is cut short, so the values after it stay whole.
-                let others: f32 = widths.iter().skip(1).sum::<f32>() + 12.0 * k * n.saturating_sub(1) as f32;
-                let mut cut = None;
-                if let Some(first) = widths.first_mut()
-                    && *first > rect.width() - others
-                {
-                    *first = (rect.width() - others).max(0.0);
-                    cut = Some(*first);
-                }
-                let gap = if n > 1 { ((rect.width() - widths.iter().sum::<f32>()) / (n - 1) as f32).max(12.0 * k) } else { 0.0 };
-                let mut x = rect.left();
-                for (i, (g, w)) in groups.iter().zip(widths).enumerate() {
-                    let room = if i == 0 { cut.unwrap_or(rect.right() - x) } else { rect.right() - x };
-                    self.pieces(g, x, cy, room.max(0.0));
-                    x += w + gap;
+            Row::Spread(groups) => self.spread(groups, rect),
+            Row::Lines(lines) => {
+                let mut y = rect.top();
+                for line in lines {
+                    self.spread(line, Rect::from_min_size(Pos2::new(rect.left(), y), Vec2::new(rect.width(), LINE * k)));
+                    y += (LINE + LINE_GAP) * k;
                 }
             }
             Row::Chips(chips) => {
@@ -394,15 +423,21 @@ fn row_height(row: &Row) -> f32 {
         Row::Header { lead: Some(Glyph::Star { size, .. }), .. } => f32::from(*size).max(44.0),
         Row::Header { .. } => 44.0,
         Row::Spread(_) => 20.0,
+        Row::Lines(lines) => (lines.len() as f32 * (LINE + LINE_GAP) - LINE_GAP).max(0.0),
         Row::Chips(_) => 22.0,
         Row::Dial { .. } => 88.0,
     }
 }
 
-/// The expanded island's height, in its points: 84 to 168.
-fn expanded_height(e: &Expanded) -> f32 {
+/// The height the rows ask for, padding included, in the island's points.
+fn wanted_height(e: &Expanded) -> f32 {
     let rows: f32 = e.rows.iter().map(row_height).sum();
-    (2.0 * PAD_Y + rows + ROW_GAP * e.rows.len().saturating_sub(1) as f32).clamp(84.0, 168.0)
+    2.0 * PAD_Y + rows + ROW_GAP * e.rows.len().saturating_sub(1) as f32
+}
+
+/// The expanded island's height, in its points: 84 to [`TALLEST`].
+fn expanded_height(e: &Expanded) -> f32 {
+    wanted_height(e).clamp(84.0, TALLEST)
 }
 
 /// The outline a view asks for.
@@ -736,12 +771,14 @@ mod tests {
         let alert = Expanded { rows: vec![Row::Header { lead: None, top: Span { text: "A".into(), style: Style::Title, tint: Tint::White }, bottom: Span { text: "B".into(), style: Style::Caption, tint: Tint::Dim }, right: Vec::new() }] };
         assert_eq!(expanded_height(&alert), 84.0, "an alert is the shortest");
         let many = Expanded { rows: vec![Row::Spread(Vec::new()); 9] };
-        assert_eq!(expanded_height(&many), 168.0, "never taller than 168");
+        assert_eq!(expanded_height(&many), TALLEST, "never taller than the tallest");
         for name in super::super::DEMOS {
             let (_, e) = super::super::demo(name).expect("demo");
             if let Some(x) = &e.expanded {
-                let h = expanded_height(x);
-                assert!((84.0..=168.0).contains(&h), "{name}: {h}");
+                // Every row fits: the clamp never cuts a moment's last row off.
+                let h = wanted_height(x);
+                assert!(h <= TALLEST, "{name}: its rows want {h}");
+                assert!((84.0..=TALLEST).contains(&expanded_height(x)), "{name}");
             }
         }
     }
@@ -769,7 +806,7 @@ mod tests {
                     match view.size {
                         Size::Expanded => {
                             assert!(near(island.width(), WIDE), "{name}");
-                            assert!((83.9..=168.1).contains(&island.height()), "{name}");
+                            assert!((83.9..=TALLEST + 0.1).contains(&island.height()), "{name}");
                             assert!(near(radius, (island.height() / 2.0).min(CORNER)), "{name}");
                         }
                         Size::Compact => {
