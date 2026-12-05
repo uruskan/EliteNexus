@@ -401,6 +401,9 @@ pub struct Mining {
     pub ship: Option<Target>,
     pub landing: Option<Target>,
     pub dial: Dial,
+    /// Tonnes in the hold of the vehicle you're in (Status.json `Cargo`: the Rhino's, driving it). Its size isn't
+    /// written anywhere.
+    pub hold_t: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -790,6 +793,7 @@ fn read_mining(gs: &GameState, prefs: &MiningPrefs) -> Option<Mining> {
         ship: nearest(MarkKind::Ship).map(|m| as_target(m, "Ship")),
         landing: nearest(MarkKind::Landing).map(|m| as_target(m, "Landed")),
         dial: Dial { rings: 3, north: north(v.heading), marks },
+        hold_t: gs.status.as_ref().and_then(|s| s.cargo).filter(|t| t.is_finite() && *t >= 0.0).map(|t| t.round().min(f64::from(u32::MAX)) as u32),
     })
 }
 
@@ -1364,9 +1368,13 @@ fn mining_card(m: &Mining) -> Card {
         Some(d) => (m.commodity.clone(), Some(d)),
         None => ("Ship".to_string(), m.ship.as_ref()),
     };
-    let trail = goal
-        .map(|g| vec![Piece::Glyph(Glyph::Arrow { turn: g.turn, tint: Tint::White, size: 16 }), text(distance_text(f64::from(g.dist_m)), Style::Value, Tint::White)])
-        .unwrap_or_default();
+    let mut trail = Vec::new();
+    if let Some(t) = m.hold_t {
+        trail.extend([text("Hold", Style::Caption, Tint::Dim), text(format!("{t} t"), Style::Value, Tint::White)]);
+    }
+    if let Some(g) = goal {
+        trail.extend([Piece::Glyph(Glyph::Arrow { turn: g.turn, tint: Tint::White, size: 16 }), text(distance_text(f64::from(g.dist_m)), Style::Value, Tint::White)]);
+    }
     let compact = Compact { lead: vec![Piece::Glyph(icon(glyph::DIAMOND, Tint::Orange, 20)), text(word.clone(), Style::Label, Tint::White)], trail };
     let mut lines = Vec::new();
     if let Some(g) = goal {
@@ -1389,6 +1397,13 @@ fn mining_card(m: &Mining) -> Card {
     }
     if !spread.is_empty() {
         rows.push(Row::Spread(spread));
+    }
+    // What's aboard, and honestly not how much fits: the journal doesn't write the Rhino's hold size.
+    if let Some(t) = m.hold_t {
+        rows.push(Row::Spread(vec![
+            vec![text("In the hold", Style::Label, Tint::White), text(format!("{t} t"), Style::Value, Tint::White)],
+            vec![text("Its size isn't in the journal", Style::Caption, Tint::Dim)],
+        ]));
     }
     Card { moment: Moment::Mining, compact, expanded: Some(Expanded { rows }) }
 }
@@ -1687,6 +1702,7 @@ pub fn demo(name: &str) -> Option<(IslandView, IslandView)> {
                     DialMark { x: -14, y: 53, kind: DialKind::Landing },
                 ],
             },
+            hold_t: Some(12),
         }),
         "trade" => trade_card(&Trade {
             name: "VOYAGER'S REST".into(),
@@ -1927,11 +1943,19 @@ mod tests {
             ship: None,
             landing: None,
             dial: Dial { rings: 3, north: 0, marks: Vec::new() },
+            hold_t: None,
         };
         let mut i = Inputs { context: ctx(Activity::Srv(Vehicle::Rhino)), mining: Some(mining(1_200)), ..Inputs::default() };
         let v = r.view(&i, false, 0.0);
         assert_eq!((v.moment, v.size), (Some(Moment::Mining), Size::Compact));
         assert_eq!(compact_words(&v), ("Bauxite".into(), "1.2 km".into()));
+        // NetworX, forum #105: "showing occupied inventory space (0 > 72t) in overlay while in Rhino and mining".
+        i.mining = Some(Mining { hold_t: Some(12), ..mining(1_200) });
+        assert_eq!(compact_words(&r.view(&i, false, 1.0)), ("Bauxite".into(), "Hold 12 t 1.2 km".into()));
+        let card = mining_card(i.mining.as_ref().expect("mining"));
+        let Some(Row::Spread(groups)) = card.expanded.as_ref().and_then(|e| e.rows.last()) else { panic!("the hold") };
+        assert_eq!(groups.iter().map(|g| words(g)).collect::<Vec<_>>(), ["In the hold 12 t", "Its size isn't in the journal"]);
+        i.mining = Some(mining(1_200));
         i.mining = Some(mining(120));
         let v = r.view(&i, false, 30.0);
         assert_eq!(v.size, Size::Expanded, "reached the deposit");

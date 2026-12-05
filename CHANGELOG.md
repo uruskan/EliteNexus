@@ -40,6 +40,9 @@ the summary it opens with (the lines before its first group), with a link to the
   of turning into an empty capsule (it still doesn't open there, and alerts still wait for the panel to close); and
   **Keep it when idle** keeps your next jump, or else a market you pinned (here, or the first one elsewhere), with an
   empty capsule only when there's neither.
+- **Overlay: the Rhino's hold** (asked for by NetworX on the Frontier Forums): mining in the Rhino, the island says
+  the tonnes aboard ("Hold 12 t"), from Status.json. The game doesn't write how much the Rhino's hold takes, so it
+  can't say how full it is, and the open island says so.
 
 ### Fixed
 

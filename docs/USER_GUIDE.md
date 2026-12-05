@@ -161,8 +161,10 @@ What it shows depends on what you're doing:
   far enough, with a radar of your earlier samples and their colony ranges, turned so that up is the way you're
   facing. Positions come from Status.json while Elite Nexus runs; samples taken without it have none, and it says so.
 * **Rhino mining**: in the Rhino near deposits it refined at, the nearest deposit (its number on the body and its
-  mining location), how far, and which way to turn. It opens when you reach a deposit and when you turn back to your
-  ship, with the radar of numbered deposits, your ship and where it landed.
+  mining location), how far, which way to turn, and the tonnes in the Rhino's hold ("Hold 12 t", from Status.json).
+  It opens when you reach a deposit and when you turn back to your ship, with the radar of numbered deposits, your
+  ship and where it landed. The game doesn't write how much the Rhino's hold takes, so it shows what's aboard, not
+  how full it is.
 * **Trade stop**: a market you pinned in this system, from supercruise to its pad (a surface port's too, as you
   approach its body): what to buy or sell there and where ("Buy Tritium · Ray Gateway"). A pinned fleet carrier shows
   its callsign (the navigation panel lists carriers by it), its dot green once the game has listed it here, yellow
