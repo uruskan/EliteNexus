@@ -597,7 +597,9 @@ fn target(label: String, dist_m: f64, bearing: f64, heading: f64) -> Target {
 
 fn read_jump(gs: &GameState, src: &Sources<'_>) -> Option<Jump> {
     let loc = &gs.location;
-    let (next, jumps, neutron_in) = match src.route {
+    // A route planned for the ship: a carrier's plan says nothing about the ship's jumps.
+    let route = ship_route(src);
+    let (next, jumps, neutron_in) = match route {
         Some(p) => summarise(p.remaining().iter().map(|w| (w.system.as_str(), w.star_class.as_deref().unwrap_or_default(), w.jumps.max(1), w.neutron))),
         None => summarise(gs.route_remaining().iter().map(|h| (h.star_system.as_str(), h.star_class.as_str(), 1, h.star_class == "N"))),
     };
@@ -614,7 +616,7 @@ fn read_jump(gs: &GameState, src: &Sources<'_>) -> Option<Jump> {
     // Riding a taxi, a dropship or another commander's ship, their own tank isn't the one jumping.
     let fuel = gs.fleet.current().filter(|s| s.fuel_main_capacity > 0.0 && !loc.riding()).map(|s| (gs.fleet.fuel_main / s.fuel_main_capacity * 100.0).round().clamp(0.0, 100.0) as u8);
     // Where the route ends: every stop of the game's route has its position, a planned one's usually does.
-    let last = match src.route {
+    let last = match route {
         Some(p) => p.remaining().last().map(|w| (w.system.as_str(), w.pos)),
         None => gs.route_remaining().last().map(|h| (h.star_system.as_str(), Some(h.star_pos))),
     };
@@ -626,12 +628,12 @@ fn read_jump(gs: &GameState, src: &Sources<'_>) -> Option<Jump> {
     // FSD's target on to the hop after it, before the arrival), else the FSD's target or the route's next stop. The
     // game's route first: its hops are the jumps the ship makes, where a planned route's stops can be several jumps
     // apart, and the FSD's target is the game's next hop, rarely a planned stop. Then a route planned for the ship (a
-    // carrier's plan says nothing about the ship's jumps).
+    // carrier's plan is left out above).
     let shown = arriving.as_ref().map_or(system.as_str(), |(s, _)| s.as_str());
     let game: Vec<Stop> = gs.route_remaining().iter().take(32).map(|h| Stop { system: h.star_system.clone(), scoopable: (!h.star_class.is_empty()).then(|| is_scoopable(&h.star_class)), star_class: h.star_class.clone(), jumps: 1 }).collect();
     let mut ahead = ahead_of(&game, shown);
     if ahead.is_empty()
-        && let Some(p) = src.route.filter(|p| p.carrier().is_none())
+        && let Some(p) = route
     {
         let planned: Vec<Stop> = p
             .remaining()
@@ -655,6 +657,11 @@ fn read_jump(gs: &GameState, src: &Sources<'_>) -> Option<Jump> {
         destination,
         ahead,
     })
+}
+
+/// The route planned on Navigation, when it's for the ship (not a fleet carrier's jumps).
+fn ship_route<'a>(src: &Sources<'a>) -> Option<&'a PlannedRoute> {
+    src.route.filter(|p| p.carrier().is_none())
 }
 
 /// The stops after `next` on the route, at most [`AHEAD`]: none when `next` (the FSD's target) isn't on it, since the
@@ -899,7 +906,7 @@ fn read_trade(gs: &GameState, src: &Sources<'_>) -> Option<Trade> {
         let free = gs.fleet.current().map(|s| i64::from(s.cargo_capacity) - gs.inventory.cargo.total()).filter(|f| *f > 0);
         Some(free.map_or(pin.qty, |f| f.min(pin.qty))).filter(|n| *n > 0)
     };
-    let then = src.route.and_then(|r| r.remaining().iter().find(|w| !w.system.eq_ignore_ascii_case(&loc.system)).map(|w| (w.system.clone(), w.jumps.max(1))));
+    let then = ship_route(src).and_then(|r| r.remaining().iter().find(|w| !w.system.eq_ignore_ascii_case(&loc.system)).map(|w| (w.system.clone(), w.jumps.max(1))));
     Some(Trade {
         name,
         callsign,
@@ -1207,7 +1214,7 @@ fn main_card(i: &Inputs) -> Option<Card> {
     let jump = || i.jump.as_ref().map(|j| jump_card(j, c));
     let arrival = || i.arrival.as_ref().map(arrival_card);
     let worth = || i.arrival.as_ref().filter(|a| a.worth_it).map(arrival_card);
-    let approach = || i.approach.as_ref().map(approach_card);
+    let approach = || i.approach.as_ref().map(|a| approach_card(a, i.trade.as_ref()));
     let trade = || i.trade.as_ref().map(trade_card);
     let docking = || i.docking.as_ref().map(docking_card);
     let surface = || {
@@ -1460,7 +1467,9 @@ fn signals_words(n: u32) -> String {
     }
 }
 
-fn approach_card(a: &Approach) -> Card {
+/// The body ahead; with a market pinned in this system, the open card ends with the order (small, it goes beside the
+/// island instead).
+fn approach_card(a: &Approach, trade: Option<&Trade>) -> Card {
     let tint = if a.bio_signals > 0 { Tint::Mint } else { Tint::White };
     let compact = if a.mapping {
         let trail = if a.genera.is_empty() {
@@ -1491,6 +1500,13 @@ fn approach_card(a: &Approach) -> Card {
         rows.push(Row::Spread(vec![
             vec![Piece::Glyph(Glyph::Arrow { turn: t.turn, tint: Tint::Orange, size: 16 }), text(t.label.clone(), Style::Label, Tint::White)],
             vec![text(format!("{} · {:03}°", distance_text(f64::from(t.dist_m)), t.bearing), Style::Label, Tint::White)],
+        ]));
+    }
+    // Last, so it's the row left out when there's no room (VR's panel).
+    if let Some(t) = trade {
+        rows.push(Row::Spread(vec![
+            vec![Piece::Glyph(icon(glyph::PACKAGE, Tint::Blue, 16)), text(order_words(t.buy, &t.commodity), Style::Label, Tint::White)],
+            vec![text(t.callsign.clone().unwrap_or_else(|| t.name.clone()), Style::Label, Tint::Dim)],
         ]));
     }
     Card { moment: Moment::Approach, compact, expanded: Some(Expanded { rows }) }
@@ -1780,7 +1796,7 @@ fn alert_card(a: &Alert) -> Card {
 // Demo moments (`--overlay <moment>`)
 
 /// The moments `--overlay` shows with sample data.
-pub const DEMOS: &[&str] = &["jump", "hyperspace", "route", "arrival", "fss", "approach", "sampling", "close", "mining", "trade", "trade-unlisted", "idle", "docking", "docked", "station", "carrier", "cooldown", "carriers", "two", "two-cooldown", "alert", "quiet"];
+pub const DEMOS: &[&str] = &["jump", "hyperspace", "route", "arrival", "fss", "approach", "approach-trade", "sampling", "close", "mining", "trade", "trade-unlisted", "idle", "docking", "docked", "station", "carrier", "cooldown", "carriers", "two", "two-cooldown", "alert", "quiet"];
 
 /// A moment with sample data, compact and expanded: what `--overlay <name>` shows. None for an unknown name.
 pub fn demo(name: &str) -> Option<(IslandView, IslandView)> {
@@ -1838,6 +1854,7 @@ pub fn demo(name: &str) -> Option<(IslandView, IslandView)> {
     let now = 1_000_000;
     let carrier = CarrierJump { to: "Colonia".into(), departs: now + 7 * 60 + 42, ready: now + 12 * 60 + 42, cooling: false, estimated: true, squadron: false, both: false };
     let cooling = CarrierJump { to: "Pru Aescs NC-M d7-192".into(), departs: now - 48, ready: now + 252, cooling: true, estimated: true, squadron: false, both: false };
+    let order = Trade { name: "Ray Gateway".into(), callsign: None, presence: Presence::Here, buy: true, commodity: "Tritium".into(), tonnes: Some(72), price: 49_015, age_secs: 600, then: None };
     let card = match name {
         "jump" => jump_card(&jump, &in_game(Activity::Supercruise)),
         "hyperspace" => jump_card(&jump, &in_game(Activity::Hyperspace)),
@@ -1878,7 +1895,8 @@ pub fn demo(name: &str) -> Option<(IslandView, IslandView)> {
             ],
             complete: true,
         }),
-        "approach" => approach_card(&Approach {
+        // With a market pinned in the system: the order ends the open card and goes beside the small one.
+        "approach" | "approach-trade" => approach_card(&Approach {
             body: "2 a".into(),
             conditions: vec!["0.31 g".into(), "thin ammonia".into(), "162 K".into()],
             bio_signals: 4,
@@ -1888,7 +1906,7 @@ pub fn demo(name: &str) -> Option<(IslandView, IslandView)> {
             target: Some(Target { label: "Your last landing here".into(), dist_m: 12_400, bearing: 237, turn: 40 }),
             mapping: false,
             mapped_value: 1_200_000,
-        }),
+        }, (name == "approach-trade").then_some(&order)),
         "sampling" | "two" | "two-cooldown" => sampling_card(&sampling(true)),
         "close" => sampling_card(&sampling(false)),
         "mining" => mining_card(&Mining {
@@ -1966,6 +1984,7 @@ pub fn demo(name: &str) -> Option<(IslandView, IslandView)> {
         "two" => Some(carrier_side(&carrier, now)),
         "two-cooldown" => Some(carrier_side(&CarrierJump { cooling: true, estimated: false, ready: now + 252, ..carrier.clone() }, now)),
         "carriers" => Some(carrier_side(&CarrierJump { both: true, ..carrier.clone() }, now)),
+        "approach-trade" => Some(trade_side(&order)),
         _ => None,
     };
     Some(card_views(card, side))
@@ -2295,6 +2314,8 @@ mod tests {
         let mut i = Inputs { context: ctx(Activity::NearBody), approach: Some(approach), trade: Some(tritium()), ..Inputs::default() };
         let v = r.view(&i, false, 0.0);
         assert_eq!((v.moment, v.size), (Some(Moment::Approach), Size::Expanded));
+        let Some(Row::Spread(groups)) = v.expanded.as_ref().and_then(|e| e.rows.last()) else { panic!("the order") };
+        assert_eq!(groups.iter().map(|g| words(g)).collect::<Vec<_>>(), ["Buy Tritium", "Ray Gateway"], "open, the order ends the body's card");
         i.context.focus = GuiFocus::Saa;
         let v = r.view(&i, false, 1.0);
         let side = v.side.expect("the order beside it");
@@ -2365,7 +2386,8 @@ mod tests {
         assert_eq!((names(&j), j.ahead.last().map(|s| s.jumps)), (vec!["Zaonce".to_string(), "Achenar".to_string()], Some(2)));
         // A carrier's plan says nothing about the ship's jumps.
         let carrier = PlannedRoute::new("Carrier", String::new(), String::new(), planned.waypoints.clone());
-        assert!(read_jump(&alone, &src(Some(&carrier), &mining)).expect("a jump").ahead.is_empty());
+        let j = read_jump(&alone, &src(Some(&carrier), &mining)).expect("a jump");
+        assert_eq!((j.ahead.is_empty(), j.destination, j.jumps_left), (true, None, Some(3)), "nor about where the ship's route ends");
     }
 
     /// The Rhino's hold: its cargo list, while Status.json's figure agrees with it.
@@ -2421,7 +2443,16 @@ mod tests {
         assert_eq!(step(&mut r, &i, 1.0), (Some(Moment::Trade), Size::Compact, order()), "targeting it in the navigation panel");
         i.context.focus = GuiFocus::None;
         i.context.activity = Activity::Glide;
-        assert_eq!(step(&mut r, &i, 2.0), (Some(Moment::Trade), Size::Compact, order()), "gliding to a surface port");
+        assert_eq!(step(&mut r, &i, 2.0), (Some(Moment::Trade), Size::Compact, order()), "gliding to a surface port, the body not known yet");
+        // The body known (as it is near one): its card, open, ends with the order.
+        i.approach = Some(Approach { body: "2 a".into(), conditions: vec!["0.31 g".into()], bio_signals: 0, genera: Vec::new(), value: 0, bonus: false, target: None, mapping: false, mapped_value: 0 });
+        let v = r.view(&i, false, 2.5);
+        assert_eq!((v.moment, v.size), (Some(Moment::Approach), Size::Expanded));
+        assert_eq!(v.expanded.as_ref().and_then(|e| e.rows.last()).map(|row| match row {
+            Row::Spread(groups) => words(&groups[0]),
+            _ => String::new(),
+        }), Some("Buy Tritium".to_string()), "the order still in view");
+        i.approach = None;
         i.context.activity = Activity::Supercruise;
         step(&mut r, &i, 3.0);
         i.context.activity = Activity::Space;

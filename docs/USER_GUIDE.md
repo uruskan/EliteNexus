@@ -176,8 +176,9 @@ What it shows depends on what you're doing:
   ship and where it landed. The game doesn't write how much the Rhino's hold takes, so it shows what's aboard, not
   how full it is.
 * **Trade stop**: a market you pinned in this system, from supercruise to its pad: what to buy or sell there and
-  where ("Buy Tritium · Ray Gateway"). Near a body, the body's approach comes first and the order stays in a small
-  capsule beside it ("Buy Tritium"): a pin doesn't say which body its station is on. A pinned fleet carrier
+  where ("Buy Tritium · Ray Gateway"). Near a body, the body's approach comes first (a pin doesn't say which body its
+  station is on): open, it ends with the order; small, the order sits in a capsule beside it ("Buy Tritium"). A
+  pinned fleet carrier
   shows its callsign (the navigation panel lists carriers by it) and, until the game has listed it here, says so ("Not
   listed yet", or "Not here" when the game listed others). It opens when you drop out of supercruise there: how much, the price when you pinned it, and
   the route's next stop. Docked there, it keeps the order ("Pinned here · Buy Tritium").
