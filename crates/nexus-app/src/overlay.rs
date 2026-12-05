@@ -348,6 +348,37 @@ pub struct Arrival {
     pub highlights: Vec<String>,
     /// Worth opening the island for: a valuable body, biology or a first discovery.
     pub worth_it: bool,
+    /// Planets worth at least the high-value setting once mapped and not mapped yet, the most valuable first (the
+    /// Exploration page's "worth mapping" too).
+    pub to_map: Vec<WorthMapping>,
+    /// The FSS found every body: the list is the system's whole.
+    pub complete: bool,
+}
+
+/// A planet worth mapping: its name without the system's, what it is, and what it's worth mapped.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorthMapping {
+    pub body: String,
+    pub kind: String,
+    pub value: i64,
+}
+
+/// A planet's class in a few words ("High metal content", "Water world · terraformable").
+fn planet_words(class: Option<&str>, terraform: Option<&str>) -> String {
+    let kind = match class.unwrap_or_default() {
+        "Earthlike body" => "Earth-like world",
+        "High metal content body" => "High metal content",
+        "Metal rich body" => "Metal-rich",
+        "Rocky body" => "Rocky",
+        "Rocky ice body" => "Rocky ice",
+        "Icy body" => "Icy",
+        "" => "Planet",
+        other => other,
+    };
+    match terraform {
+        Some(t) if t.eq_ignore_ascii_case("Terraformable") => format!("{kind} · terraformable"),
+        _ => kind.to_string(),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -629,12 +660,17 @@ fn read_arrival(gs: &GameState, high_value: i64) -> Option<Arrival> {
     let sys = gs.exploration.current_system().filter(|s| s.address == gs.location.system_address)?;
     let (mut valuable, mut first, mut bio_bodies) = (false, false, 0);
     let mut highlights: Vec<String> = Vec::new();
+    let mut to_map: Vec<WorthMapping> = Vec::new();
     for b in sys.bodies.values() {
         if b.bio_signals > 0 {
             bio_bodies += 1;
         }
         if !b.has_scan {
             continue;
+        }
+        // As `SystemScan::fully_explored` counts what's left to map.
+        if b.is_mappable() && !b.mapped && b.value.mapped >= high_value {
+            to_map.push(WorthMapping { body: b.short_name(&sys.name).to_string(), kind: planet_words(b.planet_class.as_deref(), b.terraform_state.as_deref()), value: b.value.mapped });
         }
         valuable |= b.value.mapped.max(b.value.current) >= high_value;
         first |= b.first_discovery();
@@ -658,6 +694,11 @@ fn read_arrival(gs: &GameState, high_value: i64) -> Option<Arrival> {
         first_discovery: first,
         worth_it: valuable || bio_bodies > 0 || first || !highlights.is_empty(),
         highlights,
+        to_map: {
+            to_map.sort_by(|a, b| b.value.cmp(&a.value).then_with(|| a.body.cmp(&b.body)));
+            to_map
+        },
+        complete: sys.all_bodies_found,
     })
 }
 
@@ -871,6 +912,8 @@ const OPEN_DOCKED: f64 = 6.0;
 const OPEN_TRADE: f64 = 5.0;
 const OPEN_ALERT: f64 = 4.0;
 const OPEN_CARRIER: f64 = 5.0;
+/// The planets worth mapping, when the FSS closes: long enough to read the list.
+const OPEN_LIST: f64 = 8.0;
 /// It opens by itself at most once every this many seconds.
 const OPEN_GAP: f64 = 2.0;
 /// Within this of a deposit, you've reached it.
@@ -903,6 +946,9 @@ struct Seen {
     docked: Option<u64>,
     /// The carrier's timer: cooling down or not.
     carrier_cooling: Option<bool>,
+    /// The FSS was open, and the system whose planets worth mapping were shown as it closed.
+    in_fss: bool,
+    listed: Option<u64>,
 }
 
 /// Alerts the island opens for (and XSOverlay shows): the important ones, except sampling progress (the Sampling
@@ -993,6 +1039,17 @@ impl Rhythm {
             self.seen.arrival = Some(a.system_address);
             open = Some((Moment::Arrival, OPEN_ARRIVAL));
         }
+        // The FSS closed with every body found: the planets worth mapping, once per system.
+        let in_fss = c.focus == GuiFocus::Fss;
+        if let Some(a) = i.arrival.as_ref().filter(|a| a.complete && !a.to_map.is_empty())
+            && self.seen.in_fss
+            && !in_fss
+            && self.seen.listed != Some(a.system_address)
+        {
+            self.seen.listed = Some(a.system_address);
+            open = Some((Moment::Arrival, OPEN_LIST));
+        }
+        self.seen.in_fss = in_fss;
         match &i.sampling {
             Some(s) => {
                 let was = self.seen.sample.replace((s.species.clone(), s.stage, s.far_enough));
@@ -1259,6 +1316,8 @@ fn arrival_card(a: &Arrival) -> Card {
         (bio_words(a.bio_bodies), Tint::Mint)
     } else if let Some(h) = a.highlights.first() {
         (h.clone(), Tint::Cyan)
+    } else if !a.to_map.is_empty() {
+        (format!("{} worth mapping", a.to_map.len()), Tint::Gold)
     } else if a.first_discovery {
         ("First discovery".into(), Tint::Gold)
     } else {
@@ -1282,8 +1341,37 @@ fn arrival_card(a: &Arrival) -> Card {
     if !spread.is_empty() {
         rows.push(Row::Spread(spread));
     }
+    if !a.to_map.is_empty() {
+        rows.push(Row::Lines(to_map_lines(&a.to_map)));
+    }
     Card { moment: Moment::Arrival, compact, expanded: Some(Expanded { rows }) }
 }
+
+/// The planets worth mapping, as many as the open island has room for ([`TO_MAP_LINES`]): the rest in one line, how
+/// many and what they're worth together.
+fn to_map_lines(list: &[WorthMapping]) -> Vec<Vec<Vec<Piece>>> {
+    let shown = if list.len() > TO_MAP_LINES { TO_MAP_LINES - 1 } else { list.len() };
+    let mut lines: Vec<Vec<Vec<Piece>>> = list[..shown]
+        .iter()
+        .map(|w| {
+            vec![
+                vec![Piece::Glyph(icon(glyph::PLANET, Tint::Gold, 14)), text(w.body.clone(), Style::Label, Tint::White), text(w.kind.clone(), Style::Caption, Tint::Dim)],
+                vec![text(compact_credits(w.value), Style::Value, Tint::Gold)],
+            ]
+        })
+        .collect();
+    let rest = &list[shown..];
+    if !rest.is_empty() {
+        lines.push(vec![
+            vec![text(format!("{} more worth mapping", rest.len()), Style::Caption, Tint::Dim)],
+            vec![text(compact_credits(rest.iter().map(|w| w.value).sum()), Style::Value, Tint::Gold)],
+        ]);
+    }
+    lines
+}
+
+/// The open island lists at most this many lines of planets worth mapping: what fits under the arrival's rows.
+const TO_MAP_LINES: usize = 3;
 
 fn signals_words(n: u32) -> String {
     match n {
@@ -1600,7 +1688,7 @@ fn alert_card(a: &Alert) -> Card {
 // Demo moments (`--overlay <moment>`)
 
 /// The moments `--overlay` shows with sample data.
-pub const DEMOS: &[&str] = &["jump", "hyperspace", "route", "arrival", "approach", "sampling", "close", "mining", "trade", "idle", "docking", "docked", "station", "carrier", "cooldown", "two", "two-cooldown", "alert", "quiet"];
+pub const DEMOS: &[&str] = &["jump", "hyperspace", "route", "arrival", "fss", "approach", "sampling", "close", "mining", "trade", "idle", "docking", "docked", "station", "carrier", "cooldown", "two", "two-cooldown", "alert", "quiet"];
 
 /// A moment with sample data, compact and expanded: what `--overlay <name>` shows. None for an unknown name.
 pub fn demo(name: &str) -> Option<(IslandView, IslandView)> {
@@ -1671,6 +1759,31 @@ pub fn demo(name: &str) -> Option<(IslandView, IslandView)> {
             first_discovery: true,
             highlights: vec!["Earth-like world".into()],
             worth_it: true,
+            to_map: vec![
+                WorthMapping { body: "A 1".into(), kind: "Earth-like world".into(), value: 6_420_000 },
+                WorthMapping { body: "A 4".into(), kind: "High metal content · terraformable".into(), value: 2_310_000 },
+            ],
+            complete: false,
+        }),
+        // The FSS has found every body: more planets worth mapping than the island has room for, one with a long name.
+        "fss" => arrival_card(&Arrival {
+            system_address: 2,
+            system: "Eol Prou PC-K c9-4321 Sector Far Away".into(),
+            scanned: 42,
+            total: Some(42),
+            value: 31_900_000,
+            bio_bodies: 0,
+            first_discovery: false,
+            highlights: Vec::new(),
+            worth_it: true,
+            to_map: vec![
+                WorthMapping { body: "ABC 12 a".into(), kind: "Water world · terraformable".into(), value: 9_870_000 },
+                WorthMapping { body: "ABC 7".into(), kind: "High metal content · terraformable".into(), value: 4_120_000 },
+                WorthMapping { body: "B 3".into(), kind: "Ammonia world".into(), value: 3_310_000 },
+                WorthMapping { body: "C 1 a".into(), kind: "Metal-rich".into(), value: 1_480_000 },
+                WorthMapping { body: "C 2".into(), kind: "High metal content".into(), value: 1_020_000 },
+            ],
+            complete: true,
         }),
         "approach" => approach_card(&Approach {
             body: "2 a".into(),
@@ -1870,6 +1983,8 @@ mod tests {
             first_discovery: false,
             highlights: Vec::new(),
             worth_it: true,
+            to_map: Vec::new(),
+            complete: false,
         };
         let mut i = Inputs { context: ctx(Activity::Supercruise), arrival: Some(arrival), ..Inputs::default() };
         let v = r.view(&i, false, 10.0);
@@ -1997,6 +2112,61 @@ mod tests {
         i.context.activity = Activity::Space;
         assert_eq!(r.view(&i, false, 10.0).size, Size::Expanded, "dropped out near it");
         assert_eq!(r.view(&i, false, 15.0).size, Size::Compact);
+    }
+
+    /// NetworX, forum #105 and #109: "if I scan a system and got set treshold 1M cr, let overlay shows which planets to
+    /// scan above that value".
+    #[test]
+    fn when_the_fss_closes_it_lists_the_planets_worth_mapping() {
+        use nexus_journal::{raw::scan_line, Event, EventCtx};
+        use nexus_model::{Alerts, Model};
+        let mut m = Model::default();
+        let scan = |id: u32, class: &str, terraform: &str, mass: f64| {
+            format!(r#"{{ "timestamp":"2026-10-25T10:02:{id:02}Z", "event":"Scan", "ScanType":"Detailed", "BodyName":"Alpha {id}", "BodyID":{id}, "StarSystem":"Alpha", "SystemAddress":100, "PlanetClass":"{class}", "TerraformState":"{terraform}", "MassEM":{mass}, "Parents":[{{"Star":0}}], "WasDiscovered":true, "WasMapped":false }}"#)
+        };
+        let lines = [
+            r#"{ "timestamp":"2026-10-25T10:00:01Z", "event":"Commander", "FID":"F1", "Name":"Test" }"#.to_string(),
+            r#"{ "timestamp":"2026-10-25T10:00:02Z", "event":"Location", "Docked":false, "StarSystem":"Alpha", "SystemAddress":100, "StarPos":[0.0,0.0,0.0], "Population":0, "Body":"Alpha", "BodyID":0, "BodyType":"Star" }"#.to_string(),
+            r#"{ "timestamp":"2026-10-25T10:01:00Z", "event":"FSSDiscoveryScan", "Progress":0.5, "BodyCount":4, "NonBodyCount":0, "SystemName":"Alpha", "SystemAddress":100 }"#.to_string(),
+            scan(1, "High metal content body", "Terraformable", 0.4),
+            scan(2, "Icy body", "", 0.01),
+            scan(3, "Water world", "", 1.1),
+            r#"{ "timestamp":"2026-10-25T10:04:00Z", "event":"FSSAllBodiesFound", "SystemName":"Alpha", "SystemAddress":100, "Count":4 }"#.to_string(),
+        ];
+        let mut alerts = Alerts::live();
+        for line in &lines {
+            let (ts, name) = scan_line(line).expect("journal line");
+            let ev = Event::parse(name, line).expect("typed parse");
+            m.apply(&EventCtx { ts, name, line, live: true }, &ev, &mut alerts);
+        }
+        let gs = m.active().expect("a commander");
+        let a = read_arrival(gs, 1_000_000).expect("the system");
+        assert!(a.complete);
+        assert_eq!(a.to_map.iter().map(|w| (w.body.as_str(), w.kind.as_str())).collect::<Vec<_>>(), [("1", "High metal content · terraformable"), ("3", "Water world")], "above the threshold, the most valuable first; the icy body isn't");
+        // The FSS open, then closed: the island opens with the list, once.
+        let mut r = Rhythm::default();
+        let mut i = Inputs { context: Context { activity: Activity::Supercruise, focus: GuiFocus::Fss, ..Context::default() }, arrival: Some(a), ..Inputs::default() };
+        r.view(&i, false, 0.0);
+        i.context.focus = GuiFocus::None;
+        let v = r.view(&i, false, 10.0);
+        assert_eq!((v.moment, v.size), (Some(Moment::Arrival), Size::Expanded), "the FSS closed");
+        let Some(Row::Lines(lines)) = v.expanded.as_ref().and_then(|e| e.rows.last()) else { panic!("the list") };
+        assert_eq!(lines.iter().map(|l| words(&l[0])).collect::<Vec<_>>(), ["1 High metal content · terraformable", "3 Water world"]);
+        assert_eq!(r.view(&i, false, 18.0).size, Size::Compact, "for eight seconds");
+        i.context.focus = GuiFocus::Fss;
+        r.view(&i, false, 20.0);
+        i.context.focus = GuiFocus::None;
+        assert_eq!(r.view(&i, false, 30.0).size, Size::Compact, "once per system");
+    }
+
+    #[test]
+    fn a_long_list_of_planets_says_how_many_more() {
+        let w = |n: u32| WorthMapping { body: format!("A {n}"), kind: "Rocky".into(), value: 1_000_000 };
+        let lines = to_map_lines(&[w(1), w(2), w(3)]);
+        assert_eq!(lines.len(), 3, "three fit");
+        let lines = to_map_lines(&(1..=7).map(w).collect::<Vec<_>>());
+        assert_eq!(lines.len(), TO_MAP_LINES);
+        assert_eq!(lines.last().map(|l| l.iter().map(|g| words(g)).collect::<Vec<_>>()), Some(vec!["5 more worth mapping".to_string(), "5.0 M".to_string()]));
     }
 
     fn tritium() -> Trade {

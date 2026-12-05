@@ -150,7 +150,11 @@ What it shows depends on what you're doing:
   FSD targets a system off the route, the stops after it aren't listed: the route doesn't say what comes next.
 * **Arrival**: it opens for five seconds when you arrive somewhere worth it (a body worth at least the high-value
   setting, biology, an Earth-like, water or ammonia world, or a first discovery) and stays open while the FSS, system
-  map or orrery is; then it settles to the bodies with biology and what the system is worth once mapped.
+  map or orrery is; then it settles to the bodies with biology and what the system is worth once mapped. Open, it lists
+  the planets worth at least the high-value setting once mapped that you haven't mapped yet, the most valuable first,
+  with what each is and is worth ("A 4 · High metal content · terraformable · 2.3 M"): three lines at most, the last
+  saying how many more there are and what they're worth together. When you close the FSS having found every body, it
+  opens with that list for eight seconds, once per system.
 * **Approach**: open in orbital cruise and while gliding: the body's gravity, atmosphere and temperature, the genera
   there (struck through once analysed), what its biology is likely worth (×5 when the first-logged bonus is likely)
   and, when Elite Nexus knows one, where to land: the settlement you're approaching, the nearest deposit the Rhino

@@ -43,6 +43,10 @@ the summary it opens with (the lines before its first group), with a link to the
 - **Overlay: the Rhino's hold** (asked for by NetworX on the Frontier Forums): mining in the Rhino, the island says
   the tonnes aboard ("Hold 12 t"), from Status.json. The game doesn't write how much the Rhino's hold takes, so it
   can't say how full it is, and the open island says so.
+- **Overlay: the planets worth mapping after the FSS** (asked for by NetworX on the Frontier Forums): the open arrival
+  island lists the planets worth at least your High-value body setting once mapped and not mapped yet, the most
+  valuable first, with what each is and is worth; with more than fit, the last line says how many more and what
+  they're worth together. Closing the FSS once every body is found opens it with that list for eight seconds.
 
 ### Fixed
 
