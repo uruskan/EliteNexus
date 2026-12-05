@@ -22,6 +22,21 @@ the summary it opens with (the lines before its first group), with a link to the
   before jumps.
 - **Colonisation counts your carrier's hold**: beside what your ship carries, each construction's list shows what
   your carrier holds of it and what's still to get, each as its own figure.
+### Changed
+
+- **Fleet › Plan a loadout is a map of the ship.** Every slot of the hull is a part you can tap: hardpoints under
+  the nose, utility mounts, core internals and bulkheads down the middle, optional internals on the wings, each sized
+  by its slot, with its class and rating, its engineering and a bar for the rating. The map is drawn from the hull's
+  slots, the same way for all 49 hulls; it isn't the real ship's shape, and a note on it says so until you close it.
+  A card beside the map shows the part you tapped: its ratings as buttons that each say what picking them gains or
+  costs, the modules that fit, and the engineering as plain picks (blueprints with what they gain, grade, roll,
+  experimental effect, engineers, materials, your module's real figures). **Same on the other N** plans the same
+  engineering for every module of that kind, and **Lightest (D)**, **Best (A)** and **As it was** fit all core
+  modules at once. Six figures stay in view under the map (jump range, speed, shields, armour, power, cost): point
+  at a choice and they show what it would do before you pick it; click one for its detail, which holds everything the
+  old panels did (Overview, Defence, Weapons, Power & heat, Travel, Compare). New: **Undo** and **Redo** (Ctrl+Z,
+  Ctrl+Y) step through your changes, and **Against** picks what every change is measured from. Save, Share and Where
+  to buy are in the row over the map. The figures and their sums are unchanged.
 
 ### Fixed
 

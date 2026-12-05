@@ -33,9 +33,12 @@
 #        ticked (a second ship like it), and searches on the first frame (give it -Delay 15-25
 #        for Spansh); buy-one searches for one module (a 6A frame shift drive) the same way;
 #        buy-build opens A whole build with nothing loaded (the paste box and your ships);
-#        plan opens Plan a loadout with the current ship, plan-fsd with its frame shift
-#        drive's module list open, scrolled to the window's bottom, and engineering planned for
-#        it (its materials show),
+#        plan opens Plan a loadout with the map of the current ship, plan-fsd with its frame
+#        shift drive picked and engineering planned for it; plan-armour / plan-weapon / plan-pick
+#        pick the bulkheads, the largest hardpoint or the smallest optional slot (its kinds
+#        listed); plan-preview / plan-same / plan-core hold the pointer on a blueprint, on Same
+#        on the other N or on Lightest (D); plan-buy / plan-save open what to buy or the name to
+#        save under; plan-overview opens the cost's detail; plan-hull:<part of a name> any hull,
 #        plan-new at its start (a hull, one of your ships, a saved or pasted build, and
 #        every hull), plan-hull with a new Python as a shipyard sells it; plan-defence,
 #        plan-weapons, plan-power, plan-travel and plan-compare open that panel for the

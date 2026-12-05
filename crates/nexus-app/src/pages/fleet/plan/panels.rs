@@ -159,16 +159,15 @@ fn diff(now: f64, was: Option<f64>, decimals: usize, more_is_better: bool, unit:
     Some((format!("{}{d:.prec$}{unit}", if d > 0.0 { "+" } else { "" }, prec = decimals), (d > 0.0) == more_is_better))
 }
 
-/// The main figures as tiles: how each changed against `before` (the commander's ship when `owned`, else the hull as a
-/// shipyard sells it), and the game's own figures for their ship (`game`) while it's unchanged.
-pub fn overview(ui: &mut Ui, hull: &Hull, plan: &Plan, f: &Figures, before: Option<&Figures>, owned: bool, game: Option<Reported>) {
+/// The main figures as tiles: how each changed against `before` (what the plan is measured against; `compared` says
+/// what that is), and the game's own figures for the commander's ship (`game`) while it's unchanged.
+pub fn overview(ui: &mut Ui, hull: &Hull, plan: &Plan, f: &Figures, before: Option<&Figures>, compared: &str, game: Option<Reported>) {
     let says = |what: f64, unit: &str, decimals: usize| if what > 0.0 { format!("The game reports {what:.decimals$}{unit} for this ship") } else { String::new() };
     let missing = |slot: &str, none: &str, newer: &str| match plan.module_in(slot) {
         None => Some(none.to_string()),
         Some(m) if fitting::module(&m.item).is_none() => Some(newer.to_string()),
         Some(_) => None,
     };
-    let compared = if owned { "Compared with the ship as it is" } else { "Compared with the hull as a shipyard sells it" };
     widgets::cards(ui, 2, 200.0, |c| {
         c.add(|ui| match missing("FrameShiftDrive", "No frame shift drive fitted", "This frame shift drive is newer than this version's data") {
             Some(why) => tile(ui, "Jump range", "No figures", true, None, compared, &[why]),
