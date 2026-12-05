@@ -216,6 +216,10 @@ struct Shared {
     inara_check: AtomicBool,
     /// ... or on its own if nothing else is waiting (after a key was entered or changed).
     inara_check_now: AtomicBool,
+    /// Last journal-derived identity available for a standalone profile lookup.
+    inara_identity: Mutex<Option<(String, String)>>,
+    /// A user explicitly requested another check, even after a header rejection.
+    inara_manual_retry: AtomicBool,
     /// What Inara answered to the last check.
     inara_account: Mutex<Option<crate::status::Account>>,
 }
@@ -361,6 +365,8 @@ impl Uplink {
             // Confirm the key once per run (once resumed, if Inara starts paused).
             inara_check: AtomicBool::new(cfg.inara_credentials().is_some()),
             inara_check_now: AtomicBool::new(false),
+            inara_identity: Mutex::new(None),
+            inara_manual_retry: AtomicBool::new(false),
             inara_account: Mutex::new(None),
         });
         // Consent may have been withdrawn while the app was closed.
@@ -434,6 +440,7 @@ impl Uplink {
         if self.shared.config.read().inara_enabled() {
             self.shared.inara_check.store(true, Ordering::Relaxed);
             self.shared.inara_check_now.store(true, Ordering::Relaxed);
+            self.shared.inara_manual_retry.store(true, Ordering::Relaxed);
             self.shared.inara.wake();
         }
     }
@@ -636,6 +643,10 @@ impl Processor {
             self.queue_inara(inara_events, ctx, now);
         }
 
+        // A standalone lookup may be requested even while no updates are queued.
+        let identity = inara_identity(&self.session, ctx);
+        remember_inara_identity(&self.shared, identity);
+
         // EDSM
         let shared = self.shared.clone();
         if allowed
@@ -760,11 +771,19 @@ impl Processor {
             out.extend(mapper.on_event(&raw.name, &ev, &session, ctx).into_iter().filter(|e| inara::is_state(&e.name)));
         }
         // The same rules as live syncing: Live galaxy only, no beta, not as someone's crew.
-        if out.is_empty() || session.is_beta(ctx) || !session.is_live_galaxy(ctx) || session.blocked(None).is_some() {
+        if session.is_beta(ctx) || !session.is_live_galaxy(ctx) || session.blocked(None).is_some() {
             return;
         }
-        self.queue_inara(out, ctx, Timestamp::now());
-        self.shared.inara.flush.store(true, Ordering::Relaxed);
+        // Queue the normal state events first so a pending check can ride with a valid batch.
+        if !out.is_empty() {
+            self.queue_inara(out, ctx, Timestamp::now());
+            self.shared.inara.flush.store(true, Ordering::Relaxed);
+        }
+        // Even a session too old to upload can identify the commander for a read-only check.
+        remember_inara_identity(&self.shared, inara_identity(&session, ctx));
+        if self.shared.inara_check.load(Ordering::Relaxed) {
+            self.shared.inara_check_now.store(true, Ordering::Relaxed);
+        }
         self.shared.inara.wake();
     }
 
@@ -1160,6 +1179,25 @@ fn remove_all<T: Serialize + DeserializeOwned>(q: &Mutex<DiskQueue<T>>, ids: &[u
 // Inara sender
 // ---------------------------------------------------------------------------------------------
 
+/// Only journal-derived, Live-galaxy identities are used for a standalone check.
+fn inara_identity(session: &Session, ctx: &UploadContext) -> Option<(String, String)> {
+    if session.is_beta(ctx) || !session.is_live_galaxy(ctx) {
+        return None;
+    }
+    let cmdr = session.cmdr(ctx)?.to_string();
+    let fid = session.fid(ctx).unwrap_or_default().to_string();
+    Some((cmdr, fid))
+}
+
+fn remember_inara_identity(shared: &Shared, identity: Option<(String, String)>) {
+    let mut current = shared.inara_identity.lock();
+    if *current != identity {
+        *current = identity;
+        drop(current);
+        shared.inara.wake();
+    }
+}
+
 async fn run_inara(shared: Arc<Shared>) {
     let svc = &shared.inara;
     let mut gate = Gate::new();
@@ -1186,57 +1224,13 @@ async fn run_inara(shared: Arc<Shared>) {
             idle(&svc.notify, Duration::from_secs(300)).await;
             continue;
         };
+        if shared.inara_manual_retry.swap(false, Ordering::Relaxed) && gate.stopped_at_epoch.is_some() && gate.pause_until.is_none() {
+            gate.stopped_at_epoch = None;
+            gate.level = 0;
+            svc.counters.set_paused(None);
+        }
         if let Some(d) = gate.wait(epoch, &svc.counters) {
             idle(&svc.notify, d).await;
-            continue;
-        }
-        // "Who is this key?": normally asked inside the next batch (no extra request); on its own
-        // only right after the key was entered or changed and nothing else is waiting.
-        if shared.inara_check_now.load(Ordering::Relaxed) && svc.queue.lock().is_empty() {
-            if let Some(t) = last_post
-                && t.elapsed() < timing().inara_min_gap
-            {
-                // Still due after the wait ("Check again" right after another request).
-                tokio::time::sleep(timing().inara_min_gap - t.elapsed()).await;
-                continue;
-            }
-            shared.inara_check_now.store(false, Ordering::Relaxed);
-            let header = json!({
-                "appName": software, "appVersion": version, "APIkey": creds.api_key.trim(),
-            });
-            let event = json!({ "eventName": "getCommanderProfile", "eventTimestamp": Timestamp::now().to_iso(), "eventData": {} });
-            let body = json!({ "header": header, "events": [event] }).to_string();
-            let req = HttpRequest::post(inara::API_URL, body.into_bytes(), Duration::from_secs(20)).header("Content-Type", "application/json");
-            last_post = Some(Instant::now());
-            pacing.last_post = Some(Timestamp::now());
-            pacing.save(&shared);
-            match shared.transport.send(req).await {
-                Err(e) => gate.retry(&INARA_BACKOFF, &svc.counters, format!("Inara: {e}")),
-                Ok(resp) => match inara::profile_response(&resp) {
-                    Ok(account) => {
-                        shared.inara_check.store(false, Ordering::Relaxed);
-                        *shared.inara_account.lock() = Some(account);
-                        gate.success();
-                    }
-                    Err(InaraOutcome::RateLimited(text)) => {
-                        let lock = timing().inara_lockout;
-                        pacing.locked_until = Some(Timestamp(Timestamp::now().0 + lock.as_secs() as i64));
-                        pacing.save(&shared);
-                        gate.pause(lock, &svc.counters, format!("Inara rate limit: {text}"));
-                    }
-                    Err(InaraOutcome::Rejected(text)) => {
-                        shared.inara_check.store(false, Ordering::Relaxed);
-                        gate.stop(epoch, &svc.counters, text);
-                    }
-                    // The key works, but Inara returned no profile for it.
-                    Err(InaraOutcome::Done(statuses)) => {
-                        shared.inara_check.store(false, Ordering::Relaxed);
-                        let text = statuses.first().and_then(|(_, t)| t.clone()).unwrap_or_else(|| "no commander profile".into());
-                        svc.counters.error(format!("Inara profile: {text}"));
-                    }
-                    Err(InaraOutcome::Retry(text)) => gate.retry(&INARA_BACKOFF, &svc.counters, format!("Inara: {text}")),
-                },
-            }
             continue;
         }
         let key = fingerprint(&[&creds.api_key]);
@@ -1260,6 +1254,70 @@ async fn run_inara(shared: Arc<Shared>) {
             }
             batch
         };
+        // Check on its own only when no eligible batch remains after expiry filtering.
+        if batch.is_empty() && shared.inara_check_now.load(Ordering::Relaxed) {
+            let identity = shared.inara_identity.lock().clone();
+            let Some((cmdr, fid)) = identity else {
+                idle(&svc.notify, Duration::from_secs(300)).await;
+                continue;
+            };
+            if let Some(t) = last_post
+                && t.elapsed() < timing().inara_min_gap
+            {
+                // Still due after the wait ("Check again" right after another request).
+                tokio::time::sleep(timing().inara_min_gap - t.elapsed()).await;
+                continue;
+            }
+            shared.inara_check_now.store(false, Ordering::Relaxed);
+            let mut header = json!({
+                "appName": software, "appVersion": version, "APIkey": creds.api_key.trim(),
+                "commanderName": cmdr,
+            });
+            if !fid.is_empty() {
+                header["commanderFrontierID"] = json!(fid);
+            }
+            let event = json!({ "eventName": "getCommanderProfile", "eventTimestamp": Timestamp::now().to_iso(), "eventData": {} });
+            let body = json!({ "header": header, "events": [event] }).to_string();
+            let req = HttpRequest::post(inara::API_URL, body.into_bytes(), Duration::from_secs(20)).header("Content-Type", "application/json");
+            last_post = Some(Instant::now());
+            pacing.last_post = Some(Timestamp::now());
+            pacing.save(&shared);
+            match shared.transport.send(req).await {
+                Err(e) => {
+                    shared.inara_check_now.store(true, Ordering::Relaxed);
+                    gate.retry(&INARA_BACKOFF, &svc.counters, format!("Inara: {e}"));
+                }
+                Ok(resp) => match inara::profile_response(&resp) {
+                    Ok(account) => {
+                        shared.inara_check.store(shared.inara_check_now.load(Ordering::Relaxed), Ordering::Relaxed);
+                        *shared.inara_account.lock() = Some(account);
+                        gate.success();
+                    }
+                    Err(InaraOutcome::RateLimited(text)) => {
+                        shared.inara_check_now.store(true, Ordering::Relaxed);
+                        let lock = timing().inara_lockout;
+                        pacing.locked_until = Some(Timestamp(Timestamp::now().0 + lock.as_secs() as i64));
+                        pacing.save(&shared);
+                        gate.pause(lock, &svc.counters, format!("Inara rate limit: {text}"));
+                    }
+                    Err(InaraOutcome::Rejected(text)) => {
+                        shared.inara_check.store(false, Ordering::Relaxed);
+                        gate.stop(epoch, &svc.counters, text);
+                    }
+                    // The key works, but Inara returned no profile for it.
+                    Err(InaraOutcome::Done(statuses)) => {
+                        shared.inara_check.store(false, Ordering::Relaxed);
+                        let text = statuses.first().and_then(|(_, t)| t.clone()).unwrap_or_else(|| "no commander profile".into());
+                        svc.counters.error(format!("Inara profile: {text}"));
+                    }
+                    Err(InaraOutcome::Retry(text)) => {
+                        shared.inara_check_now.store(true, Ordering::Relaxed);
+                        gate.retry(&INARA_BACKOFF, &svc.counters, format!("Inara: {text}"));
+                    }
+                },
+            }
+            continue;
+        }
         let Some((_, first)) = batch.first() else {
             svc.flush.store(false, Ordering::Relaxed);
             idle(&svc.notify, Duration::from_secs(300)).await;

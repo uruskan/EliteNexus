@@ -35,6 +35,10 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ### Fixed
 
+- **Inara could reject a valid API key with commander protection enabled**: the separate account check now uses
+  the commander name and Frontier ID from the journals, waiting until the identity is known. Check again can
+  retry a rejected check without skipping the request interval or rate limit. Old journal events still expire
+  before they can be uploaded.
 - **Market › Station: one or two markets ran under the legend in a low window**: a single row of markets kept the
   height of five goods rows even when the window couldn't give it, so a market ran past the bottom with its rows under
   the freshness legend (one market in a 1000 × 760 window under the Roomy header, for one). A single row now takes the
