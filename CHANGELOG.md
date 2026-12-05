@@ -68,9 +68,14 @@ the summary it opens with (the lines before its first group), with a link to the
   discovery".
 - Overlay: the island opens only for the moment it is showing; an opening for something it isn't about no longer
   opens it on something else.
+- Overlay: the small island shares its width differently in every moment: the part on the right can always take at
+  least half when it needs it, where it used to get at most 60 %.
 
 ### Fixed
 
+- **Overlay: a fleet carrier's planned route on the ship's jump island**: a route planned on Navigation for your
+  carrier fed the ship's jump island its next system, jumps left and where the route ends, and the trade island its
+  "Then" stop. Only a route planned for your ship does now.
 - **History from before December 2018 was missing** (GitHub pull request #33 by CallumCarmicheal): journals written
   before Elite Dangerous 3.3 name the commander without a Frontier ID, so Elite Nexus kept what they hold as a second
   commander that never showed, and Statistics, the Logbook and the ledger began in December 2018. When later journals
