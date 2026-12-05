@@ -124,6 +124,9 @@ else's report, idea or help. Thank you, commanders.
 * **[MrProSpectrumPT](https://github.com/MrProSpectrumPT)**: Exploration › Current system in Newest First order
   ([PR #25](https://github.com/uruskan/EliteNexus/pull/25)), and the fix for the window that grew and closed when
   moved between screens with different display scales ([PR #27](https://github.com/uruskan/EliteNexus/pull/27)).
+* **[CallumCarmicheal](https://github.com/CallumCarmicheal)**: history from before December 2018 counted for the
+  right commander ([PR #33](https://github.com/uruskan/EliteNexus/pull/33)), and the Inara key check for accounts
+  with commander identity protection ([PR #34](https://github.com/uruskan/EliteNexus/pull/34)).
 
 **Sponsors**
 
@@ -153,7 +156,8 @@ else's report, idea or help. Thank you, commanders.
 * **[nhok0169](https://github.com/nhok0169)**: Ask answering from old data, the empty Services tab, the window
   freezing with the live feed, the synthesis and chart drawing, long module names, shared missions, the "where do
   I get this material" idea, the shopping trip for several goods, trade routes for another ship's cargo with stock
-  and demand, rolls at each grade, a number of modules, and the whole way to each engineer
+  and demand, rolls at each grade, a number of modules, the whole way to each engineer, mining hotspots on the
+  Mining page, and the market's age cut off under a long station kind
   ([issue #4](https://github.com/uruskan/EliteNexus/issues/4)).
 * **[hangerhead](https://github.com/hangerhead)**: a carrier's docking access in the market lists, how long a buy
   order has been live, and a louder voice.
@@ -173,17 +177,23 @@ else's report, idea or help. Thank you, commanders.
   ([issue #22](https://github.com/uruskan/EliteNexus/issues/22)).
 * **[MightyHalfGinger](https://github.com/MightyHalfGinger)**: the tiny module lists in Fleet › Plan a loadout
   ([issue #30](https://github.com/uruskan/EliteNexus/issues/30)).
+* **[zykzv8bmpz-blip](https://github.com/zykzv8bmpz-blip)**: the overlay's "Jumping to" that stayed after the jump
+  ([issue #35](https://github.com/uruskan/EliteNexus/issues/35)).
 
 **Bug reports and ideas on the Frontier Forums**
 
 * **cmdr chequers**: journals on a network share, the fleet carrier jump and cooldown timers, and the memory
   comparison with EDDiscovery.
 * **Alvarrune**: a Steam library on another drive, a colonisation depot that wasn't theirs, the route countdown, the
-  dimmer crash, screenshots saved as PNG, and a notice in the app when a new version is out.
+  dimmer crash, screenshots saved as PNG, a notice in the app when a new version is out, what the fleet carrier
+  holds, and the overlay's carrier cooldown and next jumps.
+* **ejms07**: how many weeks of upkeep a fleet carrier's balance covers.
 * **Asmodeus**: Elite Nexus changing bindings (it never touches them now), and clearing the recent mission history.
 * **Smallfishnz**: the window vanishing, which is why there is a crash log.
 * **NetworX**: the BGS tick hour resetting, the merits earned in each system, trade routes from the station you're
-  docked at, and Where to mine for the Rhino.
+  docked at, Where to mine for the Rhino, a taxi's fuel shown as the ship's, Operations' ships named by a symbol,
+  the overlay keeping a pinned order in view, the Rhino's hold, the planets worth mapping after the FSS, and
+  choosing which alerts are spoken.
 * **BigOldChicken**: searching outfitting for a module, and **Jo Bangles**: the first impressions.
 
 **Community knowledge Elite Nexus is built on**
