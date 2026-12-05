@@ -17,9 +17,10 @@ use crate::edastro::{self, EdastroItem};
 use crate::edsm::{self, EdsmItem, EdsmOutcome};
 use crate::inara::{self, InaraEvent, InaraItem, InaraMapper, InaraOutcome};
 use crate::json::{Obj, form_urlencode, gzip, parse_object};
+use crate::owner::{Bindings, KeyService, KnownCommander, OwnerHow, Resolution, ServiceName, merge, same_name};
 use crate::queue::DiskQueue;
 use crate::session::Session;
-use crate::status::{Counters, ServiceStatus, UplinkStatus};
+use crate::status::{Counters, KeyOwner, ServiceStatus, UplinkStatus};
 use crate::transport::{FailingTransport, HttpRequest, ReqwestTransport, Transport};
 use crossbeam_channel::{Receiver, Sender};
 use nexus_journal::{Companion, CompanionKind, LiveEvent, RawEvent, Timestamp};
@@ -222,9 +223,101 @@ struct Shared {
     inara_manual_retry: AtomicBool,
     /// What Inara answered to the last check.
     inara_account: Mutex<Option<crate::status::Account>>,
+    /// The in-game name Inara gave for the key this run: None until it answers, then Some (None inside when its
+    /// answer named no commander).
+    inara_named: Mutex<Option<Option<String>>>,
+    /// The commanders the journals hold, and whether the app has said so yet.
+    commanders: RwLock<Commanders>,
+    /// Which commander each EDSM/Inara key uploads for (`bindings.json`).
+    bindings: Mutex<Bindings>,
+}
+
+/// The journals' commanders: what the app says ([`Uplink::set_commanders`]) and whoever plays live. Until the app has
+/// said, EDSM and Inara send nothing: a start must not decide on half a list.
+#[derive(Default)]
+struct Commanders {
+    told: bool,
+    list: Vec<KnownCommander>,
 }
 
 impl Shared {
+    fn wake_key(&self, s: KeyService) {
+        match s {
+            KeyService::Edsm => self.edsm.wake(),
+            KeyService::Inara => self.inara.wake(),
+        }
+    }
+
+    fn counters(&self, s: KeyService) -> &Counters {
+        match s {
+            KeyService::Edsm => &self.edsm.counters,
+            KeyService::Inara => &self.inara.counters,
+        }
+    }
+
+    /// A commander seen playing live (added to the list, never deciding it is complete).
+    fn saw(&self, c: KnownCommander) {
+        let changed = merge(&mut self.commanders.write().list, c);
+        if changed {
+            self.edsm.wake();
+            self.inara.wake();
+        }
+    }
+
+    /// The bindings key of `service`'s credentials and whose they are (None: no credentials).
+    fn resolve(&self, service: KeyService) -> Option<(String, Resolution)> {
+        let (key, named) = {
+            let cfg = self.config.read();
+            match service {
+                KeyService::Edsm => {
+                    let c = cfg.edsm_credentials()?;
+                    (format!("edsm:{:016x}", fingerprint(&[&c.commander_name, &c.api_key])), Some(Some(c.commander_name.trim().to_string())))
+                }
+                KeyService::Inara => {
+                    let c = cfg.inara_credentials()?;
+                    (format!("inara:{:016x}", fingerprint(&[&c.api_key])), self.inara_named.lock().clone())
+                }
+            }
+        };
+        let name = match &named {
+            None => ServiceName::Unasked,
+            Some(n) => ServiceName::Gave(n.as_deref()),
+        };
+        let cmdrs = self.commanders.read();
+        let known = cmdrs.told.then_some(cmdrs.list.as_slice());
+        let r = self.bindings.lock().resolve(&key, known, name);
+        Some((key, r))
+    }
+
+    /// The commander `service`'s key uploads for now, keeping what was decided (None: nobody, yet).
+    fn owner(&self, service: KeyService) -> Option<KnownCommander> {
+        match self.resolve(service)? {
+            (key, Resolution::Owner(k, how)) => {
+                self.bindings.lock().store(&key, &k, how, self.dir.as_deref());
+                Some(k)
+            }
+            (_, Resolution::Unknown { .. }) => None,
+        }
+    }
+
+    /// What the page shows about whose key it is.
+    fn key_owner(&self, service: KeyService) -> Option<KeyOwner> {
+        let (_, r) = self.resolve(service)?;
+        let (told, commanders) = {
+            let c = self.commanders.read();
+            (c.told, c.list.iter().map(|k| k.name.clone()).filter(|n| !n.is_empty()).collect::<Vec<_>>())
+        };
+        Some(match r {
+            Resolution::Owner(k, how) => KeyOwner { cmdr: Some(k.name), how: Some(how), commanders, previous: None, asking_inara: false },
+            Resolution::Unknown { previous } => KeyOwner {
+                cmdr: None,
+                how: None,
+                asking_inara: told && service == KeyService::Inara && self.inara_named.lock().is_none() && self.inara_check.load(Ordering::Relaxed),
+                commanders,
+                previous,
+            },
+        })
+    }
     fn stopping(&self) -> bool {
         self.shutdown.load(Ordering::Relaxed)
     }
@@ -245,46 +338,6 @@ fn read_list_cache(path: Option<PathBuf>) -> Option<(Timestamp, Vec<String>)> {
     let text = std::fs::read_to_string(path?).ok()?;
     let c: ListCache = serde_json::from_str(&text).ok()?;
     Some((c.fetched, c.events))
-}
-
-/// Which in-game commander each EDSM/Inara credential set uploads for, so that playing an alt
-/// never writes the alt's journal into the main account. Persisted in `bindings.json`; keys are
-/// credential fingerprints (never the secrets).
-#[derive(Debug, Default, Serialize, Deserialize)]
-struct Bindings {
-    map: std::collections::BTreeMap<String, String>,
-}
-
-impl Bindings {
-    fn load(dir: Option<&Path>) -> Self {
-        dir.and_then(|d| std::fs::read_to_string(d.join("bindings.json")).ok())
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default()
-    }
-
-    fn save(&self, dir: Option<&Path>) {
-        if let Some(d) = dir
-            && let Ok(t) = serde_json::to_string_pretty(self)
-            && let Err(e) = std::fs::write(d.join("bindings.json"), t)
-        {
-            tracing::warn!(%e, "uplink: cannot save commander bindings");
-        }
-    }
-
-    /// May `cmdr` upload with these credentials? The commander whose name equals `preferred`
-    /// (the EDSM account name) always may; otherwise the first commander seen is bound.
-    fn allow(&mut self, key: String, cmdr: &str, preferred: Option<&str>, dir: Option<&Path>) -> Result<(), String> {
-        let preferred_match = preferred.is_some_and(|p| p.trim().eq_ignore_ascii_case(cmdr.trim()));
-        match self.map.get(&key) {
-            Some(bound) if bound.eq_ignore_ascii_case(cmdr) => Ok(()),
-            Some(bound) if !preferred_match => Err(bound.clone()),
-            _ => {
-                self.map.insert(key, cmdr.to_string());
-                self.save(dir);
-                Ok(())
-            }
-        }
-    }
 }
 
 /// Inara pacing state that must survive restarts (≤ 2 requests a minute, hour-long lock-out).
@@ -350,6 +403,7 @@ impl Uplink {
         let d = dir.as_deref();
         let edsm_cache = read_list_cache(d.map(|d| d.join("edsm-discard.json")));
         let edastro_cache = read_list_cache(d.map(|d| d.join("edastro-accepting.json")));
+        let bindings = Bindings::load(d);
         let shared = Arc::new(Shared {
             config: RwLock::new(cfg.clone()),
             epoch: AtomicU64::new(0),
@@ -368,6 +422,9 @@ impl Uplink {
             inara_identity: Mutex::new(None),
             inara_manual_retry: AtomicBool::new(false),
             inara_account: Mutex::new(None),
+            inara_named: Mutex::new(None),
+            commanders: RwLock::new(Commanders::default()),
+            bindings: Mutex::new(bindings),
         });
         // Consent may have been withdrawn while the app was closed.
         clear_disabled_queues(&shared, &cfg);
@@ -406,6 +463,7 @@ impl Uplink {
         let new_key = inara_key(&cfg);
         if new_key != inara_key(&self.shared.config.read()) {
             *self.shared.inara_account.lock() = None;
+            *self.shared.inara_named.lock() = None;
             self.shared.inara_check.store(new_key.is_some(), Ordering::Relaxed);
             self.shared.inara_check_now.store(new_key.is_some(), Ordering::Relaxed);
         }
@@ -426,15 +484,47 @@ impl Uplink {
         let checking = cfg.inara_enabled() && s.inara_check.load(Ordering::Relaxed);
         UplinkStatus {
             eddn: s.eddn.counters.snapshot(cfg.eddn_enabled(), s.eddn.queue.lock().len()),
-            edsm: s.edsm.counters.snapshot(cfg.edsm_enabled(), s.edsm.queue.lock().len()),
+            edsm: ServiceStatus { owner: s.key_owner(KeyService::Edsm), ..s.edsm.counters.snapshot(cfg.edsm_enabled(), s.edsm.queue.lock().len()) },
             inara: ServiceStatus {
                 account: s.inara_account.lock().clone(),
                 checking,
                 waiting_for_commander: checking && s.inara_identity.lock().is_none(),
+                owner: s.key_owner(KeyService::Inara),
                 ..s.inara.counters.snapshot(cfg.inara_enabled(), s.inara.queue.lock().len())
             },
             edastro: s.edastro.counters.snapshot(cfg.edastro_enabled(), s.edastro.queue.lock().len()),
         }
+    }
+
+    /// The commanders the journals hold (`Model::commanders`, once the journals are read; again when one is added).
+    /// Until this is called EDSM and Inara send nothing, and whose key each is is decided from it (see `owner.rs`).
+    /// The list only grows within a run.
+    pub fn set_commanders(&self, list: Vec<KnownCommander>) {
+        {
+            let mut c = self.shared.commanders.write();
+            c.told = true;
+            for k in list {
+                merge(&mut c.list, k);
+            }
+        }
+        self.shared.edsm.wake();
+        self.shared.inara.wake();
+    }
+
+    /// Accounts & sync: `service`'s key uploads for the commander called `cmdr` from now on (one the journals hold),
+    /// or, with None, forget whose key it is (decided again by the rules, or asked).
+    pub fn choose_commander(&self, service: KeyService, cmdr: Option<&str>) {
+        let Some((key, _)) = self.shared.resolve(service) else { return };
+        let dir = self.shared.dir.as_deref();
+        match cmdr {
+            Some(name) => {
+                let Some(k) = self.shared.commanders.read().list.iter().find(|k| same_name(&k.name, name)).cloned() else { return };
+                self.shared.bindings.lock().store(&key, &k, OwnerHow::Chosen, dir);
+            }
+            None => self.shared.bindings.lock().forget(&key, dir),
+        }
+        self.shared.counters(service).clear_skipped();
+        self.shared.wake_key(service);
     }
 
     /// Asks Inara again who the key belongs to (answer in [`Uplink::status`]).
@@ -511,7 +601,6 @@ struct Processor {
     stub: Option<PendingStub>,
     /// The most recent context from the app (used when flushing).
     last_ctx: UploadContext,
-    bindings: Bindings,
     /// EDDN station data (market, outfitting, shipyard) held until the commander undocks, so the
     /// pause button still keeps a market private that was opened a moment ago.
     held: Vec<EddnMessage>,
@@ -534,7 +623,6 @@ impl Processor {
     fn new(shared: Arc<Shared>, cfg: UplinkConfig) -> Self {
         Processor {
             eddn: EddnBuilder::new(eddn_options(&cfg)),
-            bindings: Bindings::load(shared.dir.as_deref()),
             shared,
             cfg,
             session: Session::new(),
@@ -542,17 +630,6 @@ impl Processor {
             stub: None,
             last_ctx: UploadContext::default(),
             held: Vec::new(),
-        }
-    }
-
-    /// Commander binding check for EDSM/Inara (see [`Bindings`]).
-    fn bound(&mut self, service: &str, fp: u64, cmdr: &str, preferred: Option<&str>, counters: &Counters) -> bool {
-        match self.bindings.allow(format!("{service}:{fp:016x}"), cmdr, preferred, self.shared.dir.as_deref()) {
-            Ok(()) => true,
-            Err(owner) => {
-                counters.error(format!("not uploading CMDR {cmdr}: these credentials belong to CMDR {owner}"));
-                false
-            }
         }
     }
 
@@ -634,6 +711,11 @@ impl Processor {
 
         let allowed = self.journal_sync_allowed(ctx, Some(&ev), live);
         let cmdr = self.session.cmdr(ctx).map(str::to_string);
+        let fid = self.session.fid(ctx).unwrap_or_default().to_string();
+        // Whoever plays counts among the journals' commanders, even before the app's list says so.
+        if let Some(c) = &cmdr {
+            self.shared.saw(KnownCommander::new(c, &fid));
+        }
         let (game_version, game_build) = {
             let (v, b) = self.session.game_version(ctx);
             (v.to_string(), b.to_string())
@@ -649,15 +731,14 @@ impl Processor {
         let identity = inara_identity(&self.session, ctx);
         remember_inara_identity(&self.shared, identity);
 
-        // EDSM
-        let shared = self.shared.clone();
+        // EDSM (whose account it is, the sender decides: see `owner.rs`)
         if allowed
             && let (Some(creds), Some(cmdr)) = (self.cfg.edsm_sending().cloned(), cmdr.as_ref())
-            && !edsm::is_discarded(&shared.edsm_discard.read().set, name)
-            && self.bound("edsm", fingerprint(&[&creds.commander_name, &creds.api_key]), cmdr, Some(&creds.commander_name), &shared.edsm.counters)
+            && !edsm::is_discarded(&self.shared.edsm_discard.read().set, name)
         {
             let item = EdsmItem {
                 cmdr: cmdr.clone(),
+                fid: fid.clone(),
                 game_version: game_version.clone(),
                 game_build: game_build.clone(),
                 cred: fingerprint(&[&creds.commander_name, &creds.api_key]),
@@ -776,6 +857,9 @@ impl Processor {
         if session.is_beta(ctx) || !session.is_live_galaxy(ctx) || session.blocked(None).is_some() {
             return;
         }
+        if let Some(c) = session.cmdr(ctx) {
+            self.shared.saw(KnownCommander::new(c, session.fid(ctx).unwrap_or_default()));
+        }
         // Queue the normal state events first so a pending check can ride with a valid batch.
         if !out.is_empty() {
             self.queue_inara(out, ctx, Timestamp::now());
@@ -793,11 +877,8 @@ impl Processor {
         let (Some(creds), Some(cmdr)) = (self.cfg.inara_sending().cloned(), self.session.cmdr(ctx).map(str::to_string)) else {
             return;
         };
+        // Whose key it is, the sender decides (`owner.rs`): until then the events wait in the queue.
         let key = fingerprint(&[&creds.api_key]);
-        let shared = self.shared.clone();
-        if !self.bound("inara", key, &cmdr, None, &shared.inara.counters) {
-            return;
-        }
         let cmdr = cmdr.as_str();
         let fid = self.session.fid(ctx).unwrap_or_default().to_string();
         {
@@ -1066,6 +1147,7 @@ async fn run_edsm(shared: Arc<Shared>) {
         let discard = shared.edsm_discard.read().set.clone();
         let fp = fingerprint(&[&creds.commander_name, &creds.api_key]);
         let now = Timestamp::now();
+        let owner = shared.owner(KeyService::Edsm);
         let batch: Vec<(u64, EdsmItem)> = {
             let mut q = svc.queue.lock();
             let removed = q.retain(|it| it.cred == fp && !edsm::is_discarded(&discard, &it.event) && now.0 - it.queued_at.0 < EDSM_TTL_SECS);
@@ -1073,8 +1155,15 @@ async fn run_edsm(shared: Arc<Shared>) {
             if expired > 0 {
                 svc.counters.failed(expired as u64, "expired before it could be sent");
             }
+            // Only the account's own commander's events go; until it's known whose account it is, they wait.
+            if let Some(owner) = &owner {
+                let others = q.retain(|it| owner.is(&it.cmdr, &it.fid));
+                if let Some(o) = others.last() {
+                    svc.counters.skipped(others.len() as u64, &o.cmdr);
+                }
+            }
             let mut batch = Vec::new();
-            if let Some(first) = q.front() {
+            if let Some(first) = q.front().filter(|_| owner.is_some()) {
                 let key = first.item.batch_key();
                 let key = (key.0.to_string(), key.1.to_string(), key.2.to_string(), key.3);
                 for e in q.iter() {
@@ -1087,7 +1176,13 @@ async fn run_edsm(shared: Arc<Shared>) {
             }
             batch
         };
-        let Some((_, first)) = batch.first() else { continue };
+        let Some((_, first)) = batch.first() else {
+            // Nothing left, or nobody to send it for yet (Accounts & sync asks; choosing wakes this up).
+            if owner.is_none() {
+                idle(&svc.notify, Duration::from_secs(300)).await;
+            }
+            continue;
+        };
         let quiet_for = now.0 - batch.iter().map(|(_, i)| i.queued_at.0).max().unwrap_or(now.0);
         let ready = svc.flush.load(Ordering::Relaxed)
             || batch.iter().any(|(_, i)| i.urgent)
@@ -1237,6 +1332,7 @@ async fn run_inara(shared: Arc<Shared>) {
         }
         let key = fingerprint(&[&creds.api_key]);
         let now = Timestamp::now();
+        let owner = shared.owner(KeyService::Inara);
         let batch: Vec<(u64, InaraItem)> = {
             let mut q = svc.queue.lock();
             let removed = q.retain(|it| it.key == key && now.0 - it.queued_at.0 < INARA_TTL_SECS && now.0 - it.event_time.0 < 29 * 86400);
@@ -1244,8 +1340,15 @@ async fn run_inara(shared: Arc<Shared>) {
             if expired > 0 {
                 svc.counters.failed(expired as u64, "expired before it could be sent");
             }
+            // Only the key's own commander's events go; until it's known whose key it is, they wait.
+            if let Some(owner) = &owner {
+                let others = q.retain(|it| owner.is(&it.cmdr, &it.fid));
+                if let Some(o) = others.last() {
+                    svc.counters.skipped(others.len() as u64, &o.cmdr);
+                }
+            }
             let mut batch: Vec<(u64, InaraItem)> = Vec::new();
-            if let Some(first) = q.front() {
+            if let Some(first) = q.front().filter(|_| owner.is_some()) {
                 let (cmdr, fid) = (first.item.cmdr.clone(), first.item.fid.clone());
                 for e in q.iter() {
                     if e.item.cmdr != cmdr || e.item.fid != fid || batch.len() >= INARA_MAX_BATCH {
@@ -1256,13 +1359,17 @@ async fn run_inara(shared: Arc<Shared>) {
             }
             batch
         };
-        // Check on its own only when no eligible batch remains after expiry filtering.
-        if batch.is_empty() && shared.inara_check_now.load(Ordering::Relaxed) {
+        // Check on its own only when no eligible batch remains after expiry filtering, or when Inara's answer is what
+        // says whose key it is: then nothing rides along with it.
+        let ask_owner = owner.is_none() && shared.commanders.read().told && shared.inara_check.load(Ordering::Relaxed);
+        if batch.is_empty() && (shared.inara_check_now.load(Ordering::Relaxed) || ask_owner) {
+            // Asked once a live-galaxy session has shown a commander; with the key's commander when that's known.
             let identity = shared.inara_identity.lock().clone();
-            let Some((cmdr, fid)) = identity else {
+            let Some(journal) = identity else {
                 idle(&svc.notify, Duration::from_secs(300)).await;
                 continue;
             };
+            let (cmdr, fid) = owner.as_ref().map(|o| (o.name.clone(), o.fid.clone())).unwrap_or(journal);
             if let Some(t) = last_post
                 && t.elapsed() < timing().inara_min_gap
             {
@@ -1292,6 +1399,7 @@ async fn run_inara(shared: Arc<Shared>) {
                 Ok(resp) => match inara::profile_response(&resp) {
                     Ok(account) => {
                         shared.inara_check.store(shared.inara_check_now.load(Ordering::Relaxed), Ordering::Relaxed);
+                        *shared.inara_named.lock() = Some(account.cmdr_name.clone());
                         *shared.inara_account.lock() = Some(account);
                         gate.success();
                     }
@@ -1309,6 +1417,7 @@ async fn run_inara(shared: Arc<Shared>) {
                     // The key works, but Inara returned no profile for it.
                     Err(InaraOutcome::Done(statuses)) => {
                         shared.inara_check.store(false, Ordering::Relaxed);
+                        *shared.inara_named.lock() = Some(None);
                         let text = statuses.first().and_then(|(_, t)| t.clone()).unwrap_or_else(|| "no commander profile".into());
                         svc.counters.error(format!("Inara profile: {text}"));
                     }
@@ -1321,7 +1430,10 @@ async fn run_inara(shared: Arc<Shared>) {
             continue;
         }
         let Some((_, first)) = batch.first() else {
-            svc.flush.store(false, Ordering::Relaxed);
+            // Events held for an owner to be named keep a flush asked for meanwhile.
+            if owner.is_some() {
+                svc.flush.store(false, Ordering::Relaxed);
+            }
             idle(&svc.notify, Duration::from_secs(300)).await;
             continue;
         };
@@ -1366,8 +1478,12 @@ async fn run_inara(shared: Arc<Shared>) {
                         shared.inara_check.store(false, Ordering::Relaxed);
                         shared.inara_check_now.store(false, Ordering::Relaxed);
                         match inara::profile_response(&resp) {
-                            Ok(account) => *shared.inara_account.lock() = Some(account),
+                            Ok(account) => {
+                                *shared.inara_named.lock() = Some(account.cmdr_name.clone());
+                                *shared.inara_account.lock() = Some(account);
+                            }
                             Err(InaraOutcome::Done(st)) => {
+                                *shared.inara_named.lock() = Some(None);
                                 let text = st.first().and_then(|(_, t)| t.clone()).unwrap_or_else(|| "no commander profile".into());
                                 svc.counters.error(format!("Inara profile: {text}"));
                             }

@@ -7,8 +7,10 @@ use crate::core::{Core, EventContext, LiveMsg, Phase};
 use crate::secrets;
 use crate::settings::Accounts;
 use crossbeam_channel::Receiver;
-use nexus_uplink::{EdsmCredentials, InaraCredentials, Uplink, UplinkConfig, UplinkStatus, UploadContext};
+use nexus_model::Model;
+use nexus_uplink::{EdsmCredentials, InaraCredentials, KeyService, KnownCommander, Uplink, UplinkConfig, UplinkStatus, UploadContext};
 use nexus_journal::{LineSource, RawEvent};
+use parking_lot::RwLock;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -19,6 +21,13 @@ pub struct SyncService {
     applied: UplinkConfig,
     /// Send the current session's profile to Inara once the journal history is loaded.
     inara_due: bool,
+    /// How many commanders the uplink was last told of (None: not yet, the journals are still being read).
+    told: Option<usize>,
+}
+
+/// The commanders the journals hold, for the uplink to tell whose EDSM account and Inara key is whose.
+pub fn known_commanders(m: &Model) -> Vec<KnownCommander> {
+    m.commanders.values().map(|gs| KnownCommander::new(&gs.cmdr.name, &gs.cmdr.fid)).filter(|k| !k.name.is_empty() || !k.fid.is_empty()).collect()
 }
 
 impl SyncService {
@@ -26,24 +35,35 @@ impl SyncService {
         let cfg = config(acc);
         let uplink = Arc::new(Uplink::new(cfg.clone(), data_dir, rt));
         let inara_due = cfg.inara_enabled();
-        let sync = SyncService { uplink: Some(uplink), applied: cfg, inara_due };
+        let mut sync = SyncService { uplink: Some(uplink), applied: cfg, inara_due, told: None };
         sync.attach(core);
         sync
     }
 
     /// No uploads at all (screenshot / replay runs).
     pub fn disabled() -> SyncService {
-        SyncService { uplink: None, applied: UplinkConfig::default(), inara_due: false }
+        SyncService { uplink: None, applied: UplinkConfig::default(), inara_due: false, told: None }
     }
 
-    /// Call every frame: brings the Inara profile up to date when it is due (at start-up and
-    /// when sync is switched on or the key changes) and the journal history has been read.
+    /// Call every frame: once the journal history has been read, tells the uplink which commanders it holds (again
+    /// when one is added), and brings the Inara profile up to date when it is due (at start-up and when sync is
+    /// switched on or the key changes).
     pub fn tick(&mut self, core: &Core) {
-        if !self.inara_due || !matches!(core.status.read().phase, Phase::Live) {
+        let Some(u) = &self.uplink else { return };
+        if !matches!(core.status.read().phase, Phase::Live) {
+            return;
+        }
+        {
+            let m = core.model.read();
+            if self.told != Some(m.commanders.len()) {
+                self.told = Some(m.commanders.len());
+                u.set_commanders(known_commanders(&m));
+            }
+        }
+        if !self.inara_due {
             return;
         }
         self.inara_due = false;
-        let Some(u) = &self.uplink else { return };
         let events = current_session(core);
         if events.is_empty() {
             return;
@@ -59,10 +79,20 @@ impl SyncService {
         }
     }
 
-    /// Follows a (re)started core. The previous forwarder ends when its core stops.
-    pub fn attach(&self, core: &Core) {
+    /// Accounts & sync: `service`'s key uploads for the commander called `cmdr` from now on, or (None) is decided
+    /// again from scratch.
+    pub fn choose_commander(&self, service: KeyService, cmdr: Option<&str>) {
         if let Some(u) = &self.uplink {
-            forward(core.subscribe(), u.clone());
+            u.choose_commander(service, cmdr);
+        }
+    }
+
+    /// Follows a (re)started core. The previous forwarder ends when its core stops.
+    pub fn attach(&mut self, core: &Core) {
+        if let Some(u) = &self.uplink {
+            // A restarted core reads the journals again: tell the uplink once they are.
+            self.told = None;
+            forward(core.subscribe(), core.model.clone(), u.clone());
         }
     }
 
@@ -119,10 +149,19 @@ fn current_session(core: &Core) -> Vec<RawEvent> {
         .collect()
 }
 
-fn forward(rx: Receiver<LiveMsg>, uplink: Arc<Uplink>) {
+fn forward(rx: Receiver<LiveMsg>, model: Arc<RwLock<Model>>, uplink: Arc<Uplink>) {
     let spawned = std::thread::Builder::new().name("nexus-sync".into()).spawn(move || {
+        let mut told = None;
         // Watcher order is preserved (EDSM swaps Cargo/ShipLocker events for their companion files).
         for msg in rx {
+            // Live events come after the history is read: the model holds every commander. The uplink hears of them
+            // before the first event and of a new one before its first event, so it never has to guess (`tick` also
+            // tells it, for when the game isn't running).
+            let n = model.read().commanders.len();
+            if told != Some(n) {
+                told = Some(n);
+                uplink.set_commanders(known_commanders(&model.read()));
+            }
             match msg {
                 LiveMsg::Event(e, c) => uplink.on_event(&e, &upload_context(&c)),
                 LiveMsg::Companion(cmp, c) => uplink.on_companion(&cmp, &upload_context(&c)),

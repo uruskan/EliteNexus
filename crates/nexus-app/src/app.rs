@@ -1180,13 +1180,18 @@ impl NexusApp {
                 // never on a journal that's merely quiet (`GameState::game_stopped`).
                 settings_changed |= pages::hud::show(ui, &mut self.hud, &mut s.hud_themes, &mut s.game_dir, !gs.game_stopped(), (&gs.cmdr.game_version, &gs.cmdr.game_build), self.rt.handle());
             }
-            Page::Accounts if self.shot.is_some() && self.overrides.tab.as_deref() == Some("sync") => pages::accounts::show_sample(ui, &mut self.accounts),
+            Page::Accounts if self.shot.is_some() && matches!(self.overrides.tab.as_deref(), Some("sync" | "sync-owner")) => {
+                pages::accounts::show_sample(ui, &mut self.accounts, self.overrides.tab.as_deref() == Some("sync-owner"));
+            }
             Page::Accounts => {
                 let name = gs.cmdr.name.clone();
                 let status = pages::accounts::StatusView { eddn_feed: self.market.feed_summary().map(|(_, line)| line), uplink: self.sync.status() };
                 settings_changed |= pages::accounts::show(ui, &mut self.settings.accounts, &mut self.accounts, &name, &status);
                 if std::mem::take(&mut self.accounts.check_inara) {
                     self.sync.check_inara();
+                }
+                if let Some((service, cmdr)) = self.accounts.choose.take() {
+                    self.sync.choose_commander(service, cmdr.as_deref());
                 }
                 if self.sync.any_enabled() {
                     ui.ctx().request_repaint_after(Duration::from_millis(500));

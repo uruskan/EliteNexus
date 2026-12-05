@@ -8,7 +8,7 @@ use crate::theme::{pal, role, space};
 use crate::widgets::{self, Group, Tone, ago, badge};
 use egui::Ui;
 use egui_phosphor::regular as icon;
-use nexus_uplink::{ServiceStatus, UplinkStatus};
+use nexus_uplink::{KeyOwner, KeyService, OwnerHow, ServiceStatus, UplinkStatus};
 
 /// What the services report, refreshed every frame while the page is open.
 #[derive(Debug, Clone, Default)]
@@ -24,6 +24,99 @@ pub struct AccountsUi {
     inara_key_input: String,
     /// "Check again" was clicked (the app asks the uplink).
     pub check_inara: bool,
+    /// A commander was chosen for a key, or (None) its choice reset: the app tells the uplink.
+    pub choose: Option<(KeyService, Option<String>)>,
+    /// Change was clicked: the commanders are offered (EDSM, Inara).
+    changing: [bool; 2],
+}
+
+/// Which commander a key uploads for, and the question when nobody knows: with two or more commanders in the journals,
+/// a key nobody can tell the owner of sends nothing until the user chooses.
+fn owner_rows(g: &mut Group, o: &KeyOwner, s: &ServiceStatus, service: KeyService, st: &mut AccountsUi) {
+    if o.cmdr.is_none() && o.commanders.is_empty() {
+        return;
+    }
+    let (site, what) = match service {
+        KeyService::Edsm => ("EDSM", "EDSM account"),
+        KeyService::Inara => ("Inara", "Inara key"),
+    };
+    let slot = service as usize;
+    g.content(|ui| {
+        ui.spacing_mut().item_spacing.y = space::S8;
+        let mut offer = st.changing[slot];
+        match &o.cmdr {
+            Some(c) => {
+                let why = match o.how {
+                    Some(OwnerHow::Name) if service == KeyService::Edsm => "The commander name above is theirs.",
+                    Some(OwnerHow::Name) => "Inara gives their name for this key.",
+                    Some(OwnerHow::Remembered) => "Inara gave their name last time; it is asked again.",
+                    Some(OwnerHow::Chosen) => "You chose them.",
+                    _ => "Your journals hold this one commander.",
+                };
+                widgets::status_dot(ui, pal::GOOD, &format!("This {what} uploads for CMDR {c}"));
+                let left_out = match (s.skipped, &s.skipped_cmdr) {
+                    (n, Some(other)) if n > 0 => {
+                        let events = if n == 1 { "event" } else { "events" };
+                        format!(" {n} {events} of CMDR {other} left out: they never go to CMDR {c}'s {site}.")
+                    }
+                    _ => String::new(),
+                };
+                ui.add(egui::Label::new(role::SECONDARY.text(format!("{why}{left_out}"))).wrap());
+                // A name match is the surest answer: it changes with the name, not here.
+                let can_change = o.commanders.len() >= 2 && o.how != Some(OwnerHow::Name) && !offer;
+                let can_reset = o.how == Some(OwnerHow::Chosen);
+                if can_change || can_reset {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = space::S8;
+                        if can_change && widgets::button(ui, "Change").on_hover_text("Choose which commander this key is for").clicked() {
+                            st.changing[slot] = true;
+                        }
+                        if can_reset && widgets::button(ui, "Reset").on_hover_text("Forget the choice: decided again, or asked").clicked() {
+                            st.choose = Some((service, None));
+                            st.changing[slot] = false;
+                        }
+                    });
+                }
+            }
+            None if o.asking_inara => {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = space::S12;
+                    let (r, _) = ui.allocate_exact_size(egui::vec2(14.0, role::SECONDARY.line), egui::Sense::hover());
+                    widgets::spinner(ui, r.center(), 7.0);
+                    ui.label(role::SECONDARY.text("Asking Inara whose key this is: nothing is sent until it answers"));
+                });
+                offer = true;
+            }
+            None => {
+                let before = o.previous.as_ref().map(|p| format!(" Until now it uploaded for CMDR {p}.")).unwrap_or_default();
+                widgets::callout(
+                    ui,
+                    Tone::Warn,
+                    &format!("Which commander is this {what} for?"),
+                    &format!(
+                        "Your journals hold {} commanders and Elite Nexus can't tell whose it is, so nothing goes to {site} until you choose. What you play meanwhile waits to be sent.{before}",
+                        o.commanders.len()
+                    ),
+                    "",
+                );
+                offer = true;
+            }
+        }
+        if offer && o.commanders.len() >= 2 {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = space::S8;
+                for name in &o.commanders {
+                    if o.cmdr.as_ref() != Some(name) && widgets::button(ui, &format!("CMDR {name}")).on_hover_text(format!("This {what} uploads for CMDR {name} only")).clicked() {
+                        st.choose = Some((service, Some(name.clone())));
+                        st.changing[slot] = false;
+                    }
+                }
+                if st.changing[slot] && o.cmdr.is_some() && widgets::button(ui, "Cancel").clicked() {
+                    st.changing[slot] = false;
+                }
+            });
+        }
+    });
 }
 
 /// A card is at least this wide: two columns from 816 pt of page.
@@ -273,6 +366,12 @@ fn edsm(ui: &mut Ui, acc: &mut Accounts, st: &mut AccountsUi, status: &StatusVie
                 widgets::callout(ui, Tone::Warn, "No key yet:", "EDSM takes nothing without your API key.", "");
             });
         }
+        if acc.edsm_enabled
+            && ready
+            && let Some(o) = &s.owner
+        {
+            owner_rows(g, o, s, KeyService::Edsm, st);
+        }
         status_rows(g, s);
     });
     changed
@@ -359,6 +458,9 @@ fn inara(ui: &mut Ui, acc: &mut Accounts, st: &mut AccountsUi, status: &StatusVi
                 }
                 ui.add(egui::Label::new(role::SECONDARY.text("Your profile is sent when sync starts, then updated live as you play.")).wrap());
             });
+            if let Some(o) = &s.owner {
+                owner_rows(g, o, s, KeyService::Inara, st);
+            }
         }
         // Inara approved "Elite Nexus" on 2026-10-13; should it ever refuse the app again, say so plainly.
         if refused {
@@ -390,7 +492,9 @@ fn inara(ui: &mut Ui, acc: &mut Accounts, st: &mut AccountsUi, status: &StatusVi
 /// Screenshot runs (`--tab sync`): the page with every service switched on and a sample of what each reports (an
 /// upload accepted, one paused, an error, Inara's key confirmed), drawn from a copy that is never saved or applied, so
 /// no data folder ever has a service switched on.
-pub fn show_sample(ui: &mut Ui, st: &mut AccountsUi) {
+/// `owned` (`--tab sync-owner`): EDSM's card shows whom its account uploads for (chosen, with Change and Reset) and
+/// Inara's waits for Inara to say whose key it is; otherwise EDSM's asks which commander its account is for.
+pub fn show_sample(ui: &mut Ui, st: &mut AccountsUi, owned: bool) {
     let mut acc = Accounts {
         eddn_listen: true,
         eddn_upload: true,
@@ -405,6 +509,8 @@ pub fn show_sample(ui: &mut Ui, st: &mut AccountsUi) {
     };
     let now = nexus_journal::Timestamp::now();
     let minutes = |m: i64| nexus_journal::Timestamp(now.0 - m * 60);
+    let pilots = vec!["Test Pilot".to_string(), "Second Pilot".to_string()];
+    let pilots_owned = pilots.clone();
     let uplink = UplinkStatus {
         eddn: ServiceStatus { enabled: true, sent: 42, queued: 1, last_success: Some(minutes(3)), ..Default::default() },
         edastro: ServiceStatus { enabled: true, paused: Some("you paused sharing".into()), ..Default::default() },
@@ -415,12 +521,37 @@ pub fn show_sample(ui: &mut Ui, st: &mut AccountsUi) {
         last_success: Some(minutes(25)),
         last_error: Some("EDSM refused the key (203: commander name or API key not found)".into()),
         last_error_at: Some(minutes(4)),
+        queued: 6,
+        // Two commanders and an EDSM name that is neither's: the page asks whose account it is.
+        owner: Some(KeyOwner { commanders: pilots.clone(), previous: Some("Second Pilot".into()), ..Default::default() }),
         ..Default::default()
         },
-        inara: ServiceStatus { enabled: true, sent: 9, last_success: Some(minutes(1)), account: Some(nexus_uplink::Account { name: "Test Pilot".into(), url: Some("https://inara.cz/elite/cmdr/1/".into()) }), ..Default::default() },
+        inara: ServiceStatus {
+            enabled: true,
+            sent: 9,
+            last_success: Some(minutes(1)),
+            account: Some(nexus_uplink::Account { name: "Test Pilot".into(), url: Some("https://inara.cz/elite/cmdr/1/".into()), cmdr_name: Some("Test Pilot".into()) }),
+            // Inara named the key's commander: the other one's events are left out.
+            owner: Some(KeyOwner { cmdr: Some("Test Pilot".into()), how: Some(OwnerHow::Name), commanders: pilots, ..Default::default() }),
+            skipped: 14,
+            skipped_cmdr: Some("Second Pilot".into()),
+            ..Default::default()
+        },
     };
+    let mut uplink = uplink;
+    if owned {
+        uplink.edsm.owner = Some(KeyOwner { cmdr: Some("Test Pilot".into()), how: Some(OwnerHow::Chosen), commanders: pilots_owned.clone(), ..Default::default() });
+        uplink.edsm.skipped = 3;
+        uplink.edsm.skipped_cmdr = Some("Second Pilot".into());
+        uplink.inara.account = None;
+        uplink.inara.checking = true;
+        uplink.inara.owner = Some(KeyOwner { commanders: pilots_owned, asking_inara: true, ..Default::default() });
+        uplink.inara.skipped = 0;
+        uplink.inara.skipped_cmdr = None;
+    }
     let status = StatusView { eddn_feed: Some("63 msgs/min · 2,140 received · 812 updates stored".into()), uplink };
     show(ui, &mut acc, st, "Test Pilot", &status);
     st.check_inara = false;
+    st.choose = None;
 }
 

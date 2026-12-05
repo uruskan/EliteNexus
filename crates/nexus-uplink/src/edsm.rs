@@ -54,6 +54,9 @@ pub const URGENT_EVENTS: [&str; 7] = ["FSDJump", "CarrierJump", "Location", "Doc
 pub struct EdsmItem {
     /// In-game commander (batches never mix commanders).
     pub cmdr: String,
+    /// Their Frontier ID (empty in lines queued before 0.9, or when the journal gave none).
+    #[serde(default)]
+    pub fid: String,
     pub game_version: String,
     pub game_build: String,
     /// Fingerprint of the EDSM credentials at queue time.

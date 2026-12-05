@@ -31,6 +31,27 @@ pub struct ServiceStatus {
     /// The check can't be asked yet: Inara wants the commander's name with it, and no journal session in the live
     /// galaxy has given one so far (journals still being read, a beta or Legacy session, crewing for someone).
     pub waiting_for_commander: bool,
+    /// EDSM and Inara: which commander the key uploads for (None for the services without an account, or no key).
+    pub owner: Option<KeyOwner>,
+    /// Events of another commander than the key's owner, left out (the normal state with two commanders, not an
+    /// error), and the latest such commander.
+    pub skipped: u64,
+    pub skipped_cmdr: Option<String>,
+}
+
+/// Which commander an EDSM account or Inara key uploads for (see `owner.rs` for the rules).
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct KeyOwner {
+    /// Uploads go for this commander only; None: for nobody until the user chooses (or Inara answers).
+    pub cmdr: Option<String>,
+    /// How that was decided (None with no `cmdr`).
+    pub how: Option<crate::owner::OwnerHow>,
+    /// The commanders in the journals, to choose from.
+    pub commanders: Vec<String>,
+    /// Whom the key uploaded for before, when that is no longer sure (a hint for the choice).
+    pub previous: Option<String>,
+    /// No `cmdr` yet because Inara hasn't answered whose key it is (the check is on its way).
+    pub asking_inara: bool,
 }
 
 /// Who a service says the API key belongs to.
@@ -39,6 +60,9 @@ pub struct Account {
     pub name: String,
     /// Public profile page.
     pub url: Option<String>,
+    /// The account's in-game commander name, when the service gave one (Inara's `commanderName`; `name` may be the
+    /// user name instead, which is no commander's).
+    pub cmdr_name: Option<String>,
 }
 
 /// Snapshot of every service, from [`crate::Uplink::status`].
@@ -77,6 +101,19 @@ impl Counters {
         s.last_error = Some(error.into());
         s.last_error_at = Some(Timestamp::now());
         s.recovered = false;
+    }
+
+    /// `n` events of `cmdr` left out: the key is another commander's.
+    pub fn skipped(&self, n: u64, cmdr: &str) {
+        let mut s = self.inner.lock();
+        s.skipped += n;
+        s.skipped_cmdr = Some(cmdr.to_string());
+    }
+
+    pub fn clear_skipped(&self) {
+        let mut s = self.inner.lock();
+        s.skipped = 0;
+        s.skipped_cmdr = None;
     }
 
     pub fn set_paused(&self, reason: Option<String>) {

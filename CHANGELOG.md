@@ -25,6 +25,15 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ### Fixed
 
+- **EDSM and Inara: with two commanders, one could upload into the other's account.** An EDSM account or Inara key
+  went to the first commander Elite Nexus saw with it, for good. If that was your second commander (it played
+  first after you entered the key, or, for Inara, it was the last one played when the app started, even with the
+  game closed), its events went to your main account, and your main commander was refused after that. Now Elite
+  Nexus knows whose account it is only from a name: the EDSM commander name, or the commander Inara names for the
+  key. When neither is one of your commanders, Accounts & sync asks which commander the account is for, and nothing
+  goes to that service until you answer. The EDSM and Inara cards say which commander a key uploads for, with
+  **Change** and **Reset**. Players with one commander see no change. If your EDSM name isn't your in-game name and
+  you have two commanders, uploads to EDSM wait for that one click, even where they went to the right account before.
 - **History from before December 2018 was missing** (GitHub pull request #33 by CallumCarmicheal): journals written
   before Elite Dangerous 3.3 name the commander without a Frontier ID, so Elite Nexus kept what they hold as a second
   commander that never showed, and Statistics, the Logbook and the ledger began in December 2018. When later journals
