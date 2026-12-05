@@ -312,7 +312,13 @@ impl Shared {
             Resolution::Unknown { previous } => KeyOwner {
                 cmdr: None,
                 how: None,
-                asking_inara: told && service == KeyService::Inara && self.inara_named.lock().is_none() && self.inara_check.load(Ordering::Relaxed),
+                // Only while a check is really on its way: not paused, and with a commander to ask about.
+                asking_inara: told
+                    && service == KeyService::Inara
+                    && self.config.read().inara_sending().is_some()
+                    && self.inara_named.lock().is_none()
+                    && self.inara_check.load(Ordering::Relaxed)
+                    && self.inara_identity.lock().is_some(),
                 commanders,
                 previous,
             },
@@ -528,6 +534,11 @@ impl Uplink {
             None => self.shared.bindings.lock().forget(&key, dir),
         }
         self.shared.counters(service).clear_skipped();
+        if service == KeyService::Inara {
+            // Ask Inara again, as (or for) the commander now chosen: an earlier check sent with another commander's name
+            // may have been refused, and that stops Inara until something changes.
+            self.check_inara();
+        }
         self.shared.wake_key(service);
     }
 

@@ -32,8 +32,9 @@ the summary it opens with (the lines before its first group), with a link to the
   Nexus knows whose account it is only from a name: the EDSM commander name, or the commander Inara names for the
   key. When neither is one of your commanders, Accounts & sync asks which commander the account is for, and nothing
   goes to that service until you answer. The EDSM and Inara cards say which commander a key uploads for, with
-  **Change** and **Reset**. Players with one commander see no change. If your EDSM name isn't your in-game name and
-  you have two commanders, uploads to EDSM wait for that one click, even where they went to the right account before.
+  **Change** and **Reset**. Players with one commander see no change, unless a key was bound to a commander their
+  journals no longer hold: then the card asks once. If your EDSM name isn't your in-game name and you have two
+  commanders, uploads to EDSM wait for that one click, even where they went to the right account before.
 - **History from before December 2018 was missing** (GitHub pull request #33 by CallumCarmicheal): journals written
   before Elite Dangerous 3.3 name the commander without a Frontier ID, so Elite Nexus kept what they hold as a second
   commander that never showed, and Statistics, the Logbook and the ledger began in December 2018. When later journals

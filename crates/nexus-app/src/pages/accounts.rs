@@ -88,21 +88,22 @@ fn owner_rows(g: &mut Group, o: &KeyOwner, s: &ServiceStatus, service: KeyServic
                 offer = true;
             }
             None => {
-                let before = o.previous.as_ref().map(|p| format!(" Until now it uploaded for CMDR {p}.")).unwrap_or_default();
-                widgets::callout(
-                    ui,
-                    Tone::Warn,
-                    &format!("Which commander is this {what} for?"),
-                    &format!(
-                        "Your journals hold {} commanders and Elite Nexus can't tell whose it is, so nothing goes to {site} until you choose. What you play meanwhile waits to be sent.{before}",
-                        o.commanders.len()
+                let detail = match (o.commanders.len(), &o.previous) {
+                    // One commander, but the key was someone else's: a commander these journals don't hold.
+                    (1, Some(p)) => format!(
+                        "Until now it uploaded for CMDR {p}, a commander your journals don't hold, so nothing goes to {site} until you say whose it is. What you play meanwhile waits to be sent."
                     ),
-                    "",
-                );
+                    (n, prev) => {
+                        let before = prev.as_ref().map(|p| format!(" Until now it uploaded for CMDR {p}.")).unwrap_or_default();
+                        format!("Your journals hold {n} commanders and Elite Nexus can't tell whose it is, so nothing goes to {site} until you choose. What you play meanwhile waits to be sent.{before}")
+                    }
+                };
+                widgets::callout(ui, Tone::Warn, &format!("Which commander is this {what} for?"), &detail, "");
                 offer = true;
             }
         }
-        if offer && o.commanders.len() >= 2 {
+        // Nobody's yet: every commander is offered (one, when the key was a commander's these journals don't hold).
+        if offer && (o.commanders.len() >= 2 || (o.cmdr.is_none() && !o.commanders.is_empty())) {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = space::S8;
                 for name in &o.commanders {

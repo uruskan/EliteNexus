@@ -679,6 +679,41 @@ fn inara_naming_nobody_waits_for_a_choice() {
     assert!(inara_uploads(&h.transport.requests()).iter().all(|(cmdr, _)| cmdr == "Jameson"));
 }
 
+/// Inara refuses the key check sent with the alt's name (the alt played last; Inara may refuse a header that isn't the
+/// key's commander). Inara stops, the page asks, and choosing Jameson asks again as Jameson, after which uploads go.
+#[test]
+fn inara_refusing_the_alts_check_recovers_with_a_choice() {
+    let t = RecordingTransport::new(|r| {
+        if r.url != inara::API_URL {
+            return simulated_response(r);
+        }
+        let sent: Value = serde_json::from_str(&r.body_text()).unwrap_or(Value::Null);
+        if sent["header"]["commanderName"] != "Jameson" {
+            return Ok(HttpResponse::new(200, r#"{"header":{"eventStatus":400,"eventStatusText":"Invalid commander update"}}"#));
+        }
+        simulated_response(r)
+    });
+    let mut h = Harness::new(inara_cfg(), t);
+    h.two_commanders();
+    h.alt_session();
+    h.uplink().flush();
+    let st = wait_status(&h, |s| s.paused.is_some());
+    assert!(st.paused.is_some(), "{st:?}");
+    let owner = st.owner.expect("a key");
+    assert_eq!(owner.cmdr, None);
+    assert!(!owner.asking_inara, "no check is on its way: the page asks the user: {:?} reqs {:?}", h.uplink().status().inara, inara_posts(&h.transport.requests()));
+    assert!(inara_uploads(&h.transport.requests()).is_empty());
+
+    h.uplink().choose_commander(KeyService::Inara, Some("Jameson"));
+    let st = wait_status(&h, |s| s.account.is_some());
+    assert_eq!(owner_of(&st), Some(("Jameson".into(), Some(OwnerHow::Name))), "asked again as Jameson: {st:?}");
+    h.session();
+    h.uplink().flush();
+    assert!(h.wait_for(|r| !inara_uploads(r).is_empty()), "uploads go after the choice");
+    h.settle();
+    assert!(inara_uploads(&h.transport.requests()).iter().all(|(cmdr, _)| cmdr == "Jameson"));
+}
+
 /// A `bindings.json` an older version wrote loads. With one commander it means what it meant; with two, a binding to
 /// the alt (what case 2 left behind) no longer sends, and one click repairs it.
 #[test]
@@ -695,6 +730,20 @@ fn an_old_bindings_file_loads_and_a_wrong_one_is_repaired() {
     h.restart(cfg.clone(), RecordingTransport::simulated());
     h.session();
     h.uplink().flush();
+    assert!(h.wait_for(|r| edsm_logins(r) == ["Jameson"]));
+
+    // One commander, but the key was bound to a commander these journals don't hold: nothing is sent, the page offers
+    // the one commander there is, and one click sends.
+    let mut h = Harness::new(UplinkConfig::default(), RecordingTransport::simulated());
+    write(&h, "Somebody Gone");
+    h.restart(cfg.clone(), RecordingTransport::simulated());
+    h.session();
+    h.uplink().flush();
+    h.settle();
+    assert!(edsm_posts(&h.transport.requests()).is_empty(), "not handed to the one commander there is");
+    let owner = h.uplink().status().edsm.owner.expect("a key");
+    assert_eq!((owner.cmdr, owner.commanders, owner.previous.as_deref()), (None, vec!["Jameson".to_string()], Some("Somebody Gone")));
+    h.uplink().choose_commander(KeyService::Edsm, Some("Jameson"));
     assert!(h.wait_for(|r| edsm_logins(r) == ["Jameson"]));
 
     // Two commanders, bound to the alt by an older version.
@@ -1024,8 +1073,8 @@ fn inara_rejected_key_is_reported() {
     h.uplink().set_config(inara_cfg());
     stale_inara_snapshot(&h);
     let st = wait_status(&h, |s| s.paused.is_some());
-    assert!(st.paused.unwrap_or_default().contains("Invalid API key"));
-    assert!(st.account.is_none() && !st.checking);
+    assert!(st.paused.as_deref().unwrap_or_default().contains("Invalid API key"));
+    assert!(st.account.is_none() && !st.checking, "{st:?}");
 }
 
 #[test]
