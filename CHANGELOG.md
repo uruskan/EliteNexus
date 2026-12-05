@@ -43,7 +43,8 @@ the summary it opens with (the lines before its first group), with a link to the
 - **"Name:#index=1" for Operations' ships** (reported by NetworX on the Frontier Forums): the Frontline Runner, the
   Derelict Megaship and other stations the game names by a symbol showed that symbol's end in the activity feed, the
   docking log and the Dashboard. They now take the game's own name for them, and a line without one shows the
-  symbol without its number. Uploads still send the name as the journal writes it.
+  symbol without its number; station names from the live feed (the market database, the lines of the live EDDN feed) are
+  cleaned the same way. Uploads still send the name as the journal writes it.
 
 ## [0.9.0-beta.2] - 2026-12-05
 
