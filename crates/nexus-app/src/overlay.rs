@@ -269,6 +269,8 @@ pub struct Inputs {
     pub sampling: Option<Sampling>,
     pub mining: Option<Mining>,
     pub trade: Option<Trade>,
+    /// The first market pinned in another system: what "Keep it when idle" keeps when nothing else is going on.
+    pub pinned: Option<Pinned>,
     /// The pad a station granted, until the ship docks.
     pub docking: Option<Pad>,
     pub docked: Option<Docked>,
@@ -419,6 +421,16 @@ pub struct Trade {
     pub then: Option<(String, u32)>,
 }
 
+/// A market pinned in another system: where to go, and what for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pinned {
+    pub buy: bool,
+    pub commodity: String,
+    /// The station, or a carrier's callsign.
+    pub station: String,
+    pub system: String,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Docked {
     pub station: String,
@@ -490,6 +502,12 @@ impl Inputs {
             sampling: read_sampling(gs, here),
             mining: read_mining(gs, src.mining),
             trade: read_trade(gs, src),
+            pinned: src.pins.iter().find(|p| !p.system.is_empty() && !p.system.eq_ignore_ascii_case(&gs.location.system)).map(|p| Pinned {
+                buy: !p.sell_here,
+                commodity: p.name.clone(),
+                station: if p.carrier { p.station.trim().to_ascii_uppercase() } else { p.station.clone() },
+                system: p.system.clone(),
+            }),
             docking: gs.location.docking.as_ref().map(|d| Pad { station: d.station.clone(), number: d.pad }),
             docked: read_docked(gs, src.pins),
             carrier: read_carrier(gs, src.now),
@@ -944,18 +962,18 @@ impl Rhythm {
                 _ => IslandView { next_change: next, ..IslandView::default() },
             };
         }
-        let card = main_card(i);
-        if c.in_panel() {
-            let size = if card.is_some() || keep_minimal { Size::Minimal } else { Size::Gone };
-            return IslandView { size, next_change: next, ..IslandView::default() };
-        }
-        if let Some((a, _)) = &self.showing {
+        // Kept when idle, the island keeps something worth seeing rather than an empty capsule.
+        let card = main_card(i).or_else(|| idle_card(i).filter(|_| keep_minimal));
+        // A cockpit panel or the station's menus: the capsule keeps its words (it's no taller than an empty one), but it
+        // doesn't open, and alerts wait for the panel to close.
+        let in_panel = c.in_panel();
+        if !in_panel && let Some((a, _)) = &self.showing {
             return expanded(alert_card(a), next);
         }
         let Some(card) = card else { return IslandView { next_change: next, ..quiet(keep_minimal) } };
         let opened = self.open.is_some_and(|(m, from, until)| m == card.moment && (from..until).contains(&t));
         let side = i.carrier.as_ref().filter(|_| card.moment != Moment::Carrier).map(|cj| carrier_side(cj, i.now));
-        if card.expanded.is_some() && (lasting(c, card.moment) || opened) {
+        if !in_panel && card.expanded.is_some() && (lasting(c, card.moment) || opened) {
             return expanded(card, next);
         }
         IslandView { moment: Some(card.moment), size: Size::Compact, compact: Some(card.compact), expanded: None, side, next_change: next }
@@ -1076,14 +1094,20 @@ fn main_card(i: &Inputs) -> Option<Card> {
         (Activity::ChargingJump | Activity::Hyperspace, _) | (_, GuiFocus::GalaxyMap) => jump(),
         (_, GuiFocus::Fss | GuiFocus::SystemMap | GuiFocus::Orrery) => arrival(),
         (Activity::Docked, _) => i.docked.as_ref().filter(|d| d.has_news()).map(docked_card),
-        // A pad to find comes first; a surface port is approached near its body.
-        (Activity::NearBody | Activity::Glide, _) => docking().or_else(approach),
+        // A pad to find comes first; a surface port is approached near its body, a pinned one too.
+        (Activity::NearBody | Activity::Glide, _) => docking().or_else(trade).or_else(approach),
         (Activity::Landed | Activity::Srv(_) | Activity::OnFootPlanet, _) => surface(),
         (Activity::Supercruise, _) => trade().or_else(worth).or_else(jump),
         (Activity::Space, _) => docking().or_else(trade).or_else(worth),
         (Activity::NotInGame, _) => None,
     };
     card.or_else(|| i.carrier.as_ref().map(|cj| carrier_card(cj, i.now)))
+}
+
+/// With "Keep it when idle", what the island keeps when the moment has nothing to say: the next jump, a market pinned
+/// in this system, or the first one pinned elsewhere.
+fn idle_card(i: &Inputs) -> Option<Card> {
+    i.jump.as_ref().map(|j| jump_card(j, &i.context)).or_else(|| i.trade.as_ref().map(trade_card)).or_else(|| i.pinned.as_ref().map(pinned_card))
 }
 
 fn text(text: impl Into<String>, style: Style, tint: Tint) -> Piece {
@@ -1388,9 +1412,10 @@ fn ago(secs: i64) -> String {
 }
 
 fn trade_card(t: &Trade) -> Card {
-    let (dot, word, tint) = presence_words(t.presence);
+    let (dot, _, _) = presence_words(t.presence);
     let name = t.callsign.clone().unwrap_or_else(|| t.name.clone());
-    let compact = Compact { lead: vec![Piece::Glyph(icon(glyph::PACKAGE, Tint::Blue, 20)), text(name, Style::Value, Tint::White)], trail: vec![Piece::Glyph(dot), text(word, Style::Label, tint)] };
+    // Compact, what to do there stays in view ("Buy Tritium"), with where: the dot says whether a carrier is listed here.
+    let compact = Compact { lead: vec![Piece::Glyph(icon(glyph::PACKAGE, Tint::Blue, 20)), text(order_words(t.buy, &t.commodity), Style::Label, Tint::White)], trail: vec![Piece::Glyph(dot), text(name, Style::Value, Tint::White)] };
     let top = match &t.callsign {
         Some(cs) => format!("{} · {cs}", t.name),
         None => t.name.clone(),
@@ -1409,6 +1434,20 @@ fn trade_card(t: &Trade) -> Card {
     }
     let rows = vec![Row::Header { lead: Some(icon(glyph::PACKAGE, Tint::Blue, 30)), top: span(top, Style::Caption, Tint::Dim), bottom: span(what, Style::Title, Tint::White), right }, Row::Spread(spread)];
     Card { moment: Moment::Trade, compact, expanded: Some(Expanded { rows }) }
+}
+
+/// "Buy Tritium", "Sell Gold".
+fn order_words(buy: bool, commodity: &str) -> String {
+    format!("{} {commodity}", if buy { "Buy" } else { "Sell" })
+}
+
+/// A market pinned elsewhere, kept when idle: what to do there, and the system to go to.
+fn pinned_card(p: &Pinned) -> Card {
+    let compact = Compact {
+        lead: vec![Piece::Glyph(icon(glyph::PACKAGE, Tint::Blue, 20)), text(order_words(p.buy, &p.commodity), Style::Label, Tint::White)],
+        trail: vec![text(p.system.clone(), Style::Value, Tint::White)],
+    };
+    Card { moment: Moment::Trade, compact, expanded: None }
 }
 
 fn docked_card(d: &Docked) -> Card {
@@ -1546,7 +1585,7 @@ fn alert_card(a: &Alert) -> Card {
 // Demo moments (`--overlay <moment>`)
 
 /// The moments `--overlay` shows with sample data.
-pub const DEMOS: &[&str] = &["jump", "hyperspace", "route", "arrival", "approach", "sampling", "close", "mining", "trade", "docking", "docked", "carrier", "cooldown", "two", "two-cooldown", "alert", "quiet"];
+pub const DEMOS: &[&str] = &["jump", "hyperspace", "route", "arrival", "approach", "sampling", "close", "mining", "trade", "idle", "docking", "docked", "station", "carrier", "cooldown", "two", "two-cooldown", "alert", "quiet"];
 
 /// A moment with sample data, compact and expanded: what `--overlay <name>` shows. None for an unknown name.
 pub fn demo(name: &str) -> Option<(IslandView, IslandView)> {
@@ -1660,6 +1699,10 @@ pub fn demo(name: &str) -> Option<(IslandView, IslandView)> {
             age_secs: 2 * 3600,
             then: Some(("Shinrarta Dezhra".into(), 3)),
         }),
+        // Kept when idle: a market pinned elsewhere.
+        "idle" => pinned_card(&Pinned { buy: true, commodity: "Tritium".into(), station: "Q2K-71N".into(), system: "Shinrarta Dezhra".into() }),
+        // Docked in the station's menus with an order pinned here: what stays once it has settled.
+        "station" => docked_card(&Docked { station: "Ray Gateway".into(), system: "Diaguandri".into(), market_id: 7, exobio: 0, carto: 0, orders: vec![(true, "Tritium".into(), 49_015)] }),
         "docked" => docked_card(&Docked {
             station: "Jameson Memorial".into(),
             system: "Shinrarta Dezhra".into(),
@@ -1926,17 +1969,72 @@ mod tests {
         let mut i = Inputs { context: ctx(Activity::Supercruise), trade: Some(trade), ..Inputs::default() };
         let v = r.view(&i, false, 0.0);
         assert_eq!((v.moment, v.size), (Some(Moment::Trade), Size::Compact));
-        assert_eq!(compact_words(&v), ("Q2K-71N".into(), "In system".into()));
+        assert_eq!(compact_words(&v), ("Buy Tritium".into(), "Q2K-71N".into()));
         i.context.activity = Activity::Space;
         assert_eq!(r.view(&i, false, 10.0).size, Size::Expanded, "dropped out near it");
         assert_eq!(r.view(&i, false, 15.0).size, Size::Compact);
     }
 
+    fn tritium() -> Trade {
+        Trade { name: "Ray Gateway".into(), callsign: None, presence: Presence::Here, buy: true, commodity: "Tritium".into(), tonnes: Some(72), price: 49_015, age_secs: 60, then: None }
+    }
+
+    /// NetworX, forum #105 and #107: a pinned market showed and was gone after landing at the station; after a jump the
+    /// island said where to land for the buy tag, then went away in a few seconds; "Keep it when idle" kept the island
+    /// but empty. Walked through step by step, the order stays in view.
+    #[test]
+    fn a_pinned_order_stays_in_view_from_arrival_to_the_station_menu() {
+        let mut r = Rhythm::default();
+        let mut i = Inputs { context: ctx(Activity::Supercruise), trade: Some(tritium()), ..Inputs::default() };
+        let step = |r: &mut Rhythm, i: &Inputs, t: f64| {
+            let v = r.view(i, false, t);
+            (v.moment, v.size, compact_words(&v))
+        };
+        let order = || ("Buy Tritium".to_string(), "Ray Gateway".to_string());
+        assert_eq!(step(&mut r, &i, 0.0), (Some(Moment::Trade), Size::Compact, order()), "arrived in supercruise");
+        i.context.focus = GuiFocus::ExternalPanel;
+        assert_eq!(step(&mut r, &i, 1.0), (Some(Moment::Trade), Size::Compact, order()), "targeting it in the navigation panel");
+        i.context.focus = GuiFocus::None;
+        i.context.activity = Activity::Glide;
+        assert_eq!(step(&mut r, &i, 2.0), (Some(Moment::Trade), Size::Compact, order()), "gliding to a surface port");
+        i.context.activity = Activity::Supercruise;
+        step(&mut r, &i, 3.0);
+        i.context.activity = Activity::Space;
+        assert_eq!(r.view(&i, false, 10.0).size, Size::Expanded, "dropped out near it");
+        assert_eq!(step(&mut r, &i, 16.0), (Some(Moment::Trade), Size::Compact, order()), "settled, the order still there");
+        i.docking = Some(Pad { station: "Ray Gateway".into(), number: Some(12) });
+        assert_eq!(step(&mut r, &i, 20.0).0, Some(Moment::Docking), "the pad, until docked");
+        i.docking = None;
+        i.trade = None;
+        i.docked = Some(Docked { station: "Ray Gateway".into(), system: "Diaguandri".into(), market_id: 7, exobio: 0, carto: 0, orders: vec![(true, "Tritium".into(), 49_015)] });
+        i.context = Context { activity: Activity::Docked, focus: GuiFocus::StationServices, ..Context::default() };
+        let pinned_here = ("Pinned here".to_string(), "Buy Tritium".to_string());
+        assert_eq!(step(&mut r, &i, 30.0), (Some(Moment::Docked), Size::Compact, pinned_here.clone()), "in the station's menus: the order, not an empty capsule");
+        assert_eq!(step(&mut r, &i, 300.0), (Some(Moment::Docked), Size::Compact, pinned_here), "and it stays");
+    }
+
+    #[test]
+    fn kept_when_idle_it_keeps_the_next_jump_or_a_pinned_market() {
+        let mut r = Rhythm::default();
+        let pinned = Pinned { buy: false, commodity: "Gold".into(), station: "Jameson Memorial".into(), system: "Shinrarta Dezhra".into() };
+        let mut i = Inputs { context: ctx(Activity::Space), pinned: Some(pinned), ..Inputs::default() };
+        assert_eq!(r.view(&i, false, 0.0).size, Size::Gone, "not kept: it fades away");
+        let v = r.view(&i, true, 1.0);
+        assert_eq!((v.moment, v.size, compact_words(&v)), (Some(Moment::Trade), Size::Compact, ("Sell Gold".into(), "Shinrarta Dezhra".into())), "kept: the market pinned elsewhere");
+        i.jump = Some(jump());
+        assert_eq!(compact_words(&r.view(&i, true, 2.0)), ("Scoopable".into(), "12 jumps left".into()), "a route first");
+        i.context = ctx(Activity::Docked);
+        assert_eq!(r.view(&i, true, 3.0).moment, Some(Moment::NextJump), "docked with nothing to sell: still the route");
+        let empty = Inputs { context: ctx(Activity::Docked), ..Inputs::default() };
+        assert_eq!(r.view(&empty, true, 4.0).size, Size::Minimal, "nothing at all: the small capsule");
+    }
+
     #[test]
     fn panels_are_minimal_and_danger_shows_only_critical_alerts() {
         let mut r = Rhythm::default();
-        let mut i = Inputs { context: Context { activity: Activity::Supercruise, focus: GuiFocus::InternalPanel, ..Context::default() }, jump: Some(jump()), ..Inputs::default() };
-        assert_eq!(r.view(&i, false, 0.0).size, Size::Minimal);
+        let mut i = Inputs { context: Context { activity: Activity::ChargingJump, focus: GuiFocus::InternalPanel, ..Context::default() }, jump: Some(jump()), ..Inputs::default() };
+        let v = r.view(&i, false, 0.0);
+        assert_eq!((v.size, compact_words(&v)), (Size::Compact, ("Scoopable".into(), "12 jumps left".into())), "a panel keeps the words, never open");
         i.context = Context { activity: Activity::Supercruise, danger: true, ..Context::default() };
         assert_eq!(r.view(&i, false, 1.0).size, Size::Gone, "gone in danger");
         r.alert(&Alert::new(Timestamp(0), AlertKind::Combat, Priority::High, "Interdiction"));
@@ -2095,8 +2193,8 @@ mod tests {
         r.alert(&Alert::new(Timestamp(0), AlertKind::Navigation, Priority::Normal, "Docking granted").detail("Pad 12 · Q2K-71N"));
         i.docking = Some(Pad { station: "Q2K-71N".into(), number: Some(12) });
         let v = r.view(&i, false, 0.0);
-        assert_eq!((v.size, v.next_change), (Size::Minimal, None), "held, and nothing to wake up for");
-        assert_eq!(r.view(&i, false, 30.0).size, Size::Minimal, "still held after its four seconds would have run out");
+        assert_eq!((v.moment, v.size, v.next_change), (Some(Moment::Docking), Size::Compact, None), "held, the pad showing, and nothing to wake up for");
+        assert_eq!(r.view(&i, false, 30.0).moment, Some(Moment::Docking), "still held after its four seconds would have run out");
         i.context.focus = GuiFocus::None;
         let v = r.view(&i, false, 31.0);
         assert_eq!((v.moment, v.size, v.next_change), (Some(Moment::Alert), Size::Expanded, Some(35.0)), "shown once the panel closes");

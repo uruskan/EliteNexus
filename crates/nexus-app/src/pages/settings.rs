@@ -493,7 +493,7 @@ fn overlay(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
                 changed = true;
             }
         });
-        changed |= g.switch(&mut o.keep_minimal, "Keep it when idle", "A small empty island stays at the top instead of fading away when there's nothing to say.");
+        changed |= g.switch(&mut o.keep_minimal, "Keep it when idle", "The island stays at the top instead of fading away when there's nothing to say: it keeps your next jump or a market you pinned in view, and is a small empty capsule only when there's neither.");
         changed |= g.switch(&mut o.always_visible, "Visible over every window", "Off, it shows only while Elite Dangerous or Elite Nexus is the window in front. Wayland and macOS don't say which window that is, so there it always shows.");
         let opaque = if cfg!(windows) {
             "Off, the island is a small opaque window in its rounded shape that switches size instead of changing shape smoothly."

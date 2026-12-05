@@ -33,6 +33,13 @@ the summary it opens with (the lines before its first group), with a link to the
   whether you can scoop it, so you see the next three jumps. A planned stop with no star given says "Star not known"
   rather than guessing, and one several jumps on (a neutron route's) says how many. The open island is a little taller
   to fit them; VR's panel, which is shorter, leaves the list out.
+- **Overlay: what it says stays on screen** (asked for by NetworX on the Frontier Forums): a pinned market's order
+  went away after a few seconds, and "Keep it when idle" kept an empty capsule. Now the trade stop's small island
+  keeps what to do there and where ("Buy Tritium · Ray Gateway") from supercruise to the pad, a surface port's too; in
+  a cockpit panel or the station's menus the island keeps its words ("Pinned here · Buy Tritium", "Pad 36") instead
+  of turning into an empty capsule (it still doesn't open there, and alerts still wait for the panel to close); and
+  **Keep it when idle** keeps your next jump, or else a market you pinned (here, or the first one elsewhere), with an
+  empty capsule only when there's neither.
 
 ### Fixed
 

@@ -163,9 +163,11 @@ What it shows depends on what you're doing:
 * **Rhino mining**: in the Rhino near deposits it refined at, the nearest deposit (its number on the body and its
   mining location), how far, and which way to turn. It opens when you reach a deposit and when you turn back to your
   ship, with the radar of numbered deposits, your ship and where it landed.
-* **Trade stop**: a market you pinned in this system. A pinned fleet carrier shows its callsign (the navigation panel
-  lists carriers by it) and whether the game has listed it here yet. It opens when you drop out of supercruise there:
-  what to buy or sell, how much, the price when you pinned it, and the route's next stop.
+* **Trade stop**: a market you pinned in this system, from supercruise to its pad (a surface port's too, as you
+  approach its body): what to buy or sell there and where ("Buy Tritium · Ray Gateway"). A pinned fleet carrier shows
+  its callsign (the navigation panel lists carriers by it), its dot green once the game has listed it here, yellow
+  when it's elsewhere. It opens when you drop out of supercruise there: how much, the price when you pinned it, and
+  the route's next stop. Docked there, it keeps the order ("Pinned here · Buy Tritium").
 * **Docking**: when a station grants docking, it opens for four seconds with your landing pad and the station (once
   you close the panel you asked from), then keeps the pad ("Pad 36") until you dock, the permission runs out or you
   leave. A denied request opens it too, with the reason in plain words ("too far away: ask again within 7.5 km").
@@ -180,10 +182,12 @@ What it shows depends on what you're doing:
 * **Alerts**: an important alert opens the island for four seconds, then it goes back to what it was. One that comes
   while a cockpit panel is open waits until the panel closes.
 
-While a cockpit panel or the station's menus are open it's a small empty capsule, and in danger or while being
-interdicted it disappears (only a critical alert shows). It shows only while Elite Dangerous or Elite Nexus is the
-window in front; **Visible over every window** keeps it. When there's nothing to say it fades away; **Keep it when
-idle** keeps the small capsule.
+While a cockpit panel or the station's menus are open it stays small, with its words ("Buy Tritium", "Pad 36",
+"Pinned here"), and doesn't open; alerts wait until the panel closes. In danger or while being interdicted it
+disappears (only a critical alert shows). It shows only while Elite Dangerous or Elite Nexus is the window in front;
+**Visible over every window** keeps it. When there's nothing to say it fades away; **Keep it when idle** keeps it, with
+your next jump when a route is plotted, else a market you pinned (in this system, or the first one pinned elsewhere:
+"Sell Gold · Shinrarta Dezhra"), and a small empty capsule only when there's neither.
 
 **Locked** (the lock in the toolbar, or Settings › Overlay), clicks go through it to the game and it never takes the
 focus, so the game keeps your keyboard and joystick. Unlock it to drag it elsewhere; a click on it then opens its page
