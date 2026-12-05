@@ -23,6 +23,15 @@ the summary it opens with (the lines before its first group), with a link to the
 - **Colonisation counts your carrier's hold**: beside what your ship carries, each construction's list shows what
   your carrier holds of it and what's still to get, each as its own figure.
 
+### Changed
+
+- **Mining hotspots moved to the Mining page** (asked for by nhok0169 on GitHub): Market › Mining hotspots is now
+  Mining › Ring hotspots, beside the Rhino's Where to mine, now called Where to mine (Rhino). The search, its results,
+  the pins and the links to a buyer's market work as before, and a "where to get it" panel's Ring hotspots link opens
+  it there. Each finder now says before its first search what it finds and from where: Ring hotspots, rings for
+  mining from your ship, from Elite Nexus's own database; Where to mine, bodies for the Rhino, from Spansh. Left open
+  on the Market page, it opens on the Mining page next time.
+
 ### Fixed
 
 - **History from before December 2018 was missing** (GitHub pull request #33 by CallumCarmicheal): journals written

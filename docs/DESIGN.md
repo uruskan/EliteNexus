@@ -209,7 +209,7 @@ version doesn't know read as Compact.
    they close up and then wrap onto as many rows as they need at any window size, and never go under More (Roomy is
    never `compact`). Content starts 16 under the last row of tabs, 24 under the title block on a page without tabs:
    at 1600x1000 Market 164 pt down (one row of tabs; 114 under the bar), the Dashboard 108 (78); at 1000x760 Market's
-   11 tabs take two rows (204; 106 under the compact bar).
+   10 tabs take two rows (204; 106 under the compact bar).
    The header draws the tabs in its own flow and hands the click to the page's `page_tabs` as the bar does, and
    their rows follow the width alone (`roomy_tabs`), so a dragged window never flaps between rows. Ordinary tabs lower
    in a page are never compact under Roomy either: they wrap as the header's do.
@@ -419,7 +419,7 @@ order, each step its own change:
      feed: figure rows, `kv_list`s, the feed's message kinds as `charts::bars` and its newest messages as `FeedRow`s, the
      Spansh import's progress as a `meter`. Price alerts: the new alert's fields in a `filter_card` (Measure it against
      among them), the alerts in a table card with a switch and a delete button per row. Services and Mining hotspots
-     follow the search tabs; a picked market's card holds the price history (`charts::line`, with its table). Market
+     (now Mining › Ring hotspots, drawn by market.rs) follow the search tabs; a picked market's card holds the price history (`charts::line`, with its table). Market
      was the last user of `settings_bar`, which is gone.
    * **Fleet carrier, Colonisation and Missions**: done. Fleet carrier: `tabs` for your carrier and your squadron's; a
      Carrier card (its name as the heading, the system with `system_name`, its settings as badges, a `figure_row` of
@@ -459,7 +459,8 @@ order, each step its own change:
      then a table whose notes are `text_field`s keyed to their deposit, so a note keeps its focus as the rows reorder;
      Placing rigs as a `figure_row` of rigs over widths; Surface mining sites as a `filter_card` (Gave, a `select`)
      over a `results_line` and a panel whose table has `NameCell`s and tags that wrap with the note under them; Previous
-     sessions as a table. Where to mine is Market › Mining hotspots' sibling: one `filter_card` (Search, a `segmented`,
+     sessions as a table. Where to mine (Rhino) is Ring hotspots' sibling, on the same page; each says before its
+     first search what it finds and from where (a `results_note`), so the two finders don't read as one: one `filter_card` (Search, a `segmented`,
      first; the ground as `select`s; Off the line and Stops as `whole_field`s stepping through the old picks up to
      Spansh's limits, so Options is gone; Sort once there are results; the material's grounds as pills on a row of
      their own after Search), a `results_line` with the count and Spansh's time, Bodies and Stops as panels with

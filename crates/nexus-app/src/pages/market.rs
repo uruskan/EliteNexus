@@ -31,6 +31,8 @@ pub enum Tab {
     Sell,
     Routes,
     Services,
+    /// No longer a tab here: Mining hotspots is on the Mining page (`mining::Tab::Hotspots`). Kept so a settings file
+    /// that saved it still reads; [`MarketPrefs`] opens it as Find commodity, and the app opens Mining's tab instead.
     Hotspots,
     Alerts,
     Docked,
@@ -39,8 +41,8 @@ pub enum Tab {
 
 impl Tab {
     /// For `--tab` (screenshots): `commodity` (or `browse`: its search field's whole list open; `pick`: its first row
-    /// picked, with the market's card), `trip`, `abnormal`, `sell`, `routes`, `services`, `hotspots`, `alerts`, `station`
-    /// (or `docked`), `database`.
+    /// picked, with the market's card), `trip`, `abnormal`, `sell`, `routes`, `services`, `alerts`, `station` (or
+    /// `docked`), `database`. (`hotspots` is Mining's now.)
     pub fn from_name(name: &str) -> Option<Tab> {
         Some(match name.to_ascii_lowercase().as_str() {
             "commodity" | "browse" | "pick" => Tab::Commodity,
@@ -50,7 +52,6 @@ impl Tab {
             "sell" => Tab::Sell,
             "routes" => Tab::Routes,
             "services" => Tab::Services,
-            "hotspots" => Tab::Hotspots,
             "alerts" => Tab::Alerts,
             "docked" | "station" => Tab::Docked,
             "database" => Tab::Database,
@@ -218,6 +219,10 @@ impl MarketPrefs {
         // One Rare Goods page now, with every rare good.
         if self.rare_goods.is_some() {
             self.rare_goods = Some(String::new());
+        }
+        // Mining hotspots moved to the Mining page (the app opens it there when it was the tab left open).
+        if self.tab == Tab::Hotspots {
+            self.tab = Tab::Commodity;
         }
         self
     }
@@ -482,9 +487,11 @@ pub struct MarketUi {
     trip: Slot<Result<finder::Trip, String>>,
     trip_key: Option<String>,
     trip_for: Option<String>,
-    /// Search on the next frame: Trade routes (screenshot runs: `--tab routes`), or Mining hotspots (opened from a
-    /// "where to get it" panel).
+    /// Search on the next frame: Trade routes (screenshot runs: `--tab routes`), or the Station tab's markets.
     pub autorun: bool,
+    /// Mining hotspots, on the Mining page, searches on the next frame (opened from a "where to get it" panel;
+    /// screenshot runs: `--tab hotspots`).
+    pub hotspots_autorun: bool,
     /// Find commodity: the search field's whole list opens on the next frame (screenshot runs: `--tab browse`).
     pub browse: bool,
     /// Find commodity: the first row is picked once the page has loaded (screenshot runs: `--tab pick`).
@@ -572,6 +579,7 @@ impl MarketUi {
             trip_key: None,
             trip_for: None,
             autorun: false,
+            hotspots_autorun: false,
             browse: false,
             pick_first: false,
             service: 0,
@@ -743,12 +751,15 @@ impl MarketUi {
                 Some(db) => self.go(db, Nav::Commodity { name, side: Some(Side::Buy) }),
                 None => self.set_tab(Tab::Commodity),
             },
-            Goto::Hotspots(signal) => {
-                self.prefs.hotspot_signal = signal;
-                self.autorun = true;
-                self.set_tab(Tab::Hotspots);
-            }
+            // The app opens the Mining page on it.
+            Goto::Hotspots(signal) => self.open_hotspots(&signal),
         }
+    }
+
+    /// Mining hotspots (on the Mining page) for this signal, searched at once.
+    pub fn open_hotspots(&mut self, signal: &str) {
+        self.prefs.hotspot_signal = signal.to_string();
+        self.hotspots_autorun = true;
     }
 }
 
@@ -1453,7 +1464,7 @@ fn ratio_frac(ratio: f64) -> f32 {
 const RATIO_TIP: &str = "Bars use a log scale: 10× is halfway, 100× is full";
 
 /// The page's tabs, drawn in its header bar (`widgets::page_tabs`).
-pub const TABS: [(Tab, &str); 11] = [
+pub const TABS: [(Tab, &str); 10] = [
     (Tab::Commodity, "Find commodity"),
     (Tab::Trip, "Shopping trip"),
     (Tab::Abnormal, "Abnormal prices"),
@@ -1461,7 +1472,6 @@ pub const TABS: [(Tab, &str); 11] = [
     (Tab::Sell, "Sell my cargo"),
     (Tab::Routes, "Trade routes"),
     (Tab::Services, "Services"),
-    (Tab::Hotspots, "Mining hotspots"),
     (Tab::Alerts, "Price alerts"),
     (Tab::Docked, "Station"),
     (Tab::Database, "Database & feed"),
@@ -1478,8 +1488,6 @@ pub fn show(ui: &mut Ui, gs: &GameState, svc: &mut MarketService, st: &mut Marke
     st.station_found.tick();
     st.routes.tick();
     st.stations.tick();
-    st.hotspots.tick();
-    st.hotspot_prices.tick();
     st.sell.tick();
     st.abn.tick();
     st.pins_live.tick();
@@ -1556,12 +1564,12 @@ pub fn show(ui: &mut Ui, gs: &GameState, svc: &mut MarketService, st: &mut Marke
                 Tab::Sell => nav = sell_tab(ui, gs, &db, st, height, top).or(nav.take()),
                 Tab::Routes => nav = routes_tab(ui, gs, &db, st, height, top).or(nav.take()),
                 Tab::Services => nav = services_tab(ui, gs, &db, st, known_stations, height, top).or(nav.take()),
-                Tab::Hotspots => nav = hotspots_tab(ui, gs, &db, st, height, top).or(nav.take()),
                 Tab::Alerts => {
                     changed |= alerts_tab(ui, gs, svc, &db, st, watches, height, top);
                 }
                 Tab::Database => database_tab(ui, svc, st, rt),
-                Tab::Docked => {}
+                // Drawn on the Mining page ([`show_hotspots`]); a saved one opens as Find commodity.
+                Tab::Docked | Tab::Hotspots => {}
             }
         });
         if let Some(n) = nav {
@@ -4554,13 +4562,48 @@ const RINGS_TABLE: &str = "hotspot-rings";
 /// Rings Mining hotspots shows before its table scrolls, so the buyers under it stay in reach.
 const RINGS_SHOWN: f32 = 6.0;
 
+/// Mining › Ring hotspots, drawn on the Mining page: the view was a tab of this page, and its searches, prefs, pins and
+/// links are still the Market page's (the Mining page only hosts it). It scrolls itself, as the Market page's tabs do,
+/// with the pins on top. Returns true when a click opened something on the Market page (a buyer's station, a
+/// commodity's buyers, a pin, Plan a run), which the app then shows.
+pub fn show_hotspots(ui: &mut Ui, gs: &GameState, svc: &MarketService, st: &mut MarketUi) -> bool {
+    st.hotspots.tick();
+    st.hotspot_prices.tick();
+    st.pins_live.tick();
+    let Some(db) = svc.db.clone() else {
+        empty(ui, icon::DATABASE, "Market database unavailable", svc.db_error.as_deref().unwrap_or("Starting…"));
+        return false;
+    };
+    refresh_pins(&ui.ctx().clone(), gs, &db, st);
+    let tab = st.tab;
+    let mut nav = None;
+    let height = ui.available_height();
+    widgets::page_scroll(ui, "mining-hotspots", |ui| {
+        ui.spacing_mut().item_spacing.y = widgets::GAP;
+        let top = ui.min_rect().top();
+        if !st.prefs.pins.is_empty() {
+            nav = pins_panel(ui, gs, st);
+        }
+        nav = hotspots_tab(ui, gs, &db, st, height, top).or(nav.take());
+    });
+    let opened = nav.is_some();
+    if let Some(n) = nav {
+        st.go(&db, n);
+    }
+    opened || st.tab != tab
+}
+
+/// What Ring hotspots searches, before its first search: the counterpart of the note on Mining › Where to mine
+/// (Rhino), so the two finders on one page don't read as the same thing.
+const HOTSPOTS_INTRO: &str = "Planetary rings with hotspots, for mining from your ship, from Elite Nexus's own database: the ring scans (DSS) commanders share over the live feed, your own, and a Spansh dump if you imported one. For bodies to mine on with the Rhino, use Where to mine (Rhino).";
+
 /// Mining hotspots (`Market.dc.html`'s anatomy): which commodity, how many hotspots one ring needs and how far, in a card
 /// that ends with Find hotspots; what the results are under it; the rings with hotspots of it, nearest first, and where
 /// it sells best within twice that distance, each in a table card; where hotspots come from at the end. The search
 /// waits for Find hotspots (opened from a "where to get it" panel, it runs at once). `height` and `top`: the body's,
 /// for [`with_notes`].
 fn hotspots_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, height: f32, top: f32) -> Option<Nav> {
-    let mut find = std::mem::take(&mut st.autorun);
+    let mut find = std::mem::take(&mut st.hotspots_autorun);
     {
         let p = &mut st.prefs;
         widgets::filter_card(ui, |f| {
@@ -4623,6 +4666,7 @@ fn hotspots_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, h
             return None;
         }
         None => {
+            widgets::results_note(ui, "mining.hotspots-start", HOTSPOTS_INTRO, "", "");
             message_card(
                 ui,
                 icon::DIAMOND,
@@ -7185,6 +7229,20 @@ mod tests {
         assert_eq!(names(&all, "salvage"), vec!["Thargoid Probe", "Thargoid Sensor"], "by category");
         assert!(names(&all, "zzz").is_empty());
         assert!(names(&all, "  ").is_empty());
+    }
+
+    /// Mining hotspots moved to the Mining page: a settings file that left it open still reads, keeps the hotspot
+    /// choices, and the Market page opens on Find commodity. `--tab hotspots` is no Market tab now.
+    #[test]
+    fn a_saved_hotspots_tab_still_reads() {
+        let saved: MarketPrefs = serde_json::from_str(r#"{"tab": "Hotspots", "hotspot_signal": "Painite", "hotspot_min": 3}"#).unwrap();
+        assert_eq!(saved.tab, Tab::Hotspots, "the app looks at it to open the Mining page instead");
+        let ui = MarketUi::new(saved);
+        assert_eq!(ui.tab, Tab::Commodity);
+        assert_eq!(ui.prefs.tab, Tab::Commodity);
+        assert_eq!((ui.prefs.hotspot_signal.as_str(), ui.prefs.hotspot_min), ("Painite", 3));
+        assert_eq!(Tab::from_name("hotspots"), None);
+        assert!(TABS.iter().all(|(t, _)| *t != Tab::Hotspots));
     }
 
     #[test]

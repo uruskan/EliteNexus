@@ -126,7 +126,7 @@ pub enum HeaderSize {
 }
 
 impl HeaderSize {
-    /// The bar is compact in a window less than this many points wide: the 11 tabs of Market don't fit on one row
+    /// The bar is compact in a window less than this many points wide: the 10 tabs of Market don't fit on one row
     /// beside the sidebar there, and the bar's capsule crowds the title.
     pub const COMPACT_BELOW_WIDTH: f32 = 1200.0;
     /// The bar is compact in a window less than this many points high: a 1366x768 or 1440x900 screen less its

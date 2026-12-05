@@ -8,11 +8,11 @@
 #        history / unsold / codex (Exploration; recent: Current system in Newest First order, recent-body with a body open too; body:
 #        Current system with its most valuable body's details open), untouched / known (Exobiology >
 #        Find planets), where / where:Monazite /
-#        where-route (Mining > Where to mine: near you, near you for that material, or along a route
+#        where-route (Mining > Where to mine (Rhino): near you, near you for that material, or along a route
 #        towards Colonia; where-idle: near you before Search), clear-unsold (Exobiology > This system, the unsold list's Clear list
 #        asking to confirm). find, untouched, known and the where tabs (not where-idle) start their search on the first
 #        frame, so give them -Delay 15-25 for Spansh. routes (Market > Trade routes) and hotspots
-#        (Market > Mining hotspots) search the local database on the first frame too, station
+#        (Mining > Ring hotspots; hotspots-idle waits for Find hotspots) search the local database on the first frame too, station
 #        (Market > Station) opens four markets side by side, browse opens Find commodity with its
 #        search field's whole list open, and pick opens it with its first row picked.
 #        With -Page Hud: glare or cockpit (those tabs), or a preset name (mocha, royalpurple, ...)
