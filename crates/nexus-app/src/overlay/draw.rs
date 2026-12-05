@@ -243,11 +243,14 @@ impl Lay {
         (9.0 + 14.0 + 16.0 + (self.width(&c.lead) + self.width(&c.trail)) / self.k).clamp(196.0, 300.0)
     }
 
-    /// The compact row: the lead pieces from the left, the trail ones against the right.
+    /// The compact row: the lead pieces from the left, the trail ones against the right. Too long together, the trail
+    /// gets what the lead leaves but at least half, so a long place ("Eol Prou PC-K c9-4321") doesn't crowd out what to
+    /// do there, nor a long lead the value.
     fn compact(&self, c: &Compact, rect: Rect) {
         let k = self.k;
         let y = rect.center().y;
-        let trail = self.width(&c.trail).min(rect.width() * 0.6);
+        let room = rect.width() - 35.0 * k;
+        let trail = self.width(&c.trail).min((room - self.width(&c.lead)).max(room * 0.5));
         self.pieces(&c.trail, rect.right() - 14.0 * k - trail, y, trail);
         self.pieces(&c.lead, rect.left() + 9.0 * k, y, rect.width() - 23.0 * k - trail - 12.0 * k);
     }

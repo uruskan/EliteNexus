@@ -1521,11 +1521,8 @@ fn trade_card(t: &Trade) -> Card {
     let (dot, word, tint) = presence_words(t.presence);
     let name = t.callsign.clone().unwrap_or_else(|| t.name.clone());
     // Compact, what to do there stays in view ("Buy Tritium"), with where; a carrier that isn't here (or not listed yet)
-    // says so in words, not by the dot's colour alone.
-    let mut trail = vec![Piece::Glyph(dot), text(name, Style::Value, Tint::White)];
-    if t.presence != Presence::Here {
-        trail.push(text(word, Style::Caption, tint));
-    }
+    // says so in words instead (its callsign is in the open island), not by the dot's colour alone.
+    let trail = if t.presence == Presence::Here { vec![Piece::Glyph(dot), text(name, Style::Value, Tint::White)] } else { vec![Piece::Glyph(dot), text(word, Style::Label, tint)] };
     let compact = Compact { lead: vec![Piece::Glyph(icon(glyph::PACKAGE, Tint::Blue, 20)), text(order_words(t.buy, &t.commodity), Style::Label, Tint::White)], trail };
     let top = match &t.callsign {
         Some(cs) => format!("{} · {cs}", t.name),
@@ -2138,7 +2135,7 @@ mod tests {
         assert_eq!((v.moment, v.size), (Some(Moment::Trade), Size::Compact));
         assert_eq!(compact_words(&v), ("Buy Tritium".into(), "Q2K-71N".into()));
         let unlisted = trade_card(&Trade { presence: Presence::Unknown, ..i.trade.clone().expect("trade") });
-        assert_eq!((words(&unlisted.compact.lead), words(&unlisted.compact.trail)), ("Buy Tritium".into(), "Q2K-71N Not listed yet".into()), "not here: in words, not the dot's colour alone");
+        assert_eq!((words(&unlisted.compact.lead), words(&unlisted.compact.trail)), ("Buy Tritium".into(), "Not listed yet".into()), "not here: in words, not the dot's colour alone");
         i.context.activity = Activity::Space;
         assert_eq!(r.view(&i, false, 10.0).size, Size::Expanded, "dropped out near it");
         assert_eq!(r.view(&i, false, 15.0).size, Size::Compact);
