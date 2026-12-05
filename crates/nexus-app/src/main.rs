@@ -233,6 +233,7 @@ fn main() -> eframe::Result {
         demo: args.iter().any(|a| a == "--demo"),
         overlay_demo: arg("--overlay"),
         overlay_see_through: see_through,
+        no_layer_shell: args.iter().any(|a| a == "--no-layer-shell"),
         updated_from: restarted_from,
         gpu_reset,
     };

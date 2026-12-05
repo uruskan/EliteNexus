@@ -11,8 +11,8 @@ use sctk::reexports::client::{Proxy, QueueHandle};
 
 use sctk::compositor::{CompositorState, Region, SurfaceData};
 use sctk::reexports::protocols::xdg::activation::v1::client::xdg_activation_v1::XdgActivationV1;
-use sctk::shell::xdg::window::{Window as SctkWindow, WindowDecorations};
-use sctk::shell::WaylandSurface;
+use sctk::shell::wlr_layer::{Anchor, KeyboardInteractivity, Layer};
+use sctk::shell::xdg::window::WindowDecorations;
 
 use tracing::warn;
 
@@ -36,12 +36,12 @@ use super::{ActiveEventLoop, WaylandError, WindowId};
 
 pub(crate) mod state;
 
-pub use state::WindowState;
+pub use state::{ShellSurface, WindowState};
 
 /// The Wayland window.
 pub struct Window {
-    /// Reference to the underlying SCTK window.
-    window: SctkWindow,
+    /// Reference to the underlying SCTK shell surface.
+    window: ShellSurface,
 
     /// Window id.
     window_id: WindowId,
@@ -96,16 +96,45 @@ impl Window {
 
         let size: Size = attributes.inner_size.unwrap_or(LogicalSize::new(800., 600.).into());
 
-        // We prefer server side decorations, however to not have decorations we ask for client
-        // side decorations instead.
-        let default_decorations = if attributes.decorations {
-            WindowDecorations::RequestServer
+        let window = if attributes.window_level == WindowLevel::AlwaysOnTop
+            && !attributes.decorations
+            && state.layer_shell.is_some()
+        {
+            let layer_shell = state.layer_shell.as_ref().unwrap();
+            let namespace = attributes
+                .platform_specific
+                .name
+                .as_ref()
+                .map(|n| n.general.clone())
+                .unwrap_or_else(|| "elite-nexus-overlay".to_owned());
+            let layer = layer_shell.create_layer_surface(
+                &queue_handle,
+                surface.clone(),
+                Layer::Overlay,
+                Some(namespace),
+                None,
+            );
+            layer.set_anchor(Anchor::TOP | Anchor::LEFT);
+            layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+            layer.set_exclusive_zone(-1);
+            let logical_size: LogicalSize<u32> = size.to_logical(1.0);
+            layer.set_size(logical_size.width.max(1), logical_size.height.max(1));
+            ShellSurface::Layer(layer)
         } else {
-            WindowDecorations::RequestClient
-        };
+            // We prefer server side decorations, however to not have decorations we ask for client
+            // side decorations instead.
+            let default_decorations = if attributes.decorations {
+                WindowDecorations::RequestServer
+            } else {
+                WindowDecorations::RequestClient
+            };
 
-        let window =
-            state.xdg_shell.create_window(surface.clone(), default_decorations, &queue_handle);
+            ShellSurface::Xdg(state.xdg_shell.create_window(
+                surface.clone(),
+                default_decorations,
+                &queue_handle,
+            ))
+        };
 
         let mut window_state = WindowState::new(
             event_loop_window_target.connection.clone(),
@@ -125,8 +154,10 @@ impl Window {
         window_state.set_decorate(attributes.decorations);
 
         // Set the app_id.
-        if let Some(name) = attributes.platform_specific.name.map(|name| name.general) {
-            window.set_app_id(name);
+        if let (Some(xdg), Some(name)) =
+            (window.xdg(), attributes.platform_specific.name.map(|name| name.general))
+        {
+            xdg.set_app_id(name);
         }
 
         // Set the window title.
@@ -143,23 +174,25 @@ impl Window {
         window_state.set_resizable(attributes.resizable);
 
         // Set startup mode.
-        match attributes.fullscreen.map(Into::into) {
-            Some(Fullscreen::Exclusive(_)) => {
-                warn!("`Fullscreen::Exclusive` is ignored on Wayland");
-            },
-            #[cfg_attr(not(x11_platform), allow(clippy::bind_instead_of_map))]
-            Some(Fullscreen::Borderless(monitor)) => {
-                let output = monitor.and_then(|monitor| match monitor {
-                    PlatformMonitorHandle::Wayland(monitor) => Some(monitor.proxy),
-                    #[cfg(x11_platform)]
-                    PlatformMonitorHandle::X(_) => None,
-                });
+        if let Some(xdg) = window.xdg() {
+            match attributes.fullscreen.map(Into::into) {
+                Some(Fullscreen::Exclusive(_)) => {
+                    warn!("`Fullscreen::Exclusive` is ignored on Wayland");
+                },
+                #[cfg_attr(not(x11_platform), allow(clippy::bind_instead_of_map))]
+                Some(Fullscreen::Borderless(monitor)) => {
+                    let output = monitor.and_then(|monitor| match monitor {
+                        PlatformMonitorHandle::Wayland(monitor) => Some(monitor.proxy),
+                        #[cfg(x11_platform)]
+                        PlatformMonitorHandle::X(_) => None,
+                    });
 
-                window.set_fullscreen(output.as_ref())
-            },
-            _ if attributes.maximized => window.set_maximized(),
-            _ => (),
-        };
+                    xdg.set_fullscreen(output.as_ref())
+                },
+                _ if attributes.maximized => xdg.set_maximized(),
+                _ => (),
+            };
+        }
 
         match attributes.cursor {
             Cursor::Icon(icon) => window_state.set_cursor(icon),
@@ -178,6 +211,11 @@ impl Window {
         {
             xdg_activation.activate(token.token, &surface);
         }
+
+        if let Some(pos) = attributes.position {
+            window_state.set_outer_position(pos);
+        }
+        window_state.set_visible(attributes.visible);
 
         // XXX Do initial commit.
         window.commit();
@@ -233,7 +271,7 @@ impl Window {
     }
 
     pub(crate) fn xdg_toplevel(&self) -> Option<NonNull<c_void>> {
-        NonNull::new(self.window.xdg_toplevel().id().as_ptr().cast())
+        self.window.xdg().and_then(|w| NonNull::new(w.xdg_toplevel().id().as_ptr().cast()))
     }
 }
 
@@ -250,28 +288,32 @@ impl Window {
     }
 
     #[inline]
-    pub fn set_visible(&self, _visible: bool) {
-        // Not possible on Wayland.
+    pub fn set_visible(&self, visible: bool) {
+        if self.window_state.lock().unwrap().set_visible(visible) {
+            self.request_redraw();
+        }
     }
 
     #[inline]
     pub fn is_visible(&self) -> Option<bool> {
-        None
+        self.window_state.lock().unwrap().is_visible()
     }
 
     #[inline]
     pub fn outer_position(&self) -> Result<PhysicalPosition<i32>, NotSupportedError> {
-        Err(NotSupportedError::new())
+        self.window_state.lock().unwrap().outer_position()
     }
 
     #[inline]
     pub fn inner_position(&self) -> Result<PhysicalPosition<i32>, NotSupportedError> {
-        Err(NotSupportedError::new())
+        self.window_state.lock().unwrap().outer_position()
     }
 
     #[inline]
-    pub fn set_outer_position(&self, _: Position) {
-        // Not possible on Wayland.
+    pub fn set_outer_position(&self, pos: Position) {
+        if self.window_state.lock().unwrap().set_outer_position(pos) {
+            self.request_redraw();
+        }
     }
 
     #[inline]
@@ -312,7 +354,16 @@ impl Window {
     #[inline]
     pub fn request_inner_size(&self, size: Size) -> Option<PhysicalSize<u32>> {
         let mut window_state = self.window_state.lock().unwrap();
+        let old_size = window_state.inner_size();
         let new_size = window_state.request_inner_size(size);
+        let notify = window_state.window.layer().is_some() && window_state.inner_size() != old_size;
+        drop(window_state);
+        if notify {
+            self.window_events_sink
+                .lock()
+                .unwrap()
+                .push_window_event(WindowEvent::Resized(new_size), self.window_id);
+        }
         self.request_redraw();
         Some(new_size)
     }
@@ -440,7 +491,9 @@ impl Window {
             return;
         }
 
-        self.window.set_minimized();
+        if let Some(xdg) = self.window.xdg() {
+            xdg.set_minimized();
+        }
     }
 
     #[inline]
@@ -456,10 +509,12 @@ impl Window {
 
     #[inline]
     pub fn set_maximized(&self, maximized: bool) {
-        if maximized {
-            self.window.set_maximized()
-        } else {
-            self.window.unset_maximized()
+        if let Some(xdg) = self.window.xdg() {
+            if maximized {
+                xdg.set_maximized()
+            } else {
+                xdg.unset_maximized()
+            }
         }
     }
 
@@ -484,6 +539,7 @@ impl Window {
 
     #[inline]
     pub(crate) fn set_fullscreen(&self, fullscreen: Option<Fullscreen>) {
+        let Some(xdg) = self.window.xdg() else { return };
         match fullscreen {
             Some(Fullscreen::Exclusive(_)) => {
                 warn!("`Fullscreen::Exclusive` is ignored on Wayland");
@@ -496,9 +552,9 @@ impl Window {
                     PlatformMonitorHandle::X(_) => None,
                 });
 
-                self.window.set_fullscreen(output.as_ref())
+                xdg.set_fullscreen(output.as_ref())
             },
-            None => self.window.unset_fullscreen(),
+            None => xdg.unset_fullscreen(),
         }
     }
 
@@ -587,15 +643,16 @@ impl Window {
 
         if hittest {
             surface.set_input_region(None);
-            Ok(())
         } else {
             let region = Region::new(&*self.compositor).map_err(|_| {
                 ExternalError::Os(os_error!(OsError::Misc("failed to set input region.")))
             })?;
             region.add(0, 0, 0, 0);
             surface.set_input_region(Some(region.wl_region()));
-            Ok(())
         }
+        self.window.commit();
+        self.request_redraw();
+        Ok(())
     }
 
     #[inline]
@@ -635,8 +692,12 @@ impl Window {
 
     #[inline]
     pub fn current_monitor(&self) -> Option<MonitorHandle> {
-        let data = self.window.wl_surface().data::<SurfaceData>()?;
-        data.outputs().next().map(MonitorHandle::new)
+        let from_surface = self
+            .window
+            .wl_surface()
+            .data::<SurfaceData>()
+            .and_then(|data| data.outputs().next().map(MonitorHandle::new));
+        from_surface.or_else(|| self.primary_monitor())
     }
 
     #[inline]
@@ -646,8 +707,7 @@ impl Window {
 
     #[inline]
     pub fn primary_monitor(&self) -> Option<MonitorHandle> {
-        // XXX there's no such concept on Wayland.
-        None
+        self.monitors.lock().unwrap().first().cloned()
     }
 
     #[cfg(feature = "rwh_04")]

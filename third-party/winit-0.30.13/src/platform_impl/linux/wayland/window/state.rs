@@ -22,6 +22,7 @@ use sctk::reexports::protocols::xdg::shell::client::xdg_toplevel::ResizeEdge as 
 
 use sctk::compositor::{CompositorState, Region, SurfaceData, SurfaceDataExt};
 use sctk::seat::pointer::{PointerDataExt, ThemedPointer};
+use sctk::shell::wlr_layer::{LayerSurface, LayerSurfaceConfigure};
 use sctk::shell::xdg::window::{DecorationMode, Window, WindowConfigure};
 use sctk::shell::xdg::XdgSurface;
 use sctk::shell::WaylandSurface;
@@ -31,7 +32,7 @@ use sctk::subcompositor::SubcompositorState;
 use wayland_protocols_plasma::blur::client::org_kde_kwin_blur::OrgKdeKwinBlur;
 
 use crate::cursor::CustomCursor as RootCustomCursor;
-use crate::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize, Size};
+use crate::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize, Position, Size};
 use crate::error::{ExternalError, NotSupportedError};
 use crate::platform_impl::wayland::logical_to_physical_rounded;
 use crate::platform_impl::wayland::types::cursor::{CustomCursor, SelectedCursor};
@@ -51,6 +52,62 @@ pub type WinitFrame = sctk::shell::xdg::fallback_frame::FallbackFrame<WinitState
 
 // Minimum window inner size.
 const MIN_WINDOW_SIZE: LogicalSize<u32> = LogicalSize::new(2, 1);
+
+/// Margin used to move a hidden `zwlr_layer_surface_v1` off-screen without unmapping it.
+const HIDDEN_LAYER_MARGIN: i32 = -100_000;
+
+/// The Wayland shell role backing a window: standard `xdg_toplevel` or `zwlr_layer_surface_v1` overlay.
+#[derive(Clone, Debug)]
+pub enum ShellSurface {
+    Xdg(Window),
+    Layer(LayerSurface),
+}
+
+impl ShellSurface {
+    #[inline]
+    pub fn wl_surface(&self) -> &WlSurface {
+        match self {
+            Self::Xdg(w) => w.wl_surface(),
+            Self::Layer(l) => l.wl_surface(),
+        }
+    }
+
+    #[inline]
+    pub fn commit(&self) {
+        match self {
+            Self::Xdg(w) => w.commit(),
+            Self::Layer(l) => l.commit(),
+        }
+    }
+
+    #[inline]
+    pub fn set_buffer_scale(&self, scale: u32) {
+        match self {
+            Self::Xdg(w) => {
+                let _ = w.set_buffer_scale(scale);
+            },
+            Self::Layer(l) => {
+                let _ = l.set_buffer_scale(scale);
+            },
+        }
+    }
+
+    #[inline]
+    pub fn xdg(&self) -> Option<&Window> {
+        match self {
+            Self::Xdg(w) => Some(w),
+            Self::Layer(_) => None,
+        }
+    }
+
+    #[inline]
+    pub fn layer(&self) -> Option<&LayerSurface> {
+        match self {
+            Self::Xdg(_) => None,
+            Self::Layer(l) => Some(l),
+        }
+    }
+}
 
 /// The state of the window which is being updated from the [`WinitState`].
 pub struct WindowState {
@@ -151,8 +208,15 @@ pub struct WindowState {
     /// The value is the serial of the event triggered moved.
     has_pending_move: Option<u32>,
 
-    /// The underlying SCTK window.
-    pub window: Window,
+    layer_configured: bool,
+    layer_position: LogicalPosition<i32>,
+    layer_visible: bool,
+    last_pointer_pos: Option<(f64, f64)>,
+    pointer_pressed_pos: Option<(f64, f64)>,
+    layer_drag_origin: Option<(f64, f64)>,
+
+    /// The underlying SCTK shell surface.
+    pub window: ShellSurface,
 
     // NOTE: The spec says that destroying parent(`window` in our case), will unmap the
     // subsurfaces. Thus to achieve atomic unmap of the client, drop the decorations
@@ -169,7 +233,7 @@ impl WindowState {
         queue_handle: &QueueHandle<WinitState>,
         winit_state: &WinitState,
         initial_size: Size,
-        window: Window,
+        window: ShellSurface,
         theme: Option<Theme>,
     ) -> Self {
         let compositor = winit_state.compositor_state.clone();
@@ -219,6 +283,12 @@ impl WindowState {
             title: String::default(),
             transparent: false,
             viewport,
+            layer_configured: false,
+            layer_position: LogicalPosition::new(0, 0),
+            layer_visible: true,
+            last_pointer_pos: None,
+            pointer_pressed_pos: None,
+            layer_drag_origin: None,
             window,
         }
     }
@@ -275,13 +345,13 @@ impl WindowState {
             self.stateless_size = self.size;
         }
 
-        if let Some(subcompositor) = subcompositor.as_ref().filter(|_| {
+        if let Some((xdg, subcompositor)) = self.window.xdg().zip(subcompositor.as_ref()).filter(|_| {
             configure.decoration_mode == DecorationMode::Client
                 && self.frame.is_none()
                 && !self.csd_fails
         }) {
             match WinitFrame::new(
-                &self.window,
+                xdg,
                 shm,
                 #[cfg(feature = "sctk-adwaita")]
                 self.compositor.clone(),
@@ -402,6 +472,24 @@ impl WindowState {
         }
     }
 
+    pub fn configure_layer(&mut self, configure: LayerSurfaceConfigure) -> bool {
+        if let Some(initial_size) = self.initial_size.take() {
+            self.size = initial_size.to_logical(self.scale_factor());
+            self.stateless_size = self.size;
+        }
+        let width = NonZeroU32::new(configure.new_size.0).map_or(self.size.width, |w| w.get());
+        let height = NonZeroU32::new(configure.new_size.1).map_or(self.size.height, |h| h.get());
+        let new_size: LogicalSize<u32> = (width.max(1), height.max(1)).into();
+        let first = !self.layer_configured;
+        self.layer_configured = true;
+        if first || new_size != self.inner_size() {
+            self.resize(new_size);
+            true
+        } else {
+            false
+        }
+    }
+
     /// Compute the bounds for the inner size of the surface.
     fn inner_size_bounds(
         &self,
@@ -430,7 +518,8 @@ impl WindowState {
 
     /// Start interacting drag resize.
     pub fn drag_resize_window(&self, direction: ResizeDirection) -> Result<(), ExternalError> {
-        let xdg_toplevel = self.window.xdg_toplevel();
+        let Some(xdg) = self.window.xdg() else { return Ok(()) };
+        let xdg_toplevel = xdg.xdg_toplevel();
 
         // TODO(kchibisov) handle touch serials.
         self.apply_on_pointer(|_, data| {
@@ -443,14 +532,21 @@ impl WindowState {
     }
 
     /// Start the window drag.
-    pub fn drag_window(&self) -> Result<(), ExternalError> {
-        let xdg_toplevel = self.window.xdg_toplevel();
-        // TODO(kchibisov) handle touch serials.
-        self.apply_on_pointer(|_, data| {
-            let serial = data.latest_button_serial();
-            let seat = data.seat();
-            xdg_toplevel._move(seat, serial);
-        });
+    pub fn drag_window(&mut self) -> Result<(), ExternalError> {
+        if let Some(xdg) = self.window.xdg() {
+            let xdg_toplevel = xdg.xdg_toplevel();
+            // TODO(kchibisov) handle touch serials.
+            self.apply_on_pointer(|_, data| {
+                let serial = data.latest_button_serial();
+                let seat = data.seat();
+                xdg_toplevel._move(seat, serial);
+            });
+        } else if self.window.layer().is_some() {
+            self.layer_drag_origin = self.pointer_pressed_pos.or(self.last_pointer_pos);
+            if let Some(pos) = self.last_pointer_pos {
+                self.note_pointer_pos(pos);
+            }
+        }
 
         Ok(())
     }
@@ -467,10 +563,12 @@ impl WindowState {
         window_id: WindowId,
         updates: &mut Vec<WindowCompositorUpdate>,
     ) -> Option<bool> {
-        match self.frame.as_mut()?.on_click(timestamp, click, pressed)? {
-            FrameAction::Minimize => self.window.set_minimized(),
-            FrameAction::Maximize => self.window.set_maximized(),
-            FrameAction::UnMaximize => self.window.unset_maximized(),
+        let action = self.frame.as_mut()?.on_click(timestamp, click, pressed)?;
+        let xdg = self.window.xdg()?;
+        match action {
+            FrameAction::Minimize => xdg.set_minimized(),
+            FrameAction::Maximize => xdg.set_maximized(),
+            FrameAction::UnMaximize => xdg.unset_maximized(),
             FrameAction::Close => WinitState::queue_close(updates, window_id),
             FrameAction::Move => self.has_pending_move = Some(serial),
             FrameAction::Resize(edge) => {
@@ -486,9 +584,9 @@ impl WindowState {
                     ResizeEdge::BottomRight => XdgResizeEdge::BottomRight,
                     _ => return None,
                 };
-                self.window.resize(seat, serial, edge);
+                xdg.resize(seat, serial, edge);
             },
-            FrameAction::ShowMenu(x, y) => self.window.show_window_menu(seat, serial, (x, y)),
+            FrameAction::ShowMenu(x, y) => xdg.show_window_menu(seat, serial, (x, y)),
             _ => (),
         };
 
@@ -517,8 +615,8 @@ impl WindowState {
             let cursor = frame.click_point_moved(timestamp, &surface.id(), x, y);
             // If we have a cursor change, that means that cursor is over the decorations,
             // so try to apply move.
-            if let Some(serial) = cursor.is_some().then_some(serial).flatten() {
-                self.window.move_(seat, serial);
+            if let Some((serial, xdg)) = cursor.is_some().then_some(serial).flatten().zip(self.window.xdg()) {
+                xdg.move_(seat, serial);
                 None
             } else {
                 cursor
@@ -564,6 +662,7 @@ impl WindowState {
     #[inline]
     pub fn has_focus(&self) -> bool {
         !self.seat_focus.is_empty()
+            || (self.window.layer().is_some() && self.last_pointer_pos.is_some())
     }
 
     /// Whether the IME is allowed.
@@ -581,7 +680,7 @@ impl WindowState {
     /// Whether the window received initial configure event from the compositor.
     #[inline]
     pub fn is_configured(&self) -> bool {
-        self.last_configure.is_some()
+        self.last_configure.is_some() || self.layer_configured
     }
 
     #[inline]
@@ -704,13 +803,17 @@ impl WindowState {
         // Reload the hint.
         self.reload_transparency_hint();
 
-        // Set the window geometry.
-        self.window.xdg_surface().set_window_geometry(
-            x,
-            y,
-            outer_size.width as i32,
-            outer_size.height as i32,
-        );
+        // Set the window geometry (or layer surface size).
+        if let Some(xdg) = self.window.xdg() {
+            xdg.xdg_surface().set_window_geometry(
+                x,
+                y,
+                outer_size.width as i32,
+                outer_size.height as i32,
+            );
+        } else if let Some(layer) = self.window.layer() {
+            layer.set_size(self.size.width.max(1), self.size.height.max(1));
+        }
 
         // Update the target viewport, this is used if and only if fractional scaling is in use.
         if let Some(viewport) = self.viewport.as_ref() {
@@ -826,7 +929,9 @@ impl WindowState {
             .unwrap_or(size);
 
         self.min_inner_size = size;
-        self.window.set_min_size(Some(size.into()));
+        if let Some(xdg) = self.window.xdg() {
+            xdg.set_min_size(Some(size.into()));
+        }
     }
 
     /// Set maximum inner window size.
@@ -839,7 +944,9 @@ impl WindowState {
         });
 
         self.max_inner_size = size;
-        self.window.set_max_size(size.map(Into::into));
+        if let Some(xdg) = self.window.xdg() {
+            xdg.set_max_size(size.map(Into::into));
+        }
     }
 
     /// Set the CSD theme.
@@ -932,11 +1039,12 @@ impl WindowState {
     }
 
     pub fn show_window_menu(&self, position: LogicalPosition<u32>) {
+        let Some(xdg) = self.window.xdg() else { return };
         // TODO(kchibisov) handle touch serials.
         self.apply_on_pointer(|_, data| {
             let serial = data.latest_button_serial();
             let seat = data.seat();
-            self.window.show_window_menu(seat, serial, position.into());
+            xdg.show_window_menu(seat, serial, position.into());
         });
     }
 
@@ -987,13 +1095,15 @@ impl WindowState {
 
         self.decorate = decorate;
 
-        match self.last_configure.as_ref().map(|configure| configure.decoration_mode) {
-            Some(DecorationMode::Server) if !self.decorate => {
-                // To disable decorations we should request client and hide the frame.
-                self.window.request_decoration_mode(Some(DecorationMode::Client))
-            },
-            _ if self.decorate => self.window.request_decoration_mode(Some(DecorationMode::Server)),
-            _ => (),
+        if let Some(xdg) = self.window.xdg() {
+            match self.last_configure.as_ref().map(|configure| configure.decoration_mode) {
+                Some(DecorationMode::Server) if !self.decorate => {
+                    // To disable decorations we should request client and hide the frame.
+                    xdg.request_decoration_mode(Some(DecorationMode::Client))
+                },
+                _ if self.decorate => xdg.request_decoration_mode(Some(DecorationMode::Server)),
+                _ => (),
+            }
         }
 
         if let Some(frame) = self.frame.as_mut() {
@@ -1113,7 +1223,9 @@ impl WindowState {
             frame.set_title(&title);
         }
 
-        self.window.set_title(&title);
+        if let Some(xdg) = self.window.xdg() {
+            xdg.set_title(&title);
+        }
         self.title = title;
     }
 
@@ -1144,6 +1256,88 @@ impl WindowState {
     #[inline]
     pub fn title(&self) -> &str {
         &self.title
+    }
+
+    fn apply_layer_margin(&self) {
+        if let Some(layer) = self.window.layer() {
+            if self.layer_visible {
+                layer.set_margin(self.layer_position.y, 0, 0, self.layer_position.x);
+            } else {
+                layer.set_margin(HIDDEN_LAYER_MARGIN, 0, 0, HIDDEN_LAYER_MARGIN);
+            }
+        }
+    }
+
+    pub fn set_outer_position(&mut self, position: Position) -> bool {
+        let Some(_) = self.window.layer() else { return false };
+        if self.layer_drag_origin.is_some() {
+            return false;
+        }
+        let pos: LogicalPosition<i32> = position.to_logical(self.scale_factor());
+        if self.layer_position == pos {
+            return false;
+        }
+        self.layer_position = pos;
+        self.apply_layer_margin();
+        if self.layer_configured {
+            self.window.commit();
+        }
+        true
+    }
+
+    pub fn outer_position(&self) -> Result<PhysicalPosition<i32>, NotSupportedError> {
+        if self.window.layer().is_some() {
+            Ok(self.layer_position.to_physical(self.scale_factor()))
+        } else {
+            Err(NotSupportedError::new())
+        }
+    }
+
+    pub fn set_visible(&mut self, visible: bool) -> bool {
+        let Some(_) = self.window.layer() else { return false };
+        if self.layer_visible == visible {
+            return false;
+        }
+        self.layer_visible = visible;
+        self.apply_layer_margin();
+        if self.layer_configured {
+            self.window.commit();
+        }
+        true
+    }
+
+    pub fn is_visible(&self) -> Option<bool> {
+        self.window.layer().map(|_| self.layer_visible)
+    }
+
+    pub fn note_pointer_pos(&mut self, pos: (f64, f64)) -> bool {
+        self.last_pointer_pos = Some(pos);
+        let Some((ox, oy)) = self.layer_drag_origin else { return false };
+        let dx = (pos.0 - ox).round() as i32;
+        let dy = (pos.1 - oy).round() as i32;
+        if dx == 0 && dy == 0 {
+            return false;
+        }
+        self.layer_position.x += dx;
+        self.layer_position.y += dy;
+        self.apply_layer_margin();
+        if self.layer_configured {
+            self.window.commit();
+        }
+        true
+    }
+
+    pub fn note_pointer_press(&mut self, pos: (f64, f64)) {
+        self.last_pointer_pos = Some(pos);
+        self.pointer_pressed_pos = Some(pos);
+    }
+
+    pub fn end_layer_drag(&mut self, clear_pointer: bool) -> bool {
+        if clear_pointer {
+            self.last_pointer_pos = None;
+        }
+        self.pointer_pressed_pos = None;
+        self.layer_drag_origin.take().is_some()
     }
 }
 

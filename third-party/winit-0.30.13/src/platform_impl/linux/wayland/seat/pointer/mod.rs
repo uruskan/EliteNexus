@@ -129,6 +129,7 @@ impl PointerHandler for WinitState {
                         .push_window_event(WindowEvent::CursorEntered { device_id }, window_id);
 
                     window.pointer_entered(Arc::downgrade(themed_pointer));
+                    window.note_pointer_pos(event.position);
 
                     // Set the currently focused surface.
                     pointer.winit_data().inner.lock().unwrap().surface = Some(window_id);
@@ -139,6 +140,11 @@ impl PointerHandler for WinitState {
                     );
                 },
                 PointerEventKind::Leave { .. } => {
+                    if window.end_layer_drag(true) {
+                        if let Some(req) = self.window_requests.get_mut().get(&window_id) {
+                            req.redraw_requested.store(true, std::sync::atomic::Ordering::Relaxed);
+                        }
+                    }
                     window.pointer_left(Arc::downgrade(themed_pointer));
 
                     // Remove the active surface.
@@ -148,6 +154,11 @@ impl PointerHandler for WinitState {
                         .push_window_event(WindowEvent::CursorLeft { device_id }, window_id);
                 },
                 PointerEventKind::Motion { .. } => {
+                    if window.note_pointer_pos(event.position) {
+                        if let Some(req) = self.window_requests.get_mut().get(&window_id) {
+                            req.redraw_requested.store(true, std::sync::atomic::Ordering::Relaxed);
+                        }
+                    }
                     self.events_sink.push_window_event(
                         WindowEvent::CursorMoved { device_id, position },
                         window_id,
@@ -160,8 +171,14 @@ impl PointerHandler for WinitState {
 
                     let button = wayland_button_to_winit(button);
                     let state = if matches!(kind, PointerEventKind::Press { .. }) {
+                        window.note_pointer_press(event.position);
                         ElementState::Pressed
                     } else {
+                        if window.end_layer_drag(false) {
+                            if let Some(req) = self.window_requests.get_mut().get(&window_id) {
+                                req.redraw_requested.store(true, std::sync::atomic::Ordering::Relaxed);
+                            }
+                        }
                         ElementState::Released
                     };
                     self.events_sink.push_window_event(
