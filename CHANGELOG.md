@@ -26,6 +26,11 @@ the summary it opens with (the lines before its first group), with a link to the
   ID, which Inara wants from accounts with that protection. The check now carries them, from your journals, and waits
   until they are known; the Inara section says so while it waits. **Check again** retries a rejected check too,
   within Inara's request spacing and rate limit.
+- **"Jumping to" that stayed after the jump** (GitHub issue #35, reported by zykzv8bmpz-blip): the overlay could keep
+  saying "Jumping to" through supercruise and up to docking, and the Dashboard "In hyperspace", until the next jump
+  ended. The game's status file can still carry its jump flag after the journal has recorded the arrival, and Elite
+  Nexus then took that for a new jump with nothing to end it. Whether you are in hyperspace now comes from the
+  journal alone: from the start of a hyperspace jump to the arrival. Entering supercruise is never shown as a jump.
 
 ## [0.9.0-beta.2] - 2026-12-05
 

@@ -300,9 +300,9 @@ impl Location {
         self.multicrew = st.has2(flags2::IN_MULTICREW);
         self.lat_lon = st.lat_lon();
         self.destination = st.destination.clone();
-        if st.has(flags::FSD_JUMP) {
-            self.hyperspace = true;
-        }
+        // `hyperspace` is the journal's alone (`StartJump` of a hyperspace jump until the arrival). Status.json's jump
+        // flag used to set it too, and nothing but the next arrival took it back: a Status.json still carrying the flag
+        // after the arrival was written left the commander "in hyperspace" through supercruise and up to docking.
     }
 
     pub fn vehicle_label(&self) -> &'static str {

@@ -131,7 +131,9 @@ impl Context {
 }
 
 /// The activity Status.json's flags describe. `hyperspace` is the journal's say (`StartJump` until the arrival),
-/// which a Status.json written just before the jump doesn't have yet.
+/// which a Status.json written just before the jump doesn't have yet. Status.json's own jump flag isn't asked: the
+/// journal knows which kind of jump it is and when it ended, and a Status.json written around the arrival may still
+/// carry the flag.
 pub fn from_status(st: &Status, hyperspace: bool, vehicle: Vehicle) -> Activity {
     if !st.is_in_game() {
         return Activity::NotInGame;
@@ -139,7 +141,7 @@ pub fn from_status(st: &Status, hyperspace: bool, vehicle: Vehicle) -> Activity 
     if st.has(flags::DOCKED) || st.has2(flags2::ON_FOOT_IN_STATION | flags2::ON_FOOT_IN_HANGAR | flags2::ON_FOOT_SOCIAL_SPACE) {
         return Activity::Docked;
     }
-    if hyperspace || st.has(flags::FSD_JUMP) {
+    if hyperspace {
         return Activity::Hyperspace;
     }
     if st.has2(flags2::FSD_HYPERDRIVE_CHARGING) {
@@ -320,6 +322,37 @@ mod tests {
         feed(&mut m, &[r#"{ "timestamp":"2026-10-25T10:11:30Z", "event":"FSDJump", "StarSystem":"Beta", "SystemAddress":200, "StarPos":[10.0,0.0,0.0], "Population":0, "JumpDist":10.0, "FuelUsed":1.0, "FuelLevel":63.0 }"#]);
         status(&mut m, SHIP | flags::SUPERCRUISE, 0, "");
         assert_eq!(activity(&m), Activity::Supercruise, "arrived");
+    }
+
+    #[test]
+    fn a_status_file_still_flagged_after_the_arrival_is_not_hyperspace() {
+        let mut m = logged_in();
+        feed(&mut m, &[
+            r#"{ "timestamp":"2026-10-25T10:11:00Z", "event":"StartJump", "JumpType":"Hyperspace", "StarSystem":"Beta", "SystemAddress":200, "StarClass":"K" }"#,
+            r#"{ "timestamp":"2026-10-25T10:11:30Z", "event":"FSDJump", "StarSystem":"Beta", "SystemAddress":200, "StarPos":[10.0,0.0,0.0], "Population":0, "JumpDist":10.0, "FuelUsed":1.0, "FuelLevel":63.0 }"#,
+        ]);
+        // The game wrote the arrival first and Status.json, its jump flag still set, a moment later.
+        status(&mut m, SHIP | flags::SUPERCRUISE | flags::FSD_JUMP, 0, "");
+        assert_eq!(activity(&m), Activity::Supercruise, "the journal says the jump is over");
+        status(&mut m, SHIP | flags::SUPERCRUISE, 0, "");
+        let gs = m.active().expect("commander");
+        assert!(!gs.location.hyperspace, "and nothing keeps it for the supercruise that follows");
+        assert_eq!(gs.jumping_to(), None);
+        assert_eq!(activity(&m), Activity::Supercruise);
+        status(&mut m, SHIP, 0, "");
+        assert_eq!(activity(&m), Activity::Space, "dropped out by the station");
+    }
+
+    #[test]
+    fn entering_supercruise_is_not_a_hyperspace_jump() {
+        let mut m = logged_in();
+        feed(&mut m, &[r#"{ "timestamp":"2026-10-25T10:11:00Z", "event":"StartJump", "JumpType":"Supercruise" }"#]);
+        status(&mut m, SHIP | flags::FSD_JUMP, 0, "");
+        assert_eq!(activity(&m), Activity::Space, "whatever the flag says during the countdown");
+        feed(&mut m, &[r#"{ "timestamp":"2026-10-25T10:11:05Z", "event":"SupercruiseEntry", "StarSystem":"Alpha", "SystemAddress":100 }"#]);
+        status(&mut m, SHIP | flags::SUPERCRUISE, 0, "");
+        assert_eq!(activity(&m), Activity::Supercruise);
+        assert!(!m.active().expect("commander").location.hyperspace);
     }
 
     #[test]
