@@ -142,10 +142,12 @@ What it shows depends on what you're doing:
 * **Next jump**: in supercruise with a route, the next star and whether you can scoop it, and the jumps left with
   the straight-line distance to where the route ends ("Scoopable · 12 jumps · 231 ly"). It opens while the FSD
   charges a hyperspace jump, in hyperspace (the star you're arriving at) and in the galaxy map: the next system's
-  name (on your clipboard when "copy next system" is on), the next neutron star on the route, your fuel, and the
-  route's last system with how far it is ("Orrere · 23.4 ly away", or "Last jump of the route"). The route is the
+  name (on your clipboard when "copy next system" is on), the next neutron star on the route, your fuel, the two stops
+  after it, each with its star and whether you can scoop it, and the route's last system with how far it is ("Orrere
+  · 23.4 ly away", "End of the route" when it's the last stop listed, or "Last jump of the route"). The route is the
   one plotted in the galaxy map, or one planned on Navigation; a planned stop Spansh gave no position for shows
-  without a distance.
+  without a distance, one it gave no star for says "Star not known", and one several jumps on says how many. When the
+  FSD targets a system off the route, the stops after it aren't listed: the route doesn't say what comes next.
 * **Arrival**: it opens for five seconds when you arrive somewhere worth it (a body worth at least the high-value
   setting, biology, an Earth-like, water or ammonia world, or a first discovery) and stays open while the FSS, system
   map or orrery is; then it settles to the bodies with biology and what the system is worth once mapped.

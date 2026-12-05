@@ -186,6 +186,8 @@ pub enum Row {
     Header { lead: Option<Glyph>, top: Span, bottom: Span, right: Vec<Vec<Piece>> },
     /// Groups of pieces spread across the row: the first at the left, the last at the right.
     Spread(Vec<Vec<Piece>>),
+    /// A short list: lines like [`Row::Spread`], closer together.
+    Lines(Vec<Vec<Vec<Piece>>>),
     /// Small capsules (the genera on a body); done ones dimmed.
     Chips(Vec<Chip>),
     /// A radar dial, lines beside it, and a ring of progress (done, of).
@@ -295,6 +297,23 @@ pub struct Jump {
     pub arriving: Option<(String, String)>,
     /// Where the route ends, when it's known.
     pub destination: Option<Destination>,
+    /// The route's stops after the next one, at most [`AHEAD`]; empty when the FSD's target isn't on the route.
+    pub ahead: Vec<Stop>,
+}
+
+/// The stops after the next one the open island lists: the next three jumps in all.
+const AHEAD: usize = 2;
+
+/// A stop further along the route.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stop {
+    pub system: String,
+    /// Empty when the route doesn't say (a planned stop Spansh gave no star for).
+    pub star_class: String,
+    /// Whether its star can be scooped, when known: the route's own say, or from its class.
+    pub scoopable: Option<bool>,
+    /// Jumps to it from the stop before (a neutron route's stops can be several apart).
+    pub jumps: u32,
 }
 
 /// The route's last system, and how far it is.
@@ -529,6 +548,19 @@ fn read_jump(gs: &GameState, src: &Sources<'_>) -> Option<Jump> {
         system: s.to_string(),
         tenths_ly: pos.zip(loc.star_pos).map(|(a, b)| (nexus_model::location::distance(a, b) * 10.0).round().clamp(0.0, f64::from(u32::MAX)) as u32),
     });
+    let stops: Vec<Stop> = match src.route {
+        Some(p) => p
+            .remaining()
+            .iter()
+            .take(32)
+            .map(|w| {
+                let class = w.star_class.clone().unwrap_or_default();
+                Stop { scoopable: w.scoopable.or_else(|| (!class.is_empty()).then(|| is_scoopable(&class))), star_class: class, system: w.system.clone(), jumps: w.jumps.max(1) }
+            })
+            .collect(),
+        None => gs.route_remaining().iter().take(32).map(|h| Stop { system: h.star_system.clone(), scoopable: (!h.star_class.is_empty()).then(|| is_scoopable(&h.star_class)), star_class: h.star_class.clone(), jumps: 1 }).collect(),
+    };
+    let ahead = ahead_of(&stops, &system);
     Some(Jump {
         on_clipboard: src.auto_copy && next.is_some_and(|(s, _)| s.eq_ignore_ascii_case(&system)),
         jumps_left: (jumps > 0).then_some(jumps).or_else(|| fsd.and_then(|t| t.remaining_jumps)),
@@ -538,7 +570,17 @@ fn read_jump(gs: &GameState, src: &Sources<'_>) -> Option<Jump> {
         fuel,
         arriving,
         destination,
+        ahead,
     })
+}
+
+/// The stops after `next` on the route, at most [`AHEAD`]: none when `next` (the FSD's target) isn't on it, since the
+/// route then says nothing about what comes after it.
+fn ahead_of(stops: &[Stop], next: &str) -> Vec<Stop> {
+    match stops.iter().position(|s| s.system.eq_ignore_ascii_case(next)) {
+        Some(i) => stops.iter().skip(i + 1).take(AHEAD).cloned().collect(),
+        None => Vec::new(),
+    }
 }
 
 /// A distance in light years: "9.8 ly", "231 ly", "1,234 ly".
@@ -1118,12 +1160,18 @@ fn jump_card(j: &Jump, c: &Context) -> Card {
     if !spread.is_empty() {
         rows.push(Row::Spread(spread));
     }
+    // The stops after this one, when the header shows the route's next stop (in hyperspace, the one being jumped to).
+    let ahead: &[Stop] = if system.eq_ignore_ascii_case(&j.system) { &j.ahead } else { &[] };
+    if !ahead.is_empty() {
+        rows.push(Row::Lines(ahead.iter().map(stop_line).collect()));
+    }
     // Where the route ends, and how far that is. A planned stop can be several jumps (a neutron route's): only one jump
-    // left makes it the last jump.
+    // left makes it the last jump. Listed just above, it isn't named twice.
     if let Some(d) = &j.destination {
         let name = match (d.system.eq_ignore_ascii_case(system), j.jumps_left) {
             (true, Some(1)) => "Last jump of the route".to_string(),
             (true, _) => "Last stop of the route".to_string(),
+            (false, _) if ahead.last().is_some_and(|s| s.system.eq_ignore_ascii_case(&d.system)) => "End of the route".to_string(),
             (false, _) => d.system.clone(),
         };
         let mut groups = vec![vec![Piece::Glyph(icon(glyph::FLAG_CHECKERED, Tint::Dim, 16)), text(name, Style::Label, Tint::White)]];
@@ -1133,6 +1181,30 @@ fn jump_card(j: &Jump, c: &Context) -> Card {
         rows.push(Row::Spread(groups));
     }
     Card { moment: Moment::NextJump, compact, expanded: Some(Expanded { rows }) }
+}
+
+/// What a stop's star means for the jump: from its class, else the route's word on scooping, else that it isn't known
+/// (never "Not scoopable" for a star the route doesn't name).
+fn stop_word(s: &Stop) -> (&'static str, Tint) {
+    match (s.star_class.is_empty(), s.scoopable) {
+        (false, _) => star_word(&s.star_class),
+        (true, Some(true)) => ("Scoopable", Tint::Green),
+        (true, Some(false)) => ("Not scoopable", Tint::Yellow),
+        (true, None) => ("Star not known", Tint::Dim),
+    }
+}
+
+/// A stop further along the route: its star, its name, and whether it can be scooped; a stop several jumps on says how
+/// many.
+fn stop_line(s: &Stop) -> Vec<Vec<Piece>> {
+    let mark = if s.star_class.is_empty() { Glyph::Dot { tint: Tint::Dim, hollow: true } } else { Glyph::Star { class: s.star_class.clone(), size: 18 } };
+    let (word, tint) = stop_word(s);
+    let mut right = Vec::new();
+    if s.jumps > 1 {
+        right.push(text(format!("{} ·", plural(s.jumps, "jump", "jumps")), Style::Caption, Tint::Dim));
+    }
+    right.push(text(word, Style::Label, tint));
+    vec![vec![Piece::Glyph(mark), text(s.system.clone(), Style::Label, Tint::White)], right]
 }
 
 fn fuel_tint(pct: u8) -> Tint {
@@ -1474,7 +1546,7 @@ fn alert_card(a: &Alert) -> Card {
 // Demo moments (`--overlay <moment>`)
 
 /// The moments `--overlay` shows with sample data.
-pub const DEMOS: &[&str] = &["jump", "hyperspace", "arrival", "approach", "sampling", "close", "mining", "trade", "docking", "docked", "carrier", "cooldown", "two", "two-cooldown", "alert", "quiet"];
+pub const DEMOS: &[&str] = &["jump", "hyperspace", "route", "arrival", "approach", "sampling", "close", "mining", "trade", "docking", "docked", "carrier", "cooldown", "two", "two-cooldown", "alert", "quiet"];
 
 /// A moment with sample data, compact and expanded: what `--overlay <name>` shows. None for an unknown name.
 pub fn demo(name: &str) -> Option<(IslandView, IslandView)> {
@@ -1488,6 +1560,26 @@ pub fn demo(name: &str) -> Option<(IslandView, IslandView)> {
         on_clipboard: true,
         arriving: Some(("Pru Aescs NC-M d7-192".into(), "K".into())),
         destination: Some(Destination { system: "Colonia".into(), tenths_ly: Some(12_841) }),
+        ahead: vec![
+            Stop { system: "Pru Aescs MX-K d8-37".into(), star_class: "T".into(), scoopable: Some(false), jumps: 1 },
+            Stop { system: "Pru Aescs QS-J d9-311".into(), star_class: "F".into(), scoopable: Some(true), jumps: 1 },
+        ],
+    };
+    // A planned neutron route near its end: long names, a stop several jumps on, one whose star Spansh didn't give, and
+    // the last of them where the route ends.
+    let route = Jump {
+        system: "Blae Drye SG-Y d1-1234".into(),
+        star_class: "N".into(),
+        jumps_left: Some(9),
+        neutron_in: Some(1),
+        fuel: Some(22),
+        on_clipboard: false,
+        arriving: None,
+        destination: Some(Destination { system: "Eol Prou PC-K c9-4321 Sector Far Away".into(), tenths_ly: Some(2_046) }),
+        ahead: vec![
+            Stop { system: "Swoilz KM-W f1-1234 Sector Long Name AB-C".into(), star_class: String::new(), scoopable: None, jumps: 4 },
+            Stop { system: "Eol Prou PC-K c9-4321 Sector Far Away".into(), star_class: "M".into(), scoopable: Some(true), jumps: 4 },
+        ],
     };
     let sampling = |far: bool| {
         let marks = vec![
@@ -1513,7 +1605,9 @@ pub fn demo(name: &str) -> Option<(IslandView, IslandView)> {
     let carrier = CarrierJump { to: "Colonia".into(), departs: now + 7 * 60 + 42, ready: now + 12 * 60 + 42, cooling: false, estimated: true };
     let card = match name {
         "jump" => jump_card(&jump, &in_game(Activity::Supercruise)),
-        "hyperspace" => jump_card(&jump, &in_game(Activity::Hyperspace)),        "arrival" => arrival_card(&Arrival {
+        "hyperspace" => jump_card(&jump, &in_game(Activity::Hyperspace)),
+        "route" => jump_card(&route, &in_game(Activity::Supercruise)),
+        "arrival" => arrival_card(&Arrival {
             system_address: 1,
             system: "Brestla AB-C d1-23".into(),
             scanned: 19,
@@ -1622,7 +1716,40 @@ mod tests {
     }
 
     fn jump() -> Jump {
-        Jump { system: "Beta".into(), star_class: "K".into(), jumps_left: Some(12), neutron_in: Some(3), fuel: Some(78), on_clipboard: true, arriving: Some(("Beta".into(), "K".into())), destination: None }
+        Jump { system: "Beta".into(), star_class: "K".into(), jumps_left: Some(12), neutron_in: Some(3), fuel: Some(78), on_clipboard: true, arriving: Some(("Beta".into(), "K".into())), destination: None, ahead: Vec::new() }
+    }
+
+    /// Alvarrune, forum #54: "For ship, next jump name, distance, star type (fuel or not) · Ideally next couple of
+    /// jumps".
+    #[test]
+    fn the_open_island_lists_the_next_couple_of_jumps() {
+        use nexus_journal::companion::RouteHop;
+        let hop = |name: &str, addr: u64, x: f64, class: &str| RouteHop { star_system: name.into(), system_address: addr, star_pos: [x, 0.0, 0.0], star_class: class.into() };
+        let mut gs = GameState::default();
+        gs.location.system = "Leesti".into();
+        gs.location.system_address = 1;
+        gs.location.star_pos = Some([0.0, 0.0, 0.0]);
+        gs.nav_route = vec![hop("Leesti", 1, 0.0, "K"), hop("Uszaa", 2, 14.0, "K"), hop("Orrere", 3, 23.0, "T"), hop("Diso", 4, 30.0, "DA"), hop("Lave", 5, 40.0, "G")];
+        let mining = MiningPrefs::default();
+        let src = Sources { route: None, pins: &[], mining: &mining, auto_copy: false, high_value: 1_000_000, now: 0 };
+        let j = read_jump(&gs, &src).expect("a route");
+        assert_eq!(j.ahead.iter().map(|s| s.system.as_str()).collect::<Vec<_>>(), ["Orrere", "Diso"], "two after the next one");
+        let card = jump_card(&j, &ctx(Activity::ChargingJump));
+        let rows = &card.expanded.as_ref().expect("open").rows;
+        let Some(Row::Lines(lines)) = rows.get(2) else { panic!("the stops after it: {rows:?}") };
+        let said: Vec<Vec<String>> = lines.iter().map(|l| l.iter().map(|g| words(g)).collect()).collect();
+        assert_eq!(said, [["Orrere", "Not scoopable"], ["Diso", "White dwarf"]]);
+        // The FSD targets a system off the route: the route says nothing about what comes after it.
+        gs.location.fsd_target = Some(nexus_model::location::FsdTarget { name: "Achenar".into(), system_address: 99, star_class: "B".into(), remaining_jumps: None });
+        assert!(read_jump(&gs, &src).expect("a target").ahead.is_empty());
+        // A planned stop with no star given isn't called "Not scoopable", and one several jumps on says so; the last one
+        // listed being the route's end, the end isn't named twice.
+        let planned = Stop { system: "Far".into(), star_class: String::new(), scoopable: None, jumps: 4 };
+        assert_eq!(stop_line(&planned).iter().map(|g| words(g)).collect::<Vec<_>>(), ["Far", "4 jumps · Star not known"]);
+        let near_end = Jump { ahead: vec![planned], destination: Some(Destination { system: "Far".into(), tenths_ly: Some(500) }), ..jump() };
+        let card = jump_card(&near_end, &ctx(Activity::Supercruise));
+        let Some(Row::Spread(groups)) = card.expanded.as_ref().and_then(|e| e.rows.last()) else { panic!("the destination row") };
+        assert_eq!(groups.iter().map(|g| words(g)).collect::<Vec<_>>(), ["End of the route", "50.0 ly away"]);
     }
 
     fn sampling(stage: u8, nearest: u32) -> Sampling {
@@ -1998,7 +2125,10 @@ mod tests {
         i.context.focus = GuiFocus::GalaxyMap;
         let v = r.view(&i, false, 1.0);
         let Some(Row::Spread(groups)) = v.expanded.as_ref().and_then(|e| e.rows.last()) else { panic!("the destination row") };
-        assert_eq!(groups.iter().map(|g| words(g)).collect::<Vec<_>>(), ["Orrere", "23.4 ly away"]);
+        assert_eq!(groups.iter().map(|g| words(g)).collect::<Vec<_>>(), ["End of the route", "23.4 ly away"], "Orrere is listed just above it");
+        let alone = jump_card(&Jump { ahead: Vec::new(), ..j.clone() }, &i.context);
+        let Some(Row::Spread(groups)) = alone.expanded.as_ref().and_then(|e| e.rows.last()) else { panic!("the destination row") };
+        assert_eq!(groups.iter().map(|g| words(g)).collect::<Vec<_>>(), ["Orrere", "23.4 ly away"], "not listed: named");
         // The last jump: the row says so rather than naming the system twice.
         let last = Jump { system: "Orrere".into(), jumps_left: Some(1), ..j.clone() };
         let v = jump_card(&last, &i.context);

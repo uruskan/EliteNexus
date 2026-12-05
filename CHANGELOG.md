@@ -28,6 +28,11 @@ the summary it opens with (the lines before its first group), with a link to the
   small capsule says "Cooldown". The island opens for five seconds when the carrier jumps. The journal doesn't write
   the cooldown: the 5 minutes are the game's usual figure, and the open island says so. Counted from the departure
   because you weren't aboard ("≈"), it ends a little later, by however long the jump took.
+- **Overlay: the next jumps of the route** (asked for by Alvarrune on the Frontier Forums): open for the next jump
+  (charging, in hyperspace, in the galaxy map), the island lists the two stops after it too, each with its star and
+  whether you can scoop it, so you see the next three jumps. A planned stop with no star given says "Star not known"
+  rather than guessing, and one several jumps on (a neutron route's) says how many. The open island is a little taller
+  to fit them; VR's panel, which is shorter, leaves the list out.
 
 ### Fixed
 
