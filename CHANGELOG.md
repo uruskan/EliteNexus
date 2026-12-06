@@ -6,6 +6,27 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+### Changed
+
+- **Fleet › Plan a loadout is a map of the ship.** Every slot of the hull is a part you can tap: hardpoints under
+  the nose, utility mounts, core internals and bulkheads down the middle, optional internals on the wings, each sized
+  by its slot, with its class and rating, its engineering and a bar for the rating. The map is drawn from the hull's
+  slots, the same way for all 49 hulls; it isn't the real ship's shape, and a note on it says so until you close it.
+  A card beside the map shows the part you tapped: its ratings as buttons that each say what picking them gains or
+  costs, the modules that fit, and the engineering as plain picks (blueprints with what they gain, grade, roll,
+  experimental effect, engineers, materials, your module's real figures). **Same on the other N** plans the same
+  engineering for every module of that kind, and **Lightest (D)**, **Best (A)** and **As it was** fit all core
+  modules at once. Six figures stay in view under the map (jump range, speed, shields, armour, power, cost): point
+  at a choice and they show what it would do before you pick it; click one for its detail, which holds everything the
+  old panels did (Overview, Defence, Weapons, Power & heat, Travel, Compare). New: **Undo** and **Redo** (Ctrl+Z,
+  Ctrl+Y) step through your changes (a drag of a number is one step), and **Against** picks what every change is
+  measured from, Overview's differences too. Save, Share and Where to buy are in the row over the map; Where to buy
+  still searches in one click. The figures and their sums are unchanged. Two things work differently: a module you
+  swap in keeps the engineering planned for the one it replaces where the game offers that blueprint for it (another
+  rating of the same drive), with its experimental effect only where the new module takes it, instead of coming plain;
+  and other bulkheads drop the engineering planned for the old ones, while going back to the bulkheads the plan started
+  with brings theirs back.
+
 ## [0.9.0-beta.3] - 2026-12-06
 
 **The first things asked for since the beta began, and a second round of fixes.** The pages sit where they did, with

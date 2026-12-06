@@ -29,21 +29,26 @@ pub struct FleetUi {
     buy: BuyUi,
     plan: plan::PlanUi,
     /// Plan a loadout starts from the current ship (once, in a screenshot run), with engineering planned for its frame
-    /// shift drive (`plan_demo`), on one of its panels (`plan_panel`).
+    /// shift drive (`plan_demo`), with one of its figures' details open (`plan_panel`), or in a state no click of the
+    /// run's can make (`plan_state`: a card open, a choice held as if pointed at).
     plan_autostart: bool,
     plan_demo: bool,
     plan_panel: Option<String>,
+    plan_state: Option<String>,
 }
 
 impl FleetUi {
     /// `--tab buy` opens Where to buy; in a screenshot run it starts from the current ship's build
     /// and searches on the first frame. `--tab buy-one` searches for one module (a 6A frame shift
     /// drive) on the first frame. `--tab buy-build` opens A whole build, with nothing loaded.
-    /// `--tab plan` opens Plan a loadout with the current ship; `--tab plan-fsd` with its frame
-    /// shift drive's list open, scrolled to the window's bottom, and engineering planned for it; `--tab plan-new` at its start (a
-    /// hull, a ship, a saved build or a pasted build to start from, and every hull); `--tab plan-hull` with a new
-    /// Python; `--tab plan-defence`, `plan-weapons`, `plan-power`, `plan-travel`, `plan-compare` with the current ship
-    /// on that panel (Compare: beside the hull as a shipyard sells it; Weapons: against an Anaconda as sold).
+    /// `--tab plan` opens Plan a loadout with the current ship, as its map; `--tab plan-fsd` with its frame shift
+    /// drive's card open and engineering planned for it; `--tab plan-new` at its start (a hull, a ship, a saved build
+    /// or a pasted build to start from, and every hull); `--tab plan-hull` with a new Python, `plan-hull:<name>` with
+    /// any hull by a part of its name (`plan-hull:panther`); `--tab plan-overview`, `plan-defence`, `plan-weapons`,
+    /// `plan-power`, `plan-travel`, `plan-compare` with the current ship and that detail open in the map's place
+    /// (Compare: beside the hull as a shipyard sells it; Weapons: against an Anaconda as sold); `--tab plan-armour`,
+    /// `plan-weapon`, `plan-pick`, `plan-buy`, `plan-save`, `plan-preview`, `plan-same`, `plan-core`: the states of
+    /// `PlanUi::demo`.
     pub fn new(tab: Option<&str>, shot: bool) -> Self {
         let mut st = FleetUi::default();
         match tab.map(str::to_ascii_lowercase).as_deref() {
@@ -57,14 +62,19 @@ impl FleetUi {
                 st.plan_demo = true;
             }
             Some("plan-new") => st.tab = Tab::Plan,
-            Some(p @ ("plan-defence" | "plan-weapons" | "plan-power" | "plan-travel" | "plan-compare")) => {
+            Some(p @ ("plan-overview" | "plan-defence" | "plan-weapons" | "plan-power" | "plan-travel" | "plan-compare")) => {
                 st.tab = Tab::Plan;
                 st.plan_autostart = true;
                 st.plan_panel = Some(p.trim_start_matches("plan-").to_string());
             }
-            Some("plan-hull") => {
+            Some(p @ ("plan-armour" | "plan-weapon" | "plan-pick" | "plan-buy" | "plan-save" | "plan-preview" | "plan-same" | "plan-core")) => {
                 st.tab = Tab::Plan;
-                st.plan.start_new("python");
+                st.plan_autostart = true;
+                st.plan_state = Some(p.trim_start_matches("plan-").to_string());
+            }
+            Some(p) if p == "plan-hull" || p.starts_with("plan-hull:") => {
+                st.tab = Tab::Plan;
+                st.plan.start_new(p.strip_prefix("plan-hull:").unwrap_or("python"));
             }
             Some("buy") => {
                 st.tab = Tab::Buy;
@@ -229,6 +239,9 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut FleetUi, spansh: &Spansh, rt: 
         }
         if let Some(p) = st.plan_panel.take() {
             st.plan.show_panel(&p);
+        }
+        if let Some(s) = st.plan_state.take() {
+            st.plan.demo(&s);
         }
     }
     match st.tab {
