@@ -124,6 +124,42 @@ impl Desktop {
         let _ = window;
     }
 
+    /// Monitors currently detected on this desktop, deduplicated by id.
+    pub fn monitors(&mut self) -> Vec<MonitorInfo> {
+        let mut list = {
+            #[cfg(windows)]
+            {
+                win::monitors()
+            }
+            #[cfg(target_os = "linux")]
+            {
+                if is_native_wayland() {
+                    wayland::monitors()
+                } else {
+                    self.x11.get_or_insert_with(|| x11::Conn::open(false)).as_ref().map_or_else(Vec::new, x11::Conn::monitors)
+                }
+            }
+            #[cfg(target_os = "macos")]
+            {
+                mac::monitors()
+            }
+            #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+            {
+                Vec::new()
+            }
+        };
+        let mut seen = Vec::with_capacity(list.len());
+        list.retain(|m| {
+            if seen.iter().any(|id| id == &m.id) {
+                false
+            } else {
+                seen.push(m.id.clone());
+                true
+            }
+        });
+        list
+    }
+
     /// The overlay window was closed.
     pub fn forget_window(&mut self) {
         #[cfg(windows)]
@@ -132,6 +168,43 @@ impl Desktop {
             self.cleared = None;
         }
     }
+}
+
+/// Active display reported by the OS or compositor.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MonitorInfo {
+    pub id: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub logical_x: i32,
+    pub logical_y: i32,
+    pub logical_width: u32,
+    pub logical_height: u32,
+    pub scale: f64,
+    pub primary: bool,
+}
+
+/// Human-readable label for a monitor in Settings › Overlay.
+pub fn monitor_label(m: &MonitorInfo, index: usize) -> String {
+    let res = format!("{}×{}", m.width, m.height);
+    let base = if let Some(desc) = m.description.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if !m.name.is_empty() && !desc.contains(&m.name) {
+            format!("{} — {desc}", m.name)
+        } else {
+            desc.to_string()
+        }
+    } else if m.name.starts_with(r"\\.\DISPLAY") {
+        format!("Display {}", m.name.trim_start_matches(r"\\.\DISPLAY"))
+    } else if !m.name.is_empty() {
+        m.name.clone()
+    } else {
+        format!("Display {}", index + 1)
+    };
+    if m.primary { format!("{base} ({res}, primary)") } else { format!("{base} ({res})") }
 }
 
 /// Whether Elite Nexus runs inside a Wayland desktop session (natively or through XWayland).
@@ -158,6 +231,18 @@ pub fn is_native_wayland() -> bool {
     }
 }
 
+/// Whether the native Wayland compositor advertises `zwlr_layer_shell_v1`.
+pub fn wayland_layer_shell_supported() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        is_native_wayland() && probe_wayland_layer_shell() == Some(true)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 /// Whether the running Wayland desktop lacks `zwlr_layer_shell_v1` (e.g. GNOME) and XWayland (`$DISPLAY`) is
 /// available, so the overlay should run in an isolated XWayland child process (`--overlay-x11`) to stay on top.
 pub fn wayland_needs_xwayland() -> bool {
@@ -177,13 +262,27 @@ pub fn wayland_needs_xwayland() -> bool {
 /// advertised. Keeping this independent of `winit` lets `nexus-app` build against stock upstream `winit`.
 #[cfg(target_os = "linux")]
 fn probe_wayland_layer_shell() -> Option<bool> {
-    use std::io::Write;
-    use std::os::unix::net::UnixStream;
     use std::sync::OnceLock;
-    use std::time::Duration;
 
     static LAYER_SHELL: OnceLock<Option<bool>> = OnceLock::new();
-    *LAYER_SHELL.get_or_init(|| {
+    *LAYER_SHELL.get_or_init(|| wayland::probe_globals().map(|g| g.has_layer_shell))
+}
+
+#[cfg(target_os = "linux")]
+mod wayland {
+    use super::MonitorInfo;
+    use std::collections::HashMap;
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixStream;
+    use std::time::Duration;
+
+    pub struct Globals {
+        pub has_layer_shell: bool,
+        pub outputs: Vec<(u32, u32)>,
+        pub xdg_output_manager: Option<(u32, u32)>,
+    }
+
+    fn connect() -> Option<UnixStream> {
         let display = std::env::var_os("WAYLAND_DISPLAY").filter(|v| !v.is_empty())?;
         let display_path = std::path::Path::new(&display);
         let socket_path = if display_path.is_absolute() {
@@ -191,50 +290,421 @@ fn probe_wayland_layer_shell() -> Option<bool> {
         } else {
             std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join(display_path)
         };
-        let mut stream = UnixStream::connect(socket_path).ok()?;
+        let stream = UnixStream::connect(socket_path).ok()?;
         let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
         let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
-        // wl_display(1).get_registry(opcode 1, new_id 2) + wl_display(1).sync(opcode 0, new_id 3).
-        let msg: [u32; 6] = [1, (12 << 16) | 1, 2, 1, 12 << 16, 3];
-        let mut bytes = [0u8; 24];
-        for (chunk, word) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(msg) {
-            *chunk = word.to_ne_bytes();
-        }
-        stream.write_all(&bytes).ok()?;
-        parse_layer_shell_globals(&mut stream)
-    })
-}
+        Some(stream)
+    }
 
-/// Reads Wayland wire events until `wl_callback(3).done` and reports whether `zwlr_layer_shell_v1` was advertised.
-#[cfg(target_os = "linux")]
-fn parse_layer_shell_globals(r: &mut impl std::io::Read) -> Option<bool> {
-    let mut found = false;
-    let mut header = [0u8; 8];
-    let mut payload = Vec::new();
-    loop {
+    fn write_msg(out: &mut Vec<u8>, object_id: u32, opcode: u16, payload: &[u8]) {
+        let size = (8 + payload.len()) as u32;
+        out.extend_from_slice(&object_id.to_ne_bytes());
+        out.extend_from_slice(&((size << 16) | u32::from(opcode)).to_ne_bytes());
+        out.extend_from_slice(payload);
+    }
+
+    fn push_wl_string(buf: &mut Vec<u8>, s: &str) {
+        let len = (s.len() + 1) as u32;
+        buf.extend_from_slice(&len.to_ne_bytes());
+        buf.extend_from_slice(s.as_bytes());
+        buf.push(0);
+        while !buf.len().is_multiple_of(4) {
+            buf.push(0);
+        }
+    }
+
+    fn read_event(r: &mut impl Read, payload: &mut Vec<u8>) -> Option<(u32, u16)> {
+        let mut header = [0u8; 8];
         r.read_exact(&mut header).ok()?;
         let object_id = u32::from_ne_bytes(header[0..4].try_into().ok()?);
         let size_op = u32::from_ne_bytes(header[4..8].try_into().ok()?);
         let size = (size_op >> 16) as usize;
-        let opcode = size_op & 0xffff;
+        let opcode = (size_op & 0xffff) as u16;
         if size < 8 || !size.is_multiple_of(4) || size > 4096 {
             return None;
         }
         payload.resize(size - 8, 0);
-        r.read_exact(&mut payload).ok()?;
-        match (object_id, opcode) {
-            // wl_callback.done on sync object 3: all initial globals have arrived.
-            (3, 0) => return Some(found),
-            // wl_display.error on object 1.
-            (1, 0) => return None,
-            // wl_registry.global on object 2: (name: u32, interface: string, version: u32).
-            (2, 0) if payload.len() >= 8 => {
-                let str_len = u32::from_ne_bytes(payload[4..8].try_into().ok()?) as usize;
-                if str_len >= 1 && 8 + str_len <= payload.len() && &payload[8..8 + str_len - 1] == b"zwlr_layer_shell_v1" {
-                    found = true;
+        r.read_exact(payload).ok()?;
+        Some((object_id, opcode))
+    }
+
+    fn read_u32(buf: &[u8], off: &mut usize) -> Option<u32> {
+        let end = off.checked_add(4)?;
+        let v = u32::from_ne_bytes(buf.get(*off..end)?.try_into().ok()?);
+        *off = end;
+        Some(v)
+    }
+
+    fn read_i32(buf: &[u8], off: &mut usize) -> Option<i32> {
+        read_u32(buf, off).map(|v| v as i32)
+    }
+
+    fn read_wl_string(buf: &[u8], off: &mut usize) -> Option<String> {
+        let len = read_u32(buf, off)? as usize;
+        let padded = len.checked_add(3)? & !3;
+        if padded > buf.len().saturating_sub(*off) {
+            return None;
+        }
+        let s = if len == 0 {
+            String::new()
+        } else {
+            String::from_utf8_lossy(&buf[*off..*off + len - 1]).into_owned()
+        };
+        *off += padded;
+        Some(s)
+    }
+
+    /// Connects to the compositor, fetches the initial registry globals, and closes cleanly.
+    pub fn probe_globals() -> Option<Globals> {
+        let mut stream = connect()?;
+        let mut req = Vec::with_capacity(24);
+        // wl_display(1).get_registry(2) + wl_display(1).sync(3).
+        write_msg(&mut req, 1, 1, &2u32.to_ne_bytes());
+        write_msg(&mut req, 1, 0, &3u32.to_ne_bytes());
+        stream.write_all(&req).ok()?;
+        parse_globals(&mut stream, 3)
+    }
+
+    pub fn parse_globals(r: &mut impl Read, sync_id: u32) -> Option<Globals> {
+        let mut has_layer_shell = false;
+        let mut outputs = Vec::new();
+        let mut xdg_output_manager = None;
+        let mut payload = Vec::new();
+        loop {
+            let (object_id, opcode) = read_event(r, &mut payload)?;
+            match (object_id, opcode) {
+                (id, 0) if id == sync_id => return Some(Globals { has_layer_shell, outputs, xdg_output_manager }),
+                (1, 0) => return None,
+                // wl_registry.global on object 2: (name: u32, interface: string, version: u32).
+                (2, 0) => {
+                    let mut off = 0;
+                    if let (Some(name), Some(iface), Some(version)) = (read_u32(&payload, &mut off), read_wl_string(&payload, &mut off), read_u32(&payload, &mut off)) {
+                        match iface.as_str() {
+                            "zwlr_layer_shell_v1" => has_layer_shell = true,
+                            "wl_output" => outputs.push((name, version.min(4))),
+                            "zxdg_output_manager_v1" => xdg_output_manager = Some((name, version.min(3))),
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    #[derive(Default)]
+    struct OutputAccum {
+        global_name: u32,
+        geom_x: i32,
+        geom_y: i32,
+        make: String,
+        model: String,
+        width: u32,
+        height: u32,
+        scale: i32,
+        wl_name: Option<String>,
+        wl_desc: Option<String>,
+        logical_pos: Option<(i32, i32)>,
+        logical_size: Option<(u32, u32)>,
+        xdg_name: Option<String>,
+        xdg_desc: Option<String>,
+    }
+
+    /// Queries all active Wayland outputs (`wl_output` + `zxdg_output_v1`) directly from the compositor.
+    pub fn monitors() -> Vec<MonitorInfo> {
+        monitors_inner().unwrap_or_default()
+    }
+
+    fn monitors_inner() -> Option<Vec<MonitorInfo>> {
+        let mut stream = connect()?;
+        let mut req = Vec::with_capacity(128);
+        // wl_display(1).get_registry(2) + wl_display(1).sync(3).
+        write_msg(&mut req, 1, 1, &2u32.to_ne_bytes());
+        write_msg(&mut req, 1, 0, &3u32.to_ne_bytes());
+        stream.write_all(&req).ok()?;
+        let globals = parse_globals(&mut stream, 3)?;
+        if globals.outputs.is_empty() {
+            return Some(Vec::new());
+        }
+
+        req.clear();
+        let mut next_id = 4u32;
+        let xdg_mgr_id = globals.xdg_output_manager.map(|(name, ver)| {
+            let id = next_id;
+            next_id += 1;
+            let mut bind = Vec::new();
+            bind.extend_from_slice(&name.to_ne_bytes());
+            push_wl_string(&mut bind, "zxdg_output_manager_v1");
+            bind.extend_from_slice(&ver.to_ne_bytes());
+            bind.extend_from_slice(&id.to_ne_bytes());
+            write_msg(&mut req, 2, 0, &bind);
+            id
+        });
+
+        let mut output_order = Vec::with_capacity(globals.outputs.len());
+        let mut output_map = HashMap::new();
+        let mut xdg_to_wl = HashMap::new();
+        for &(global_name, ver) in &globals.outputs {
+            let wl_id = next_id;
+            next_id += 1;
+            let mut bind = Vec::new();
+            bind.extend_from_slice(&global_name.to_ne_bytes());
+            push_wl_string(&mut bind, "wl_output");
+            bind.extend_from_slice(&ver.to_ne_bytes());
+            bind.extend_from_slice(&wl_id.to_ne_bytes());
+            write_msg(&mut req, 2, 0, &bind);
+            output_order.push(wl_id);
+            output_map.insert(wl_id, OutputAccum { global_name, scale: 1, ..Default::default() });
+            if let Some(mgr) = xdg_mgr_id {
+                let xdg_id = next_id;
+                next_id += 1;
+                let mut get = Vec::with_capacity(8);
+                get.extend_from_slice(&xdg_id.to_ne_bytes());
+                get.extend_from_slice(&wl_id.to_ne_bytes());
+                write_msg(&mut req, mgr, 1, &get);
+                xdg_to_wl.insert(xdg_id, wl_id);
+            }
+        }
+        let sync2_id = next_id;
+        write_msg(&mut req, 1, 0, &sync2_id.to_ne_bytes());
+        stream.write_all(&req).ok()?;
+        parse_outputs(&mut stream, sync2_id, &output_order, &mut output_map, &xdg_to_wl)
+    }
+
+    fn parse_outputs(
+        r: &mut impl Read,
+        sync_id: u32,
+        order: &[u32],
+        outputs: &mut HashMap<u32, OutputAccum>,
+        xdg_to_wl: &HashMap<u32, u32>,
+    ) -> Option<Vec<MonitorInfo>> {
+        let mut payload = Vec::new();
+        loop {
+            let (object_id, opcode) = read_event(r, &mut payload)?;
+            if object_id == sync_id && opcode == 0 {
+                break;
+            }
+            if object_id == 1 && opcode == 0 {
+                return None;
+            }
+            if let Some(acc) = outputs.get_mut(&object_id) {
+                let mut off = 0;
+                match opcode {
+                    // wl_output.geometry
+                    0 => {
+                        if let (Some(x), Some(y), Some(_), Some(_), Some(_), Some(make), Some(model)) = (
+                            read_i32(&payload, &mut off),
+                            read_i32(&payload, &mut off),
+                            read_i32(&payload, &mut off),
+                            read_i32(&payload, &mut off),
+                            read_i32(&payload, &mut off),
+                            read_wl_string(&payload, &mut off),
+                            read_wl_string(&payload, &mut off),
+                        ) {
+                            acc.geom_x = x;
+                            acc.geom_y = y;
+                            acc.make = make;
+                            acc.model = model;
+                        }
+                    }
+                    // wl_output.mode (flags & 1 == CURRENT)
+                    1 => {
+                        if let (Some(flags), Some(w), Some(h)) = (read_u32(&payload, &mut off), read_i32(&payload, &mut off), read_i32(&payload, &mut off))
+                            && (flags & 1) != 0
+                        {
+                            acc.width = w.max(0) as u32;
+                            acc.height = h.max(0) as u32;
+                        }
+                    }
+                    // wl_output.scale
+                    3 => {
+                        if let Some(factor) = read_i32(&payload, &mut off) {
+                            acc.scale = factor.max(1);
+                        }
+                    }
+                    // wl_output.name
+                    4 => {
+                        if let Some(name) = read_wl_string(&payload, &mut off) {
+                            acc.wl_name = Some(name);
+                        }
+                    }
+                    // wl_output.description
+                    5 => {
+                        if let Some(desc) = read_wl_string(&payload, &mut off) {
+                            acc.wl_desc = Some(desc);
+                        }
+                    }
+                    _ => {}
+                }
+            } else if let Some(&wl_id) = xdg_to_wl.get(&object_id)
+                && let Some(acc) = outputs.get_mut(&wl_id)
+            {
+                let mut off = 0;
+                match opcode {
+                    // zxdg_output_v1.logical_position
+                    0 => {
+                        if let (Some(x), Some(y)) = (read_i32(&payload, &mut off), read_i32(&payload, &mut off)) {
+                            acc.logical_pos = Some((x, y));
+                        }
+                    }
+                    // zxdg_output_v1.logical_size
+                    1 => {
+                        if let (Some(w), Some(h)) = (read_i32(&payload, &mut off), read_i32(&payload, &mut off)) {
+                            acc.logical_size = Some((w.max(0) as u32, h.max(0) as u32));
+                        }
+                    }
+                    // zxdg_output_v1.name
+                    3 => {
+                        if let Some(name) = read_wl_string(&payload, &mut off) {
+                            acc.xdg_name = Some(name);
+                        }
+                    }
+                    // zxdg_output_v1.description
+                    4 => {
+                        if let Some(desc) = read_wl_string(&payload, &mut off) {
+                            acc.xdg_desc = Some(desc);
+                        }
+                    }
+                    _ => {}
                 }
             }
-            _ => {}
+        }
+        let mut out = Vec::with_capacity(order.len());
+        for (idx, wl_id) in order.iter().enumerate() {
+            let Some(acc) = outputs.get(wl_id) else { continue };
+            let name = acc.wl_name.clone().or_else(|| acc.xdg_name.clone()).unwrap_or_default();
+            let id = if !name.is_empty() { name.clone() } else { format!("wayland-{}", acc.global_name) };
+            let fallback_desc = match (acc.make.trim(), acc.model.trim()) {
+                ("", "") => None,
+                ("", m) => Some(m.to_string()),
+                (mk, "") => Some(mk.to_string()),
+                (mk, m) => Some(format!("{mk} {m}")),
+            };
+            let description = acc.wl_desc.clone().or_else(|| acc.xdg_desc.clone()).or(fallback_desc);
+            let wl_scale = f64::from(acc.scale.max(1));
+            let (logical_width, logical_height) = acc.logical_size.filter(|&(w, h)| w > 0 && h > 0).unwrap_or_else(|| {
+                ((f64::from(acc.width) / wl_scale).round() as u32, (f64::from(acc.height) / wl_scale).round() as u32)
+            });
+            let (logical_x, logical_y) = acc.logical_pos.unwrap_or((acc.geom_x, acc.geom_y));
+            let width = if acc.width > 0 { acc.width } else { logical_width };
+            let height = if acc.height > 0 { acc.height } else { logical_height };
+            if width == 0 && logical_width == 0 {
+                continue;
+            }
+            let scale = if logical_width > 0 && width > 0 { f64::from(width) / f64::from(logical_width) } else { wl_scale };
+            out.push(MonitorInfo {
+                id,
+                name,
+                description,
+                x: (f64::from(logical_x) * scale).round() as i32,
+                y: (f64::from(logical_y) * scale).round() as i32,
+                width,
+                height,
+                logical_x,
+                logical_y,
+                logical_width,
+                logical_height,
+                scale,
+                primary: idx == 0,
+            });
+        }
+        Some(out)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn ev(obj: u32, op: u16, build: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
+            let mut body = Vec::new();
+            build(&mut body);
+            let mut msg = Vec::with_capacity(8 + body.len());
+            write_msg(&mut msg, obj, op, &body);
+            msg
+        }
+
+        #[test]
+        fn wayland_output_wire_parser_reads_physical_and_xdg_logical_geometry() {
+            let mut stream = Vec::new();
+            // wl_output(4): geometry, current mode 3840x2160, scale 2, name DP-2, desc.
+            stream.extend_from_slice(&ev(4, 0, |b| {
+                b.extend_from_slice(&0i32.to_ne_bytes());
+                b.extend_from_slice(&0i32.to_ne_bytes());
+                b.extend_from_slice(&600i32.to_ne_bytes());
+                b.extend_from_slice(&340i32.to_ne_bytes());
+                b.extend_from_slice(&0i32.to_ne_bytes());
+                push_wl_string(b, "Dell");
+                push_wl_string(b, "U2723QE");
+                b.extend_from_slice(&0i32.to_ne_bytes());
+            }));
+            stream.extend_from_slice(&ev(4, 1, |b| {
+                b.extend_from_slice(&1u32.to_ne_bytes());
+                b.extend_from_slice(&3840i32.to_ne_bytes());
+                b.extend_from_slice(&2160i32.to_ne_bytes());
+                b.extend_from_slice(&60000i32.to_ne_bytes());
+            }));
+            stream.extend_from_slice(&ev(4, 3, |b| b.extend_from_slice(&2i32.to_ne_bytes())));
+            stream.extend_from_slice(&ev(4, 4, |b| push_wl_string(b, "DP-2")));
+            stream.extend_from_slice(&ev(4, 5, |b| push_wl_string(b, "Dell Inc. U2723QE (DP-2)")));
+            // zxdg_output_v1(5): fractional 1.5x -> logical_pos (1920, 0), logical_size (2560, 1440).
+            stream.extend_from_slice(&ev(5, 0, |b| {
+                b.extend_from_slice(&1920i32.to_ne_bytes());
+                b.extend_from_slice(&0i32.to_ne_bytes());
+            }));
+            stream.extend_from_slice(&ev(5, 1, |b| {
+                b.extend_from_slice(&2560i32.to_ne_bytes());
+                b.extend_from_slice(&1440i32.to_ne_bytes());
+            }));
+            // wl_callback(6).done
+            stream.extend_from_slice(&ev(6, 0, |b| b.extend_from_slice(&1u32.to_ne_bytes())));
+
+            let mut outputs = HashMap::from([(4, OutputAccum { global_name: 17, scale: 1, ..Default::default() })]);
+            let xdg = HashMap::from([(5, 4)]);
+            let parsed = parse_outputs(&mut &stream[..], 6, &[4], &mut outputs, &xdg).expect("parsed");
+            assert_eq!(parsed.len(), 1);
+            let m = &parsed[0];
+            assert_eq!((m.id.as_str(), m.width, m.height, m.logical_x, m.logical_y, m.logical_width, m.logical_height), ("DP-2", 3840, 2160, 1920, 0, 2560, 1440));
+            assert!((m.scale - 1.5).abs() < 0.01);
+            assert_eq!(m.x, 2880);
+            assert!(m.primary);
+        }
+
+        #[test]
+        fn layer_shell_probe_parses_wayland_globals() {
+            let with_layer_bytes = [
+                ev(2, 0, |b| {
+                    b.extend_from_slice(&1u32.to_ne_bytes());
+                    push_wl_string(b, "wl_compositor");
+                    b.extend_from_slice(&4u32.to_ne_bytes());
+                }),
+                ev(2, 0, |b| {
+                    b.extend_from_slice(&2u32.to_ne_bytes());
+                    push_wl_string(b, "zwlr_layer_shell_v1");
+                    b.extend_from_slice(&4u32.to_ne_bytes());
+                }),
+                ev(2, 0, |b| {
+                    b.extend_from_slice(&3u32.to_ne_bytes());
+                    push_wl_string(b, "wl_output");
+                    b.extend_from_slice(&4u32.to_ne_bytes());
+                }),
+                ev(3, 0, |b| b.extend_from_slice(&1u32.to_ne_bytes())),
+            ]
+            .concat();
+            let g = parse_globals(&mut &with_layer_bytes[..], 3).expect("globals");
+            assert!(g.has_layer_shell);
+            assert_eq!(g.outputs, vec![(3, 4)]);
+
+            let without_layer_bytes = [
+                ev(2, 0, |b| {
+                    b.extend_from_slice(&1u32.to_ne_bytes());
+                    push_wl_string(b, "xdg_wm_base");
+                    b.extend_from_slice(&4u32.to_ne_bytes());
+                }),
+                ev(3, 0, |b| b.extend_from_slice(&1u32.to_ne_bytes())),
+            ]
+            .concat();
+            assert!(!parse_globals(&mut &without_layer_bytes[..], 3).expect("globals").has_layer_shell);
+            assert!(parse_globals(&mut &[0u8; 4][..], 3).is_none());
         }
     }
 }
@@ -265,17 +735,18 @@ pub fn set_shape(window: isize, parts: &[[i32; 5]]) -> bool {
 
 #[cfg(windows)]
 mod win {
+    use super::MonitorInfo;
     use windows_sys::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMNCRP_DISABLED, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_NCRENDERING_POLICY};
     use windows_sys::Win32::Graphics::Gdi::{
-        ClientToScreen, CombineRgn, CreateRoundRectRgn, DeleteObject, FillRect, GetMonitorInfoW, GetStockObject, GetUpdateRect, GetWindowDC, MonitorFromPoint, MonitorFromWindow, ReleaseDC,
-        SetWindowRgn, BLACK_BRUSH, HRGN, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, RGN_OR,
+        ClientToScreen, CombineRgn, CreateRoundRectRgn, DeleteObject, EnumDisplayMonitors, FillRect, GetMonitorInfoW, GetStockObject, GetUpdateRect, GetWindowDC, MonitorFromPoint,
+        MonitorFromWindow, ReleaseDC, SetWindowRgn, BLACK_BRUSH, HDC, HMONITOR, HRGN, MONITORINFO, MONITORINFOEXW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, RGN_OR,
     };
     use windows_sys::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CallWindowProcW, DefWindowProcW, EnumThreadWindows, FindWindowW, GetClassNameW, GetForegroundWindow, GetPropW, GetWindowLongW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
-        IsWindow, RemovePropW, SetPropW, SetWindowLongW, SetWindowPos, GWLP_WNDPROC, GWL_EXSTYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WM_ERASEBKGND,
-        WM_NCACTIVATE, WM_NCDESTROY, WM_NCPAINT, WM_PAINT, WNDPROC, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        IsWindow, RemovePropW, SetPropW, SetWindowLongW, SetWindowPos, GWLP_WNDPROC, GWL_EXSTYLE, MONITORINFOF_PRIMARY, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+        WM_ERASEBKGND, WM_NCACTIVATE, WM_NCDESTROY, WM_NCPAINT, WM_PAINT, WNDPROC, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
     };
 
     fn wide(s: &str) -> Vec<u16> {
@@ -315,6 +786,50 @@ mod win {
         }
         let r = info.rcMonitor;
         Some([r.left, r.top, r.right - r.left, r.bottom - r.top])
+    }
+
+    unsafe extern "system" fn collect_monitor(hmonitor: HMONITOR, _hdc: HDC, _clip: *mut RECT, lparam: LPARAM) -> windows_sys::core::BOOL {
+        // SAFETY: `lparam` points to the local `Vec<MonitorInfo>` alive for `EnumDisplayMonitors`.
+        let list = unsafe { &mut *(lparam as *mut Vec<MonitorInfo>) };
+        let mut info: MONITORINFOEXW = unsafe { std::mem::zeroed() };
+        info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        if unsafe { GetMonitorInfoW(hmonitor, (&raw mut info.monitorInfo).cast()) } == 0 {
+            return 1;
+        }
+        let r = info.monitorInfo.rcMonitor;
+        let width = (r.right - r.left).max(0) as u32;
+        let height = (r.bottom - r.top).max(0) as u32;
+        if width == 0 || height == 0 {
+            return 1;
+        }
+        let dev_len = info.szDevice.iter().position(|&c| c == 0).unwrap_or(info.szDevice.len());
+        let name = String::from_utf16_lossy(&info.szDevice[..dev_len]);
+        let id = if name.is_empty() { format!("win-{}", list.len()) } else { name.clone() };
+        list.push(MonitorInfo {
+            id,
+            name,
+            description: None,
+            x: r.left,
+            y: r.top,
+            width,
+            height,
+            logical_x: r.left,
+            logical_y: r.top,
+            logical_width: width,
+            logical_height: height,
+            scale: 1.0,
+            primary: (info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY) != 0,
+        });
+        1
+    }
+
+    pub fn monitors() -> Vec<MonitorInfo> {
+        let mut list = Vec::new();
+        // SAFETY: `list` outlives `EnumDisplayMonitors`; null HDC/clip enumerates all display monitors.
+        unsafe {
+            EnumDisplayMonitors(std::ptr::null_mut(), std::ptr::null(), Some(collect_monitor), (&raw mut list) as LPARAM);
+        }
+        list
     }
 
     struct Search {
@@ -530,11 +1045,153 @@ mod win {
     }
 }
 
+#[cfg(target_os = "macos")]
+mod mac {
+    use super::MonitorInfo;
+    use std::ffi::c_void;
+
+    type CGDirectDisplayID = u32;
+    type CGError = i32;
+    type CGDisplayModeRef = *const c_void;
+    type CFUUIDRef = *const c_void;
+
+    #[repr(C)]
+    #[derive(Copy, Clone)]
+    struct CGPoint {
+        x: f64,
+        y: f64,
+    }
+
+    #[repr(C)]
+    #[derive(Copy, Clone)]
+    struct CGSize {
+        width: f64,
+        height: f64,
+    }
+
+    #[repr(C)]
+    #[derive(Copy, Clone)]
+    struct CGRect {
+        origin: CGPoint,
+        size: CGSize,
+    }
+
+    #[repr(C)]
+    struct CFUUIDBytes {
+        byte0: u8,
+        byte1: u8,
+        byte2: u8,
+        byte3: u8,
+        byte4: u8,
+        byte5: u8,
+        byte6: u8,
+        byte7: u8,
+        byte8: u8,
+        byte9: u8,
+        byte10: u8,
+        byte11: u8,
+        byte12: u8,
+        byte13: u8,
+        byte14: u8,
+        byte15: u8,
+    }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGGetActiveDisplayList(max_displays: u32, active_displays: *mut CGDirectDisplayID, display_count: *mut u32) -> CGError;
+        fn CGMainDisplayID() -> CGDirectDisplayID;
+        fn CGDisplayBounds(display: CGDirectDisplayID) -> CGRect;
+        fn CGDisplayCopyDisplayMode(display: CGDirectDisplayID) -> CGDisplayModeRef;
+        fn CGDisplayModeGetPixelWidth(mode: CGDisplayModeRef) -> usize;
+        fn CGDisplayModeGetPixelHeight(mode: CGDisplayModeRef) -> usize;
+        fn CGDisplayModeRelease(mode: CGDisplayModeRef);
+        fn CGDisplayPixelsWide(display: CGDirectDisplayID) -> usize;
+        fn CGDisplayPixelsHigh(display: CGDirectDisplayID) -> usize;
+        fn CGDisplayCreateUUIDFromDisplayID(display: CGDirectDisplayID) -> CFUUIDRef;
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFUUIDGetUUIDBytes(uuid: CFUUIDRef) -> CFUUIDBytes;
+        fn CFRelease(cf: *const c_void);
+    }
+
+    fn display_id_uuid(did: CGDirectDisplayID) -> String {
+        // SAFETY: `CGDisplayCreateUUIDFromDisplayID` returns null or an owned `CFUUIDRef` released below.
+        unsafe {
+            let uuid = CGDisplayCreateUUIDFromDisplayID(did);
+            if uuid.is_null() {
+                return format!("macos-{did}");
+            }
+            let b = CFUUIDGetUUIDBytes(uuid);
+            CFRelease(uuid);
+            format!(
+                "macos-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+                b.byte0, b.byte1, b.byte2, b.byte3, b.byte4, b.byte5, b.byte6, b.byte7, b.byte8, b.byte9, b.byte10, b.byte11, b.byte12, b.byte13, b.byte14, b.byte15
+            )
+        }
+    }
+
+    pub fn monitors() -> Vec<MonitorInfo> {
+        // SAFETY: CoreGraphics/CoreFoundation display queries; any owned CF/CGDisplayMode objects are released.
+        unsafe {
+            let mut count = 0u32;
+            if CGGetActiveDisplayList(0, std::ptr::null_mut(), &mut count) != 0 || count == 0 {
+                return Vec::new();
+            }
+            let mut ids = vec![0 as CGDirectDisplayID; count as usize];
+            if CGGetActiveDisplayList(count, ids.as_mut_ptr(), &mut count) != 0 {
+                return Vec::new();
+            }
+            ids.truncate(count as usize);
+            let main = CGMainDisplayID();
+            let mut out = Vec::with_capacity(ids.len());
+            for (i, &did) in ids.iter().enumerate() {
+                let bounds = CGDisplayBounds(did);
+                let logical_x = bounds.origin.x.round() as i32;
+                let logical_y = bounds.origin.y.round() as i32;
+                let logical_width = bounds.size.width.round().max(0.0) as u32;
+                let logical_height = bounds.size.height.round().max(0.0) as u32;
+                let mode = CGDisplayCopyDisplayMode(did);
+                let (width, height) = if !mode.is_null() {
+                    let w = CGDisplayModeGetPixelWidth(mode) as u32;
+                    let h = CGDisplayModeGetPixelHeight(mode) as u32;
+                    CGDisplayModeRelease(mode);
+                    (w, h)
+                } else {
+                    (CGDisplayPixelsWide(did) as u32, CGDisplayPixelsHigh(did) as u32)
+                };
+                if width == 0 && logical_width == 0 {
+                    continue;
+                }
+                let scale = if logical_width > 0 && width > 0 { f64::from(width) / f64::from(logical_width) } else { 1.0 };
+                out.push(MonitorInfo {
+                    id: display_id_uuid(did),
+                    name: format!("Display {}", i + 1),
+                    description: None,
+                    x: (f64::from(logical_x) * scale).round() as i32,
+                    y: (f64::from(logical_y) * scale).round() as i32,
+                    width: width.max(logical_width),
+                    height: height.max(logical_height),
+                    logical_x,
+                    logical_y,
+                    logical_width,
+                    logical_height,
+                    scale,
+                    primary: did == main,
+                });
+            }
+            out
+        }
+    }
+}
+
 #[cfg(target_os = "linux")]
 pub(crate) mod x11 {
+    use super::MonitorInfo;
     use std::ffi::{c_char, c_int, c_ulong, c_void, CStr};
     use std::sync::atomic::{AtomicBool, Ordering};
-    use x11_dl::xlib;
+    use x11_dl::{xlib, xrandr};
 
     unsafe extern "C" fn ignore_error(_: *mut xlib::Display, _: *mut xlib::XErrorEvent) -> c_int {
         0
@@ -579,9 +1236,10 @@ pub(crate) mod x11 {
         None
     }
 
-    /// A connection to the X server (libX11 loaded at run time).
+    /// A connection to the X server (libX11 and libXrandr loaded at run time).
     pub struct Conn {
         pub(crate) lib: xlib::Xlib,
+        pub(crate) xrandr: Option<xrandr::Xrandr>,
         pub(crate) display: *mut xlib::Display,
         active: xlib::Atom,
         pid: xlib::Atom,
@@ -594,6 +1252,7 @@ pub(crate) mod x11 {
         /// let a program replace. Without that function, None: the overlay then can't tell, as before XWayland was asked.
         pub fn open(survive_exit: bool) -> Option<Conn> {
             let lib = xlib::Xlib::open().ok()?;
+            let xrandr = xrandr::Xrandr::open().ok();
             let set_exit = if survive_exit { Some(io_error_exit_setter()?) } else { None };
             // SAFETY: a NULL name opens $DISPLAY; the atom names are NUL-terminated literals; the exit handler matches
             // XIOErrorExitHandler and only stores a flag.
@@ -611,7 +1270,67 @@ pub(crate) mod x11 {
                 let active = (lib.XInternAtom)(display, c"_NET_ACTIVE_WINDOW".as_ptr(), xlib::False);
                 let pid = (lib.XInternAtom)(display, c"_NET_WM_PID".as_ptr(), xlib::False);
                 let clients = (lib.XInternAtom)(display, c"_NET_CLIENT_LIST".as_ptr(), xlib::False);
-                Some(Conn { lib, display, active, pid, clients })
+                Some(Conn { lib, xrandr, display, active, pid, clients })
+            }
+        }
+
+        /// Connected monitors with active CRTCs via XRandR.
+        pub fn monitors(&self) -> Vec<MonitorInfo> {
+            let Some(xr) = &self.xrandr else { return Vec::new() };
+            // SAFETY: `self.display` is open while `self` lives; `catch` absorbs X11 protocol errors and all XRandR
+            // structs returned non-null are freed via their `XRRFree*` functions.
+            unsafe {
+                self.catch(|| {
+                    let root = (self.lib.XDefaultRootWindow)(self.display);
+                    let primary = (xr.XRRGetOutputPrimary)(self.display, root);
+                    let res = (xr.XRRGetScreenResourcesCurrent)(self.display, root);
+                    if res.is_null() {
+                        return Vec::new();
+                    }
+                    let noutput = (*res).noutput.max(0) as usize;
+                    let outputs = if noutput > 0 && !(*res).outputs.is_null() { std::slice::from_raw_parts((*res).outputs, noutput) } else { &[] };
+                    let mut list = Vec::with_capacity(outputs.len());
+                    for &out_id in outputs {
+                        let info = (xr.XRRGetOutputInfo)(self.display, res, out_id);
+                        if info.is_null() {
+                            continue;
+                        }
+                        if (*info).connection == xrandr::RR_Connected as xrandr::Connection && (*info).crtc != 0 {
+                            let crtc = (xr.XRRGetCrtcInfo)(self.display, res, (*info).crtc);
+                            if !crtc.is_null() {
+                                let (x, y, width, height) = ((*crtc).x, (*crtc).y, (*crtc).width, (*crtc).height);
+                                if width > 0 && height > 0 {
+                                    let name = if !(*info).name.is_null() && (*info).nameLen > 0 {
+                                        let bytes = std::slice::from_raw_parts((*info).name.cast::<u8>(), (*info).nameLen as usize);
+                                        String::from_utf8_lossy(bytes).into_owned()
+                                    } else {
+                                        String::new()
+                                    };
+                                    let id = if !name.is_empty() { name.clone() } else { format!("x11-{out_id}") };
+                                    list.push(MonitorInfo {
+                                        id,
+                                        name,
+                                        description: None,
+                                        x,
+                                        y,
+                                        width,
+                                        height,
+                                        logical_x: x,
+                                        logical_y: y,
+                                        logical_width: width,
+                                        logical_height: height,
+                                        scale: 1.0,
+                                        primary: out_id == primary,
+                                    });
+                                }
+                                (xr.XRRFreeCrtcInfo)(crtc);
+                            }
+                        }
+                        (xr.XRRFreeOutputInfo)(info);
+                    }
+                    (xr.XRRFreeScreenResources)(res);
+                    list
+                })
             }
         }
 
@@ -785,49 +1504,6 @@ pub(crate) mod x11 {
             assert_eq!(active_verdict(true, false, true, true, false, false), None);
             // Elite Nexus itself is focused natively on Wayland.
             assert_eq!(active_verdict(true, false, true, true, true, true), Some(true));
-        }
-
-        fn wayland_global(interface: &str) -> Vec<u8> {
-            let mut body = Vec::new();
-            body.extend_from_slice(&1u32.to_ne_bytes());
-            let str_len = interface.len() + 1;
-            body.extend_from_slice(&(str_len as u32).to_ne_bytes());
-            body.extend_from_slice(interface.as_bytes());
-            body.push(0);
-            while body.len() % 4 != 0 {
-                body.push(0);
-            }
-            body.extend_from_slice(&4u32.to_ne_bytes());
-            let size = (8 + body.len()) as u32;
-            let mut msg = Vec::new();
-            msg.extend_from_slice(&2u32.to_ne_bytes());
-            msg.extend_from_slice(&(size << 16).to_ne_bytes());
-            msg.extend_from_slice(&body);
-            msg
-        }
-
-        fn wayland_done() -> Vec<u8> {
-            let mut msg = Vec::new();
-            msg.extend_from_slice(&3u32.to_ne_bytes());
-            msg.extend_from_slice(&(12u32 << 16).to_ne_bytes());
-            msg.extend_from_slice(&1u32.to_ne_bytes());
-            msg
-        }
-
-        #[test]
-        fn layer_shell_probe_parses_wayland_globals() {
-            let mut with_layer = wayland_global("wl_compositor");
-            with_layer.extend_from_slice(&wayland_global("zwlr_layer_shell_v1"));
-            with_layer.extend_from_slice(&wayland_done());
-            assert_eq!(super::super::parse_layer_shell_globals(&mut &with_layer[..]), Some(true));
-
-            let mut without_layer = wayland_global("wl_compositor");
-            without_layer.extend_from_slice(&wayland_global("xdg_wm_base"));
-            without_layer.extend_from_slice(&wayland_done());
-            assert_eq!(super::super::parse_layer_shell_globals(&mut &without_layer[..]), Some(false));
-
-            let bad = [0u8; 4];
-            assert_eq!(super::super::parse_layer_shell_globals(&mut &bad[..]), None);
         }
     }
 }
