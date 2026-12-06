@@ -264,11 +264,29 @@ pub(crate) fn open_writer(path: &std::path::Path) -> Result<Connection> {
     conn.execute_batch(RETIRED)?;
     // Abnormal-price scans (built once on an existing database, then maintained by SQLite).
     conn.execute_batch(crate::deals::ANOMALY_INDEXES)?;
+    // The price index: at once while the market table is empty; on a database that holds prices the writer thread
+    // builds it after the open (`Writer::run`), because there it reads the whole table.
+    if !has_price_index(&conn)? && !conn.prepare("SELECT 1 FROM market LIMIT 1")?.exists([])? {
+        conn.execute_batch(PRICE_INDEX)?;
+    }
     add_missing_columns(&conn)?;
     run_fixes(&conn)?;
     conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))?;
     seed_commodities(&conn)?;
     Ok(conn)
+}
+
+/// The price index: every market row that carries a galactic average (`mean`), by commodity and age, so
+/// `deals::global_average` reads a commodity's newest averages from it alone (a few pages) instead of a table row per
+/// buyer and seller. A Spansh import has no averages, so it holds about 1 % of the rows (19 MB of a 6.7 GB file).
+/// Building it reads the whole market table: minutes on a full database, which is why `open_writer` creates it only
+/// on an empty one and the writer thread builds it otherwise. SQLite keeps it current from then on.
+pub(crate) const PRICE_INDEX: &str = "CREATE INDEX IF NOT EXISTS market_means ON market(commodity_id, updated, mean) WHERE mean > 0;";
+
+/// Whether this connection sees the price index. It reads the schema as of the connection's own snapshot, so a reader
+/// in the middle of a statement begun before the index was committed answers no.
+pub(crate) fn has_price_index(conn: &Connection) -> Result<bool> {
+    Ok(conn.prepare_cached("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'market_means'")?.exists([])?)
 }
 
 /// The demand to store. The game lists a good a station produces with demand 1 and demand bracket 0,
@@ -358,6 +376,7 @@ pub(crate) fn memory() -> Connection {
     let conn = Connection::open_in_memory().expect("open");
     conn.execute_batch(TABLES).expect("schema");
     conn.execute_batch(crate::deals::ANOMALY_INDEXES).expect("indexes");
+    conn.execute_batch(PRICE_INDEX).expect("price index");
     conn
 }
 

@@ -26,6 +26,24 @@ the summary it opens with (the lines before its first group), with a link to the
   rating of the same drive), with its experimental effect only where the new module takes it, instead of coming plain;
   and other bulkheads drop the engineering planned for the old ones, while going back to the bulkheads the plan started
   with brings theirs back.
+- **Find commodity's summary and Abnormal prices answer in about a second**, where with the Spansh import they took
+  seconds to minutes: a commodity's galactic average now comes from a small price index instead of hundreds of
+  thousands of market rows (on a 6.7 GB database, gold's summary straight after a start went from 20 to 0.6 seconds,
+  Abnormal prices within 100 ly from almost two minutes to under half a second). The first start after this update
+  prepares that index once, in the background: about two minutes on a full database (well under a minute if Windows
+  still holds the file), while the window works as usual. A banner on those two tabs says so; until it's done they
+  still answer, the slow way. Closing Elite Nexus meanwhile is safe: the next start begins again. The database grows
+  by about 19 MB.
+- **Abnormal prices within 100 or 500 ly** reads only the markets in range, with the same results: prices up to 30
+  days old within 100 ly take under a second straight after a start (over three minutes before), and a few seconds
+  within 500 ly. The whole galaxy still reads the indexes of unusual prices: under half a second for 72 hours, a few
+  seconds for 30 days.
+
+### Fixed
+
+- **A long search held up the others**: while Abnormal prices scanned the galaxy, a market report from the live feed
+  made every other search, and the feed itself, wait until the scan was done (half a second with the database in
+  memory, several seconds straight after a start). Searches and the feed no longer wait for each other.
 
 ## [0.9.0-beta.3] - 2026-12-06
 

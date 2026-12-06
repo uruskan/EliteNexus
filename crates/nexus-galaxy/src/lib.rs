@@ -123,6 +123,18 @@ struct Inner {
 
 impl Drop for Inner {
     fn drop(&mut self) {
+        // A price index build would hold the writer for minutes: one that hasn't started won't, and one that has is
+        // stopped (it's built again at the next open). Only while it runs, under the lock the writer clears it with,
+        // so an ordinary commit is never interrupted; again until it's over, since an interrupt that comes before
+        // SQLite starts the statement does nothing.
+        self.shared.closing.store(true, Ordering::SeqCst);
+        loop {
+            match self.shared.building.lock().as_ref() {
+                Some(h) => h.interrupt(),
+                None => break,
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
         // Closing the channel makes the writer commit what it has and exit.
         drop(self.tx.take());
         if let Some(h) = self.writer.lock().take()
@@ -156,6 +168,10 @@ impl GalaxyDb {
         }
         let conn = schema::open_writer(&path)?;
         let shared = Arc::new(Shared::default());
+        if !schema::has_price_index(&conn)? {
+            // Built by the writer thread, never here: the window may be waiting for this open.
+            shared.set_price_index(PriceIndex::Preparing { since_unix: util::now_unix() });
+        }
         shared.load_commodities(&conn)?;
         *shared.stations.write() = index::StationIndex::load(&conn)?;
         let (tx, rx) = crossbeam_channel::unbounded();
@@ -308,20 +324,24 @@ impl GalaxyDb {
         commodity: &str,
         max_age_hours: Option<f64>,
     ) -> Result<Option<CommoditySummary>> {
-        let conn = self.inner.pool.get()?;
-        let cache = self.inner.shared.commodities.read();
-        let Some(cid) = cache.resolve(commodity) else {
+        // The commodity list's lock only for the lookup, never across SQL: the writer takes it to add a commodity, and
+        // the UI thread reads it every frame, which would then wait for the whole query.
+        let found = {
+            let cache = self.inner.shared.commodities.read();
+            cache.resolve(commodity).map(|cid| (cid, cache.meta(cid).cloned()))
+        };
+        let Some((cid, meta)) = found else {
             return Ok(None);
         };
-        query::commodity_summary(&conn, &self.inner.shared.stations, &cache, query::Goods::One(cid), max_age_hours)
+        let conn = self.inner.pool.get()?;
+        query::commodity_summary(&conn, &self.inner.shared.stations, meta.as_ref(), query::Goods::One(cid), max_age_hours)
     }
 
     /// [`Self::commodity_summary`] for rare goods taken as one (see [`Self::search_rare_goods`]). Its
     /// symbol and name are empty: the caller names it. The average is the mean of each rare good's own.
     pub fn rare_goods_summary(&self, category: Option<&str>, max_age_hours: Option<f64>) -> Result<Option<CommoditySummary>> {
         let conn = self.inner.pool.get()?;
-        let cache = self.inner.shared.commodities.read();
-        query::commodity_summary(&conn, &self.inner.shared.stations, &cache, query::Goods::Rare(category), max_age_hours)
+        query::commodity_summary(&conn, &self.inner.shared.stations, None, query::Goods::Rare(category), max_age_hours)
     }
 
     /// Every market trading one commodity, newest update first, with both its prices (the query's
@@ -353,17 +373,30 @@ impl GalaxyDb {
     /// Station details + system + every market row with commodity names.
     pub fn station_market(&self, market_id: u64) -> Result<Option<StationMarket>> {
         let conn = self.inner.pool.get()?;
+        let Some((mut m, cids)) = query::station_market(&conn, market_id)? else {
+            return Ok(None);
+        };
+        // Names from the commodity list once the rows are read: its lock is never held across SQL.
         let cache = self.inner.shared.commodities.read();
-        let mut m = query::station_market(&conn, &cache, market_id)?;
-        if let Some(m) = &mut m {
-            // prohibited lists hold symbols (EDDN) or display names (Spansh): show names
-            for p in &mut m.prohibited {
-                if let Some(meta) = cache.resolve(p).and_then(|id| cache.meta(id)) {
-                    p.clone_from(&meta.name);
-                }
+        for (item, cid) in m.items.iter_mut().zip(cids) {
+            if let Some(meta) = cache.meta(cid) {
+                item.symbol.clone_from(&meta.symbol);
+                item.name.clone_from(&meta.name);
+                item.category.clone_from(&meta.category);
+            } else {
+                item.symbol = format!("#{cid}");
+                item.name.clone_from(&item.symbol);
             }
         }
-        Ok(m)
+        // prohibited lists hold symbols (EDDN) or display names (Spansh): show names
+        for p in &mut m.prohibited {
+            if let Some(meta) = cache.resolve(p).and_then(|id| cache.meta(id)) {
+                p.clone_from(&meta.name);
+            }
+        }
+        drop(cache);
+        m.items.sort_by(|a, b| a.category.cmp(&b.category).then_with(|| a.name.cmp(&b.name)));
+        Ok(Some(m))
     }
 
     pub fn station(&self, market_id: u64) -> Result<Option<StationInfo>> {
@@ -453,9 +486,23 @@ impl GalaxyDb {
         trade::trade_routes(&self.inner.pool, &self.inner.shared, q)
     }
 
+    /// Whether commodities' galactic averages can be read from the price index yet (see [`PriceIndex`]). Reads an
+    /// atomic: cheap enough for every frame.
+    pub fn price_index(&self) -> PriceIndex {
+        self.inner.shared.price_index()
+    }
+
     /// Prices far better than the galactic average near an origin, best value for one hold first.
     pub fn price_deals(&self, q: &DealQuery) -> Result<Vec<Deal>> {
         deals::price_deals(&self.inner.pool, &self.inner.shared, q)
+    }
+
+    /// [`Self::price_deals`] down one path whatever the search: market by market (`true`, as with a radius) or through
+    /// the anomaly indexes (`false`, as for the whole galaxy at 1.5× or more). For comparing the two (`perf_audit
+    /// --compare`, tests); the app calls `price_deals`.
+    #[doc(hidden)]
+    pub fn price_deals_path(&self, q: &DealQuery, by_market: bool) -> Result<Vec<Deal>> {
+        deals::price_deals_path(&self.inner.pool, &self.inner.shared, q, by_market)
     }
 
     /// Recorded price changes of one commodity at one station, oldest first.

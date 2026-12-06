@@ -4,9 +4,11 @@
 //! cargo run -p nexus-galaxy --release --example perf_audit -- <db path> --list
 //! cargo run -p nexus-galaxy --release --example perf_audit -- <db path> [--only <part of a name>] [--exact <name>] [--runs 3]
 //! cargo run -p nexus-galaxy --release --example perf_audit -- <db path> --writes [n=2000]   (live-feed write speed, with a reader timed beside it)
-//! cargo run -p nexus-galaxy --release --example perf_audit -- <db path> --stall [hours=720]  (a small search beside a long scan and a write)
+//! cargo run -p nexus-galaxy --release --example perf_audit -- <db path> --stall [hours=720] [--galaxy]  (a small search beside a long scan, 100 ly or the whole galaxy, and a write)
 //! cargo run -p nexus-galaxy --release --example perf_audit -- <db path> --explain <file>     (the plan of each statement in the file)
 //! cargo run -p nexus-galaxy --release --example perf_audit -- <db path> --counts             (rows walked: the same on a busy PC and a quiet one)
+//! cargo run -p nexus-galaxy --release --example perf_audit -- <db path> --compare            (Abnormal prices with a radius down both paths, every difference)
+//! cargo run -p nexus-galaxy --release --example perf_audit -- <db path> --unpriced           (the "unpriced" anomaly indexes: carriers' orders or stations' prices)
 //! ```
 //!
 //! Run it on a copy of a database, never a player's own: `--writes` changes prices. Each test prints one line:
@@ -16,6 +18,8 @@
 //! say which of the two a slow run was waiting for. Windows only; zero elsewhere. For a cold first run, start one
 //! process per test (`--exact`) after emptying the operating system's cache of the file; `tools/dev/perf-audit.ps1`
 //! does both, repeats each test and notes the PC's load before each run.
+//!
+//! `--migrate` on a copy without the price index (as after an update): searches during its build and after it.
 
 use nexus_galaxy::*;
 use std::time::Instant;
@@ -249,11 +253,12 @@ fn writes(db: &GalaxyDb, n: usize, path: &str) {
 /// Does a long scan hold up everything else? An Abnormal prices scan runs on one thread; 100 ms in, one market
 /// report is written (the writer then wants the station index for itself), and this thread times a small search
 /// every 20 ms until the scan ends.
-fn stall(db: &GalaxyDb, hours: f64) {
+/// `radius` `None` scans the whole galaxy (Abnormal prices' default, read through the anomaly indexes).
+fn stall(db: &GalaxyDb, hours: f64, radius: Option<f64>) {
     let scan = {
         let db = db.clone();
         std::thread::spawn(move || {
-            let q = DealQuery { mode: TradeMode::BuyFromStation, origin: Some(ORRERE), max_distance_ly: Some(100.0), min_ratio: 2.0, min_pad: None, include_carriers: true, max_age_hours: Some(hours), cargo_capacity: 720, limit: 200 };
+            let q = DealQuery { mode: TradeMode::BuyFromStation, origin: Some(ORRERE), max_distance_ly: radius, min_ratio: 2.0, min_pad: None, include_carriers: true, max_age_hours: Some(hours), cargo_capacity: 720, limit: 200 };
             let t = Instant::now();
             let n = db.price_deals(&q).map_or(0, |v| v.len());
             (ms(t), n)
@@ -289,6 +294,123 @@ fn stall(db: &GalaxyDb, hours: f64) {
     let max = |v: &[f64]| v.iter().copied().fold(0.0, f64::max);
     println!("scan: {took:.0} ms, {n} results; writer queue at the end: {}", db.pending());
     println!("a small search beside it: before the write {} runs, slowest {:.1} ms; after the write {} runs, slowest {:.1} ms", before.len(), max(&before), after.len(), max(&after));
+}
+
+/// Abnormal prices with a radius, down both paths: through the anomaly indexes (what the search did before) and market
+/// by market (what it does now). For each question, how many deals each found, how many they share and every
+/// difference: a deal only one found, or the same deal with another price or average. Lists that reach the limit (500)
+/// are compared above the lower of their last values only, where both are complete.
+fn compare(db: &GalaxyDb) {
+    let mut questions = Vec::new();
+    for (oname, o) in [("Orrere", ORRERE), ("Colonia", COLONIA)] {
+        for r in [100.0, 500.0] {
+            for age in [72.0, 720.0] {
+                for mode in [TradeMode::BuyFromStation, TradeMode::SellToStation] {
+                    let ratios: &[f64] = if oname == "Orrere" && r == 100.0 { &[1.5, 2.0] } else { &[2.0] };
+                    for &ratio in ratios {
+                        questions.push((format!("{mode:?} {oname} {r:.0}ly {age:.0}h x{ratio}"), DealQuery { mode, origin: Some(o), max_distance_ly: Some(r), min_ratio: ratio, min_pad: None, include_carriers: true, max_age_hours: Some(age), cargo_capacity: 720, limit: 500 }));
+                    }
+                }
+            }
+        }
+    }
+    let key = |d: &Deal| (d.market_id, d.commodity.clone());
+    let show = |d: &Deal| {
+        let age = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|t| t.as_secs() as i64).unwrap_or(0) - d.updated_unix) as f64 / 3600.0;
+        format!("{} at {} / {} ({}): price {} average {} x{:.2} extra {} {:.0} ly {:.1} h old{}", d.commodity, d.station, d.system, d.market_id, d.price, d.average, d.ratio, d.extra_value, d.distance_ly.unwrap_or(-1.0), age, if d.is_carrier { " carrier" } else { "" })
+    };
+    for (name, q) in questions {
+        let t = Instant::now();
+        let a = db.price_deals_path(&q, false).expect("index path");
+        let ta = ms(t);
+        let t = Instant::now();
+        let b = db.price_deals_path(&q, true).expect("market path");
+        let tb = ms(t);
+        let full = |v: &[Deal]| v.len() >= q.limit;
+        let cut = [(&a, full(&a)), (&b, full(&b))].iter().filter(|(_, f)| *f).filter_map(|(v, _)| v.last().map(|d| d.extra_value)).max();
+        let keep = |v: &[Deal]| -> Vec<Deal> { v.iter().filter(|d| cut.is_none_or(|c| d.extra_value > c)).cloned().collect() };
+        let (a2, b2) = (keep(&a), keep(&b));
+        let am: std::collections::HashMap<_, _> = a2.iter().map(|d| (key(d), d)).collect();
+        let bm: std::collections::HashMap<_, _> = b2.iter().map(|d| (key(d), d)).collect();
+        let only_a: Vec<&Deal> = a2.iter().filter(|d| !bm.contains_key(&key(d))).collect();
+        let only_b: Vec<&Deal> = b2.iter().filter(|d| !am.contains_key(&key(d))).collect();
+        let differ: Vec<(&Deal, &Deal)> = a2.iter().filter_map(|d| bm.get(&key(d)).map(|e| (d, *e))).filter(|(d, e)| d.price != e.price || d.average != e.average).collect();
+        let same = a2.len() - only_a.len() - differ.len();
+        let cut_text = cut.map_or(String::new(), |c| format!(" (compared above extra {c})"));
+        println!("compare {name} | index path {} in {ta:.0} ms | market path {} in {tb:.0} ms{cut_text} | same {same} | only index {} | only market {} | differ {}", a.len(), b.len(), only_a.len(), only_b.len(), differ.len());
+        for d in only_a.iter().take(8) {
+            println!("    only index: {}", show(d));
+        }
+        for d in only_b.iter().take(8) {
+            println!("    only market: {}", show(d));
+        }
+        for (d, e) in differ.iter().take(8) {
+            println!("    differ: index {} | market average {} price {}", show(d), e.average, e.price);
+        }
+    }
+}
+
+/// What the two "unpriced" anomaly indexes hold, for deciding whether to keep them: within 72 and 720 hours, their
+/// entries split into fleet carriers' orders and stations' prices (the Spansh import reports no average), and how many
+/// of each are at least 1.5× and 2× off the commodity's galactic average (the most common of its 64 newest, as the app
+/// takes it). Needs the price index (run the app or `--migrate` first).
+fn unpriced(path: &str) {
+    let conn = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).expect("open");
+    conn.execute_batch("PRAGMA temp_store = MEMORY; PRAGMA mmap_size = 268435456; PRAGMA cache_size = -32768;").expect("pragmas");
+    let mut averages: std::collections::HashMap<i64, Option<i64>> = std::collections::HashMap::new();
+    let mut average = |cid: i64| -> Option<i64> {
+        *averages.entry(cid).or_insert_with(|| {
+            let mut stmt = conn.prepare_cached("SELECT mean FROM market INDEXED BY market_means WHERE commodity_id = ?1 AND mean > 0 ORDER BY updated DESC LIMIT 64").expect("price index");
+            let mut counts: std::collections::HashMap<i64, u32> = std::collections::HashMap::new();
+            for m in stmt.query_map([cid], |r| r.get::<_, i64>(0)).expect("query").flatten() {
+                *counts.entry(m).or_default() += 1;
+            }
+            counts.into_iter().max_by_key(|&(v, n)| (n, v)).map(|(v, _)| v)
+        })
+    };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    for hours in [72, 720] {
+        for (index, selling) in [("market_unpriced_buyers", true), ("market_unpriced_sellers", false)] {
+            let cond = if selling { "m.mean <= 0 AND m.sell > 0 AND m.demand > 0" } else { "m.mean <= 0 AND m.buy > 0 AND m.stock > 0" };
+            let sql = format!("SELECT m.commodity_id, m.buy, m.sell, s.is_carrier FROM market AS m INDEXED BY {index} JOIN stations AS s ON s.market_id = m.market_id WHERE {cond} AND m.updated >= ?1");
+            let rows: Vec<(i64, i64, i64, bool)> = {
+                let mut stmt = conn.prepare(&sql).expect("prepare");
+                stmt.query_map([now - hours * 3600], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, i64>(3)? != 0))).expect("query").flatten().collect()
+            };
+            // [carrier, station] x [entries, ≥1.5×, ≥2×]
+            let mut n = [[0u64; 3]; 2];
+            for (cid, buy, sell, carrier) in rows {
+                let k = usize::from(!carrier);
+                n[k][0] += 1;
+                let Some(avg) = average(cid).filter(|a| *a > 0) else { continue };
+                let ratio = if selling { sell as f64 / avg as f64 } else { avg as f64 / buy as f64 };
+                n[k][1] += u64::from(ratio >= 1.5);
+                n[k][2] += u64::from(ratio >= 2.0);
+            }
+            println!("{index} within {hours} h: carriers {} entries, {} at 1.5x or more, {} at 2x; stations {} entries, {} at 1.5x or more, {} at 2x", n[0][0], n[0][1], n[0][2], n[1][0], n[1][1], n[1][2]);
+        }
+    }
+    // What the whole-galaxy search lists: carriers' orders, stations' prices without an average, or prices with one.
+    let db = GalaxyDb::open(path).expect("open");
+    for hours in [72.0, 720.0] {
+        for mode in [TradeMode::BuyFromStation, TradeMode::SellToStation] {
+            let q = DealQuery { mode, origin: Some(ORRERE), max_distance_ly: None, min_ratio: 2.0, min_pad: None, include_carriers: true, max_age_hours: Some(hours), cargo_capacity: 720, limit: 200 };
+            let deals = db.price_deals(&q).unwrap_or_default();
+            let mut stmt = conn.prepare_cached("SELECT m.mean FROM market AS m JOIN commodities AS c ON c.id = m.commodity_id WHERE m.market_id = ?1 AND c.symbol = ?2").expect("prepare");
+            let (mut carriers, mut unpriced, mut priced) = (0, 0, 0);
+            for d in &deals {
+                let mean: i64 = stmt.query_row(rusqlite::params![d.market_id as i64, d.commodity], |r| r.get(0)).unwrap_or(0);
+                if d.is_carrier {
+                    carriers += 1;
+                } else if mean <= 0 {
+                    unpriced += 1;
+                } else {
+                    priced += 1;
+                }
+            }
+            println!("whole galaxy {mode:?} {hours:.0} h x2, best {}: {carriers} carriers' orders, {unpriced} stations' prices without an average, {priced} with one", deals.len());
+        }
+    }
 }
 
 /// `EXPLAIN QUERY PLAN` for each line of `file` (one statement a line, `?N` left unbound), from the SQLite the app is
@@ -359,6 +481,39 @@ fn counts(path: &str) {
     }
 }
 
+/// The first open after an update, on a database without the price index: the open's own time, a summary and an
+/// Abnormal search while the writer builds the index (averages the slow way), how long the build takes and how much
+/// waits for the writer meanwhile, then the same searches with the index.
+fn migrate(db: &GalaxyDb, open: f64) {
+    let started = Instant::now();
+    println!("open {open:.0} ms; price index {:?}", db.price_index());
+    let summary = |db: &GalaxyDb| {
+        let t = Instant::now();
+        let avg = db.commodity_summary("gold", Some(72.0)).ok().flatten().and_then(|s| s.average);
+        (ms(t), avg)
+    };
+    let abnormal = |db: &GalaxyDb| {
+        let q = DealQuery { mode: TradeMode::BuyFromStation, origin: Some(ORRERE), max_distance_ly: Some(100.0), min_ratio: 2.0, min_pad: None, include_carriers: true, max_age_hours: Some(72.0), cargo_capacity: 720, limit: 200 };
+        let t = Instant::now();
+        let n = db.price_deals(&q).map_or(0, |v| v.len());
+        (ms(t), n)
+    };
+    let (t, avg) = summary(db);
+    println!("during the build: summary gold 72h {t:.0} ms (average {avg:?}), price index {:?}", db.price_index());
+    let (t, n) = abnormal(db);
+    println!("during the build: abnormal Buy Orrere 100ly 72h x2 {t:.0} ms, {n} results, price index {:?}", db.price_index());
+    while matches!(db.price_index(), PriceIndex::Preparing { .. }) {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    println!("price index {:?} after {:.1} s; writer queue {}", db.price_index(), started.elapsed().as_secs_f64(), db.pending());
+    for _ in 0..2 {
+        let (t, avg) = summary(db);
+        println!("after: summary gold 72h {t:.1} ms (average {avg:?})");
+        let (t, n) = abnormal(db);
+        println!("after: abnormal Buy Orrere 100ly 72h x2 {t:.1} ms, {n} results");
+    }
+}
+
 fn main() {
     let _ = tracing_subscriber::fmt().with_env_filter("warn").try_init();
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -376,16 +531,29 @@ fn main() {
         counts(path);
         return;
     }
+    if args.iter().any(|a| a == "--unpriced") {
+        unpriced(path);
+        return;
+    }
     let t = Instant::now();
     let db = GalaxyDb::open(path).expect("open");
     let open = ms(t);
     let open_cpu = used().0;
+    if args.iter().any(|a| a == "--migrate") {
+        migrate(&db, open);
+        return;
+    }
     if args.iter().any(|a| a == "--writes") {
         writes(&db, arg("--writes").and_then(|s| s.parse().ok()).unwrap_or(2000), path);
         return;
     }
+    if args.iter().any(|a| a == "--compare") {
+        compare(&db);
+        return;
+    }
     if args.iter().any(|a| a == "--stall") {
-        stall(&db, arg("--stall").and_then(|s| s.parse().ok()).unwrap_or(720.0));
+        let radius = if args.iter().any(|a| a == "--galaxy") { None } else { Some(100.0) };
+        stall(&db, arg("--stall").and_then(|s| s.parse().ok()).unwrap_or(720.0), radius);
         return;
     }
     let all = tests(&db);

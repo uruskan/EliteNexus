@@ -9,6 +9,7 @@
 //! index only ever reflects committed data.
 
 use crate::error::Result;
+use parking_lot::RwLock;
 use rusqlite::Connection;
 use rustc_hash::FxHashMap;
 
@@ -112,27 +113,43 @@ impl StationIndex {
         Ok(StationIndex { map })
     }
 
-    /// Re-reads `ids` from the database (removing the ones that no longer exist).
-    pub fn refresh(&mut self, conn: &Connection, ids: &[i64]) -> Result<()> {
+    /// The entries of `ids` as the database has them now (`None`: the station is gone), read without the index, so
+    /// that its lock is taken only to [`Self::apply`] them.
+    pub fn read_entries(conn: &Connection, ids: &[i64]) -> Result<Vec<(i64, Option<StationLite>)>> {
         let mut stmt =
             conn.prepare_cached(&format!("SELECT {COLS} FROM stations WHERE market_id = ?1"))?;
+        let mut out = Vec::with_capacity(ids.len());
         for &id in ids {
             let mut rows = stmt.query([id])?;
-            match rows.next()? {
-                Some(r) => {
-                    let (_, s) = from_row(r)?;
-                    self.map.insert(id, s);
-                }
-                None => {
-                    self.map.remove(&id);
-                }
-            }
+            let entry = match rows.next()? {
+                Some(r) => Some(from_row(r)?.1),
+                None => None,
+            };
+            out.push((id, entry));
         }
-        Ok(())
+        Ok(out)
+    }
+
+    /// Puts entries from [`Self::read_entries`] in place (removing the stations that are gone): memory only.
+    pub fn apply(&mut self, entries: Vec<(i64, Option<StationLite>)>) {
+        for (id, entry) in entries {
+            match entry {
+                Some(s) => self.map.insert(id, s),
+                None => self.map.remove(&id),
+            };
+        }
     }
 
     pub fn get(&self, market_id: i64) -> Option<&StationLite> {
         self.map.get(&market_id)
+    }
+
+    /// One station's entry, copied out under the read lock for that moment only. Searches that step through SQL rows
+    /// look stations up this way, never holding the lock while SQLite reads: after every commit the writer waits for
+    /// the write lock, and while it waits `parking_lot` queues every new reader behind it, so one long scan holding
+    /// the lock would stall the writer and every other search.
+    pub fn lookup(index: &RwLock<StationIndex>, market_id: i64) -> Option<StationLite> {
+        index.read().get(market_id).copied()
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (i64, &StationLite)> {
