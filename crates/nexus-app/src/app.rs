@@ -38,6 +38,8 @@ pub struct Overrides {
     pub overlay_see_through: bool,
     /// Linux Wayland: keep the overlay as a normal window instead of using wlr-layer-shell.
     pub no_layer_shell: bool,
+    /// Linux Wayland: force the overlay to run in the isolated XWayland worker (simulating GNOME for testing).
+    pub xwayland_overlay: bool,
     /// `--updated <version>`: an update's Restart now started this run, from that version.
     pub updated_from: Option<String>,
     /// `--gpu-reset`: the last run lost its graphics device and started this one (gpu.rs).
@@ -325,7 +327,7 @@ impl NexusApp {
         speaker.set_voice(&settings.tts_voice);
         speaker.set_engine(settings.tts_engine);
         // Screenshot runs never open it: nothing may pop up over the game.
-        let overlay = crate::overlay::window::Overlay::new(ov.overlay_see_through, shot.is_none(), !ov.no_layer_shell, ov.overlay_demo.as_deref().and_then(crate::overlay::demo));
+        let overlay = crate::overlay::window::Overlay::new(ov.overlay_see_through, shot.is_none(), !ov.no_layer_shell, ov.xwayland_overlay, ov.overlay_demo.as_deref().and_then(crate::overlay::demo));
         if let Some(name) = ov.overlay_demo.as_deref()
             && crate::overlay::demo(name).is_none()
         {
@@ -1492,6 +1494,7 @@ impl NexusApp {
                     voices: self.speaker.voices(),
                     refresh_voices: false,
                     overlay_see_through: self.overlay.see_through(),
+                    overlay_worker_error: self.overlay.worker_error(),
                     last_screenshot: self.shots.last(),
                     agents: self.mcp.status(),
                     update: &mut self.update,
@@ -1724,6 +1727,7 @@ impl NexusApp {
             voices: self.speaker.voices(),
             refresh_voices: false,
             overlay_see_through: self.overlay.see_through(),
+            overlay_worker_error: self.overlay.worker_error(),
             last_screenshot: self.shots.last(),
             agents: self.mcp.status(),
             update: &mut self.update,

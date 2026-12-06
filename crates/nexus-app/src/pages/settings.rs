@@ -44,6 +44,8 @@ pub struct SettingsCtx<'a> {
     pub refresh_voices: bool,
     /// The overlay is see-through this run (its switch applies after a restart).
     pub overlay_see_through: bool,
+    /// Error message when the GNOME XWayland overlay helper stopped retrying.
+    pub overlay_worker_error: Option<&'a str>,
     /// What happened to the last screenshot saved as PNG this run.
     pub last_screenshot: Option<crate::screenshots::Outcome>,
     /// AI agents over MCP: listening, and the calls answered this run.
@@ -690,6 +692,11 @@ fn overlay(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
     let mut changed = false;
     widgets::settings_card(ui, "Overlay", |_| {}, |g| {
         changed |= g.switch(&mut o.enabled, "Show the overlay", "A small black island at the top of the game's screen: it says what's going on in a word or two, opens up for the moments that need you and fades away when nothing does.");
+        if o.enabled
+            && let Some(err) = cx.overlay_worker_error
+        {
+            note(g, Tone::Warn, err);
+        }
         changed |= g.switch(&mut o.locked, "Locked", "Clicks go through to the game, which keeps the focus. Unlock it to drag it elsewhere; a click on it then opens its page here.");
         g.stacked("Where", "", |ui| {
             let mut anchor = o.anchor;

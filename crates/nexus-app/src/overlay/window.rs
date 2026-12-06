@@ -216,6 +216,8 @@ pub struct Overlay {
     see_through: bool,
     /// Wayland: whether `wlr-layer-shell` may be used for the overlay (`--no-layer-shell` switches this off).
     layer_shell: bool,
+    /// Wayland: force the overlay to run in the XWayland helper process (`--xwayland-overlay`).
+    force_xwayland_worker: bool,
     /// Wayland: skip one `show()` frame so eframe drops the old viewport before recreating it with a different shell kind.
     reopen_next_frame: bool,
     /// Wayland: when (the island's clock) the compositor closed the layer surface; it opens again
@@ -225,6 +227,9 @@ pub struct Overlay {
     allowed: bool,
     /// `--overlay <moment>`: sample content, compact and expanded in turn.
     demo: Option<(IslandView, IslandView)>,
+    /// Wayland without `wlr-layer-shell` (e.g. GNOME): isolated XWayland overlay child process.
+    #[cfg(target_os = "linux")]
+    worker: super::worker::Client,
 }
 
 /// What the island's inputs are read from: when none of it changed, the model isn't read again.
@@ -297,8 +302,9 @@ fn override_redirect_for_overlay(linux: bool, native_wayland: bool, vr: bool) ->
 
 impl Overlay {
     /// `see_through`: the renderer was set up for it at start (and nothing ruled it out: [`NoSeeThrough`]). `allowed`:
-    /// off in screenshot runs. `layer_shell`: false under `--no-layer-shell`. `demo`: the `--overlay` moment.
-    pub fn new(see_through: bool, allowed: bool, layer_shell: bool, demo: Option<(IslandView, IslandView)>) -> Self {
+    /// off in screenshot runs. `layer_shell`: false under `--no-layer-shell`. `force_xwayland_worker`: true under
+    /// `--xwayland-overlay`. `demo`: the `--overlay` moment.
+    pub fn new(see_through: bool, allowed: bool, layer_shell: bool, force_xwayland_worker: bool, demo: Option<(IslandView, IslandView)>) -> Self {
         let see_through = see_through && NoSeeThrough::found().is_none();
         Overlay {
             id: ViewportId::from_hash_of("elite-nexus-overlay"),
@@ -320,16 +326,50 @@ impl Overlay {
             epoch: Instant::now(),
             see_through,
             layer_shell,
+            force_xwayland_worker,
             reopen_next_frame: false,
             layer_closed_at: None,
             allowed,
             demo,
+            #[cfg(target_os = "linux")]
+            worker: Default::default(),
         }
     }
 
     /// The window renderer supports a see-through overlay this run.
     pub fn see_through(&self) -> bool {
         self.see_through
+    }
+
+    /// Error message when the GNOME XWayland overlay helper stopped retrying.
+    pub fn worker_error(&self) -> Option<&str> {
+        #[cfg(target_os = "linux")]
+        {
+            self.worker.error()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            None
+        }
+    }
+
+    fn uses_worker(&self, prefs: &OverlayPrefs) -> bool {
+        self.layer_shell
+            && !prefs.vr
+            && platform::is_native_wayland()
+            && std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty())
+            && (self.force_xwayland_worker || platform::wayland_needs_xwayland())
+    }
+
+    fn worker_running(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            self.worker.is_running()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            false
+        }
     }
 
     /// An alert the app raised: the island may open for it.
@@ -351,17 +391,26 @@ impl Overlay {
     pub fn logic(&mut self, ctx: &Context, gs: Option<&GameState>, src: &Sources<'_>, prefs: &mut OverlayPrefs, live: bool) -> Requests {
         let mut req = Requests::default();
         if !self.on(prefs) {
-            if self.sent.open {
+            if self.sent.open || self.worker_running() {
                 self.close();
             }
+            #[cfg(target_os = "linux")]
+            self.worker.reset_error();
             // Alerts raised while it's off don't wait to be shown when it comes back.
             self.rhythm = Rhythm::default();
             return req;
         }
+        let use_worker = self.uses_worker(prefs);
+        if !use_worker && self.worker_running() {
+            self.close();
+        }
         let native_wayland = platform::is_native_wayland();
         let want_layer_shell = native_wayland && self.layer_shell && !prefs.vr;
         let want_override_redirect = override_redirect_for_overlay(cfg!(target_os = "linux"), native_wayland, prefs.vr);
-        if self.sent.open && ((native_wayland && self.sent.layer_shell != want_layer_shell) || self.sent.override_redirect != want_override_redirect) {
+        if self.sent.open
+            && ((native_wayland && (use_worker || self.sent.layer_shell != want_layer_shell))
+                || self.sent.override_redirect != want_override_redirect)
+        {
             self.close();
             self.reopen_next_frame = true;
             ctx.request_repaint();
@@ -411,7 +460,8 @@ impl Overlay {
             self.monitor = self.desktop.game_monitor();
         }
         let look = self.look(prefs);
-        if prefs.settle_position(look.cut(), draw::scale_of(ctx, &look)) {
+        let settle_scale = if use_worker { look.scale } else { draw::scale_of(ctx, &look) };
+        if prefs.settle_position(look.cut(), settle_scale) {
             req.prefs_changed = true;
         }
         let view = match &self.demo {
@@ -426,6 +476,36 @@ impl Overlay {
         let in_front = prefs.always_visible || prefs.vr || self.demo.is_some() || self.in_front != Some(false);
         let gone = view.size == Size::Gone;
         let view = if in_front { view } else { IslandView::default() };
+        #[cfg(target_os = "linux")]
+        if use_worker {
+            let frame = super::worker::Frame { view, look, position: prefs.position, in_front };
+            for reply in self.worker.sync(&frame) {
+                match reply {
+                    super::worker::Reply::Clicked(moment) => {
+                        req.open = Some(moment.map_or(Page::Dashboard, |m| m.page()));
+                        ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Focus);
+                    }
+                    super::worker::Reply::Moved([x, y]) => {
+                        prefs.position = Some([x, y]);
+                        prefs.position_is_canvas = true;
+                        req.prefs_changed = true;
+                    }
+                    super::worker::Reply::Closed => {
+                        if self.demo.take().is_none() {
+                            prefs.enabled = false;
+                            req.prefs_changed = true;
+                        }
+                        self.close();
+                        return req;
+                    }
+                }
+            }
+            ctx.request_repaint_after(Duration::from_millis(if live { 500 } else { 1000 }));
+            if let Some(next) = self.view.next_change {
+                ctx.request_repaint_after(Duration::from_secs_f64((next - t).max(0.0)));
+            }
+            return req;
+        }
         // See-through off, the window is the island's own: sized for this view before it shows (with nothing to show it
         // keeps its size, and fades its content out). Measured once the window exists, so a frame has set up the fonts.
         if look.cut()
@@ -590,6 +670,8 @@ impl Overlay {
 
     /// The overlay is off: its window closes (eframe drops a viewport no frame shows any more).
     fn close(&mut self) {
+        #[cfg(target_os = "linux")]
+        self.worker.stop();
         self.sent = Sent::default();
         self.placed = None;
         self.cutout = None;
@@ -619,15 +701,12 @@ impl Overlay {
 
     /// Keeps the overlay's window open, in `App::ui` (every frame of the main window, even minimised).
     pub fn show(&mut self, ctx: &Context, prefs: &OverlayPrefs) {
-        if !self.on(prefs) {
-            return;
-        }
         if self.reopen_next_frame {
             self.reopen_next_frame = false;
             ctx.request_repaint();
             return;
         }
-        if self.layer_closed_at.is_some() {
+        if !self.on(prefs) || self.uses_worker(prefs) || self.layer_closed_at.is_some() {
             return;
         }
         let look = self.look(prefs);

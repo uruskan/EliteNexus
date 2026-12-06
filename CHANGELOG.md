@@ -19,11 +19,13 @@ the summary it opens with (the lines before its first group), with a link to the
 - **Jump voice alerts** warn about the target star during hyperdrive charging. At jump start, **Arriving at a system**
   names the destination, mentions a scoopable star and counts down a known route. A low-fuel warning during the
   jump waits until arrival. Speech priorities are unchanged.
-- **Native Wayland overlay (`wlr-layer-shell`)** (Linux; by fernandofig, pull request #38): on Wayland desktops supporting `zwlr_layer_shell_v1` (KDE
-  Plasma, Sway, Hyprland, COSMIC), the in-game overlay now stays on top, anchors at the top of the screen, can be
-  dragged when unlocked, and avoids stealing focus natively without needing `WAYLAND_DISPLAY= ./EliteNexus`. VR mode
-  keeps a regular window so VR window pickers (such as WayVR) can mirror it, and `--no-layer-shell` switches
-  layer-shell off. GNOME still needs XWayland for the overlay. Tried on KDE Plasma so far; with more than one screen, the desktop picks the screen.
+- **Native Wayland overlay (`wlr-layer-shell`) and automatic GNOME XWayland fallback** (Linux; by fernandofig, pull request #38 & #53):
+  on Wayland desktops supporting `zwlr_layer_shell_v1` (KDE Plasma, Sway, Hyprland, COSMIC), the in-game overlay now stays on top,
+  anchors at the top of the screen, can be dragged when unlocked, and avoids stealing focus natively without needing
+  `WAYLAND_DISPLAY= ./EliteNexus`. On Wayland desktops without it (GNOME), Elite Nexus keeps the main window on
+  Wayland and runs only the overlay in an isolated XWayland helper process (`--overlay-x11`). VR mode keeps a regular
+  window so VR window pickers (such as WayVR) can mirror it, and `--no-layer-shell` switches layer-shell off.
+  Tried on KDE Plasma so far; with more than one screen, the desktop picks the screen.
 - **Overlay › Arrival names the planets with biology** (asked for by Gary Wimble, a supporter): the small island,
   which stays in supercruise and normal space while you're in the system, now says which bodies still have biology to analyse ("Bio A 2 a · A 4 b ·
   B 7", "+2" for those that don't fit) instead of "Bio on 3 bodies"; a body drops off once all its signals are

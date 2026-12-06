@@ -145,6 +145,10 @@ fn main() -> eframe::Result {
         std::process::exit(mcp::stdio::run());
     }
     #[cfg(target_os = "linux")]
+    if std::env::args().skip(1).any(|a| a == "--overlay-x11") {
+        return overlay::worker::run();
+    }
+    #[cfg(target_os = "linux")]
     if let Some(code) = desktop_entry_cli() {
         std::process::exit(code);
     }
@@ -238,6 +242,7 @@ fn main() -> eframe::Result {
         overlay_demo: arg("--overlay"),
         overlay_see_through: see_through,
         no_layer_shell: args.iter().any(|a| a == "--no-layer-shell"),
+        xwayland_overlay: args.iter().any(|a| a == "--xwayland-overlay"),
         updated_from: restarted_from,
         gpu_reset,
     };

@@ -158,6 +158,87 @@ pub fn is_native_wayland() -> bool {
     }
 }
 
+/// Whether the running Wayland desktop lacks `zwlr_layer_shell_v1` (e.g. GNOME) and XWayland (`$DISPLAY`) is
+/// available, so the overlay should run in an isolated XWayland child process (`--overlay-x11`) to stay on top.
+pub fn wayland_needs_xwayland() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        is_native_wayland()
+            && std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty())
+            && probe_wayland_layer_shell() == Some(false)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
+/// Probes the Wayland compositor directly via the Wayland wire protocol to see whether `zwlr_layer_shell_v1` is
+/// advertised. Keeping this independent of `winit` lets `nexus-app` build against stock upstream `winit`.
+#[cfg(target_os = "linux")]
+fn probe_wayland_layer_shell() -> Option<bool> {
+    use std::io::Write;
+    use std::os::unix::net::UnixStream;
+    use std::sync::OnceLock;
+    use std::time::Duration;
+
+    static LAYER_SHELL: OnceLock<Option<bool>> = OnceLock::new();
+    *LAYER_SHELL.get_or_init(|| {
+        let display = std::env::var_os("WAYLAND_DISPLAY").filter(|v| !v.is_empty())?;
+        let display_path = std::path::Path::new(&display);
+        let socket_path = if display_path.is_absolute() {
+            display_path.to_path_buf()
+        } else {
+            std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join(display_path)
+        };
+        let mut stream = UnixStream::connect(socket_path).ok()?;
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+        let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+        // wl_display(1).get_registry(opcode 1, new_id 2) + wl_display(1).sync(opcode 0, new_id 3).
+        let msg: [u32; 6] = [1, (12 << 16) | 1, 2, 1, 12 << 16, 3];
+        let mut bytes = [0u8; 24];
+        for (chunk, word) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(msg) {
+            *chunk = word.to_ne_bytes();
+        }
+        stream.write_all(&bytes).ok()?;
+        parse_layer_shell_globals(&mut stream)
+    })
+}
+
+/// Reads Wayland wire events until `wl_callback(3).done` and reports whether `zwlr_layer_shell_v1` was advertised.
+#[cfg(target_os = "linux")]
+fn parse_layer_shell_globals(r: &mut impl std::io::Read) -> Option<bool> {
+    let mut found = false;
+    let mut header = [0u8; 8];
+    let mut payload = Vec::new();
+    loop {
+        r.read_exact(&mut header).ok()?;
+        let object_id = u32::from_ne_bytes(header[0..4].try_into().ok()?);
+        let size_op = u32::from_ne_bytes(header[4..8].try_into().ok()?);
+        let size = (size_op >> 16) as usize;
+        let opcode = size_op & 0xffff;
+        if size < 8 || !size.is_multiple_of(4) || size > 4096 {
+            return None;
+        }
+        payload.resize(size - 8, 0);
+        r.read_exact(&mut payload).ok()?;
+        match (object_id, opcode) {
+            // wl_callback.done on sync object 3: all initial globals have arrived.
+            (3, 0) => return Some(found),
+            // wl_display.error on object 1.
+            (1, 0) => return None,
+            // wl_registry.global on object 2: (name: u32, interface: string, version: u32).
+            (2, 0) if payload.len() >= 8 => {
+                let str_len = u32::from_ne_bytes(payload[4..8].try_into().ok()?) as usize;
+                if str_len >= 1 && 8 + str_len <= payload.len() && &payload[8..8 + str_len - 1] == b"zwlr_layer_shell_v1" {
+                    found = true;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Linux: whether something composes windows, so one can be see-through. A Wayland session always does, also for
 /// Elite Nexus run through XWayland; X11 only while a compositing manager runs (it owns the `_NET_WM_CM_S<screen>`
 /// selection). True when it can't be told (no X display, no libX11): only a desktop known not to compose rules
@@ -704,6 +785,49 @@ pub(crate) mod x11 {
             assert_eq!(active_verdict(true, false, true, true, false, false), None);
             // Elite Nexus itself is focused natively on Wayland.
             assert_eq!(active_verdict(true, false, true, true, true, true), Some(true));
+        }
+
+        fn wayland_global(interface: &str) -> Vec<u8> {
+            let mut body = Vec::new();
+            body.extend_from_slice(&1u32.to_ne_bytes());
+            let str_len = interface.len() + 1;
+            body.extend_from_slice(&(str_len as u32).to_ne_bytes());
+            body.extend_from_slice(interface.as_bytes());
+            body.push(0);
+            while body.len() % 4 != 0 {
+                body.push(0);
+            }
+            body.extend_from_slice(&4u32.to_ne_bytes());
+            let size = (8 + body.len()) as u32;
+            let mut msg = Vec::new();
+            msg.extend_from_slice(&2u32.to_ne_bytes());
+            msg.extend_from_slice(&(size << 16).to_ne_bytes());
+            msg.extend_from_slice(&body);
+            msg
+        }
+
+        fn wayland_done() -> Vec<u8> {
+            let mut msg = Vec::new();
+            msg.extend_from_slice(&3u32.to_ne_bytes());
+            msg.extend_from_slice(&(12u32 << 16).to_ne_bytes());
+            msg.extend_from_slice(&1u32.to_ne_bytes());
+            msg
+        }
+
+        #[test]
+        fn layer_shell_probe_parses_wayland_globals() {
+            let mut with_layer = wayland_global("wl_compositor");
+            with_layer.extend_from_slice(&wayland_global("zwlr_layer_shell_v1"));
+            with_layer.extend_from_slice(&wayland_done());
+            assert_eq!(super::super::parse_layer_shell_globals(&mut &with_layer[..]), Some(true));
+
+            let mut without_layer = wayland_global("wl_compositor");
+            without_layer.extend_from_slice(&wayland_global("xdg_wm_base"));
+            without_layer.extend_from_slice(&wayland_done());
+            assert_eq!(super::super::parse_layer_shell_globals(&mut &without_layer[..]), Some(false));
+
+            let bad = [0u8; 4];
+            assert_eq!(super::super::parse_layer_shell_globals(&mut &bad[..]), None);
         }
     }
 }
