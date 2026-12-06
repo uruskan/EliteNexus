@@ -6,6 +6,13 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+## [0.9.0-beta.4] - 2026-12-06
+
+**Two things that missed beta 3.** Fleet › Plan a loadout is now a map of the ship, and Find commodity's summary and
+Abnormal prices answer in about a second where they took seconds to minutes. The first start after this update
+prepares a small price index once, in the background (about two minutes on a full database); a banner on those two
+tabs says so.
+
 ### Changed
 
 - **Fleet › Plan a loadout is a map of the ship.** Every slot of the hull is a part you can tap: hardpoints under
