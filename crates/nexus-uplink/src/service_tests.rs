@@ -6,7 +6,7 @@ use crate::context::ContextTracker;
 use crate::json::{form_urldecode, gunzip};
 use crate::queue::tests::TempDir;
 use crate::transport::{HttpResponse, Method, RecordingTransport, TransportError, simulated_response};
-use nexus_journal::{Event, LineSource};
+use nexus_journal::{Event, LineSource, WatchMsg, Watcher, WatcherConfig};
 
 const FILEHEADER: &str = r#""event":"Fileheader", "part":1, "language":"English/UK", "Odyssey":true, "gameversion":"4.4.1.1", "build":"r332841/r0 ""#;
 const LOADGAME: &str = r#""event":"LoadGame", "FID":"F1", "Commander":"Jameson", "Horizons":true, "Odyssey":true, "Ship":"explorer_nx", "ShipID":22, "ShipName":"", "ShipIdent":"AL-11E", "GameMode":"Solo", "Credits":100, "Loan":0, "language":"English/UK", "gameversion":"4.4.1.1", "build":"r332841/r0 ""#;
@@ -785,6 +785,119 @@ fn two_commanders_of_one_name_are_two() {
     assert_eq!((owner.cmdr.as_deref(), owner.cmdr_fid.as_deref()), (Some("Jameson"), Some("F1")), "the page tells which of the two by the owner's FID");
 }
 
+// ---- Two games at once on one PC --------------------------------------------------------------
+
+const ALT_FSDJUMP: &str = r#""event":"FSDJump", "Taxi":false, "Multicrew":false, "StarSystem":"Alt Prime", "SystemAddress":1234567890123, "StarPos":[10.0,20.0,30.0], "SystemAllegiance":"Independent", "Population":0, "Body":"Alt Prime A", "BodyID":1, "BodyType":"Star", "JumpDist":5.0, "FuelUsed":0.4, "FuelLevel":7.5, "Factions":[ { "Name":"Alt Faction", "FactionState":"None", "Influence":0.5, "MyReputation":0.0 } ]"#;
+
+/// Drains the watcher into the uplink the way the app's forwarder does (the context follows the stream), until it
+/// has been quiet a moment. Returns how many files the watcher opened.
+fn pump(rx: &crossbeam_channel::Receiver<WatchMsg>, tracker: &mut ContextTracker, uplink: &Uplink) -> usize {
+    let mut opened = 0;
+    while let Ok(msg) = rx.recv_timeout(Duration::from_millis(250)) {
+        match msg {
+            WatchMsg::Event(e) => {
+                tracker.apply(&e.raw);
+                uplink.on_event(&e, tracker.context());
+            }
+            WatchMsg::Companion(c) => uplink.on_companion(&c, tracker.context()),
+            WatchMsg::FileOpened(_) => opened += 1,
+            WatchMsg::Error(e) => panic!("watcher error: {e}"),
+        }
+    }
+    opened
+}
+
+/// Two copies of the game on one PC, two commanders, each writing its own journal into the same folder at the same
+/// time, line by line. Every upload carries the commander of the journal it came from: EDDN names that commander,
+/// and EDSM and Inara (Jameson's account and key) get Jameson's events and never Alt Account's. The watcher follows
+/// one journal, the newest: once the second game has started, the first game's new lines aren't read live (nothing
+/// of them is uploaded, rather than uploaded as someone else), and it switches files once, never back and forth.
+#[test]
+fn two_games_at_once_never_mix_commanders() {
+    let journals = TempDir::new("two-games-journals");
+    let file_a = journals.0.join("Journal.2026-12-08T100000.01.log");
+    let file_b = journals.0.join("Journal.2026-12-08T100500.01.log");
+    std::fs::write(&file_a, "").unwrap();
+    let cfg = UplinkConfig { eddn: true, eddn_test_mode: true, edsm: edsm_cfg().edsm, inara: inara_cfg().inara, ..UplinkConfig::default() };
+    let h = Harness::new(cfg, inara_naming("Jameson"));
+    h.two_commanders();
+    let (tx, rx) = crossbeam_channel::unbounded();
+    let mut wcfg = WatcherConfig::new(journals.0.clone());
+    wcfg.poll = Duration::from_millis(20);
+    wcfg.emit_initial_companions = false;
+    let mut watcher = Watcher::spawn(wcfg, tx).unwrap();
+    let mut tracker = ContextTracker::new();
+    let append = |path: &std::path::Path, body: &str| {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+        writeln!(f, r#"{{ "timestamp":"{}", {body} }}"#, Timestamp::now().to_iso()).unwrap();
+    };
+    let mut opened = pump(&rx, &mut tracker, h.uplink());
+
+    // Game A: Jameson.
+    for body in [FILEHEADER, LOADGAME, FSDJUMP] {
+        append(&file_a, body);
+        std::thread::sleep(Duration::from_millis(60));
+    }
+    opened += pump(&rx, &mut tracker, h.uplink());
+    // Game B starts: Alt Account. From here the two journals grow line by line, interleaved.
+    std::fs::write(&file_b, "").unwrap();
+    let b = [FILEHEADER, ALT_LOADGAME, ALT_FSDJUMP, ALT_FSDJUMP, ALT_FSDJUMP];
+    let a = [FSDJUMP, FSDJUMP, FSDJUMP, FSDJUMP, FSDJUMP];
+    for (lb, la) in b.iter().zip(a.iter()) {
+        append(&file_b, lb);
+        std::thread::sleep(Duration::from_millis(60));
+        append(&file_a, la);
+        std::thread::sleep(Duration::from_millis(60));
+        opened += pump(&rx, &mut tracker, h.uplink());
+    }
+    // Long enough for the watcher's once-a-second look for a newer journal.
+    std::thread::sleep(Duration::from_millis(1200));
+    append(&file_a, FSDJUMP);
+    append(&file_b, ALT_FSDJUMP);
+    opened += pump(&rx, &mut tracker, h.uplink());
+    watcher.stop();
+    h.uplink().flush();
+    assert!(h.wait_for(|r| !eddn_bodies(r).is_empty() && !edsm_posts(r).is_empty()));
+    h.settle();
+    h.uplink().flush();
+    h.settle();
+
+    assert_eq!(opened, 2, "A, then B once; never back");
+    let reqs = h.transport.requests();
+    // EDDN: each message names the commander whose journal it came from.
+    let eddn = eddn_bodies(&reqs);
+    let (mut from_a, mut from_b) = (0, 0);
+    for m in &eddn {
+        let system = m["message"]["StarSystem"].as_str().unwrap_or_default();
+        let who = m["header"]["uploaderID"].as_str().unwrap_or_default();
+        match system {
+            "Alt Prime" => {
+                from_b += 1;
+                assert_eq!(who, "Alt Account", "{m}");
+            }
+            "Synuefe BR-L c24-23" => {
+                from_a += 1;
+                assert_eq!(who, "Jameson", "{m}");
+            }
+            _ => {}
+        }
+    }
+    assert!(from_a > 0 && from_b > 0, "both games' jumps reached EDDN: {from_a} and {from_b}");
+    // EDSM and Inara are Jameson's: none of Alt Account's play went to them.
+    for (account, events) in edsm_posts(&reqs) {
+        assert_eq!(account, "Jameson");
+        let text = Value::Array(events).to_string();
+        assert!(!text.contains("Alt Prime") && !text.contains("Alt Account"), "{text}");
+    }
+    assert!(edsm_logins(&reqs).iter().all(|c| c == "Jameson"));
+    for r in reqs.iter().filter(|r| r.url == inara::API_URL) {
+        let body = r.body_text();
+        assert!(!body.contains("Alt Prime") && !body.contains("Alt Account"), "{body}");
+    }
+    assert_eq!(h.uplink().status().edsm.skipped_cmdr.as_deref(), Some("Alt Account"), "B's events were left out, not sent");
+}
+
 /// Events that waited for a choice and expired are counted apart from failures.
 #[test]
 fn held_events_that_expire_are_not_failures() {
@@ -1108,7 +1221,8 @@ fn inara_new_key_waits_for_identity_and_checks_after_stale_events_expire() {
     let waiting = h.uplink().status().inara;
     assert!(waiting.checking && waiting.waiting_for_commander, "the page can say what the check waits for: {waiting:?}");
     stale_inara_snapshot(&h);
-    let st = wait_status(&h, |s| s.account.is_some());
+    // The answer and the dropping of the stale events happen in the same sender pass, in either order under load.
+    let st = wait_status(&h, |s| s.account.is_some() && s.queued == 0);
     assert!(!st.waiting_for_commander);
     assert_eq!(st.account.map(|a| a.name), Some("Jameson".into()));
     let posts = h.transport.requests_to(inara::API_URL);
