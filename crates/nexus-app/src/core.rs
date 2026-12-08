@@ -33,6 +33,8 @@ pub struct CoreStatus {
     pub live_events: u64,
     pub last_live: Option<Instant>,
     pub errors: Vec<String>,
+    /// A second copy of the game is writing its own journal into the folder (see [WatchMsg::OtherGame]).
+    pub other_game: bool,
 }
 
 impl Default for CoreStatus {
@@ -47,6 +49,7 @@ impl Default for CoreStatus {
             live_events: 0,
             last_live: None,
             errors: Vec::new(),
+            other_game: false,
         }
     }
 }
@@ -98,6 +101,8 @@ impl EventContext {
 pub enum LiveMsg {
     Event(LiveEvent, EventContext),
     Companion(Companion, EventContext),
+    /// A second game started or stopped writing its own journal: companion files may be the other game's.
+    OtherGame(bool),
 }
 
 /// Receives (event name, raw line) for every historical journal event during the initial load,
@@ -272,7 +277,7 @@ fn run(
 
     // ---- 2. live ------------------------------------------------------------------------
     let (tx, rx) = crossbeam_channel::unbounded();
-    let cfg = WatcherConfig { dir: dir.clone(), poll: Duration::from_millis(100), resume, emit_initial_companions: false };
+    let cfg = WatcherConfig { poll: Duration::from_millis(100), resume, emit_initial_companions: false, ..WatcherConfig::new(dir.clone()) };
     let _watcher = match Watcher::spawn(cfg, tx) {
         Ok(w) => w,
         Err(e) => {
@@ -322,6 +327,11 @@ fn run(
                     WatchMsg::FileOpened(f) => {
                         live_file_id = index.write().add_file(f.path.clone());
                         status.write().current_file = Some(f.file_name.clone());
+                    }
+                    WatchMsg::OtherGame(live) => {
+                        tracing::info!(live, "a second game writing its own journal");
+                        status.write().other_game = live;
+                        forward.push(LiveMsg::OtherGame(live));
                     }
                     WatchMsg::Error(e) => {
                         tracing::warn!("{e}");

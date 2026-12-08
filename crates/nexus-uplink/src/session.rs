@@ -66,6 +66,8 @@ pub struct Session {
     /// `(Body, BodyID)` from ApproachBody / Location, cleared on LeaveBody / FSDJump.
     journal_body: Option<(String, u64)>,
     status: Option<StatusSnapshot>,
+    /// The last event was `Continued`: the game is about to go on in its next journal part.
+    continued: bool,
 }
 
 impl Session {
@@ -78,12 +80,16 @@ impl Session {
         if let Some(m) = get_bool(ev, "Multicrew") {
             self.multicrew_flag = m;
         }
+        let continued = std::mem::replace(&mut self.continued, name == "Continued");
         match name {
             "Fileheader" => {
                 let gv = get_str(ev, "gameversion").unwrap_or_default().to_string();
                 let build = get_str(ev, "build").unwrap_or_default().to_string();
                 self.version = Tracked::Known((gv, build));
-                if get_u64(ev, "part").unwrap_or(1) <= 1 {
+                // A later part goes on with the session only straight after its `Continued`: a part that comes after
+                // another game's journal (two games on one PC, the watcher switching files) is a session of its own,
+                // known only once its commander is.
+                if get_u64(ev, "part").unwrap_or(1) <= 1 || !continued {
                     // New game session (not a `Continued` part).
                     self.cmdr = Tracked::Cleared;
                     self.fid = Tracked::Cleared;
@@ -270,6 +276,11 @@ impl Session {
         self.journal_body.as_ref().map(|(b, id)| (b.as_str(), *id))
     }
 
+    /// Forgets what `Status.json` said (it may be another game's).
+    pub fn clear_status(&mut self) {
+        self.status = None;
+    }
+
     pub fn status(&self) -> Option<&StatusSnapshot> {
         self.status.as_ref()
     }
@@ -346,8 +357,29 @@ mod tests {
         let ctx = UploadContext::default();
         apply(&mut s, r#"{ "timestamp":"2026-09-05T00:13:30Z", "event":"LoadGame", "FID":"F1", "Commander":"Jameson", "Horizons":true, "Odyssey":true, "gameversion":"4.4.1.1", "build":"r332841/r0 " }"#);
         apply(&mut s, r#"{ "timestamp":"2026-09-05T01:06:02Z", "event":"FSDJump", "StarSystem":"Sol", "SystemAddress":10477373803, "StarPos":[0,0,0] }"#);
+        apply(&mut s, r#"{ "timestamp":"2026-09-05T01:59:59Z", "event":"Continued", "Part":2 }"#);
         apply(&mut s, r#"{ "timestamp":"2026-09-05T02:00:00Z", "event":"Fileheader", "part":2, "language":"English/UK", "Odyssey":true, "gameversion":"4.4.1.1", "build":"r332841/r0 " }"#);
         assert_eq!(s.cmdr(&ctx), Some("Jameson"));
         assert!(s.location(&ctx).is_some());
+    }
+
+    /// A later part that doesn't follow its own `Continued` (the watcher switched to it from another game's journal:
+    /// two games on one PC) is a session of its own: nobody's until its commander is known, never the last file's.
+    #[test]
+    fn a_later_part_without_its_continued_is_a_new_session() {
+        let mut s = Session::new();
+        let ctx = UploadContext::default();
+        apply(&mut s, r#"{ "timestamp":"2026-09-05T00:13:30Z", "event":"LoadGame", "FID":"F2", "Commander":"Alt Account", "Horizons":true, "Odyssey":true, "gameversion":"4.4.1.1", "build":"r332841/r0 " }"#);
+        apply(&mut s, r#"{ "timestamp":"2026-09-05T01:06:02Z", "event":"FSDJump", "StarSystem":"Sol", "SystemAddress":10477373803, "StarPos":[0,0,0] }"#);
+        apply(&mut s, r#"{ "timestamp":"2026-09-05T02:00:00Z", "event":"Fileheader", "part":2, "language":"English/UK", "Odyssey":true, "gameversion":"4.4.1.1", "build":"r332841/r0 " }"#);
+        assert_eq!(s.cmdr(&ctx), None, "not Alt Account's");
+        assert_eq!(s.fid(&ctx), None);
+        assert!(s.location(&ctx).is_none());
+        // `Continued` counts only right before its next part.
+        apply(&mut s, r#"{ "timestamp":"2026-09-05T02:00:01Z", "event":"LoadGame", "FID":"F2", "Commander":"Alt Account", "Horizons":true, "Odyssey":true }"#);
+        apply(&mut s, r#"{ "timestamp":"2026-09-05T02:10:00Z", "event":"Continued", "Part":2 }"#);
+        apply(&mut s, r#"{ "timestamp":"2026-09-05T02:10:01Z", "event":"Music", "MusicTrack":"Exploration" }"#);
+        apply(&mut s, r#"{ "timestamp":"2026-09-05T02:10:02Z", "event":"Fileheader", "part":3, "language":"English/UK", "Odyssey":true, "gameversion":"4.4.1.1", "build":"r332841/r0 " }"#);
+        assert_eq!(s.cmdr(&ctx), None);
     }
 }

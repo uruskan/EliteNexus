@@ -35,6 +35,30 @@ the summary it opens with (the lines before its first group), with a link to the
   priority, so they're spoken only if you lower Speak from priority, and Settings › Voice › Speak these has a new
   System group to switch them off.
 
+### Fixed
+
+- **EDSM and Inara: with two commanders, one could upload into the other's account.** An EDSM account or Inara key
+  went to the first commander Elite Nexus saw with it, for good. If that was your second commander (it played
+  first after you entered the key, or, for Inara, it was the last one played when the app started, even with the
+  game closed), its events went to your main account, and your main commander was refused after that. Now Elite
+  Nexus knows whose account it is only from a name: the EDSM commander name, or the commander Inara names for the
+  key. When neither is one of your commanders, Accounts & sync asks which commander the account is for, and nothing
+  goes to that service until you answer. The EDSM and Inara cards say which commander a key uploads for, with
+  **Change** and **Reset**; events that wait for the answer are kept for 7 days. While nobody knows whose an Inara
+  key is, the key check names no commander; a wrong or revoked key still shows Inara's own words, not the question.
+  Two commanders of one name are told apart by when each last played and in which ship. Players with one commander
+  see no change, unless an older version bound a key to a commander their journals no longer hold, or to their name
+  before a rename in game: then the card asks once. A name only your oldest journals hold (from before Frontier IDs,
+  such as the name you had before a rename) doesn't count as a second commander. If your EDSM name isn't your
+  in-game name and you have two commanders, uploads to EDSM wait for that one click, even where they went to the
+  right account before.
+- **Two copies of the game at once could mix their shared files into uploads.** With two accounts running on one PC,
+  each game writes its own journal but both overwrite `Cargo.json`, `ShipLocker.json`, `Market.json`, `Status.json`
+  and the like. Elite Nexus follows the game started last; while the other is still writing its journal, nothing is
+  uploaded from those files (EDSM gets cargo as the journal states it, EDDN no market, outfitting or shipyard), and
+  `Status.json` changes nothing uploads depend on. Accounts & sync says so while it lasts. A later journal part that
+  doesn't follow its own `Continued` line is treated as a new session, never as the previous file's commander.
+
 ## [0.9.0-beta.4] - 2026-12-06
 
 **Two things that missed beta 3.** Fleet › Plan a loadout is now a map of the ship, and Find commodity's summary and

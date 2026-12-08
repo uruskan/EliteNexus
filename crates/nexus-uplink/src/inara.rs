@@ -1212,14 +1212,26 @@ pub fn profile_response(resp: &HttpResponse) -> Result<crate::status::Account, I
     let status = ev.and_then(|e| e.get("eventStatus")).and_then(Value::as_i64).unwrap_or(0);
     let text = ev.and_then(|e| e.get("eventStatusText")).and_then(Value::as_str).map(str::to_string);
     let data = ev.and_then(|e| e.get("eventData"));
-    let name = data.and_then(|d| d.get("commanderName").or_else(|| d.get("userName"))).and_then(Value::as_str).filter(|s| !s.is_empty());
-    match name {
+    let text_of = |k: &str| data.and_then(|d| d.get(k)).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+    let cmdr_name = text_of("commanderName");
+    match cmdr_name.or_else(|| text_of("userName")) {
         Some(name) if (200..300).contains(&status) => Ok(crate::status::Account {
             name: name.to_string(),
             url: data.and_then(|d| d.get("inaraURL")).and_then(Value::as_str).map(str::to_string),
+            // Only an in-game name says whose commander it is: the user name is the Inara account's.
+            cmdr_name: cmdr_name.map(str::to_string),
         }),
         _ => Err(InaraOutcome::Done(vec![(status, text)])),
     }
+}
+
+/// Is a header rejection Inara's commander identity protection (the account wants the commander's name and Frontier
+/// ID with every request; pull request 34 met it as a 400 "about commander identity protection")? Inara's exact wording
+/// isn't documented, so this looks for its words; a wrong or revoked key, "no access allowed" and the rate limit are
+/// other rejections.
+pub fn wants_commander_identity(text: &str) -> bool {
+    let t = text.to_ascii_lowercase();
+    t.contains("protect") || t.contains("identity")
 }
 
 pub fn classify_response(resp: &HttpResponse) -> InaraOutcome {
