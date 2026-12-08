@@ -710,6 +710,9 @@ fn locations_line(gs: &GameState, site: &SurfaceSite) -> Option<String> {
 pub struct RadarView {
     pub(crate) heading: f64,
     pub(crate) marks: Vec<Mark>,
+    /// The body's full name and its system's address, for the surface compass's Guide.
+    pub(crate) body: String,
+    pub(crate) system_address: u64,
 }
 
 pub(crate) struct Mark {
@@ -728,6 +731,8 @@ pub(crate) struct Mark {
     pub(crate) deposit: Option<usize>,
     /// A deposit's outline: the ground the Rhino refined on there.
     pub(crate) outline: Option<Outline>,
+    /// Where it is: latitude and longitude.
+    pub(crate) pos: (f64, f64),
 }
 
 /// The ground the Rhino worked at a deposit: a circle round the places it refined there, and those places, in metres
@@ -785,6 +790,7 @@ pub fn radar_view(gs: &GameState, prefs: &MiningPrefs) -> Option<RadarView> {
         number: None,
         deposit: None,
         outline: None,
+        pos,
     };
     let mut marks = Vec::new();
     for (i, d) in prefs.deposits.iter().enumerate().filter(|(_, d)| on_body(d.key())) {
@@ -802,7 +808,8 @@ pub fn radar_view(gs: &GameState, prefs: &MiningPrefs) -> Option<RadarView> {
             marks.push(mark(MarkKind::Landing, p, "Landed".into(), format!("Where your ship landed last time{}", at_location(site.key.location)), site.key.location));
         }
     }
-    (!marks.is_empty()).then(|| RadarView { heading: st.heading.unwrap_or(0.0), marks })
+    let body = st.body_name.clone().or_else(|| loc.body.clone()).unwrap_or_default();
+    (!marks.is_empty()).then(|| RadarView { heading: st.heading.unwrap_or(0.0), marks, body, system_address: loc.system_address })
 }
 
 /// How far the surface radar reaches and where a mark sits on it, for the Mining page and the overlay's dial alike.
@@ -1265,6 +1272,9 @@ fn place_label(at: Pos2, size: Vec2, bounds: Rect, gap: f32, taken: &mut Vec<Rec
 
 /// Nearest first, at most `rows`, as a hairline table: a deposit's number, what each mark is, how far, and the compass
 /// bearing to drive or fly; a deposit also the commander's note on it. True when a note changed.
+/// The radar list's Guide column.
+const GUIDE_W: f32 = 76.0;
+
 fn radar_list(ui: &mut Ui, v: &RadarView, rows: usize, prefs: &mut MiningPrefs) -> bool {
     let mut changed = false;
     let mut marks: Vec<&Mark> = v.marks.iter().collect();
@@ -1274,6 +1284,8 @@ fn radar_list(ui: &mut Ui, v: &RadarView, rows: usize, prefs: &mut MiningPrefs) 
     widgets::table(ui, "mining-radar-marks", |t| {
         let t = t.vscroll(false).column(Column::exact(36.0)).column(widgets::flex_column(220.0)).column(Column::exact(96.0)).column(Column::exact(84.0));
         let t = if any_deposit { t.column(Column::exact(280.0 + TAGS_LEAD)) } else { t };
+        // The surface compass guides to a mark: the overlay calls the way there.
+        let t = t.column(Column::exact(GUIDE_W));
         t.header(HEAD, |mut h| {
             h.col(|ui| widgets::right(ui, |ui| th(ui, "#")));
             h.col(|ui| th(ui, "Mark"));
@@ -1285,6 +1297,7 @@ fn radar_list(ui: &mut Ui, v: &RadarView, rows: usize, prefs: &mut MiningPrefs) 
                     th(ui, "Note");
                 });
             }
+            h.col(|_| {});
         })
         .body(|body| {
             body.rows(ROW_LINE + 8.0, marks.len(), |mut row| {
@@ -1324,6 +1337,17 @@ fn radar_list(ui: &mut Ui, v: &RadarView, rows: usize, prefs: &mut MiningPrefs) 
                         }
                     });
                 }
+                row.col(|ui| {
+                    let name = match m.kind {
+                        MarkKind::Deposit => m.number.map_or_else(|| format!("{} deposit", m.tag), |n| format!("{} deposit {n}", m.tag)),
+                        MarkKind::Ship => "Your ship".to_string(),
+                        MarkKind::Landing => "Where your ship landed".to_string(),
+                    };
+                    let place = nexus_model::compass::plan::Place { name, lat: m.pos.0, lon: m.pos.1, from: m.label.clone(), added: nexus_journal::Timestamp::now().0 };
+                    widgets::right(ui, |ui| {
+                        ui.push_id(("guide", &m.label, m.number), |ui| crate::compass::guide_button(ui, &v.body, Some(v.system_address), place));
+                    });
+                });
             });
         });
     });

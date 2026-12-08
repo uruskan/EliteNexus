@@ -229,6 +229,8 @@ struct Key {
     high_value: i64,
     /// The clock, while a countdown shows.
     clock: Option<i64>,
+    /// The surface compass's call, hashed: it changes with the clock too (a countdown, data going stale).
+    compass: u64,
 }
 
 impl Key {
@@ -244,6 +246,7 @@ impl Key {
             auto_copy: src.auto_copy,
             high_value: src.high_value,
             clock: ticking.then_some(src.now),
+            compass: hash(src.compass),
         }
     }
 }

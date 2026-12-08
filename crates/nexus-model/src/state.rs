@@ -73,6 +73,11 @@ pub struct GameState {
     pub status: Option<Arc<Status>>,
     /// Status.json updates applied so far: a new value means a new Status.json.
     pub status_writes: u64,
+    /// When the last Status.json was read, unix milliseconds: set by the app as it reads it (the file's own timestamp is
+    /// in whole seconds, too coarse for the surface compass's speeds).
+    pub status_read_ms: Option<i64>,
+    /// Where the ship touched down and the settlements approached, by body (the surface compass's places).
+    pub visited: crate::compass::plan::Visited,
     pub fleet: Fleet,
     pub inventory: Inventory,
     pub missions: Missions,
@@ -578,6 +583,9 @@ impl GameState {
                 self.location.body_id = Some(t.body_id);
                 if let (Some(lat), Some(lon)) = (t.latitude, t.longitude) {
                     self.location.lat_lon = Some((lat, lon));
+                    if t.on_planet != Some(false) && t.taxi != Some(true) && t.multicrew != Some(true) {
+                        self.visited.landed(ts, t.system_address, &t.body, lat, lon);
+                    }
                 }
                 self.mining.on_landing(t, true);
                 // Back at a mining location the Rhino worked before (not when the ship lands itself, recalled).
@@ -599,6 +607,9 @@ impl GameState {
             Event::ApproachSettlement(s) => {
                 self.location.settlement = Some(s.name_localised.clone().unwrap_or_else(|| s.name.clone()));
                 self.location.settlement_pos = s.latitude.zip(s.longitude);
+                if let Some((lat, lon)) = self.location.settlement_pos {
+                    self.visited.settlement(ts, s.system_address, &s.body_name, s.name_localised.as_deref().unwrap_or(&s.name), lat, lon);
+                }
             }
             Event::Embark(e) => {
                 self.location.on_foot = false;

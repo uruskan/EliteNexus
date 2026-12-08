@@ -172,6 +172,10 @@ pub struct NexusApp {
     texts_seen: u64,
     /// Which commander the pages show (cmdr_switch.rs).
     switcher: crate::cmdr_switch::Switcher,
+    /// The surface compass: its places, fixes and call (compass.rs).
+    compass: crate::compass::CompassRun,
+    /// Navigation › Surface.
+    surface: pages::surface::SurfaceUi,
 }
 
 /// How often the toolbar's EDDN trend line takes the feed's rate, and how many it keeps: the last ten minutes.
@@ -298,6 +302,9 @@ impl NexusApp {
         });
         // `--tab header-roomy`: the Roomy header for a screenshot, never saved.
         let header_shot = shot.as_ref().and(ov.tab.as_deref()).filter(|t| *t == "header-roomy").map(|_| crate::settings::HeaderSize::Roomy);
+        let data_dir_for_compass = data_dir.clone();
+        // `--tab surface`'s sample plan only in a screenshot run, which never saves it.
+        let surface_tab = ov.tab.clone().filter(|_| shot.is_some());
         NexusApp {
             core,
             settings,
@@ -382,6 +389,13 @@ impl NexusApp {
             eddn_quiet: Default::default(),
             update,
             texts_seen: 0,
+            // Test runs read the places kept, and never write them.
+            compass: {
+                let mut run = crate::compass::CompassRun::load(&data_dir_for_compass, live_run);
+                pages::surface::seed(&mut run, surface_tab.as_deref());
+                run
+            },
+            surface: pages::surface::SurfaceUi::new(surface_tab.as_deref()),
             switcher: crate::cmdr_switch::Switcher::new(cmdr_tab.as_deref()),
         }
     }
@@ -1097,6 +1111,7 @@ impl NexusApp {
             Page::Combat => of(&pages::combat::TABS, self.combat.tab),
             Page::Bgs => of(&pages::bgs::TABS, self.settings.bgs.tab),
             Page::Logbook => of(&pages::logbook::TABS, self.log.tab),
+            Page::Navigation => of(&pages::navigation::TABS, self.nav.tab),
             Page::Hud => pages::hud::bar_tabs(&self.hud),
             Page::Kit => pages::kit::bar_tabs(&self.kit),
             Page::Statistics => pages::stats::bar_tabs(ctx),
@@ -1337,8 +1352,15 @@ impl NexusApp {
                 refresh_voices = cx.refresh_voices;
             }
             Page::Navigation => {
-                settings_changed |=
-                    pages::navigation::show(ui, gs, &mut self.nav, &mut self.settings.auto_copy_next_system, &mut self.settings.carrier, &self.spansh, self.market.db.as_ref(), self.rt.handle())
+                if let Some(t) = widgets::page_tabs(ui, self.nav.tab, &pages::navigation::TABS) {
+                    self.nav.tab = t;
+                }
+                match self.nav.tab {
+                    pages::navigation::Tab::Routes => {
+                        settings_changed |= pages::navigation::show(ui, gs, &mut self.nav, &mut self.settings.auto_copy_next_system, &mut self.settings.carrier, &self.spansh, self.market.db.as_ref(), self.rt.handle())
+                    }
+                    pages::navigation::Tab::Surface => settings_changed |= pages::surface::show(ui, gs, &mut self.compass, &mut self.surface, &mut self.settings),
+                }
             }
             Page::Bindings => settings_changed |= pages::bindings::show(ui, &mut self.binds, &self.data_dir, &mut self.settings.game_dir),
             Page::Hud => {
@@ -1391,6 +1413,10 @@ impl NexusApp {
             body(ui);
         }
         drop(model);
+        // A "Guide" button on any page: the compass guides there now.
+        for r in crate::compass::take_requests(ui.ctx()) {
+            self.compass.apply(r);
+        }
         // Clear list: the list empties at once, and settings.json keeps how far, for the next time the journals are read.
         if let (Some(upto), Some(cmdr)) = (clear_exobio, cmdr_key) {
             self.core.model.write().clear_exobio_unsold(&cmdr, upto);
@@ -2209,6 +2235,7 @@ impl eframe::App for NexusApp {
         self.follow_flight();
         let here = self.core.model.read().active().and_then(|g| g.location.star_pos);
         self.market.set_origin(here);
+        self.compass_logic();
         // The followed faction's history is kept from every start, whether the BGS page is opened or not.
         self.faction_watch.follow(self.settings.bgs.faction.as_deref(), &self.settings.bgs.rivals, self.settings.bgs.tick_hour_utc);
         self.overlay_logic(ctx);
@@ -2296,6 +2323,30 @@ impl eframe::App for NexusApp {
 }
 
 impl NexusApp {
+    /// The surface compass: its call from the latest Status.json.
+    fn compass_logic(&mut self) {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
+        let say = {
+            let model = self.core.model.read();
+            match model.active() {
+                Some(gs) => self.compass.tick(gs, now),
+                None => None,
+            }
+        };
+        // Spoken only with voice on and Settings › Voice › Surface compass calls switched on (off at first); never in a
+        // test run. The calls stay out of the alert history: there are too many, and the island shows them.
+        if let Some(words) = say
+            && self.shot.is_none()
+            && !self.overrides.mute
+        {
+            let a = Alert::new(nexus_journal::Timestamp::now(), nexus_model::AlertKind::Navigation, nexus_model::Priority::Normal, "Surface compass").about(nexus_model::Topic::CompassCall).speak(words.clone());
+            if self.settings.speaks(&a) {
+                self.speaker.say(words);
+            }
+        }
+        self.compass.save_if_dirty();
+    }
+
     /// The overlay: its view from the model (read-locked for this call only; the overlay's window never locks it),
     /// and what it asks of the main window.
     fn overlay_logic(&mut self, ctx: &egui::Context) {
@@ -2317,6 +2368,7 @@ impl NexusApp {
                 auto_copy: self.settings.auto_copy_next_system,
                 high_value: self.settings.high_value_threshold,
                 now: nexus_journal::Timestamp::now().0,
+                compass: self.compass.view.as_ref(),
             };
             self.overlay.logic(ctx, gs, &src, &mut self.settings.overlay, live)
         };

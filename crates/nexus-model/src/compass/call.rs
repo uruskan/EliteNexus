@@ -1,0 +1,893 @@
+//! The call: from the phase of the trip and the numbers, exactly one thing to do now, in words, with its figure and
+//! when it matters, then the next thing. "Do nothing yet" is a call too. Small deviations get no call ("Straight on"),
+//! and every boundary between two calls has room on both sides (hysteresis), so a figure hovering at a threshold never
+//! makes the call flap.
+
+use super::{bearing_words, clock_words, descend_in_s, distance_words, wrap180, Freshness, Numbers, Phase, RuleView, DESCENT_DEG, GLIDE_ALT_M, THERE_AIR_M, THERE_GROUND_M};
+
+/// What the call says to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Kind {
+    /// No position yet: the place is on this body; calls begin in orbital cruise.
+    OnBody,
+    /// Orbital cruise, the place behind the planet, lined up: stay high.
+    StayHigh,
+    /// Hold level: the moment to go down hasn't come.
+    Hold,
+    NoseDown,
+    /// The glide's slope.
+    Steeper,
+    Shallower,
+    HoldSlope,
+    AimDown,
+    /// Steering.
+    Straight,
+    Ease,
+    Turn,
+    TurnAround,
+    /// From the air, near enough: land.
+    LandHere,
+    /// Landed and still: where it is from the nose.
+    Direction,
+    /// The sample rule: keep going this way.
+    KeepGoing,
+    FarEnough,
+    There,
+    /// In a taxi or another commander's ship: distance only.
+    Distance,
+    /// The data stopped while moving.
+    NoPosition,
+}
+
+/// The glyph a call leads with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Lead {
+    /// An arrow turned this many degrees clockwise from straight ahead (180: down, in the descent).
+    Arrow(i16),
+    /// A countdown ring: seconds left, of how many.
+    Countdown { secs: u16, of: u16 },
+    Body,
+    Pin,
+    Warn,
+    Check,
+}
+
+/// A step of the whole trip, for the row of steps under the call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Step {
+    Orbit,
+    Descend,
+    Glide,
+    FlyIn,
+    Land,
+    Go,
+    Ship,
+}
+
+/// The steps in order, with their names.
+pub const STEPS: [(Step, &str); 7] = [(Step::Orbit, "Orbit"), (Step::Descend, "Descend"), (Step::Glide, "Glide"), (Step::FlyIn, "Fly in"), (Step::Land, "Land"), (Step::Go, "Go"), (Step::Ship, "Ship")];
+
+/// A step's state in the row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StepState {
+    Done,
+    Now,
+    Later,
+}
+
+/// The row of steps around `now`, at most `room` of them (5 on the island, 4 in VR): one done before it when it fits.
+pub fn steps(now: Step, room: usize) -> Vec<(&'static str, StepState)> {
+    let n = STEPS.iter().position(|(s, _)| *s == now).unwrap_or(0);
+    let room = room.clamp(1, STEPS.len());
+    let from = n.saturating_sub(1).min(STEPS.len() - room);
+    STEPS[from..from + room].iter().enumerate().map(|(i, (_, name))| (*name, match (i + from).cmp(&n) {
+        std::cmp::Ordering::Less => StepState::Done,
+        std::cmp::Ordering::Equal => StepState::Now,
+        std::cmp::Ordering::Greater => StepState::Later,
+    })).collect()
+}
+
+/// A piece of the compact island's right side: a value, or a caption.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Bit {
+    pub text: String,
+    pub value: bool,
+}
+
+fn value(text: impl Into<String>) -> Bit {
+    Bit { text: text.into(), value: true }
+}
+
+fn caption(text: impl Into<String>) -> Bit {
+    Bit { text: text.into(), value: false }
+}
+
+/// One call.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Call {
+    pub kind: Kind,
+    pub lead: Lead,
+    /// The thing to do: "Steeper", "Turn right 52°".
+    pub verb: String,
+    /// Its figure beside it: "30°", "12.6 km", "0:10".
+    pub figure: Option<String>,
+    /// Why, or what the figure means: "Aim 30° down: at 21° you pass it by 13.8 km".
+    pub why: String,
+    /// What comes after: "Then level out: 31.0 km to go".
+    pub next: String,
+    pub step: Option<Step>,
+    /// The compact island: its words on the left, and its right side.
+    pub short_verb: String,
+    pub short: Vec<Bit>,
+    /// What voice says for it.
+    pub spoken: String,
+    /// Made from old data: the data stopped.
+    pub stale: bool,
+}
+
+impl Call {
+    /// You're where the call wanted you: there, or far enough.
+    pub fn done(&self) -> bool {
+        matches!(self.kind, Kind::There | Kind::FarEnough)
+    }
+}
+
+/// What is being guided to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Goal<'a> {
+    /// The place's name ("Crater rim", "Your ship", "Bacterium Aurasus, next sample").
+    pub name: &'a str,
+    /// The body's short name.
+    pub body: &'a str,
+    /// The place is your ship.
+    pub ship: bool,
+    /// Samples analysed just before (the walk back after the third).
+    pub samples_done: bool,
+    /// A rule, not a point: far enough from the samples, as it stands now.
+    pub rule: Option<RuleView>,
+    /// The next stop's name, when there is one.
+    pub after: Option<&'a str>,
+}
+
+/// Everything a call is made from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Situation<'a> {
+    pub phase: Phase,
+    pub goal: Goal<'a>,
+    /// None without a position yet (supercruise), or for a rule.
+    pub numbers: Option<Numbers>,
+    /// Where you face, degrees (for a rule).
+    pub heading: f64,
+    pub fresh: Freshness,
+}
+
+/// Picks the calls one after another, keeping the last one so a boundary has room on both sides.
+#[derive(Debug, Clone, Default)]
+pub struct Caller {
+    /// The last call made from fresh data, and the distance then.
+    last: Option<Call>,
+    last_dist: Option<f64>,
+}
+
+impl Caller {
+    /// The call for this situation.
+    pub fn call(&mut self, s: &Situation<'_>) -> Call {
+        match s.fresh {
+            Freshness::Live => {
+                let prev = self.last.as_ref().map(|c| c.kind);
+                let c = fresh(s, prev);
+                self.last = Some(c.clone());
+                if let Some(n) = &s.numbers {
+                    self.last_dist = Some(n.dist_m);
+                }
+                c
+            }
+            Freshness::Stale { secs, drift_m } => {
+                let last = self.last.as_ref();
+                let dist = self.last_dist.map(distance_words);
+                let why = match (last, &dist) {
+                    (Some(c), Some(d)) => format!("Last call: {}, {d} out", lower_first(&c.verb)),
+                    (Some(c), None) => format!("Last call: {}", lower_first(&c.verb)),
+                    _ => "Nothing is called on old data".to_string(),
+                };
+                let next = match drift_m {
+                    Some(m) => format!("Up to {} off by now: calls wait for the next fix", distance_words(m)),
+                    None => "No calls on old data; they resume with the next fix".to_string(),
+                };
+                let secs = format!("{} s", secs.round() as i64);
+                Call {
+                    kind: Kind::NoPosition,
+                    lead: Lead::Warn,
+                    verb: "No position".into(),
+                    figure: Some(secs.clone()),
+                    why,
+                    next,
+                    step: last.and_then(|c| c.step),
+                    short_verb: format!("No position for {secs}"),
+                    short: dist.map(|d| vec![caption(format!("last: {d}"))]).unwrap_or_default(),
+                    spoken: "No position. Hold what you have.".into(),
+                    stale: true,
+                }
+            }
+            Freshness::Lost { secs } => {
+                let dist = self.last_dist.map(distance_words);
+                let secs = format!("{} s", secs.round() as i64);
+                Call {
+                    kind: Kind::NoPosition,
+                    lead: Lead::Warn,
+                    verb: "No position".into(),
+                    figure: Some(secs.clone()),
+                    why: match &dist {
+                        Some(d) => format!("Last known: {d} from {}", s.goal.name),
+                        None => format!("Nothing known about where {} is from you", s.goal.name),
+                    },
+                    next: "Calls resume with the next fix".into(),
+                    step: self.last.as_ref().and_then(|c| c.step),
+                    short_verb: format!("No position for {secs}"),
+                    short: dist.map(|d| vec![caption(format!("last: {d}"))]).unwrap_or_default(),
+                    spoken: "No position. Hold what you have.".into(),
+                    stale: true,
+                }
+            }
+        }
+    }
+
+    /// Forgets the last call (a new target).
+    pub fn reset(&mut self) {
+        *self = Caller::default();
+    }
+}
+
+fn lower_first(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_lowercase().chain(c).collect(),
+        None => String::new(),
+    }
+}
+
+fn side(turn: f64) -> &'static str {
+    if turn > 0.0 { "right" } else { "left" }
+}
+
+/// Steering, from how far to turn: no call under 5° (out again past 8°), "Ease" to 20° (25° once easing, 15° once
+/// turning), "Turn", and "Turn around" past 150° (135° once turning around).
+pub fn steer(turn: f64, prev: Option<Kind>) -> Kind {
+    let a = turn.abs();
+    let straight = if prev == Some(Kind::Straight) { a < 8.0 } else { a < 5.0 };
+    let around = if prev == Some(Kind::TurnAround) { a > 135.0 } else { a > 150.0 };
+    let ease = match prev {
+        Some(Kind::Ease) => a < 25.0,
+        Some(Kind::Turn) => a < 15.0,
+        _ => a < 20.0,
+    };
+    if straight {
+        Kind::Straight
+    } else if around {
+        Kind::TurnAround
+    } else if ease {
+        Kind::Ease
+    } else {
+        Kind::Turn
+    }
+}
+
+fn steer_words(kind: Kind, turn: f64) -> String {
+    let deg = turn.abs().round() as i64;
+    match kind {
+        Kind::Straight => "Straight on".into(),
+        Kind::Ease => format!("Ease {} {deg}°", side(turn)),
+        Kind::TurnAround => "Turn around".into(),
+        _ => format!("Turn {} {deg}°", side(turn)),
+    }
+}
+
+/// Where something is from the nose, in words: "Ahead", "On your right", "Behind you, left".
+pub fn direction_words(turn: f64) -> String {
+    let a = turn.abs();
+    let s = side(turn);
+    if a < 20.0 {
+        "Ahead".into()
+    } else if a < 70.0 {
+        format!("Ahead, {s}")
+    } else if a < 110.0 {
+        format!("On your {s}")
+    } else if a < 172.0 {
+        format!("Behind you, {s}")
+    } else {
+        "Behind you".into()
+    }
+}
+
+/// Words for speech: units spelled out.
+fn speakable(s: &str) -> String {
+    s.replace(" km", " kilometres").replace(" m ", " metres ").replace("°", " degrees").replace(" m", " metres").replace("·", ",")
+}
+
+fn spoken(verb: &str, figure: Option<&str>) -> String {
+    match figure {
+        Some(f) => speakable(&format!("{verb}. {f}.")),
+        None => speakable(&format!("{verb}.")),
+    }
+}
+
+/// A call made from fresh data.
+fn fresh(s: &Situation<'_>, prev: Option<Kind>) -> Call {
+    let g = &s.goal;
+    if let Some(r) = &g.rule {
+        return rule_call(s, r, prev);
+    }
+    let Some(n) = s.numbers.as_ref().filter(|_| s.phase != Phase::Away) else {
+        return Call {
+            kind: Kind::OnBody,
+            lead: Lead::Body,
+            verb: format!("{} is here", g.name),
+            figure: None,
+            why: "Calls begin in orbital cruise".into(),
+            next: format!("On {}: first, which way round", g.body),
+            step: Some(super::call::Step::Orbit),
+            short_verb: format!("{} is here", g.name),
+            short: vec![caption(format!("on {}", g.body))],
+            spoken: format!("{} is on this body. Calls begin in orbital cruise.", g.name),
+            stale: false,
+        };
+    };
+    let d = distance_words(n.dist_m);
+    let eta = n.arrive_s.map(|t| format!("{} at this speed", clock_words(t)));
+    match s.phase {
+        Phase::Passenger => Call {
+            kind: Kind::Distance,
+            lead: Lead::Pin,
+            verb: d.clone(),
+            figure: n.arrive_s.map(clock_words),
+            why: format!("{} · bearing {}", g.name, bearing_words(n.bearing)),
+            next: "You aren't flying: distance and arrival only".into(),
+            step: None,
+            short_verb: g.name.to_string(),
+            short: vec![value(d.clone())],
+            spoken: String::new(),
+            stale: false,
+        },
+        Phase::Orbit => orbit(s, n, prev),
+        Phase::Glide => glide(n, prev),
+        Phase::Flight => flight(n, prev, &eta),
+        Phase::Landed => landed(s, n, prev),
+        _ => ground(s, n, prev, &eta),
+    }
+}
+
+fn orbit(s: &Situation<'_>, n: &Numbers, prev: Option<Kind>) -> Call {
+    let d = distance_words(n.dist_m);
+    let speed = n.ground_mps.filter(|v| *v > 1.0);
+    if n.behind {
+        let kind = match steer(n.turn, if prev == Some(Kind::StayHigh) { Some(Kind::Straight) } else { prev }) {
+            Kind::Straight => Kind::StayHigh,
+            _ => Kind::Turn,
+        };
+        let verb = if kind == Kind::StayHigh { "Stay high".to_string() } else { format!("Turn {} {}°", side(n.turn), n.turn.abs().round() as i64) };
+        let next = match speed {
+            Some(v) => format!("Then stay high: about {} at this speed", clock_words(n.dist_m / v)),
+            None => "Then stay high: orbital cruise is faster higher up".to_string(),
+        };
+        return Call {
+            kind,
+            lead: Lead::Arrow(n.turn.round() as i16),
+            figure: (kind == Kind::StayHigh).then(|| d.clone()),
+            why: format!("It is behind the planet: {d} round"),
+            next,
+            step: Some(Step::Orbit),
+            short_verb: verb.clone(),
+            short: vec![caption(d.clone())],
+            spoken: if kind == Kind::StayHigh { "It is behind the planet. Stay high.".into() } else { format!("It is behind the planet. {} and stay high.", speakable(&verb)) },
+            verb,
+            stale: false,
+        };
+    }
+    let turning = if prev == Some(Kind::Turn) { n.turn.abs() >= 15.0 } else { n.turn.abs() >= 20.0 };
+    if turning {
+        let verb = format!("Turn {} {}°", side(n.turn), n.turn.abs().round() as i64);
+        return Call {
+            kind: Kind::Turn,
+            lead: Lead::Arrow(n.turn.round() as i16),
+            figure: Some(d.clone()),
+            why: "Line it up before you go down".into(),
+            next: "Then hold level until the count".into(),
+            step: Some(Step::Orbit),
+            short_verb: verb.clone(),
+            short: vec![value(d.clone())],
+            spoken: spoken(&verb, None),
+            verb,
+            stale: false,
+        };
+    }
+    let dep = n.depression.unwrap_or(0.0);
+    let dep_w = format!("{}°", dep.round() as i64);
+    let (Some(v), Some(h)) = (speed, n.alt_m) else {
+        return Call {
+            kind: Kind::Hold,
+            lead: Lead::Arrow(n.turn.round() as i16),
+            verb: "Hold level".into(),
+            figure: None,
+            why: "Speed not known yet: the position must move two steps".into(),
+            next: format!("Nose down when it is {}° below the horizon (now {dep_w})", DESCENT_DEG as i64),
+            step: Some(Step::Descend),
+            short_verb: "Hold level".into(),
+            short: vec![value(d.clone())],
+            spoken: "Hold level.".into(),
+            stale: false,
+        };
+    };
+    let w = descend_in_s(h, n.dist_m, v);
+    let down = w <= 0.0 || (prev == Some(Kind::NoseDown) && w <= 5.0);
+    if down {
+        return Call {
+            kind: Kind::NoseDown,
+            lead: Lead::Arrow(180),
+            verb: "Nose down".into(),
+            figure: Some(dep_w.clone()),
+            why: format!("Aim {dep_w} below the horizon"),
+            next: format!("The glide begins about {} up", distance_words(GLIDE_ALT_M)),
+            step: Some(Step::Descend),
+            short_verb: "Nose down".into(),
+            short: vec![caption(format!("aim {dep_w} down"))],
+            spoken: "Nose down now.".into(),
+            stale: false,
+        };
+    }
+    let _ = s;
+    Call {
+        kind: Kind::Hold,
+        lead: Lead::Countdown { secs: w.round().clamp(0.0, 9999.0) as u16, of: 30 },
+        verb: "Hold level".into(),
+        figure: Some(clock_words(w)),
+        why: "Nose down when the count ends".into(),
+        next: format!("Then keep it {}° below the horizon, into the glide", DESCENT_DEG as i64),
+        step: Some(Step::Descend),
+        short_verb: "Hold level".into(),
+        short: vec![caption("nose down in"), value(clock_words(w))],
+        spoken: format!("Hold level. Nose down in {}.", w.round() as i64),
+        stale: false,
+    }
+}
+
+fn glide(n: &Numbers, prev: Option<Kind>) -> Call {
+    let d = distance_words(n.dist_m);
+    let dep = n.depression.unwrap_or(0.0).round() as i64;
+    let turning = if prev == Some(Kind::Turn) { n.turn.abs() >= 10.0 } else { n.turn.abs() >= 15.0 };
+    if turning {
+        let verb = format!("Turn {} {}°", side(n.turn), n.turn.abs().round() as i64);
+        return Call {
+            kind: Kind::Turn,
+            lead: Lead::Arrow(n.turn.round() as i16),
+            figure: Some(d.clone()),
+            why: "Line it up while you glide".into(),
+            next: format!("Then aim {dep}° down"),
+            step: Some(Step::Glide),
+            short_verb: verb.clone(),
+            short: vec![value(d.clone())],
+            spoken: spoken(&verb, None),
+            verb,
+            stale: false,
+        };
+    }
+    let next = format!("Then level out: {d} to go");
+    let aim = format!("aim {dep}° down");
+    let (Some(long), Some(slope)) = (n.long_m, n.slope) else {
+        return Call {
+            kind: Kind::AimDown,
+            lead: Lead::Arrow(180),
+            verb: format!("Aim {dep}° down"),
+            figure: None,
+            why: "The slope you fly isn't known yet: it needs two position steps".into(),
+            next,
+            step: Some(Step::Glide),
+            short_verb: "Aim down".into(),
+            short: vec![caption(aim)],
+            spoken: format!("Aim {dep} down."),
+            stale: false,
+        };
+    };
+    // On it while it ends within a tenth of the way (2 km at least); out again past half as much more.
+    let tol = (0.1 * n.dist_m).max(2_000.0);
+    let hold = if prev == Some(Kind::HoldSlope) { long.abs() < 1.5 * tol } else { long.abs() < tol };
+    let slope = slope.round() as i64;
+    if hold {
+        return Call {
+            kind: Kind::HoldSlope,
+            lead: Lead::Check,
+            verb: "Hold this slope".into(),
+            figure: Some(format!("{slope}°")),
+            why: format!("It ends within {} of the place", distance_words(long.abs().max(1.0))),
+            next,
+            step: Some(Step::Glide),
+            short_verb: "Hold this slope".into(),
+            short: vec![caption(format!("{slope}° down"))],
+            spoken: "Hold this slope.".into(),
+            stale: false,
+        };
+    }
+    let (kind, verb, why, lead) = if long > 0.0 {
+        (Kind::Steeper, "Steeper", format!("Aim {dep}° down: at {slope}° you pass it by {}", distance_words(long)), Lead::Arrow(180))
+    } else {
+        (Kind::Shallower, "Shallower", format!("Aim {dep}° down: at {slope}° you land {} short", distance_words(long)), Lead::Arrow(0))
+    };
+    Call {
+        kind,
+        lead,
+        verb: verb.into(),
+        figure: Some(format!("{dep}°")),
+        why,
+        next,
+        step: Some(Step::Glide),
+        short_verb: verb.into(),
+        short: vec![caption(aim)],
+        spoken: format!("{verb}. Aim {dep} down."),
+        stale: false,
+    }
+}
+
+fn flight(n: &Numbers, prev: Option<Kind>, eta: &Option<String>) -> Call {
+    let d = distance_words(n.dist_m);
+    let near = if prev == Some(Kind::LandHere) { n.dist_m <= THERE_AIR_M * 1.3 } else { n.dist_m <= THERE_AIR_M };
+    if near {
+        return Call {
+            kind: Kind::LandHere,
+            lead: Lead::Pin,
+            verb: "Land here".into(),
+            figure: Some(d.clone()),
+            why: format!("Within about {}: the position moves that much at a time while flying", distance_words(THERE_AIR_M)),
+            next: "Then drive or walk the rest".into(),
+            step: Some(Step::FlyIn),
+            short_verb: "Land here".into(),
+            short: vec![value(d.clone())],
+            spoken: "Land here.".into(),
+            stale: false,
+        };
+    }
+    let kind = steer(n.turn, prev);
+    let verb = steer_words(kind, n.turn);
+    Call {
+        kind,
+        lead: Lead::Arrow(n.turn.round() as i16),
+        figure: Some(d.clone()),
+        why: eta.clone().unwrap_or_else(|| "Speed not known yet".into()),
+        next: "Then land where it is flat, near it".into(),
+        step: Some(Step::FlyIn),
+        short_verb: verb.clone(),
+        short: [Some(value(d.clone())), n.arrive_s.map(|t| caption(clock_words(t)))].into_iter().flatten().collect(),
+        spoken: spoken(&verb, Some(&d)),
+        verb,
+        stale: false,
+    }
+}
+
+fn there(s: &Situation<'_>, n: &Numbers) -> Call {
+    let next = match s.goal.after {
+        Some(a) => format!("Next: {a}"),
+        None => "That was the last stop of the plan".to_string(),
+    };
+    Call {
+        kind: Kind::There,
+        lead: Lead::Check,
+        verb: "You are there".into(),
+        figure: Some(distance_words(n.dist_m)),
+        why: format!("Within {} of {}", distance_words(THERE_GROUND_M), s.goal.name),
+        next,
+        step: Some(if s.goal.ship { Step::Ship } else { Step::Go }),
+        short_verb: "There".into(),
+        short: vec![caption(s.goal.name)],
+        spoken: format!("You are there. {}.", s.goal.name),
+        stale: false,
+    }
+}
+
+fn at_ground(n: &Numbers, prev: Option<Kind>) -> bool {
+    if prev == Some(Kind::There) { n.dist_m <= THERE_GROUND_M * 1.4 } else { n.dist_m <= THERE_GROUND_M }
+}
+
+fn landed(s: &Situation<'_>, n: &Numbers, prev: Option<Kind>) -> Call {
+    if at_ground(n, prev) {
+        return there(s, n);
+    }
+    let d = distance_words(n.dist_m);
+    let verb = direction_words(n.turn);
+    let brg = bearing_words(n.bearing);
+    Call {
+        kind: Kind::Direction,
+        lead: Lead::Arrow(n.turn.round() as i16),
+        figure: None,
+        why: format!("{d} · bearing {brg}"),
+        next: "Drive or walk: calls go on in the SRV and on foot".into(),
+        step: Some(Step::Land),
+        short_verb: verb.clone(),
+        short: vec![value(d.clone()), caption(brg)],
+        spoken: format!("{}. {}.", verb, speakable(&d)).replace("Behind you", "It is behind you").replace("Ahead", "It is ahead"),
+        verb,
+        stale: false,
+    }
+}
+
+fn ground(s: &Situation<'_>, n: &Numbers, prev: Option<Kind>, eta: &Option<String>) -> Call {
+    if at_ground(n, prev) {
+        return there(s, n);
+    }
+    let g = &s.goal;
+    let d = distance_words(n.dist_m);
+    let kind = steer(n.turn, prev);
+    // At driving and walking pace a small turn is just a direction: "Right 14°", no "ease".
+    let verb = if kind == Kind::Ease { let w = steer_words(kind, n.turn); w[5..6].to_uppercase() + &w[6..] } else { steer_words(kind, n.turn) };
+    let brg = bearing_words(n.bearing);
+    let (why, next) = if g.ship {
+        (format!("{} · bearing {brg}", g.name), if g.samples_done { "Samples done: 3 of 3".to_string() } else { "Then you are back aboard".to_string() })
+    } else {
+        let next = match g.after {
+            Some(a) => format!("Then {a}"),
+            None => format!("Then: you are there within {}", distance_words(THERE_GROUND_M)),
+        };
+        (eta.clone().unwrap_or_else(|| format!("{} · bearing {brg}", g.name)), next)
+    };
+    let spoken = if g.ship && g.samples_done { format!("Samples done. Your ship: {}", spoken(&verb, Some(&d))) } else { spoken(&verb, Some(&d)) };
+    Call {
+        kind,
+        lead: Lead::Arrow(n.turn.round() as i16),
+        figure: Some(d.clone()),
+        why,
+        next,
+        step: Some(if g.ship { Step::Ship } else { Step::Go }),
+        short_verb: verb.clone(),
+        short: vec![value(d.clone()), if g.ship { caption(brg) } else { caption(n.arrive_s.map(clock_words).unwrap_or(brg)) }],
+        spoken,
+        verb,
+        stale: false,
+    }
+}
+
+/// The sample rule: keep going the way you face when that's about as short as turning to the nearest point that
+/// counts (within 40 m of it; 80 m once keeping on), else turn to that point.
+fn rule_call(s: &Situation<'_>, r: &RuleView, prev: Option<Kind>) -> Call {
+    let samples = match r.samples {
+        1 => "the sample",
+        2 => "both samples",
+        _ => "every sample",
+    };
+    let far = if prev == Some(Kind::FarEnough) { r.nearest_sample_m >= r.range - 5.0 } else { r.clear };
+    if far {
+        return Call {
+            kind: Kind::FarEnough,
+            lead: Lead::Check,
+            verb: "Far enough".into(),
+            figure: None,
+            why: format!("{} m from the nearest sample: the next one counts here", r.nearest_sample_m.round() as i64),
+            next: format!("{} · colony range {} m", s.goal.name, r.range.round() as i64),
+            step: Some(Step::Go),
+            short_verb: "Far enough".into(),
+            short: vec![caption(format!("{} m from the nearest", r.nearest_sample_m.round() as i64))],
+            spoken: "Far enough.".into(),
+            stale: false,
+        };
+    }
+    let to_nearest = wrap180(r.nearest_bearing - s.heading);
+    let keep = if prev == Some(Kind::KeepGoing) { r.along_m <= r.nearest_m + 80.0 } else { r.along_m <= r.nearest_m + 40.0 };
+    if keep {
+        let along = format!("{} m", r.along_m.round() as i64);
+        let next = if to_nearest.abs() >= 10.0 && r.nearest_m + 5.0 < r.along_m {
+            format!("Or {} m if you turn {}° {}", r.nearest_m.round() as i64, to_nearest.abs().round() as i64, side(to_nearest))
+        } else {
+            format!("{} · colony range {} m", s.goal.name, r.range.round() as i64)
+        };
+        return Call {
+            kind: Kind::KeepGoing,
+            lead: Lead::Arrow(0),
+            verb: "Keep going".into(),
+            figure: Some(along.clone()),
+            why: format!("then you are far enough from {samples}"),
+            next,
+            step: Some(Step::Go),
+            short_verb: "Keep going".into(),
+            short: vec![value(along.clone()), caption("to far enough")],
+            spoken: speakable(&format!("Keep going, {along}.")),
+            stale: false,
+        };
+    }
+    let kind = match steer(to_nearest, prev) {
+        Kind::Straight => Kind::Ease,
+        k => k,
+    };
+    let verb = steer_words(kind, to_nearest);
+    let near = format!("{} m", r.nearest_m.round() as i64);
+    Call {
+        kind,
+        lead: Lead::Arrow(to_nearest.round() as i16),
+        figure: Some(near.clone()),
+        why: format!("then you are far enough from {samples}"),
+        next: format!("Or {} m straight on", r.along_m.round() as i64),
+        step: Some(Step::Go),
+        short_verb: verb.clone(),
+        short: vec![value(near.clone()), caption("to far enough")],
+        spoken: spoken(&verb, Some(&near)),
+        verb,
+        stale: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{kit, R};
+    use super::super::{sample_rule_local, Motion};
+    use super::*;
+
+    fn goal(name: &str) -> Goal<'_> {
+        Goal { name, body: "4 a", ship: false, samples_done: false, rule: None, after: None }
+    }
+
+    fn at(phase: Phase, n: Numbers) -> Call {
+        Caller::default().call(&Situation { phase, goal: goal("Crater rim"), numbers: Some(n), heading: n.bearing - n.turn, fresh: Freshness::Live })
+    }
+
+    #[test]
+    fn arriving_without_a_position() {
+        let c = Caller::default().call(&Situation { phase: Phase::Away, goal: goal("Crater rim"), numbers: None, heading: 0.0, fresh: Freshness::Live });
+        assert_eq!((c.kind, c.verb.as_str(), c.why.as_str()), (Kind::OnBody, "Crater rim is here", "Calls begin in orbital cruise"));
+        assert_eq!(c.lead, Lead::Body);
+    }
+
+    /// The design's sample flight, phase by phase: the same figures give the same calls.
+    #[test]
+    fn the_sample_flight_calls() {
+        let far = at(Phase::Orbit, kit(2_950e3, 132.0, 80.0, Some(80.0), 14_200.0, Some(0.0), Some(310e3)));
+        assert_eq!(far.verb, "Turn right 52°");
+        assert_eq!(far.why, "It is behind the planet: 2,950 km round");
+        assert_eq!(far.next, "Then stay high: about 3:28 at this speed");
+
+        let drop = at(Phase::Orbit, kit(96e3, 131.0, 134.0, Some(133.0), 3_100.0, Some(-40.0), Some(46e3)));
+        assert_eq!((drop.kind, drop.verb.as_str(), drop.figure.as_deref()), (Kind::Hold, "Hold level", Some("0:10")));
+        assert_eq!(drop.lead, Lead::Countdown { secs: 10, of: 30 });
+        assert_eq!(drop.why, "Nose down when the count ends");
+
+        let glide = at(Phase::Glide, kit(31_000.0, 136.0, 135.0, Some(135.0), 2_334.0, Some(-896.0), Some(17_200.0)));
+        assert_eq!((glide.kind, glide.verb.as_str(), glide.figure.as_deref()), (Kind::Steeper, "Steeper", Some("30°")));
+        assert_eq!(glide.why, "Aim 30° down: at 21° you pass it by 13.8 km");
+        assert_eq!(glide.next, "Then level out: 31.0 km to go");
+
+        let low = at(Phase::Flight, kit(12_600.0, 139.0, 131.0, Some(133.0), 310.0, Some(-12.0), Some(2_400.0)));
+        assert_eq!((low.kind, low.verb.as_str(), low.figure.as_deref()), (Kind::Ease, "Ease right 8°", Some("12.6 km")));
+        assert_eq!(low.why, "0:41 at this speed");
+
+        let landed = at(Phase::Landed, kit(1_800.0, 214.0, 20.0, None, 0.0, None, Some(0.0)));
+        assert_eq!((landed.kind, landed.verb.as_str()), (Kind::Direction, "Behind you, left"));
+        assert_eq!(landed.why, "1.8 km · bearing 214°");
+
+        let srv = at(Phase::Srv, kit(1_100.0, 214.0, 200.0, Some(203.0), 18.0, None, Some(2.0)));
+        assert_eq!((srv.verb.as_str(), srv.figure.as_deref()), ("Right 14°", Some("1.1 km")));
+        assert_eq!(srv.next, "Then: you are there within 25 m");
+
+        let to_ship = Caller::default().call(&Situation {
+            phase: Phase::Foot,
+            goal: Goal { ship: true, samples_done: true, ..goal("Your ship") },
+            numbers: Some(Numbers::from_parts(640.0, 251.0, 79.0, None, Some(0.0), None, None, R)),
+            heading: 79.0,
+            fresh: Freshness::Live,
+        });
+        assert_eq!((to_ship.kind, to_ship.verb.as_str(), to_ship.figure.as_deref()), (Kind::TurnAround, "Turn around", Some("640 m")));
+        assert_eq!((to_ship.why.as_str(), to_ship.next.as_str()), ("Your ship · bearing 251°", "Samples done: 3 of 3"));
+    }
+
+    #[test]
+    fn the_sample_rule_calls_keep_going_then_far_enough() {
+        let at_ = |d: f64, b: f64| (d * b.to_radians().sin(), d * b.to_radians().cos());
+        let r = sample_rule_local(40.0, &[at_(310.0, 250.0), at_(620.0, 170.0)], 500.0);
+        let mut caller = Caller::default();
+        let situation = |rule| Situation { phase: Phase::Foot, goal: Goal { rule: Some(rule), ..goal("Bacterium Aurasus") }, numbers: None, heading: 40.0, fresh: Freshness::Live };
+        let c = caller.call(&situation(r));
+        assert_eq!((c.kind, c.verb.as_str(), c.figure.as_deref()), (Kind::KeepGoing, "Keep going", Some("207 m")));
+        assert_eq!(c.why, "then you are far enough from both samples");
+        let clear = sample_rule_local(40.0, &[at_(510.0, 250.0)], 500.0);
+        let c = caller.call(&situation(clear));
+        assert_eq!(c.kind, Kind::FarEnough);
+        assert!(c.done());
+        // Back inside by a few metres (the position steps): still far enough, no flapping.
+        let edge = sample_rule_local(40.0, &[at_(497.0, 250.0)], 500.0);
+        assert_eq!(caller.call(&situation(edge)).kind, Kind::FarEnough);
+    }
+
+    /// Small deviations get no call, and a turn hovering at a boundary never flaps between two calls.
+    #[test]
+    fn steering_has_room_on_both_sides_of_each_boundary() {
+        let mut caller = Caller::default();
+        let mut kinds = Vec::new();
+        for turn in [3.0, 6.0, 7.5, 4.0, 7.9, 9.0, 6.0, 5.5, 4.9, 19.0, 21.0, 24.0, 19.0, 26.0, 18.0, 16.0, 14.0] {
+            let n = kit(5_000.0, 100.0 + turn, 100.0, Some(100.0), 300.0, Some(0.0), Some(1_000.0));
+            kinds.push(caller.call(&Situation { phase: Phase::Flight, goal: goal("A"), numbers: Some(n), heading: 100.0, fresh: Freshness::Live }).kind);
+        }
+        use Kind::*;
+        assert_eq!(kinds, [Straight, Straight, Straight, Straight, Straight, Ease, Ease, Ease, Straight, Ease, Ease, Ease, Ease, Turn, Turn, Turn, Ease]);
+        // Never back and forth on consecutive inputs alternating across one threshold.
+        let mut caller = Caller::default();
+        let mut changes = 0;
+        let mut last = None;
+        for i in 0..20 {
+            let turn = if i % 2 == 0 { 4.5 } else { 5.5 };
+            let n = kit(5_000.0, 100.0 + turn, 100.0, None, 300.0, None, Some(1_000.0));
+            let k = caller.call(&Situation { phase: Phase::Flight, goal: goal("A"), numbers: Some(n), heading: 100.0, fresh: Freshness::Live }).kind;
+            if last.is_some_and(|l| l != k) {
+                changes += 1;
+            }
+            last = Some(k);
+        }
+        assert_eq!(changes, 0);
+    }
+
+    #[test]
+    fn the_glide_slope_holds_inside_its_band() {
+        let mut caller = Caller::default();
+        let call = |caller: &mut Caller, vs: f64| {
+            let n = kit(31_000.0, 136.0, 135.0, Some(135.0), 2_334.0, Some(vs), Some(17_200.0));
+            caller.call(&Situation { phase: Phase::Glide, goal: goal("A"), numbers: Some(n), heading: 135.0, fresh: Freshness::Live })
+        };
+        assert_eq!(call(&mut caller, -896.0).kind, Kind::Steeper);
+        // 30° down: right on it.
+        assert_eq!(call(&mut caller, -1_350.0).kind, Kind::HoldSlope);
+        // A little off, but inside the wider band once holding.
+        let k = call(&mut caller, -1_230.0);
+        assert_eq!(k.kind, Kind::HoldSlope, "{k:?}");
+        // Too steep: it lands short.
+        assert_eq!(call(&mut caller, -2_200.0).kind, Kind::Shallower);
+    }
+
+    #[test]
+    fn nose_down_stays_once_called() {
+        let mut caller = Caller::default();
+        let call = |caller: &mut Caller, d: f64| {
+            let n = kit(d, 131.0, 131.0, Some(131.0), 3_100.0, Some(0.0), Some(46e3));
+            caller.call(&Situation { phase: Phase::Orbit, goal: goal("A"), numbers: Some(n), heading: 131.0, fresh: Freshness::Live })
+        };
+        assert_eq!(call(&mut caller, 80e3).kind, Kind::Hold);
+        assert_eq!(call(&mut caller, 65e3).kind, Kind::NoseDown);
+        // The count would say 2 s again (a jumpy fix): it stays nose down.
+        assert_eq!(call(&mut caller, 71e3).kind, Kind::NoseDown);
+    }
+
+    /// Calls stop the moment the data does while moving, and say what the last one was.
+    #[test]
+    fn stale_data_stops_the_calls() {
+        let mut caller = Caller::default();
+        let n = kit(12_600.0, 139.0, 131.0, Some(133.0), 310.0, Some(-12.0), Some(2_400.0));
+        let s = |fresh| Situation { phase: Phase::Flight, goal: goal("Crater rim"), numbers: Some(n), heading: 131.0, fresh };
+        caller.call(&s(Freshness::Live));
+        let moving = Motion { ground_mps: Some(310.0), vertical_mps: Some(-12.0), track: Some(133.0), moving: true, next_write_s: None };
+        let c = caller.call(&s(Freshness::of(17.0, 10.0, &moving)));
+        assert_eq!((c.kind, c.verb.as_str(), c.figure.as_deref()), (Kind::NoPosition, "No position", Some("7 s")));
+        assert_eq!(c.why, "Last call: ease right 8°, 12.6 km out");
+        assert_eq!(c.next, "Up to 2.2 km off by now: calls wait for the next fix");
+        assert!(c.stale && c.lead == Lead::Warn);
+        assert_eq!(c.short_verb, "No position for 7 s");
+        let lost = caller.call(&s(Freshness::Lost { secs: 20.0 }));
+        assert_eq!(lost.why, "Last known: 12.6 km from Crater rim");
+    }
+
+    #[test]
+    fn a_passenger_gets_distance_only() {
+        let c = at(Phase::Passenger, kit(12_600.0, 139.0, 131.0, Some(133.0), 310.0, Some(-12.0), Some(2_400.0)));
+        assert_eq!((c.kind, c.verb.as_str()), (Kind::Distance, "12.6 km"));
+        assert!(c.spoken.is_empty(), "nothing to say: you aren't flying");
+        assert_eq!(c.step, None);
+    }
+
+    #[test]
+    fn the_row_of_steps() {
+        let names = |v: Vec<(&str, StepState)>| v.into_iter().map(|(n, s)| format!("{n}:{s:?}")).collect::<Vec<_>>().join(" ");
+        assert_eq!(names(steps(Step::Glide, 5)), "Descend:Done Glide:Now Fly in:Later Land:Later Go:Later");
+        assert_eq!(names(steps(Step::Orbit, 4)), "Orbit:Now Descend:Later Glide:Later Fly in:Later");
+        assert_eq!(names(steps(Step::Ship, 4)), "Fly in:Done Land:Done Go:Done Ship:Now");
+    }
+
+    #[test]
+    fn words() {
+        assert_eq!(direction_words(-166.0), "Behind you, left");
+        assert_eq!(direction_words(178.0), "Behind you");
+        assert_eq!(direction_words(90.0), "On your right");
+        assert_eq!(direction_words(-10.0), "Ahead");
+        assert_eq!(speakable("Ease right 8°. 12.6 km."), "Ease right 8 degrees. 12.6 kilometres.");
+        assert_eq!(speakable("Keep going, 207 m."), "Keep going, 207 metres.");
+    }
+}

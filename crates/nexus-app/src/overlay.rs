@@ -10,6 +10,7 @@ pub mod platform;
 pub mod window;
 pub mod xsoverlay;
 
+use crate::compass::CompassView;
 use crate::finder::{carriers_here, presence, Presence};
 use crate::pages::market::Pin;
 use crate::pages::mining::{distance_text, MarkKind, MiningPrefs};
@@ -44,13 +45,15 @@ pub enum Moment {
     Docked,
     Carrier,
     Alert,
+    /// The surface compass's call.
+    Compass,
 }
 
 impl Moment {
     /// The page a click on the (unlocked) island opens in the main window.
     pub fn page(self) -> Page {
         match self {
-            Moment::NextJump => Page::Navigation,
+            Moment::NextJump | Moment::Compass => Page::Navigation,
             Moment::Arrival => Page::Exploration,
             Moment::Approach | Moment::Sampling => Page::Exobiology,
             Moment::Mining => Page::Mining,
@@ -193,6 +196,19 @@ pub enum Row {
     Chips(Vec<Chip>),
     /// A radar dial, lines beside it, and a ring of progress (done, of).
     Dial { dial: Dial, lines: Vec<Vec<Piece>>, ring: Option<(u8, u8)> },
+    /// The surface compass's call: a glyph or a countdown in a disc, the thing to do in big words, its figure at the
+    /// right. The words drop to the figure size when they don't fit.
+    Call { lead: CallLead, verb: Span, figure: Option<Span> },
+    /// The steps of the whole trip: the ones done dimmed with a tick, the one now filled; as many as fit around it.
+    Steps { names: Vec<String>, now: usize },
+}
+
+/// What a call leads with.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CallLead {
+    Glyph(Glyph),
+    /// A ring counting down: seconds left of how many.
+    Countdown { secs: u16, of: u16 },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -279,6 +295,8 @@ pub struct Inputs {
     pub carrier: Option<CarrierJump>,
     /// The other carrier's (your own and your squadron's can both be jumping).
     pub other_carrier: Option<CarrierJump>,
+    /// The surface compass's call, while it guides.
+    pub compass: Option<CompassView>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -542,6 +560,8 @@ pub struct Sources<'a> {
     pub high_value: i64,
     /// Unix seconds.
     pub now: i64,
+    /// The surface compass's call, while it guides (compass.rs).
+    pub compass: Option<&'a CompassView>,
 }
 
 impl Inputs {
@@ -567,6 +587,7 @@ impl Inputs {
             docked: read_docked(gs, src.pins),
             carrier: carriers.next(),
             other_carrier: carriers.next(),
+            compass: src.compass.cloned(),
             now: src.now,
             context,
         }
@@ -968,6 +989,8 @@ const OPEN_DOCKED: f64 = 6.0;
 const OPEN_TRADE: f64 = 5.0;
 const OPEN_ALERT: f64 = 4.0;
 const OPEN_CARRIER: f64 = 5.0;
+/// A new call from the surface compass.
+const OPEN_CALL: f64 = 5.0;
 /// The planets worth mapping, when the FSS closes: long enough to read the list.
 const OPEN_LIST: f64 = 8.0;
 /// It opens by itself at most once every this many seconds.
@@ -1004,6 +1027,8 @@ struct Seen {
     carrier_cooling: [Option<bool>; 2],
     /// The system whose planets worth mapping the island has opened for.
     listed: Option<u64>,
+    /// The surface compass's last call.
+    call: Option<nexus_model::compass::call::Kind>,
 }
 
 /// Alerts the island opens for (and XSOverlay shows): the important ones, except sampling progress (the Sampling
@@ -1084,7 +1109,8 @@ impl Rhythm {
             (Moment::Carrier, _) => i.other_carrier.as_ref().map(|cj| carrier_side(cj, i.now)),
             _ => [&i.carrier, &i.other_carrier].into_iter().flatten().find(|c| !c.cooling).or(i.carrier.as_ref()).map(|cj| carrier_side(cj, i.now)),
         };
-        if !in_panel && card.expanded.is_some() && (lasting(c, card.moment) || opened) {
+        let call_open = card.moment == Moment::Compass && i.compass.as_ref().is_some_and(call_lasts);
+        if !in_panel && card.expanded.is_some() && (lasting(c, card.moment) || opened || call_open) {
             return expanded(card, next);
         }
         IslandView { moment: Some(card.moment), size: Size::Compact, compact: Some(card.compact), expanded: None, side, next_change: next }
@@ -1166,6 +1192,12 @@ impl Rhythm {
                 *seen = None;
             }
         }
+        // A new call from the surface compass (not a new figure for the same one).
+        let kind = i.compass.as_ref().map(|v| v.call.kind);
+        if kind.is_some() && kind != self.seen.call {
+            offer(Moment::Compass, OPEN_CALL);
+        }
+        self.seen.call = kind;
         // Dropping out of supercruise where a pinned stop is.
         let dropped = self.seen.activity == Some(Activity::Supercruise) && c.activity == Activity::Space;
         if dropped && i.trade.is_some() {
@@ -1189,6 +1221,13 @@ fn lasting(c: &Context, moment: Moment) -> bool {
         Moment::Approach => matches!(c.activity, Activity::NearBody | Activity::Glide) && c.focus != GuiFocus::Saa,
         _ => false,
     }
+}
+
+/// The compass's calls that keep the island open while they last: the glide (seconds long, the eyes on the ground),
+/// the count to going down and going down, and data that stopped.
+fn call_lasts(v: &CompassView) -> bool {
+    use nexus_model::compass::call::Kind;
+    v.phase == nexus_model::compass::Phase::Glide || matches!(v.call.kind, Kind::NoseDown | Kind::NoPosition) || (v.call.kind == Kind::Hold && matches!(v.call.lead, nexus_model::compass::call::Lead::Countdown { secs, .. } if secs <= 30))
 }
 
 fn quiet(keep_minimal: bool) -> IslandView {
@@ -1224,6 +1263,13 @@ fn main_card(i: &Inputs) -> Option<Card> {
             .or_else(|| i.mining.as_ref().filter(|_| c.activity == Activity::Srv(Vehicle::Rhino)).map(mining_card))
             .or_else(approach)
     };
+    // The surface compass's call comes first while it guides (on a body, or heading for one with places kept), but not
+    // over the maps, the scanners or a jump.
+    let guiding = matches!(c.activity, Activity::NearBody | Activity::Glide | Activity::Landed | Activity::Srv(_) | Activity::OnFootPlanet | Activity::Supercruise | Activity::Space)
+        && !matches!(c.focus, GuiFocus::GalaxyMap | GuiFocus::Fss | GuiFocus::SystemMap | GuiFocus::Orrery | GuiFocus::Saa);
+    if let Some(v) = i.compass.as_ref().filter(|_| guiding) {
+        return Some(compass_card(v));
+    }
     let card = match (c.activity, c.focus) {
         (Activity::ChargingJump | Activity::Hyperspace, _) | (_, GuiFocus::GalaxyMap) => jump(),
         (_, GuiFocus::Fss | GuiFocus::SystemMap | GuiFocus::Orrery) => arrival(),
@@ -1792,11 +1838,50 @@ fn alert_card(a: &Alert) -> Card {
     }
 }
 
+/// The surface compass's call: compact, the glyph and the words with the figure at the right; open, the call big with
+/// its figure, why, what comes next and the steps of the trip. Old data turns it yellow.
+fn compass_card(v: &CompassView) -> Card {
+    use nexus_model::compass::call::{Lead, STEPS};
+    let c = &v.call;
+    let ink = if c.stale { Tint::Yellow } else { Tint::White };
+    let glyph = |size: u8| match c.lead {
+        Lead::Arrow(turn) => Glyph::Arrow { turn, tint: Tint::Orange, size },
+        Lead::Countdown { .. } => icon(glyph::CLOCK, Tint::Orange, size),
+        Lead::Body => icon(glyph::PLANET, Tint::White, size),
+        Lead::Pin => icon(glyph::MAP_PIN, Tint::White, size),
+        Lead::Warn => icon(glyph::WARNING, Tint::Yellow, size),
+        Lead::Check => icon(glyph::CHECK_CIRCLE, Tint::Green, size),
+    };
+    let trail = c.short.iter().map(|b| if b.value { text(b.text.clone(), Style::Value, ink) } else { text(b.text.clone(), Style::Caption, Tint::Dim) }).collect();
+    // Small, a place on the body is its pin; open, the body itself. Open and old, the call's yellow words carry the
+    // warning and its sign steps back.
+    let small = if c.lead == Lead::Body { icon(glyph::MAP_PIN, Tint::White, 18) } else { glyph(18) };
+    let compact = Compact { lead: vec![Piece::Glyph(small), text(c.short_verb.clone(), Style::Value, ink)], trail };
+    let lead = match c.lead {
+        Lead::Countdown { secs, of } => CallLead::Countdown { secs, of },
+        Lead::Warn => CallLead::Glyph(icon(glyph::WARNING, Tint::Dim, 24)),
+        _ => CallLead::Glyph(glyph(24)),
+    };
+    let mut rows = vec![
+        Row::Call { lead, verb: span(c.verb.clone(), Style::Hero, ink), figure: c.figure.clone().map(|f| span(f, Style::Figure, ink)) },
+        Row::Spread(vec![vec![text(c.why.clone(), Style::Label, Tint::White)]]),
+        Row::Spread(vec![vec![text(c.next.clone(), Style::Caption, Tint::Dim)]]),
+    ];
+    if let Some(step) = c.step {
+        let now = STEPS.iter().position(|(s, _)| *s == step).unwrap_or(0);
+        rows.push(Row::Steps { names: STEPS.iter().map(|(_, n)| (*n).to_string()).collect(), now });
+    }
+    Card { moment: Moment::Compass, compact, expanded: Some(Expanded { rows }) }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Demo moments (`--overlay <moment>`)
 
 /// The moments `--overlay` shows with sample data.
-pub const DEMOS: &[&str] = &["jump", "hyperspace", "route", "arrival", "fss", "approach", "approach-trade", "sampling", "close", "mining", "trade", "trade-unlisted", "idle", "docking", "docked", "station", "carrier", "cooldown", "carriers", "two", "two-cooldown", "alert", "quiet", "cg-vouchers", "cg-ending", "cg-reward"];
+pub const DEMOS: &[&str] = &[
+    "jump", "hyperspace", "route", "arrival", "fss", "approach", "approach-trade", "sampling", "close", "mining", "trade", "trade-unlisted", "idle", "docking", "docked", "station", "carrier", "cooldown", "carriers", "two", "two-cooldown", "alert", "quiet", "cg-vouchers", "cg-ending", "cg-reward",
+    "compass-arrive", "compass-far", "compass-drop", "compass-glide", "compass-low", "compass-landed", "compass-srv", "compass-foot", "compass-return", "compass-stale", "compass-taxi",
+];
 
 /// A moment with sample data, compact and expanded: what `--overlay <name>` shows. None for an unknown name.
 pub fn demo(name: &str) -> Option<(IslandView, IslandView)> {
@@ -1983,6 +2068,8 @@ pub fn demo(name: &str) -> Option<(IslandView, IslandView)> {
             let minimal = IslandView { size: Size::Minimal, ..IslandView::default() };
             return Some((minimal.clone(), minimal));
         }
+        // The surface compass, phase by phase: the design's sample flight.
+        n if n.starts_with("compass-") => compass_card(&crate::compass::demo(n)?),
         _ => return None,
     };
     let side = match name {
@@ -2035,7 +2122,7 @@ mod tests {
         gs.location.star_pos = Some([0.0, 0.0, 0.0]);
         gs.nav_route = vec![hop("Leesti", 1, 0.0, "K"), hop("Uszaa", 2, 14.0, "K"), hop("Orrere", 3, 23.0, "T"), hop("Diso", 4, 30.0, "DA"), hop("Lave", 5, 40.0, "G")];
         let mining = MiningPrefs::default();
-        let src = Sources { route: None, pins: &[], mining: &mining, auto_copy: false, high_value: 1_000_000, now: 0 };
+        let src = Sources { route: None, pins: &[], mining: &mining, auto_copy: false, high_value: 1_000_000, now: 0, compass: None };
         let j = read_jump(&gs, &src).expect("a route");
         assert_eq!(j.ahead.iter().map(|s| s.system.as_str()).collect::<Vec<_>>(), ["Orrere", "Diso"], "two after the next one");
         let card = jump_card(&j, &ctx(Activity::ChargingJump));
@@ -2373,7 +2460,7 @@ mod tests {
         let gs = m.active().expect("a commander");
         let mining = MiningPrefs::default();
         fn src<'a>(route: Option<&'a PlannedRoute>, mining: &'a MiningPrefs) -> Sources<'a> {
-            Sources { route, pins: &[], mining, auto_copy: false, high_value: 1_000_000, now: 0 }
+            Sources { route, pins: &[], mining, auto_copy: false, high_value: 1_000_000, now: 0, compass: None }
         }
         let names = |j: &Jump| j.ahead.iter().map(|s| s.system.clone()).collect::<Vec<_>>();
         let j = read_jump(gs, &src(None, &mining)).expect("a jump");
@@ -2739,7 +2826,7 @@ mod tests {
         gs.location.star_pos = Some([0.0, 0.0, 0.0]);
         gs.nav_route = vec![hop("Leesti", 1, 0.0), hop("Uszaa", 2, 14.2), hop("Orrere", 3, 23.44)];
         let mining = MiningPrefs::default();
-        let src = Sources { route: None, pins: &[], mining: &mining, auto_copy: true, high_value: 1_000_000, now: 0 };
+        let src = Sources { route: None, pins: &[], mining: &mining, auto_copy: true, high_value: 1_000_000, now: 0, compass: None };
         let j = read_jump(&gs, &src).expect("a route");
         assert_eq!((j.system.as_str(), j.jumps_left), ("Uszaa", Some(2)));
         assert_eq!(j.destination, Some(Destination { system: "Orrere".into(), tenths_ly: Some(234) }), "straight-line distance from here");
@@ -2769,5 +2856,50 @@ mod tests {
         let Some(Row::Spread(groups)) = v.expanded.as_ref().and_then(|e| e.rows.last()) else { panic!("the destination row") };
         assert_eq!(groups.iter().map(|g| words(g)).collect::<Vec<_>>(), ["Orrere", "Scoopable"], "no distance to show");
         assert_eq!(ly_words(1_234.4), "1,234 ly");
+    }
+
+    /// The compass's call comes before the body's card; a new call opens the island for a few seconds, a new figure for
+    /// the same call doesn't, and the glide keeps it open.
+    #[test]
+    fn the_compass_call_opens_on_a_new_call_and_stays_open_in_the_glide() {
+        let mut r = Rhythm::default();
+        let low = crate::compass::demo("compass-low").expect("demo");
+        let mut i = Inputs { context: ctx(Activity::NearBody), compass: Some(low.clone()), ..Inputs::default() };
+        let v = r.view(&i, false, 0.0);
+        assert_eq!((v.moment, v.size), (Some(Moment::Compass), Size::Expanded));
+        assert_eq!(compact_words(&v), ("Ease right 8°".into(), "12.6 km 0:41".into()));
+        assert_eq!(r.view(&i, false, 6.0).size, Size::Compact, "settles after a few seconds");
+        // The same call with another figure: stays small.
+        let mut nearer = low.clone();
+        nearer.call.figure = Some("12.1 km".into());
+        i.compass = Some(nearer);
+        assert_eq!(r.view(&i, false, 7.0).size, Size::Compact);
+        // The glide: open while it lasts.
+        i.context.activity = Activity::Glide;
+        i.compass = crate::compass::demo("compass-glide");
+        assert_eq!(r.view(&i, false, 20.0).size, Size::Expanded);
+        assert_eq!(r.view(&i, false, 40.0).size, Size::Expanded);
+        // Not over the system map.
+        i.context.focus = GuiFocus::SystemMap;
+        assert_ne!(r.view(&i, false, 41.0).moment, Some(Moment::Compass));
+        // Old data: yellow, open.
+        i.context = ctx(Activity::NearBody);
+        i.compass = crate::compass::demo("compass-stale");
+        let v = r.view(&i, false, 50.0);
+        assert_eq!(v.size, Size::Expanded);
+        let Some(Row::Call { verb, figure, .. }) = v.expanded.as_ref().and_then(|e| e.rows.first()) else { panic!("the call row") };
+        assert_eq!((verb.text.as_str(), verb.tint, figure.as_ref().map(|f| f.text.as_str())), ("No position", Tint::Yellow, Some("7 s")));
+    }
+
+    /// Every phase sheet has its moment, each with the call row, its two lines and the steps (a taxi: no steps).
+    #[test]
+    fn every_compass_moment_has_its_rows() {
+        for name in crate::compass::DEMOS {
+            let (_, open) = demo(name).expect(name);
+            let rows = &open.expanded.as_ref().expect("open").rows;
+            assert!(matches!(rows.first(), Some(Row::Call { .. })), "{name}");
+            let steps = rows.iter().any(|r| matches!(r, Row::Steps { .. }));
+            assert_eq!(steps, *name != "compass-taxi", "{name}");
+        }
     }
 }

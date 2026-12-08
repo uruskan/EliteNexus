@@ -48,6 +48,9 @@ pub struct WatcherConfig {
     pub resume: Option<(PathBuf, u64)>,
     /// Emit every companion file once at start-up so the consumer has the current state.
     pub emit_initial_companions: bool,
+    /// Append each Status.json read whole, with when it was read, to this file ([`STATUS_RECORDING`]): a recording of a
+    /// descent, for measuring how often the game writes and how its position moves. None: nothing is written.
+    pub record_status: Option<PathBuf>,
     /// A journal other than the one followed that grew within this long means a second game is running. The game
     /// writes at least every few seconds while in play (Music, ReceiveText, Status changes come with journal lines),
     /// but can sit quiet for a minute or more in a menu or on a long supercruise: two minutes covers that, and a game
@@ -55,9 +58,12 @@ pub struct WatcherConfig {
     pub other_game_window: Duration,
 }
 
+/// The recorder's file name, in the data folder: one JSON object per line, `{"received_ms":…,"status":{…}}`.
+pub const STATUS_RECORDING: &str = "status-recording.jsonl";
+
 impl WatcherConfig {
     pub fn new(dir: PathBuf) -> Self {
-        WatcherConfig { dir, poll: Duration::from_millis(100), resume: None, emit_initial_companions: true, other_game_window: Duration::from_secs(120) }
+        WatcherConfig { dir, poll: Duration::from_millis(100), resume: None, emit_initial_companions: true, other_game_window: Duration::from_secs(120), record_status: None }
     }
 }
 
@@ -168,9 +174,24 @@ impl Tail {
     }
 }
 
+/// Appends one read of Status.json (already parsed whole, so never a half-written one) to the recording, with the time
+/// it was read in milliseconds. A failure to write is logged once per read and never stops the watcher.
+fn record_status(path: &std::path::Path, text: &str) {
+    use std::io::Write;
+    let Ok(status) = serde_json::from_str::<serde_json::Value>(text) else { return };
+    let received_ms = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+    let line = serde_json::json!({ "received_ms": received_ms, "status": status });
+    let written = std::fs::OpenOptions::new().create(true).append(true).open(path).and_then(|mut f| writeln!(f, "{line}"));
+    if let Err(e) = written {
+        tracing::warn!("{} not written: {e}", path.display());
+    }
+}
+
 #[derive(Default)]
 struct CompanionTracker {
     seen: HashMap<CompanionKind, (SystemTime, u64)>,
+    /// [`WatcherConfig::record_status`].
+    record: Option<PathBuf>,
 }
 
 impl CompanionTracker {
@@ -186,6 +207,11 @@ impl CompanionTracker {
         let parsed = Companion::parse(kind, &text)?;
         // Only remember the stamp once the content parsed, so a half-written file is retried.
         self.seen.insert(kind, stamp);
+        if kind == CompanionKind::Status
+            && let Some(rec) = &self.record
+        {
+            record_status(rec, &text);
+        }
         Some(parsed)
     }
 
@@ -201,7 +227,7 @@ impl CompanionTracker {
 }
 
 fn run(cfg: WatcherConfig, tx: Sender<WatchMsg>, stop: Arc<AtomicBool>) {
-    let mut companions = CompanionTracker::default();
+    let mut companions = CompanionTracker { record: cfg.record_status.clone(), ..CompanionTracker::default() };
     if cfg.emit_initial_companions {
         for kind in CompanionKind::ALL {
             if let Some(c) = companions.check(&cfg.dir, kind, true)
@@ -327,6 +353,26 @@ fn emit_lines(t: &mut Tail, tx: &Sender<WatchMsg>, cfg: &WatcherConfig, companio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The recorder writes each Status.json read whole, with when it was read; a half-written file is never recorded.
+    #[test]
+    fn the_recorder_appends_whole_status_reads_only() {
+        let dir = std::env::temp_dir().join(format!("nexus-record-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let rec = dir.join(STATUS_RECORDING);
+        let mut t = CompanionTracker { record: Some(rec.clone()), ..CompanionTracker::default() };
+        std::fs::write(dir.join("Status.json"), r#"{ "timestamp":"2026-12-08T10:00:00Z", "event":"Status", "Flags":2097152, "Latitude":-12.43, "Longitude":44.12 }"#).expect("write");
+        assert!(t.check(&dir, CompanionKind::Status, true).is_some());
+        std::fs::write(dir.join("Status.json"), r#"{ "timestamp":"2026"#).expect("write");
+        assert!(t.check(&dir, CompanionKind::Status, true).is_none());
+        let text = std::fs::read_to_string(&rec).expect("recorded");
+        let lines: Vec<serde_json::Value> = text.lines().map(|l| serde_json::from_str(l).expect("json line")).collect();
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0]["received_ms"].as_i64().is_some_and(|ms| ms > 0));
+        assert_eq!(lines[0]["status"]["Latitude"].as_f64(), Some(-12.43));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn file(name: &str, size: u64) -> JournalFile {
         let (started, part) = crate::paths::parse_journal_file_name(name).expect("a journal name");

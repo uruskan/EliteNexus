@@ -16,6 +16,18 @@ the summary it opens with (the lines before its first group), with a link to the
   uploads stay with the commander in the game, and the pages go back to them by themselves when a game starts or
   changes commander; with two copies of the game running at once, they stay on your pick. The first time a second
   commander is found, a band says where to switch. With one commander nothing changes.
+- **Surface compass** (asked for by fernandofig in GitHub discussion #23): guidance to a place on a body, as calls
+  on the overlay that say the one thing to do now, with when: "Hold level, nose down in 0:10" in orbital cruise,
+  "Steeper, aim 30° down" in the glide, "Ease right 8°, 12.6 km" flying in, "Land here" within 500 m, then
+  directions in the SRV and on foot to within 25 m. Open, the island says why and what comes next, with a row of the
+  steps down; VR's panel shows the same. **Guide** buttons on Mining's radar (a deposit) and on Exobiology (the next
+  sample, using the species' colony range) start it; after the third sample it turns to your ship by itself. Places
+  are kept per body on **Navigation › Surface**, a new tab: the plan in order, pasted coordinates (most forms, or a
+  line somebody shared), the deposits, landings and settlements known there, and the plan as text to share. The calls come only from fresh Status.json positions: when the game stops writing while you're
+  moving, they stop, the island turns yellow and says for how long and how far off you may be. In a taxi or as crew
+  there are no calls, only distance and arrival. The calls can be spoken: **Say the calls aloud** on the Surface tab,
+  or Settings › Voice › Navigation › Surface compass calls, off until you switch it on. The glide's height and speed
+  are estimates until a descent has been recorded.
 - **BGS & Powerplay: follow your faction.** A new **Faction** tab reads one minor faction across every system it is
   in as a briefing: one sentence on what changed since you last looked, every system as a dot by its lead and its
   change, a card for each faction pushing on you in several systems at once, your wars and elections with the days

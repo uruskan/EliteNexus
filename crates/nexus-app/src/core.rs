@@ -14,6 +14,10 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+/// `--record-status`: where the journal watcher appends every Status.json it reads (the surface compass's recorder,
+/// `nexus_journal::watcher::STATUS_RECORDING` in the data folder). Set once at start; unset, nothing is recorded.
+pub static RECORD_STATUS: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Phase {
     Starting,
@@ -279,7 +283,7 @@ fn run(
 
     // ---- 2. live ------------------------------------------------------------------------
     let (tx, rx) = crossbeam_channel::unbounded();
-    let cfg = WatcherConfig { poll: Duration::from_millis(100), resume, emit_initial_companions: false, ..WatcherConfig::new(dir.clone()) };
+    let cfg = WatcherConfig { poll: Duration::from_millis(100), resume, emit_initial_companions: false, record_status: RECORD_STATUS.get().cloned(), ..WatcherConfig::new(dir.clone()) };
     let _watcher = match Watcher::spawn(cfg, tx) {
         Ok(w) => w,
         Err(e) => {
@@ -323,6 +327,12 @@ fn run(
                     WatchMsg::Companion(c) => {
                         if !guarded(|| m.apply_companion(&c, true, &mut alerts)) {
                             failed.push(format!("{} couldn't be handled and was skipped (crash.log in the data folder has the details).", c.kind().file_name()));
+                        }
+                        // When it was read, to the millisecond: the surface compass's speeds come from it.
+                        if matches!(c, nexus_journal::Companion::Status(_))
+                            && let Some(gs) = m.active_mut()
+                        {
+                            gs.status_read_ms = Some(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64));
                         }
                         let ectx = EventContext::capture(&m);
                         forward.push(LiveMsg::Companion(c, ectx));

@@ -67,6 +67,8 @@ pub enum Topic {
     Docking,
     NextCopied,
     RouteReady,
+    /// The surface compass's call changed (raised by the app from Status.json, not the journal). Off until switched on.
+    CompassCall,
     HullCritical,
     Destroyed,
     BeingInterdicted,
@@ -108,7 +110,8 @@ pub struct TopicInfo {
     pub priority: (Priority, Priority),
     /// Its alerts have words to speak. Those that don't (shown on screen only) aren't listed in Speak these.
     pub spoken: bool,
-    /// Spoken unless the commander switched it off. Every topic is, so that no one's voice changed when the list came.
+    /// Spoken unless the commander switched it off. Every topic that came before the list is, so that no one's voice
+    /// changed when it came; the surface compass's calls start off.
     pub default: bool,
 }
 
@@ -139,6 +142,7 @@ pub const TOPICS: &[TopicInfo] = &[
     t(Topic::Docking, "navigation.docking", K::Navigation, "Docking granted or denied", "", (Normal, Normal), false),
     t(Topic::NextCopied, "navigation.next_copied", K::Navigation, "Next system copied", "", (Low, Low), false),
     t(Topic::RouteReady, "navigation.route_ready", K::Navigation, "Route ready", "", (Low, Low), false),
+    TopicInfo { default: false, ..t(Topic::CompassCall, "navigation.compass_call", K::Navigation, "Surface compass calls", "Each new call of the surface compass while it guides you to a place on a body (Navigation › Surface): \u{201c}Hold level. Nose down in 10 seconds.\u{201d} \u{201c}Steeper. Aim 30 degrees down.\u{201d} Off until you switch it on.", (Normal, Normal), true) },
     t(Topic::HullCritical, "combat.hull_critical", K::Combat, "Hull critical", "The hull falls to a critical level: \u{201c}Warning. Hull integrity critical.\u{201d}", (Critical, Critical), true),
     t(Topic::BeingInterdicted, "combat.being_interdicted", K::Combat, "Interdiction attempt", "Someone starts to pull you out of supercruise: \u{201c}Interdiction attempt.\u{201d}", (High, High), true),
     t(Topic::Destroyed, "combat.destroyed", K::Combat, "Ship destroyed", "", (Critical, Critical), false),
@@ -286,7 +290,8 @@ mod tests {
             assert_eq!(group, i.kind.label().to_ascii_lowercase(), "{}", i.key);
             assert_eq!(i.spoken, !i.says.is_empty(), "{}", i.key);
             assert!(i.priority.0 <= i.priority.1, "{}", i.key);
-            assert!(i.default, "{}: every topic spoke before the list came", i.key);
+            // Every topic spoke before the list came; the compass came after it, and talks a lot, so it starts off.
+            assert!(i.default || i.topic == Topic::CompassCall, "{}: every topic spoke before the list came", i.key);
         }
         assert_eq!(TOPICS.len(), Topic::Other as usize, "every topic but Other has its row");
         assert!(Topic::Other.info().is_none());

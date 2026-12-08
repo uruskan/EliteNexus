@@ -736,8 +736,9 @@ mod tests {
         for min in 0..4u8 {
             s.tts_min_priority = min;
             for (lvl, p) in prios.iter().enumerate() {
+                // The surface compass's calls came after the list, and start off.
                 for info in nexus_model::TOPICS {
-                    assert_eq!(s.speaks(&alert(*p, info.topic)), lvl as u8 >= min, "{} at {p:?}, from {min}", info.key);
+                    assert_eq!(s.speaks(&alert(*p, info.topic)), info.default && lvl as u8 >= min, "{} at {p:?}, from {min}", info.key);
                 }
                 assert_eq!(s.speaks(&alert(*p, Topic::Other)), lvl as u8 >= min);
             }
@@ -786,14 +787,14 @@ mod tests {
         assert!(s.tts_topics.is_empty(), "back to its default, the entry goes");
         // A file from before the list.
         let old: Settings = serde_json::from_str(r#"{"tts_enabled":true,"tts_min_priority":2}"#).expect("reads");
-        assert!(old.tts_topics.is_empty() && nexus_model::TOPICS.iter().all(|i| old.topic_on(i.topic)));
+        assert!(old.tts_topics.is_empty() && nexus_model::TOPICS.iter().all(|i| old.topic_on(i.topic) == i.default));
         assert_eq!(old.tts_min_priority, 2);
         // Unknown keys and wrong values: the rest still reads.
         let odd: Settings = serde_json::from_str(r#"{"tts_rate":1.5,"tts_topics":{"galaxy.someday":false,"exploration.life_giant":"no","exploration.high_value":false,"x":null}}"#).expect("reads");
         assert_eq!(odd.tts_rate, 1.5);
         assert!(odd.topic_on(Topic::LifeGiant));
         assert!(!odd.topic_on(Topic::HighValue));
-        assert!(nexus_model::TOPICS.iter().filter(|i| i.topic != Topic::HighValue).all(|i| odd.topic_on(i.topic)));
+        assert!(nexus_model::TOPICS.iter().filter(|i| i.topic != Topic::HighValue).all(|i| odd.topic_on(i.topic) == i.default));
         let not_a_map: Settings = serde_json::from_str(r#"{"tts_topics":[1,2],"tts_rate":1.25}"#).expect("reads");
         assert!(not_a_map.tts_topics.is_empty());
         assert_eq!(not_a_map.tts_rate, 1.25);
