@@ -19,33 +19,43 @@ use std::collections::VecDeque;
 // ---------------------------------------------------------------------------------------------
 // Constants
 
-/// How far latitude and longitude move in one step while flying (`docs/research/journal.md`, Status.json fields): about
-/// 490 m on a body of 1,412 km. From the research notes, not from a recording on this PC.
+/// How far latitude or longitude must move, while flying, before Status.json is written again: about 490 m on a body
+/// of 1,412 km. Documented: checked 2026-12 in two places, not yet measured here.
 pub const STEP_SHIP_DEG: f64 = 0.02;
-/// The same in an SRV: about 12 m on a body of 1,412 km. From the research notes.
+/// The same in an SRV: about 12 m on a body of 1,412 km. Documented: checked 2026-12 in two places, not yet measured here.
 pub const STEP_SRV_DEG: f64 = 0.0005;
-/// The same on foot. UNMEASURED: not documented anywhere; assumed as fine as the SRV's until a recording says.
+/// The same on foot. UNMEASURED: documented nowhere (checked 2026-12); assumed as fine as the SRV's until a recording says.
 pub const STEP_FOOT_DEG: f64 = 0.0005;
 /// A track counts once the position has moved at least this many steps: one step alone is the rounding.
 pub const TRACK_STEPS: f64 = 2.0;
 /// Fixes older than this aren't used for the track and speed, seconds.
 pub const TRACK_WINDOW_S: f64 = 20.0;
-/// How often the game writes Status.json while you move, seconds. UNMEASURED: the research says "every few seconds"
-/// and "continuously"; the stale thresholds below should come from this once a recording measures it.
+/// The shortest gap between two writes of Status.json while you move, seconds. The game writes it when something
+/// changes, not on a clock: the position by a step, the altitude by about [`ALT_STEP_FRACTION`], the heading by about
+/// 10°, a flag. Moving, writes come about every 1 to 2 s. UNMEASURED: reported in one place only (checked 2026-12).
 pub const WRITE_INTERVAL_S: f64 = 1.0;
-/// No write for this long while the last fixes showed movement: the data is stale and calls stop. UNMEASURED
-/// placeholder (three write intervals).
+/// How much the altitude must change, as a share of itself, before Status.json is written again. UNMEASURED: stated in
+/// one place only (checked 2026-12).
+pub const ALT_STEP_FRACTION: f64 = 0.05;
+/// No write for this long while the last fixes showed movement, and longer than [`STALE_GAPS`] times the gap the next
+/// write was due in: the data is stale and calls stop. UNMEASURED placeholder.
 pub const STALE_AFTER_S: f64 = 3.0;
-/// No write for this long while moving: only the last distance is kept. UNMEASURED placeholder.
+/// How many expected gaps between writes may pass before the data counts as stale: a slow, straight flight reaches its
+/// next position step only every few seconds, and that silence is normal. UNMEASURED placeholder.
+pub const STALE_GAPS: f64 = 2.5;
+/// Stale for this much longer: only the last distance is kept. UNMEASURED placeholder.
 pub const LOST_AFTER_S: f64 = 15.0;
-/// Where the glide begins, metres above the surface. UNMEASURED: game knowledge, about 25 km.
+/// Where the glide begins, metres above the surface: near 25 km (24 km in one report). Checked 2026-12 in two places, not
+/// yet measured here. Where it ends is reported anywhere from 3 to 10 km, so no figure is used for it.
 pub const GLIDE_ALT_M: f64 = 25_000.0;
-/// How fast the glide goes, m/s. UNMEASURED: game knowledge, about 2.5 km/s.
+/// How fast the glide goes over the ground, m/s: held at about 2.5 km/s whatever the pitch. Checked 2026-12 in two
+/// places, not yet measured here.
 pub const GLIDE_SPEED_MPS: f64 = 2_500.0;
-/// The slopes the glide holds, degrees below the horizon. UNMEASURED: game knowledge, about 5° to 60°.
-pub const GLIDE_SLOPE_DEG: (f64, f64) = (5.0, 60.0);
+/// The slopes a glide holds, degrees below the horizon: shallower than about 12° to 15° it aborts, steeper than about
+/// 60° too. UNMEASURED: the shallow end is reported twice, the steep end in one place only (checked 2026-12).
+pub const GLIDE_SLOPE_DEG: (f64, f64) = (15.0, 60.0);
 /// When to start down from orbital cruise: the moment the place is this far below the horizon. A choice inside the
-/// glide's 30° to 45° band, not measured; to be tried in flight.
+/// 30° to 45° that descents into a glide are reported to take (checked 2026-12), not measured; to be tried in flight.
 pub const DESCENT_DEG: f64 = 35.0;
 /// Within this on the ground (landed, SRV, on foot) you are there: the SRV's position steps make any closer promise
 /// false.
@@ -178,6 +188,9 @@ pub struct Motion {
     pub vertical_mps: Option<f64>,
     /// The last fixes showed movement: silence now means stale data, not standing still.
     pub moving: bool,
+    /// When the next write is due at this motion, seconds: the sooner of the next position step and the next
+    /// [`ALT_STEP_FRACTION`] of altitude. None: no way to tell ([`WRITE_INTERVAL_S`] then).
+    pub next_write_s: Option<f64>,
 }
 
 /// The last fixes. Positions come in steps ([`STEP_SHIP_DEG`]), so the track and speed are worked out between the
@@ -242,6 +255,12 @@ impl Track {
             m.vertical_mps = Some((h - h0) / (newest.t - old.t));
         }
         m.moving = m.ground_mps.is_some_and(|v| v > 0.5) || m.vertical_mps.is_some_and(|v| v.abs() > 1.0);
+        let by_step = m.ground_mps.filter(|v| *v > 0.5).map(|v| self.step_m / v);
+        let by_alt = newest.alt.zip(m.vertical_mps).filter(|(_, v)| v.abs() > 1.0).map(|(h, v)| ALT_STEP_FRACTION * h.abs().max(1.0) / v.abs());
+        m.next_write_s = match (by_step, by_alt) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
         m
     }
 }
@@ -254,7 +273,7 @@ pub enum Freshness {
     /// No write for `secs` while the last fixes showed movement: calls stop. `drift_m`: how far you may have gone since
     /// at the last speed.
     Stale { secs: f64, drift_m: Option<f64> },
-    /// Stale for [`LOST_AFTER_S`] or more: only the last distance is kept.
+    /// Silent for [`LOST_AFTER_S`] or more (later on a slow flight): only the last distance is kept.
     Lost { secs: f64 },
 }
 
@@ -262,9 +281,10 @@ impl Freshness {
     /// From the time of the last write (any write counts, with or without a new position) and how you moved then.
     pub fn of(now: f64, last_write: f64, motion: &Motion) -> Freshness {
         let secs = (now - last_write).max(0.0);
-        if !motion.moving || secs < STALE_AFTER_S {
+        let stale = STALE_AFTER_S.max(STALE_GAPS * motion.next_write_s.unwrap_or(WRITE_INTERVAL_S).max(WRITE_INTERVAL_S));
+        if !motion.moving || secs < stale {
             Freshness::Live
-        } else if secs < LOST_AFTER_S {
+        } else if secs < stale + LOST_AFTER_S - STALE_AFTER_S {
             let speed = motion.ground_mps.unwrap_or(0.0).hypot(motion.vertical_mps.unwrap_or(0.0));
             Freshness::Stale { secs, drift_m: (speed > 0.0).then_some(speed * secs) }
         } else {
@@ -682,7 +702,7 @@ mod tests {
     /// Silence alone isn't stale: standing still, the game writes nothing.
     #[test]
     fn stale_only_after_movement() {
-        let moving = Motion { ground_mps: Some(310.0), vertical_mps: Some(-12.0), moving: true, track: Some(133.0) };
+        let moving = Motion { ground_mps: Some(310.0), vertical_mps: Some(-12.0), moving: true, track: Some(133.0), next_write_s: Some(1.6) };
         assert_eq!(Freshness::of(12.0, 10.0, &moving), Freshness::Live);
         match Freshness::of(17.0, 10.0, &moving) {
             Freshness::Stale { secs, drift_m } => {
@@ -694,6 +714,25 @@ mod tests {
         }
         assert!(matches!(Freshness::of(30.0, 10.0, &moving), Freshness::Lost { .. }));
         assert_eq!(Freshness::of(300.0, 10.0, &Motion::default()), Freshness::Live, "still: silence is normal");
+        // Slow and level: the game writes only at the next position step, about 9.9 s at 50 m/s, so 7 s of silence is
+        // normal and 30 s is not.
+        let slow = Motion { ground_mps: Some(50.0), vertical_mps: None, moving: true, track: Some(133.0), next_write_s: Some(493.0 / 50.0) };
+        assert_eq!(Freshness::of(17.0, 10.0, &slow), Freshness::Live);
+        assert!(matches!(Freshness::of(40.0, 10.0, &slow), Freshness::Stale { .. }));
+    }
+
+    /// The next write is due at the next position step or the next 5 % of altitude, whichever comes first.
+    #[test]
+    fn the_next_write_is_due_at_the_next_step() {
+        let mut t = Track::default();
+        for i in 0..20 {
+            let ts = f64::from(i);
+            let p = destination((0.0, 0.0), 90.0, 100.0 * ts, R);
+            let q = |v: f64| (v / STEP_SHIP_DEG).round() * STEP_SHIP_DEG;
+            t.push(Fix { t: ts, lat: q(p.0), lon: q(p.1), alt: Some(3_000.0), heading: 90.0, radius: R }, STEP_SHIP_DEG);
+        }
+        let due = t.motion(19.0).next_write_s.expect("due");
+        assert!((3.0..8.0).contains(&due), "{due} s at about 100 m/s, 493 m steps");
     }
 
     #[test]

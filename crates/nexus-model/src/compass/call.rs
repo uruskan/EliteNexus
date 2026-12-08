@@ -854,7 +854,7 @@ mod tests {
         let n = kit(12_600.0, 139.0, 131.0, Some(133.0), 310.0, Some(-12.0), Some(2_400.0));
         let s = |fresh| Situation { phase: Phase::Flight, goal: goal("Crater rim"), numbers: Some(n), heading: 131.0, fresh };
         caller.call(&s(Freshness::Live));
-        let moving = Motion { ground_mps: Some(310.0), vertical_mps: Some(-12.0), track: Some(133.0), moving: true };
+        let moving = Motion { ground_mps: Some(310.0), vertical_mps: Some(-12.0), track: Some(133.0), moving: true, next_write_s: None };
         let c = caller.call(&s(Freshness::of(17.0, 10.0, &moving)));
         assert_eq!((c.kind, c.verb.as_str(), c.figure.as_deref()), (Kind::NoPosition, "No position", Some("7 s")));
         assert_eq!(c.why, "Last call: ease right 8°, 12.6 km out");

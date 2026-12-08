@@ -296,7 +296,7 @@ pub fn demo(name: &str) -> Option<CompassView> {
     let mut call = caller.call(&Situation { phase, goal: goal.clone(), numbers, heading, fresh });
     // The data stops 7 s after that call, while flying at 310 m/s.
     if name == "compass-stale" {
-        let moving = Motion { ground_mps: Some(310.0), vertical_mps: Some(-12.0), track: Some(133.0), moving: true };
+        let moving = Motion { ground_mps: Some(310.0), vertical_mps: Some(-12.0), track: Some(133.0), moving: true, next_write_s: None };
         call = caller.call(&Situation { phase, goal: goal.clone(), numbers, heading, fresh: Freshness::of(17.0, 10.0, &moving) });
     }
     Some(CompassView { call, phase, target: goal.name.to_string(), body })

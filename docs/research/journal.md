@@ -196,7 +196,7 @@ Events that only exist in the manual or EDD are listed at the end.
 - **SellExplorationData** — Systems[], Discovered[], BaseValue, Bonus, TotalEarnings
 - **MultiSellExplorationData** — Discovered[SystemName, NumBodies], BaseValue, Bonus, TotalEarnings
 - **BuyExplorationData** — System, Cost
-- **Screenshot** — Filename, Width, Height, System?, Body?, Latitude?, Longitude?, Altitude?, Heading?
+- **Screenshot** — Filename, Width, Height, System?, Body?, Latitude?, Longitude?, Altitude?, Heading? (Altitude and Heading since the v3.0 journal; Latitude, Longitude, Altitude and Heading are written only on or near a body's surface, well below orbital cruise. Checked 2026-12 in two places, not yet seen in a journal here.)
 - **DataScanned** — Type
 - **DatalinkScan** — Message
 - **DatalinkVoucher** — Reward, VictimFaction, PayeeFaction
@@ -666,6 +666,8 @@ Keys appear and disappear by account history, so model each group as a map.
 ## 6. Status.json — exact specification
 
 Status.json is rewritten whole (not appended) every time something changes, roughly every few seconds. It has the journal shape with `"event":"Status"`.
+
+What counts as a change for the position fields (checked 2026-12; not yet measured here): latitude or longitude moving by 0.02° while flying or 0.0005° in an SRV (two places agree), the altitude by about 5 % or the heading by about 10° (one place only). On foot, nothing is documented. While moving, writes are reported about every 1 to 2 s; a slow, straight flight therefore writes only every few seconds, and silence then is not stale data. Whether `Heading` is the nose or the direction of travel isn't documented. The glide (Flags2 bit 12) is reported to begin near 25 km above the surface and to hold about 2,500 m/s over the ground (two places each), to abort when shallower than about 12° to 15° or steeper than about 60° (the steep end in one place only), and to end somewhere between 3 and 10 km (reports differ). How the orbital-cruise drop height scales with the body isn't documented anywhere found. `--record-status` (CONTRIBUTING.md) records a descent to settle these.
 
 * At the main menu it's `{timestamp, event, Flags:0}` only.
 * Fields appear and disappear by context: ship vs SRV vs on foot vs not in game.
