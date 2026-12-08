@@ -148,10 +148,12 @@ pub struct ExplorationUi {
 }
 
 impl ExplorationUi {
-    /// Another commander is shown: a system or body picked was in the one before's data.
+    /// Another commander is shown: a system or body picked was in the one before's data, and Find valuable bodies'
+    /// results were found around them.
     pub fn forget_commander(&mut self) {
         self.system = None;
         self.selected_body = None;
+        self.find.job = Default::default();
     }
 
     /// Opens on a tab by name (`find`, `history`, `unsold`, `codex`; `recent`: the current system in Newest First

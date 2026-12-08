@@ -40,10 +40,10 @@ enum Side {
 const HISTORY: usize = 200;
 
 impl PlanUi {
-    /// Another commander is shown: a plan made from the one before's ship starts over; the saved builds, the panel's
-    /// settings and a plan of a new hull or a pasted build stay.
+    /// Another commander is shown: a plan made from the one before's ship starts over, as does the start with what it
+    /// said about their ships; the saved builds, the panel's settings and a plan of a new hull or a pasted build stay.
     pub fn forget_ship(&mut self) {
-        if self.ship.is_some() || self.base.is_some() || self.game.is_some() {
+        if self.plan.is_none() || self.ship.is_some() || self.base.is_some() || self.game.is_some() {
             let old = std::mem::take(self);
             *self = PlanUi { builds: old.builds, setup: old.setup, panel: old.panel, ..PlanUi::default() };
         }

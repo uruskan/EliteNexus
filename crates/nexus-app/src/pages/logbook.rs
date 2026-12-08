@@ -46,8 +46,8 @@ pub struct LogbookUi {
     open_newest: bool,
     /// Runs the search in the field once the journals are indexed (a screenshot of its results).
     search_now: bool,
-    /// With two commanders or more, Every event lists the shown one's: whose, from how many entries, and which.
-    mine: Option<(String, usize, Vec<usize>)>,
+    /// With two commanders or more, Every event lists the shown one's entries.
+    mine: Option<Mine>,
 }
 
 impl LogbookUi {
@@ -289,20 +289,35 @@ fn feed_row(ui: &mut Ui, f: &FeedItem) {
 
 fn journal(ui: &mut Ui, st: &mut LogbookUi, index: &Arc<RwLock<JournalIndex>>, owner: Option<&str>) {
     let idx = index.read();
-    // The shown commander's entries, kept and topped up as lines arrive.
-    match owner {
-        Some(o) => match st.mine.as_mut() {
-            Some((who, seen, rows)) if who == o && *seen <= idx.len() => {
-                rows.extend((*seen..idx.len()).filter(|&i| idx.owner(idx.entries[i].file) == Some(o)));
-                *seen = idx.len();
-            }
-            _ => st.mine = Some((o.to_string(), idx.len(), idx.entries_of(o))),
-        },
-        None => st.mine = None,
-    }
+    keep_mine(&mut st.mine, &idx, owner);
     let mine = st.mine.take();
-    journal_rows(ui, st, index, &idx, owner.zip(mine.as_ref().map(|m| m.2.as_slice())));
+    journal_rows(ui, st, index, &idx, owner.zip(mine.as_ref().map(|m| m.rows.as_slice())));
     st.mine = mine;
+}
+
+/// The shown commander's entries in the index, as Every event lists them.
+struct Mine {
+    owner: String,
+    /// How many entries the index held, and its owners' revision, when `rows` was last brought up to date.
+    seen: usize,
+    rev: u64,
+    rows: Vec<usize>,
+}
+
+/// Keeps `mine` the entries of `owner`'s files (None: no list), topped up as lines arrive and made again when a file
+/// changes hands (a new journal's first lines go to the commander before until its Commander line).
+fn keep_mine(mine: &mut Option<Mine>, idx: &JournalIndex, owner: Option<&str>) {
+    let Some(o) = owner else {
+        *mine = None;
+        return;
+    };
+    match mine.as_mut() {
+        Some(m) if m.owner == o && m.rev == idx.owners_rev && m.seen <= idx.len() => {
+            m.rows.extend((m.seen..idx.len()).filter(|&i| idx.owner(idx.entries[i].file) == Some(o)));
+            m.seen = idx.len();
+        }
+        _ => *mine = Some(Mine { owner: o.to_string(), seen: idx.len(), rev: idx.owners_rev, rows: idx.entries_of(o) }),
+    }
 }
 
 /// Every event, of one commander's files (`mine`: their key and entries) or of all.
@@ -814,4 +829,40 @@ fn ledger(ui: &mut Ui, gs: &GameState, st: &mut LogbookUi) {
                 });
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every event's list of the shown commander's lines follows the index: lines that arrive, and a new journal whose
+    /// first lines went to the commander before until its Commander line named its own.
+    #[test]
+    fn the_shown_commanders_lines_stay_their_own() {
+        let mut idx = JournalIndex::default();
+        let a = idx.add_file("a.log".into());
+        for n in ["Fileheader", "Commander", "LoadGame"] {
+            idx.push(Timestamp(1), a, 0, 1, n);
+        }
+        idx.set_owner(a, Some("F1"));
+        let mut mine = None;
+        keep_mine(&mut mine, &idx, Some("F1"));
+        assert_eq!(mine.as_ref().map(|m| m.rows.clone()), Some(vec![0, 1, 2]));
+        // Vega's journal starts: its Fileheader is read as Orion's for a moment...
+        let b = idx.add_file("b.log".into());
+        idx.push(Timestamp(2), b, 0, 1, "Fileheader");
+        idx.set_owner(b, Some("F1"));
+        keep_mine(&mut mine, &idx, Some("F1"));
+        assert_eq!(mine.as_ref().map(|m| m.rows.len()), Some(4));
+        // ...until her Commander line: the file is hers, and Orion's list gives it back.
+        idx.push(Timestamp(2), b, 0, 1, "Commander");
+        idx.set_owner(b, Some("F2"));
+        keep_mine(&mut mine, &idx, Some("F1"));
+        assert_eq!(mine.as_ref().map(|m| m.rows.clone()), Some(vec![0, 1, 2]));
+        keep_mine(&mut mine, &idx, Some("F2"));
+        assert_eq!(mine.as_ref().map(|m| m.rows.clone()), Some(vec![3, 4]));
+        // One commander: no list, every line.
+        keep_mine(&mut mine, &idx, None);
+        assert!(mine.is_none());
+    }
 }

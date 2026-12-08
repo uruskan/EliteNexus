@@ -1040,7 +1040,7 @@ impl NexusApp {
         };
         let (count, looking) = {
             let model = self.core.model.read();
-            let count = model.commanders.values().filter(|g| !g.cmdr.name.trim().is_empty()).count();
+            let count = crate::cmdr_switch::count(&model);
             let looking = self.switcher.other(&model).then(|| {
                 let shown = self.switcher.shown(&model).map(|g| g.cmdr.name.clone()).unwrap_or_default();
                 let playing = model.active().map(|g| g.cmdr.name.clone()).unwrap_or_default();
@@ -1187,7 +1187,7 @@ impl NexusApp {
         // whom they're for.
         let playing = crate::cmdr_switch::in_game(&model, gs);
         // Every event lists the shown commander's journal files once there are two commanders or more.
-        let log_owner = cmdr_key.as_deref().filter(|_| model.commanders.len() > 1);
+        let log_owner = cmdr_key.as_deref().filter(|_| crate::cmdr_switch::count(&model) > 1);
         let mut clear_exobio = None;
         let scroll = !matches!(self.page, Page::Ask | Page::Exploration | Page::Logbook | Page::GalaxyMap | Page::Fleet | Page::Navigation | Page::Bindings | Page::Market | Page::Mining);
         let page = self.page;
@@ -1527,6 +1527,7 @@ impl NexusApp {
             // the commander in the game.
             self.flight = Default::default();
             self.switcher.back();
+            self.log.forget_commander();
             // Another journal folder may be another computer's: the game seen here says nothing about it.
             self.game_seen_here = false;
             self.own_journals = self.overrides.journal_dir.is_none() && self.settings.journal_dir.is_none();

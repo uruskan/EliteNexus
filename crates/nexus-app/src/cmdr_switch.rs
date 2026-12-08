@@ -58,7 +58,9 @@ impl Switcher {
     /// lets go of what its pages kept for the one before).
     pub fn tick(&mut self, m: &Model, two_games: bool) -> bool {
         self.two_games = two_games;
+        // A frame after the first commander is shown, as a click would: the pages let go of what they kept then.
         if self.shot_other
+            && self.last_shown.is_some()
             && let Some(active) = &m.active
             && let Some(k) = m.commanders.keys().find(|k| *k != active)
         {
@@ -140,6 +142,11 @@ pub fn entries(m: &Model, live: bool) -> Vec<Entry> {
         .collect();
     list.sort_by(|a, b| (Some(&b.key) == active).cmp(&(Some(&a.key) == active)).then(b.last_played.0.cmp(&a.last_played.0)));
     list
+}
+
+/// How many commanders the switcher lists (those with a name): two or more show it.
+pub fn count(m: &Model) -> usize {
+    m.commanders.values().filter(|g| !g.cmdr.name.trim().is_empty()).count()
 }
 
 /// "AB" for "Alpha Bravo".
@@ -406,6 +413,16 @@ mod tests {
         session(&mut m, true, "F2", "Vega Thorne", "Type9", "Beta");
         s.tick(&m, false);
         assert_eq!(name(&s, &m), "Vega Thorne");
+    }
+
+    #[test]
+    fn a_screenshots_pick_comes_a_frame_later_as_a_click_would() {
+        let m = two();
+        let mut s = Switcher::new(Some("journal,cmdr-other"));
+        assert!(!s.tick(&m, false));
+        assert_eq!(name(&s, &m), "Vega Thorne");
+        assert!(s.tick(&m, false), "the pages change commander, and let go of what they kept");
+        assert_eq!(name(&s, &m), "Orion Vale");
     }
 
     #[test]

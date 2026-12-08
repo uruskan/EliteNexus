@@ -25,6 +25,8 @@ pub struct JournalIndex {
     /// Whose each file is (by `files`' place): the key the model gives the commander its lines went to, set by whoever
     /// fills the index; None until known.
     owners: Vec<Option<String>>,
+    /// Counts the changes of a file's owner: a list made from `entries_of` is out of date once it moves.
+    pub owners_rev: u64,
 }
 
 impl JournalIndex {
@@ -44,6 +46,7 @@ impl JournalIndex {
         }
         if self.owners[i].as_deref() != owner {
             self.owners[i] = owner.map(str::to_string);
+            self.owners_rev += 1;
         }
     }
 
@@ -128,5 +131,12 @@ mod tests {
         assert_eq!(idx.entries_of("F1"), [0, 1, 4]);
         assert_eq!(idx.entries_of("F2"), [2, 3]);
         assert_eq!(idx.owner(7), None);
+        // A new journal's Fileheader comes before its Commander line: read as the last commander's until then.
+        let rev = idx.owners_rev;
+        idx.set_owner(b, Some("F2"));
+        assert_eq!(idx.owners_rev, rev, "no change, nothing to redo");
+        idx.set_owner(b, Some("F1"));
+        assert!(idx.owners_rev > rev);
+        assert_eq!(idx.entries_of("F1"), [0, 1, 2, 3, 4]);
     }
 }

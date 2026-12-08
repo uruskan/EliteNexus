@@ -152,9 +152,14 @@ const VALUE: Role = role::BODY.semibold().tabular();
 const BONUS_TIP: &str = "Includes the first-logged bonus (5× total)";
 
 impl ExobioUi {
-    /// Another commander is shown: a Clear list waiting for its second click was for the one before's list.
+    /// Another commander is shown: a Clear list waiting for its second click was for the one before's list, and the
+    /// planets found were found around them.
     pub fn forget_commander(&mut self) {
         self.confirm_clear = false;
+        self.job = Slot::default();
+        self.searched = None;
+        self.results_for = None;
+        self.known.job = Slot::default();
     }
 
     /// Opens on `tab` ("untouched" or "known": Find planets with that strategy; "clear-unsold": This system, with the
