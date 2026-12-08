@@ -3,7 +3,7 @@
 //! window of its own cut to the island's size ([`cutout`]), and on Windows to its shape; in VR an opaque black panel
 //! of fixed size. Both crossfade their content. Nothing here reads the model.
 
-use super::{Compact, Expanded, Glyph, IslandView, Moment, Piece, Row, Side, Size, Span, Style, Tint};
+use super::{CallLead, Compact, Expanded, Glyph, IslandView, Moment, Piece, Row, Side, Size, Span, Style, Tint};
 use crate::theme::pal;
 use crate::widgets::island as paint;
 use egui::emath::TSTransform;
@@ -37,6 +37,8 @@ const LINE_GAP: f32 = 4.0;
 /// The open island at its tallest: the canvas keeps room under it for the shadow and, unlocked, the hint at its foot.
 const TALLEST: f32 = 210.0;
 const _: () = assert!(TOP + TALLEST + 24.0 <= CANVAS.y, "room under the tallest island for its shadow");
+/// The surface compass's call row: its disc is as tall. With its three rows under it, it fills VR's panel exactly.
+const CALL_ROW: f32 = 40.0;
 /// The capsule's height, the minimal island's width, and the space between pieces.
 const TALL: f32 = 37.0;
 const MINIMAL_W: f32 = 126.0;
@@ -361,6 +363,48 @@ impl Lay {
                     x += paint::chip(&self.p, Pos2::new(x, cy), &c.text, c.done, k, self.min) + 6.0 * k;
                 }
             }
+            Row::Call { lead, verb, figure } => {
+                let r = rect.height() / 2.0;
+                let c = Pos2::new(rect.left() + r, cy);
+                match lead {
+                    CallLead::Countdown { secs, of } => {
+                        self.p.circle_filled(c, r, pal::ISLAND_DIAL);
+                        paint::countdown(&self.p, c, r, *secs, *of, k);
+                    }
+                    CallLead::Glyph(g) => {
+                        self.p.circle_filled(c, r, pal::ISLAND_DIAL);
+                        paint::glyph(&self.p, g, c, k);
+                    }
+                }
+                let x = rect.left() + 2.0 * r + 14.0 * k;
+                let fig_w = figure.as_ref().map_or(0.0, |f| self.galley(f, f32::INFINITY).size().x);
+                if let Some(f) = figure {
+                    let g = self.galley(f, f32::INFINITY);
+                    self.p.galley(Pos2::new(rect.right() - g.size().x, cy - g.size().y / 2.0), g, paint::tint(f.tint));
+                }
+                let room = (rect.right() - x - if fig_w > 0.0 { fig_w + 12.0 * k } else { 0.0 }).max(0.0);
+                // Too long for the big words: the figure's size, then cut short.
+                let big = self.galley(verb, f32::INFINITY);
+                let span = if big.size().x > room { Span { style: Style::Figure, ..verb.clone() } } else { verb.clone() };
+                let g = self.galley(&span, room);
+                self.p.galley(Pos2::new(x, cy - g.size().y / 2.0), g, paint::tint(verb.tint));
+            }
+            Row::Steps { names, now } => {
+                // As many as fit, with one done before the step now when there's room (5 on the island, 4 in VR).
+                let width = |from: usize, n: usize| -> f32 {
+                    (from..from + n).map(|i| paint::step_chip(&self.p, Pos2::ZERO, &names[i], step_look(i, *now), k, self.min, false)).sum::<f32>() + 6.0 * k * n.saturating_sub(1) as f32
+                };
+                let len = names.len();
+                let (from, n) = (1..=len.min(5))
+                    .rev()
+                    .map(|n| (now.saturating_sub(1).min(len - n), n))
+                    .find(|(from, n)| width(*from, *n) <= rect.width())
+                    .unwrap_or(((*now).min(len.saturating_sub(1)), 1));
+                let mut x = rect.left();
+                for (i, name) in names.iter().enumerate().skip(from).take(n) {
+                    x += paint::step_chip(&self.p, Pos2::new(x, cy), name, step_look(i, *now), k, self.min, true) + 6.0 * k;
+                }
+            }
             Row::Dial { dial, lines, ring } => {
                 let r = rect.height() / 2.0;
                 paint::dial(&self.p, Pos2::new(rect.left() + r, cy), r, dial, k);
@@ -409,6 +453,15 @@ impl Lay {
     }
 }
 
+/// A step's look: before the step now, done.
+fn step_look(i: usize, now: usize) -> paint::StepLook {
+    match i.cmp(&now) {
+        std::cmp::Ordering::Less => paint::StepLook::Done,
+        std::cmp::Ordering::Equal => paint::StepLook::Now,
+        std::cmp::Ordering::Greater => paint::StepLook::Later,
+    }
+}
+
 fn side_glyph(s: &Side) -> Glyph {
     Glyph::Icon { icon: s.icon, tint: s.tint, size: 16 }
 }
@@ -426,6 +479,8 @@ fn row_height(row: &Row) -> f32 {
         Row::Lines(lines) => (lines.len() as f32 * (LINE + LINE_GAP) - LINE_GAP).max(0.0),
         Row::Chips(_) => 22.0,
         Row::Dial { .. } => 88.0,
+        Row::Call { .. } => CALL_ROW,
+        Row::Steps { .. } => 22.0,
     }
 }
 
@@ -780,6 +835,16 @@ mod tests {
                 assert!(h <= TALLEST, "{name}: its rows want {h}");
                 assert!((84.0..=TALLEST).contains(&expanded_height(x)), "{name}");
             }
+        }
+    }
+
+    /// VR's panel is shorter than the tallest island: the compass's four rows fill it exactly, so none is left out.
+    #[test]
+    fn the_compass_call_fits_vrs_panel_whole() {
+        for name in crate::compass::DEMOS {
+            let (_, e) = super::super::demo(name).expect("demo");
+            let h = wanted_height(e.expanded.as_ref().expect("open"));
+            assert!(h <= VR_CANVAS.y, "{name}: wants {h}");
         }
     }
 

@@ -2172,6 +2172,7 @@ impl NexusApp {
                 auto_copy: self.settings.auto_copy_next_system,
                 high_value: self.settings.high_value_threshold,
                 now: nexus_journal::Timestamp::now().0,
+                compass: self.compass.view.as_ref(),
             };
             self.overlay.logic(ctx, gs, &src, &mut self.settings.overlay, live)
         };

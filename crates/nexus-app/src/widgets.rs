@@ -5493,6 +5493,53 @@ pub mod island {
         size.x
     }
 
+    /// A step of the surface compass's trip, `left` its left edge (vertically centred there): done ones dimmed with a
+    /// tick, the one now white with black words, the ones to come on the track's grey. With `paint` false it's only
+    /// measured. Returns its width.
+    pub fn step_chip(p: &Painter, left: Pos2, text: &str, state: StepLook, k: f32, min: f32, paint: bool) -> f32 {
+        let (fill, col) = match state {
+            StepLook::Done => (Color32::from_rgb(20, 20, 20), pal::ISLAND_DIM),
+            StepLook::Now => (Color32::WHITE, Color32::BLACK),
+            StepLook::Later => (pal::ISLAND_TRACK, Color32::WHITE),
+        };
+        let font = display(13.0_f32.max(min) * k);
+        let g = p.layout_no_wrap(text.to_owned(), font.clone(), col);
+        let tick = if state == StepLook::Done { 14.0 * k } else { 0.0 };
+        let size = Vec2::new(g.size().x + tick + 22.0 * k, g.size().y + 6.0 * k);
+        if paint {
+            let rect = Rect::from_min_size(Pos2::new(left.x, left.y - size.y / 2.0), size);
+            p.rect_filled(rect, CornerRadius::same((size.y / 2.0).ceil().min(255.0) as u8), fill);
+            if state == StepLook::Done {
+                let c = Pos2::new(rect.left() + 11.0 * k + 4.0 * k, rect.center().y);
+                p.add(Shape::line(vec![c + Vec2::new(-4.0, 0.5) * k, c + Vec2::new(-1.2, 3.2) * k, c + Vec2::new(4.0, -3.0) * k], Stroke::new(1.5 * k, col)));
+            }
+            p.galley(Pos2::new(rect.left() + 11.0 * k + tick, rect.center().y - g.size().y / 2.0), g, col);
+        }
+        size.x
+    }
+
+    /// A countdown in a disc of radius `r`: the seconds left in the middle, an orange arc for what's left of `of`.
+    pub fn countdown(p: &Painter, c: Pos2, r: f32, secs: u16, of: u16, k: f32) {
+        let w = 3.4 * k;
+        let ring = r - 4.0 * k;
+        p.circle_stroke(c, ring, Stroke::new(w, pal::ISLAND_TRACK));
+        let f = (f32::from(secs.min(of)) / f32::from(of.max(1))).clamp(0.0, 1.0);
+        if f > 0.0 {
+            let n = (48.0 * f).ceil().max(2.0) as usize;
+            let arc = (0..=n).map(|i| c + Vec2::angled(-std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * f * i as f32 / n as f32) * ring).collect();
+            p.add(Shape::line(arc, Stroke::new(w, pal::ACCENT)));
+        }
+        p.text(c, Align2::CENTER_CENTER, secs.to_string(), bold(15.0 * k), Color32::WHITE);
+    }
+
+    /// A step's look in the row of steps.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum StepLook {
+        Done,
+        Now,
+        Later,
+    }
+
     /// The island's black shape with its hairline; over the game, a soft shadow under it.
     pub fn shape(p: &Painter, rect: Rect, radius: f32, shadow: bool, k: f32) {
         let round = CornerRadius::same(radius.ceil().clamp(0.0, 255.0) as u8);

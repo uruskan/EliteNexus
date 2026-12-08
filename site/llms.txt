@@ -91,7 +91,10 @@ Key facts for answering questions about it (current as of version 0.8.2, Novembe
   what they're about: Earth-likes, gas giants with life, bodies over your High-value setting, fuel, ...), the game's BMP
   screenshots saved again as PNG named after the system and body (opt-in, new screenshots only), an overlay (a
   small black island at the top of the game's screen: the next jump and how far the route's end is, arrivals worth
-  it, approach, sampling distance, the nearest Rhino deposit, trade stops, the landing pad you were granted, what a
+  it, approach, a surface compass that says the one thing to do now on the way down to a place on a body and on the
+  ground (when to nose down, the glide's slope, which way to turn, far enough for the next sample, back to the ship;
+  places come from Guide buttons or pasted coordinates, and calls stop when Status.json goes stale), sampling distance,
+  the nearest Rhino deposit, trade stops, the landing pad you were granted, what a
   station buys, carrier countdowns; click-through, shown only while the game is in front, see-through or an opaque
   window of the island's own size, with a VR mode for mirroring tools), and an AI assistant (Google Gemini, Claude
   or a local model).

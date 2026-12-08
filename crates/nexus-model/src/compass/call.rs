@@ -191,7 +191,7 @@ impl Caller {
                     _ => "Nothing is called on old data".to_string(),
                 };
                 let next = match drift_m {
-                    Some(m) => format!("You may have moved up to {} · calls resume with the next fix", distance_words(m)),
+                    Some(m) => format!("Up to {} off by now: calls wait for the next fix", distance_words(m)),
                     None => "No calls on old data; they resume with the next fix".to_string(),
                 };
                 let secs = format!("{} s", secs.round() as i64);
@@ -326,7 +326,7 @@ fn fresh(s: &Situation<'_>, prev: Option<Kind>) -> Call {
             why: "Calls begin in orbital cruise".into(),
             next: format!("On {}: first, which way round", g.body),
             step: Some(super::call::Step::Orbit),
-            short_verb: g.name.to_string(),
+            short_verb: format!("{} is here", g.name),
             short: vec![caption(format!("on {}", g.body))],
             spoken: format!("{} is on this body. Calls begin in orbital cruise.", g.name),
             stale: false,
@@ -614,7 +614,8 @@ fn ground(s: &Situation<'_>, n: &Numbers, prev: Option<Kind>, eta: &Option<Strin
     let g = &s.goal;
     let d = distance_words(n.dist_m);
     let kind = steer(n.turn, prev);
-    let verb = steer_words(kind, n.turn);
+    // At driving and walking pace a small turn is just a direction: "Right 14°", no "ease".
+    let verb = if kind == Kind::Ease { let w = steer_words(kind, n.turn); w[5..6].to_uppercase() + &w[6..] } else { steer_words(kind, n.turn) };
     let brg = bearing_words(n.bearing);
     let (why, next) = if g.ship {
         (format!("{} · bearing {brg}", g.name), if g.samples_done { "Samples done: 3 of 3".to_string() } else { "Then you are back aboard".to_string() })
@@ -757,7 +758,7 @@ mod tests {
         assert_eq!(landed.why, "1.8 km · bearing 214°");
 
         let srv = at(Phase::Srv, kit(1_100.0, 214.0, 200.0, Some(203.0), 18.0, None, Some(2.0)));
-        assert_eq!((srv.verb.as_str(), srv.figure.as_deref()), ("Ease right 14°", Some("1.1 km")));
+        assert_eq!((srv.verb.as_str(), srv.figure.as_deref()), ("Right 14°", Some("1.1 km")));
         assert_eq!(srv.next, "Then: you are there within 25 m");
 
         let to_ship = Caller::default().call(&Situation {
@@ -857,7 +858,7 @@ mod tests {
         let c = caller.call(&s(Freshness::of(17.0, 10.0, &moving)));
         assert_eq!((c.kind, c.verb.as_str(), c.figure.as_deref()), (Kind::NoPosition, "No position", Some("7 s")));
         assert_eq!(c.why, "Last call: ease right 8°, 12.6 km out");
-        assert_eq!(c.next, "You may have moved up to 2.2 km · calls resume with the next fix");
+        assert_eq!(c.next, "Up to 2.2 km off by now: calls wait for the next fix");
         assert!(c.stale && c.lead == Lead::Warn);
         assert_eq!(c.short_verb, "No position for 7 s");
         let lost = caller.call(&s(Freshness::Lost { secs: 20.0 }));

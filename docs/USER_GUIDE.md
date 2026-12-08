@@ -170,6 +170,19 @@ What it shows depends on what you're doing:
   and, when Elite Nexus knows one, where to land: the settlement you're approaching, the nearest deposit the Rhino
   refined at, or where your ship set down by a mining location, with distance and compass bearing. On the surface it
   stays small (bio signals and gravity); while you map the body, its mapped value, then its genera.
+* **Surface compass**: while it guides you to a place on a body (a **Guide** button: a deposit on Mining's radar,
+  the next sample on Exobiology, a place you added on Navigation › Surface), the island says the one thing to do now,
+  in words, with when: "Hold level, nose down in 0:10", "Steeper, aim 30° down", "Ease right 8°, 12.6 km", "Keep
+  going, 207 m to far enough". Doing nothing yet is a call too. Before the game gives a position (it does from
+  orbital cruise on) it says the place is on this body. Open, it adds why ("Aim 30° down: at 21° you pass it by
+  13.8 km"), what comes next, and a row of the steps down (Orbit, Descend, Glide, Fly in, Land, Go, Ship). It opens
+  when the call changes and stays open through the glide and the count before nose down. On the ground "there" means
+  within 25 m; from the air, it says to land within 500 m. After your third sample of a species it turns to your ship
+  by itself. The calls come from Status.json: when it stops changing while you're moving (3 seconds; a menu, a stutter,
+  the game paused), the calls stop, the island turns yellow ("No position for 7 s"), keeps the last call as a record
+  and says how far off you may be by now; after 15 seconds it says the position is lost. In a taxi or as crew there
+  are no calls, only distance and arrival. The glide's height and speed, and how often the game writes Status.json,
+  are estimates until a descent has been recorded, so the timings are approximate.
 * **Sampling**: "2 of 3 samples" and whether you're far enough from your earlier samples for the next one to count:
   "Far enough" in green, or "48 m to go" in yellow. It opens for three seconds when you take a sample and when you get
   far enough, with a radar of your earlier samples and their colony ranges, turned so that up is the way you're

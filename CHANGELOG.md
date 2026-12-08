@@ -8,6 +8,16 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ### Added
 
+- **Surface compass** (asked for by fernandofig in GitHub discussion #23): guidance to a place on a body, as calls
+  on the overlay that say the one thing to do now, with when: "Hold level, nose down in 0:10" in orbital cruise,
+  "Steeper, aim 30° down" in the glide, "Ease right 8°, 12.6 km" flying in, "Land here" within 500 m, then
+  directions in the SRV and on foot to within 25 m. Open, the island says why and what comes next, with a row of the
+  steps down; VR's panel shows the same. **Guide** buttons on Mining's radar (a deposit) and on Exobiology (the next
+  sample, using the species' colony range) start it; after the third sample it turns to your ship by itself. Places
+  are kept per body. The calls come only from fresh Status.json positions: when the game stops writing while you're
+  moving, they stop, the island turns yellow and says for how long and how far off you may be. In a taxi or as crew
+  there are no calls, only distance and arrival. The glide's height and speed are estimates until a descent has been
+  recorded.
 - **Linux: the overlay knows which window is in front on Wayland** (GitHub pull request #36 by fernandofig): with
   Elite Nexus running natively on Wayland, the overlay hides when you switch to another window and comes back when
   the game or Elite Nexus is in front again. It asks XWayland, where the game runs under Proton or Wine; a game

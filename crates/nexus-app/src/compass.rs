@@ -263,6 +263,45 @@ impl CompassRun {
     }
 }
 
+/// The overlay's sample moments (`--overlay compass-glide`, ...): the design's sample flight, one body of 1,412 km,
+/// a place on it, then two samples and the walk back. The calls come from the same figures the tests check.
+#[cfg(test)]
+pub const DEMOS: &[&str] = &["compass-arrive", "compass-far", "compass-drop", "compass-glide", "compass-low", "compass-landed", "compass-srv", "compass-foot", "compass-return", "compass-stale", "compass-taxi"];
+
+/// A sample moment's view.
+pub fn demo(name: &str) -> Option<CompassView> {
+    use nexus_model::compass::Motion;
+    const R: f64 = 1_412_000.0;
+    let kit = |d: f64, brg: f64, hdg: f64, trk: Option<f64>, gs: f64, vs: Option<f64>, alt: Option<f64>| Some(Numbers::from_parts(d, brg, hdg, trk, Some(gs), vs, alt, R));
+    let body = "Col 285 Sector KM-V d2-71 4 a".to_string();
+    let goal = |name: &'static str| Goal { name, body: "4 a", ship: false, samples_done: false, rule: None, after: None };
+    let at = |d: f64, b: f64| (d * b.to_radians().sin(), d * b.to_radians().cos());
+    let mut caller = Caller::default();
+    let (phase, goal, numbers, heading, fresh) = match name {
+        "compass-arrive" => (Phase::Away, goal("Crater rim"), None, 0.0, Freshness::Live),
+        "compass-far" => (Phase::Orbit, goal("Crater rim"), kit(2_950e3, 132.0, 80.0, Some(80.0), 14_200.0, Some(0.0), Some(310e3)), 80.0, Freshness::Live),
+        "compass-drop" => (Phase::Orbit, goal("Crater rim"), kit(96e3, 131.0, 134.0, Some(133.0), 3_100.0, Some(-40.0), Some(46e3)), 134.0, Freshness::Live),
+        "compass-glide" => (Phase::Glide, goal("Crater rim"), kit(31_000.0, 136.0, 135.0, Some(135.0), 2_334.0, Some(-896.0), Some(17_200.0)), 135.0, Freshness::Live),
+        "compass-low" | "compass-stale" => (Phase::Flight, goal("Crater rim"), kit(12_600.0, 139.0, 131.0, Some(133.0), 310.0, Some(-12.0), Some(2_400.0)), 131.0, Freshness::Live),
+        "compass-taxi" => (Phase::Passenger, goal("Crater rim"), kit(12_600.0, 139.0, 131.0, Some(133.0), 310.0, Some(-12.0), Some(2_400.0)), 131.0, Freshness::Live),
+        "compass-landed" => (Phase::Landed, goal("Crater rim"), kit(1_800.0, 214.0, 20.0, None, 0.0, None, Some(0.0)), 20.0, Freshness::Live),
+        "compass-srv" => (Phase::Srv, goal("Crater rim"), kit(1_100.0, 214.0, 200.0, Some(203.0), 18.0, None, Some(2.0)), 200.0, Freshness::Live),
+        "compass-foot" => {
+            let rule = nexus_model::compass::sample_rule_local(40.0, &[at(310.0, 250.0), at(620.0, 170.0)], 500.0);
+            (Phase::Foot, Goal { rule: Some(rule), ..goal("Bacterium Aurasus") }, None, 40.0, Freshness::Live)
+        }
+        "compass-return" => (Phase::Foot, Goal { ship: true, samples_done: true, ..goal("Your ship") }, Some(Numbers::from_parts(640.0, 251.0, 79.0, None, Some(0.0), None, None, R)), 79.0, Freshness::Live),
+        _ => return None,
+    };
+    let mut call = caller.call(&Situation { phase, goal: goal.clone(), numbers, heading, fresh });
+    // The data stops 7 s after that call, while flying at 310 m/s.
+    if name == "compass-stale" {
+        let moving = Motion { ground_mps: Some(310.0), vertical_mps: Some(-12.0), track: Some(133.0), moving: true };
+        call = caller.call(&Situation { phase, goal: goal.clone(), numbers, heading, fresh: Freshness::of(17.0, 10.0, &moving) });
+    }
+    Some(CompassView { call, phase, target: goal.name.to_string(), body })
+}
+
 /// The body's name without its system's: "4 a".
 pub fn short_body(body: &str, system: &str) -> String {
     body.strip_prefix(system).map(str::trim).filter(|s| !s.is_empty()).unwrap_or(body).to_string()
