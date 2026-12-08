@@ -103,6 +103,11 @@ Key facts for answering questions about it (current as of version 0.8.2, Novembe
   nexus-data next to the exe (on macOS in ~/Library/Application Support/EliteNexus). Optional cloud AI sends
   questions, commander context and tool results to the selected provider; local models keep inference on the PC,
   while tools that query online services still make network requests. Core feature pages do not require AI setup.
+- Several commanders on one PC: one install handles them. With two or more commanders in the journals, a click on the
+  commander's name at the foot of the sidebar opens a list (when each last played, their ship, the one in the game
+  marked) and shows the one picked on every page, with a band and a Back button while it isn't the one in the game.
+  Alerts, voice, the overlay, Ask and uploads stay with the commander in the game (each commander's uploads go to
+  their own EDSM and Inara accounts only). The pages go back to the commander in the game when a game starts.
 - Recovery: a settings file that can't be read is kept under a dated name, every setting that still reads is kept,
   and a banner says so; nothing is reset silently. A crash is written to crash.log in the data folder (nothing is
   sent anywhere), and the next start says so.

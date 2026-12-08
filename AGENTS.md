@@ -130,7 +130,10 @@ a layout changes.
   Inara's waits for Inara's answer; `sync-one`: one commander, the cards as they always were; `sync-inara`: Inara refused a check naming no commander and
   its card asks; `sync-twins`: two commanders of one name, told apart by last played and ship; add `,inara` to any of
   them to draw Inara's card first in its column, in the sample only, so a screenful shows it, and `,games` for the line shown while two copies of the game run), `trade`, `combat`, `several`, `none`, `joined`, `last`, `reward` (Community goals: that sample state from made-up journal lines, every goal and station invented: a trade goal, a bounty goal, three goals at once, none joined, just joined, its last hour, its reward waiting), `welcome` (any page: the first-run welcome sheet), `sidebar-full`, `sidebar-icons` (any page: the sidebar with page
-names or as the icon rail whatever the window's size, never saved; add `-hover` for its edge's arrow drawn hovered), `support`, `support-close` (any page: the support card shown at
+names or as the icon rail whatever the window's size, never saved; add `-hover` for its edge's arrow drawn hovered), `cmdr-open`, `cmdr-other` (any page, with
+  a journal folder holding two commanders or more (`-JournalDir`): the commander switcher's list open at the sidebar's foot, or the pages showing a
+  commander who isn't the one in the game, with the band and its Back button; combine them with each other and with a page's own tab, e.g.
+  `sidebar-icons,cmdr-open` or `journal,cmdr-other`; with one commander they show nothing, as a run without them), `support`, `support-close` (any page: the support card shown at
   each start, which screenshot runs otherwise never show; its countdown running, or over with Close showing), `update`,
   `update-blocked`, `update-download`, `update-ready`, `update-failed`, `update-notes`, `updated` (any page: the update
   banner's states, a next version made up, the notes from CHANGELOG.md; with `-Page Settings`, About's Updates row too), `display` (Settings scrolled to its Display card: Hide explanations, Show closed texts again), `voice` (Settings scrolled to Voice's Speak these, Exploration open), `glare`, `cockpit` or a preset name such as `mocha` (Hud: that tab, or HUD colours starting from that

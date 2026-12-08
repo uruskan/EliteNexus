@@ -147,6 +147,12 @@ impl GameState {
     }
 
     /// The game is running: it hasn't closed (`Shutdown`), nor ended without one (`game_gone`).
+    /// When the commander last played: the end of their last session's time in the game. Not `last_event`, which also
+    /// takes the first lines of the next journal, whoever's it is.
+    pub fn last_played(&self) -> Timestamp {
+        self.history.play.last().map(|s| s.end).filter(|t| !t.is_zero()).unwrap_or(self.cmdr.last_login)
+    }
+
     pub fn game_running(&self) -> bool {
         !self.game_closed && self.game_gone.is_none()
     }
@@ -1766,6 +1772,9 @@ pub struct Model {
     commander_ids: CommanderIds,
     pub events_applied: u64,
     pub last_event: Timestamp,
+    /// How many game sessions (`LoadGame`) the journals have started, whoever's: a new one tells the app's commander
+    /// switcher to go back to the commander in the game.
+    pub sessions: u64,
     /// Rhino drops recorded on earlier runs ([`Mining::drops`]), set before the journal is read: every commander's
     /// state starts with them.
     pub mining_drops: BTreeMap<Timestamp, SiteKey>,
@@ -1833,6 +1842,13 @@ impl Model {
         if let Some(h) = self.pending_header.take() {
             gs.apply_header(&h);
         }
+        // Another commander takes the journal: the one before stopped playing with their last line, Shutdown or not, so
+        // their session doesn't run on while another commander's pages are shown.
+        if let Some(prev) = self.active.as_ref().filter(|p| **p != key).and_then(|p| self.commanders.get_mut(p))
+            && prev.session.active()
+        {
+            prev.session.end = Some(prev.last_played());
+        }
         self.active = Some(key);
     }
 
@@ -1844,7 +1860,10 @@ impl Model {
                 self.pending_header = Some((**h).clone());
             }
             Event::Commander(c) | Event::NewCommander(c) => self.switch_to(&c.fid, &c.name, ctx.live),
-            Event::LoadGame(l) => self.switch_to(&l.fid, &l.commander, ctx.live),
+            Event::LoadGame(l) => {
+                self.switch_to(&l.fid, &l.commander, ctx.live);
+                self.sessions += 1;
+            }
             _ => {}
         }
         if let Some(gs) = self.active_mut() {

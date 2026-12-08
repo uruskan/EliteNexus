@@ -91,7 +91,14 @@ impl CgUi {
         CgUi { sample, ..Default::default() }
     }
 
-    /// The ending alerts due now (see [`ending_alerts`]), looked for every 15 seconds.
+    /// Another commander's pages are shown (the commander switcher): the market's look was taken from where the one
+    /// before is (the best buyer near them), so it's taken again. The ending alerts stay the game's.
+    pub fn forget_commander(&mut self) {
+        self.lk = LookSlot::default();
+    }
+
+    /// The ending alerts due now (see [`ending_alerts`]), looked for every 15 seconds: the commander in the game's,
+    /// whoever's pages are shown.
     pub fn ending(&mut self, model: &Model, prefs: &CgPrefs) -> Vec<nexus_model::Alert> {
         if self.ending_checked.is_some_and(|t| t.elapsed().as_secs() < 15) {
             return Vec::new();

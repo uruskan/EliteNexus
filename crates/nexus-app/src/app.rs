@@ -170,6 +170,8 @@ pub struct NexusApp {
     update: crate::update::Updater,
     /// The changes to the closed texts seen so far (`texts::changed`).
     texts_seen: u64,
+    /// Which commander the pages show (cmdr_switch.rs).
+    switcher: crate::cmdr_switch::Switcher,
 }
 
 /// How often the toolbar's EDDN trend line takes the feed's rate, and how many it keeps: the last ten minutes.
@@ -177,7 +179,20 @@ const EDDN_SAMPLE: Duration = Duration::from_secs(30);
 const EDDN_SAMPLES: usize = 20;
 
 impl NexusApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, data_dir: PathBuf, start_page: Option<Page>, shot: Option<ScreenshotJob>, ov: Overrides) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, data_dir: PathBuf, start_page: Option<Page>, shot: Option<ScreenshotJob>, mut ov: Overrides) -> Self {
+        // `--tab ...,cmdr-open,cmdr-other` in a screenshot run: the commander switcher's pieces (cmdr_switch.rs), taken
+        // out so the page's own tab reads as it would alone.
+        let cmdr_tab = match ov.tab.take() {
+            Some(t) if shot.is_some() => {
+                let (cmdr, rest): (Vec<&str>, Vec<&str>) = t.split(',').partition(|p| p.starts_with("cmdr-"));
+                ov.tab = (!rest.is_empty()).then(|| rest.join(","));
+                Some(cmdr.join(","))
+            }
+            t => {
+                ov.tab = t;
+                None
+            }
+        };
         crate::theme::install(&cc.egui_ctx);
         crate::gpu::watch(cc.wgpu_render_state.as_ref());
         let (mut settings, settings_problem) = Settings::load(&data_dir);
@@ -367,6 +382,29 @@ impl NexusApp {
             eddn_quiet: Default::default(),
             update,
             texts_seen: 0,
+            switcher: crate::cmdr_switch::Switcher::new(cmdr_tab.as_deref()),
+        }
+    }
+
+    /// Once a frame, before anything reads whose pages to show: the switcher's own step, and when the commander shown
+    /// changes, the pages let go of what they kept for the one before.
+    fn switch_tick(&mut self) {
+        let two_games = self.core.status.read().other_game;
+        let (changed, key) = {
+            let model = self.core.model.read();
+            let changed = self.switcher.tick(&model, two_games);
+            (changed, self.switcher.key(&model).cloned())
+        };
+        // The route on Navigation is the shown commander's (the first one found takes what's there).
+        self.nav.switch_commander(key.as_deref());
+        if changed {
+            self.log.forget_commander();
+            self.fleet.forget_commander();
+            self.explo.forget_commander();
+            self.exo.forget_commander();
+            self.map.forget_commander();
+            self.colo = Default::default();
+            self.cg.forget_commander();
         }
     }
 
@@ -407,8 +445,10 @@ impl NexusApp {
         let next = {
             let model = self.core.model.read();
             let Some(gs) = model.active() else { return };
+            // The commander in the game's route, whoever's pages are shown.
+            let key = model.active.as_deref();
             // Arrivals tick off planned waypoints; a carrier route follows its carrier, wherever the commander is.
-            if let Some(p) = self.nav.planned.as_mut() {
+            if let Some(p) = self.nav.route_of_mut(key) {
                 let carrier = p.carrier().and_then(|k| gs.carrier_of(k).system.as_deref());
                 p.advance(carrier.unwrap_or(&gs.location.system));
             }
@@ -417,7 +457,7 @@ impl NexusApp {
             if !(jumped && self.settings.auto_copy_next_system) {
                 return;
             }
-            match pages::navigation::active_route(gs, self.nav.planned.as_ref()).first() {
+            match pages::navigation::active_route(gs, self.nav.route_of(key)).first() {
                 Some(w) => w.system.clone(),
                 None => return,
             }
@@ -492,7 +532,8 @@ impl NexusApp {
             self.flight.step(gs, f64::from(self.settings.auto_page_altitude_km) * 1000.0, self.settings.high_value_threshold)
         };
         let Some(target) = target else { return };
-        let following = matches!(self.page, Page::Navigation | Page::Exploration | Page::Exobiology);
+        // Another commander's pages are shown: the flight is the one in the game's, so no page is opened on it.
+        let following = matches!(self.page, Page::Navigation | Page::Exploration | Page::Exobiology) && !self.switcher.other(&self.core.model.read());
         if self.settings.auto_page && following && self.page != target && self.shot.is_none() && matches!(self.core.status.read().phase, Phase::Live) {
             self.page = target;
             // The page's live view, not a planner or another system left open there.
@@ -589,7 +630,7 @@ impl NexusApp {
             (matches!(status.phase, Phase::Live), status.last_live)
         };
         let model = self.core.model.read();
-        let gs = model.active();
+        let gs = self.switcher.shown(&model);
         // The pages fill the room above the commander, closer together in a short window, and scroll only if even
         // that isn't enough.
         let room = (ui.available_height() - if gs.is_some() { SIDEBAR_FOOT } else { 0.0 }).max(80.0);
@@ -614,8 +655,30 @@ impl NexusApp {
         });
         if let Some(gs) = gs {
             let foot = Rect::from_min_max(egui::pos2(inner.left(), inner.bottom() - SIDEBAR_FOOT), inner.max);
-            if commander_foot(ui, foot, gs, game_live(phase_live, last_live, Some(gs)), wide) {
-                self.page = Page::Dashboard;
+            // In the game: the commander the journal follows, never one only looked at.
+            let live = game_live(phase_live, last_live, model.active());
+            let other = self.switcher.other(&model);
+            let list = crate::cmdr_switch::entries(&model, live);
+            // With one commander, the foot opens the Dashboard as it always did; with more, the list.
+            let count = if list.len() > 1 { list.len() } else { 0 };
+            let resp = commander_foot(ui, foot, gs, live && !other, wide, count, other);
+            if count == 0 {
+                if resp.clicked() {
+                    self.page = Page::Dashboard;
+                }
+                return;
+            }
+            if resp.clicked() {
+                self.switcher.open = !self.switcher.open;
+            }
+            let shown = self.switcher.key(&model).cloned();
+            let mut open = self.switcher.open;
+            let choice = crate::cmdr_switch::popup(&resp, &mut open, wide, &list, shown.as_ref());
+            self.switcher.open = open;
+            match choice {
+                Some(crate::cmdr_switch::Choice::Pick(k)) => self.switcher.pick(&model, k),
+                Some(crate::cmdr_switch::Choice::Dashboard) => self.page = Page::Dashboard,
+                None => {}
             }
         }
     }
@@ -638,8 +701,9 @@ impl NexusApp {
     fn toolbar_items(&self, status: &crate::core::CoreStatus, short: u8, widest: bool) -> Vec<CapItem> {
         let mut items = Vec::new();
         let model = self.core.model.read();
+        // The credits are the shown commander's; Live is the game's.
         let gs = model.active();
-        if let Some(gs) = gs {
+        if let Some(gs) = self.switcher.shown(&model) {
             let cr = if widest { widest_count(gs.cmdr.credits, 99_999_999_999) } else { gs.cmdr.credits };
             let figure = if short > 0 { nexus_data::names::compact_credits(cr) } else { nexus_data::names::group_digits(cr) };
             items.push(CapItem::new(&[(&figure, CAP_FIGURE), (" Cr", CAP_UNIT)]).tip("Credit balance"));
@@ -974,6 +1038,38 @@ impl NexusApp {
         }
     }
 
+    /// With two commanders or more: while another than the one in the game is shown, whose pages these are and the way
+    /// back; otherwise, once until closed, where to switch. One commander: nothing.
+    fn cmdr_banners(&mut self, ui: &mut Ui) {
+        // The status first and let go: the core thread locks the model, then the status.
+        let live = {
+            let status = self.core.status.read();
+            (matches!(status.phase, Phase::Live), status.last_live)
+        };
+        let (count, looking) = {
+            let model = self.core.model.read();
+            let count = crate::cmdr_switch::count(&model);
+            let looking = self.switcher.other(&model).then(|| {
+                let shown = self.switcher.shown(&model).map(|g| g.cmdr.name.clone()).unwrap_or_default();
+                let playing = model.active().map(|g| g.cmdr.name.clone()).unwrap_or_default();
+                (shown, playing, game_live(live.0, live.1, model.active()))
+            });
+            (count, looking)
+        };
+        if count < 2 {
+            return;
+        }
+        match looking {
+            Some((shown, playing, live)) => {
+                if crate::cmdr_switch::banner(ui, &shown, &playing, live) {
+                    self.switcher.back();
+                }
+                ui.add_space(space::S12);
+            }
+            None => crate::cmdr_switch::found_banner(ui, count),
+        }
+    }
+
     /// The notices, above every page until closed.
     fn notices(&mut self, ui: &mut Ui) {
         if let Some(found) = self.dimmer_check.as_mut().and_then(crate::jobs::Job::poll) {
@@ -1013,6 +1109,7 @@ impl NexusApp {
     fn banners(&mut self, ui: &mut Ui) {
         let shown = ui.scope(|ui| {
             ui.set_max_width((ui.available_width() - widgets::GUTTER).max(0.0));
+            self.cmdr_banners(ui);
             self.notices(ui);
             self.update.banner(ui, &self.settings.updates);
         });
@@ -1065,7 +1162,7 @@ impl NexusApp {
             Phase::Live => {}
         }
         let model = self.core.model.read();
-        let Some(gs) = model.active() else {
+        let Some(gs) = self.switcher.shown(&model) else {
             drop(model);
             if self.page != Page::Settings {
                 ui.add_space(NO_BAR_TOP);
@@ -1090,9 +1187,15 @@ impl NexusApp {
         self.page_header(ui, &title, &subtitle, self.page_tip(), tabs);
         self.banners(ui);
         let model = self.core.model.read();
-        let Some(gs) = model.active() else { return };
-        // Whose unsold exobiology list a Clear on the Exobiology page clears, as the model keys its commanders.
-        let cmdr_key = model.active.clone();
+        let Some(gs) = self.switcher.shown(&model) else { return };
+        // Whose unsold exobiology list a Clear on the Exobiology page clears, as the model keys its commanders: the one
+        // shown.
+        let cmdr_key = self.switcher.key(&model).cloned();
+        // What follows the game reads the commander in the game: HUD & cockpit whether it runs, Ask and Accounts & sync
+        // whom they're for.
+        let playing = crate::cmdr_switch::in_game(&model, gs);
+        // Every event lists the shown commander's journal files once there are two commanders or more.
+        let log_owner = cmdr_key.as_deref().filter(|_| crate::cmdr_switch::count(&model) > 1);
         let mut clear_exobio = None;
         let scroll = !matches!(self.page, Page::Ask | Page::Exploration | Page::Logbook | Page::GalaxyMap | Page::Fleet | Page::Navigation | Page::Bindings | Page::Market | Page::Mining);
         let page = self.page;
@@ -1166,7 +1269,7 @@ impl NexusApp {
                         caller: crate::ai_tools::Caller::Ask,
                         budget: crate::ai_tools::Caller::Ask.budget(),
                     };
-                    let context = crate::ai_tools::context_line(gs);
+                    let context = crate::ai_tools::context_line(playing);
                     self.assistant.ask(question, self.settings.ai.provider(), tools, context, ui.ctx());
                 }
                 pages::ask::AskAction::SettingsChanged => settings_changed = true,
@@ -1207,7 +1310,7 @@ impl NexusApp {
                     map_action = Some(pages::galaxy_map::MapAction::PlotTo(s));
                 }
             }
-            Page::Logbook => pages::logbook::show(ui, gs, &mut self.log, &self.core.index),
+            Page::Logbook => pages::logbook::show(ui, gs, &mut self.log, &self.core.index, log_owner),
             Page::Statistics => pages::stats::show(ui, gs),
             Page::Settings => {
                 let mut cx = pages::settings::SettingsCtx {
@@ -1242,7 +1345,7 @@ impl NexusApp {
                 let s = &mut self.settings;
                 // Running unless surely stopped: a calibration of the cockpit lights finishes only once the game has closed,
                 // never on a journal that's merely quiet (`GameState::game_stopped`).
-                settings_changed |= pages::hud::show(ui, &mut self.hud, &mut s.hud_themes, &mut s.game_dir, !gs.game_stopped(), (&gs.cmdr.game_version, &gs.cmdr.game_build), self.rt.handle());
+                settings_changed |= pages::hud::show(ui, &mut self.hud, &mut s.hud_themes, &mut s.game_dir, !playing.game_stopped(), (&playing.cmdr.game_version, &playing.cmdr.game_build), self.rt.handle());
             }
             Page::Accounts
                 if self.shot.is_some()
@@ -1252,7 +1355,7 @@ impl NexusApp {
                 pages::accounts::show_sample(ui, &mut self.accounts, &variant);
             }
             Page::Accounts => {
-                let name = gs.cmdr.name.clone();
+                let name = playing.cmdr.name.clone();
                 let status = pages::accounts::StatusView { eddn_feed: self.market.feed_summary().map(|(_, line)| line), uplink: self.sync.status() };
                 settings_changed |= pages::accounts::show(ui, &mut self.settings.accounts, &mut self.accounts, &name, &status);
                 if std::mem::take(&mut self.accounts.check_inara) {
@@ -1448,8 +1551,11 @@ impl NexusApp {
             self.shots.attach(&self.core);
             self.market.attach(&self.core);
             self.mcp.attach(agent_tools(&self.core, self.market.db.clone(), self.rt.handle(), &self.agents_spansh));
-            // A new model: Follow my flight starts afresh instead of comparing it with the old one.
+            // A new model: Follow my flight starts afresh instead of comparing it with the old one, and the pages show
+            // the commander in the game.
             self.flight = Default::default();
+            self.switcher.back();
+            self.log.forget_commander();
             // Another journal folder may be another computer's: the game seen here says nothing about it.
             self.game_seen_here = false;
             self.own_journals = self.overrides.journal_dir.is_none() && self.settings.journal_dir.is_none();
@@ -1920,8 +2026,9 @@ impl NavFit {
 }
 
 /// The commander at the foot of the sidebar: their initials, name, and whether the game is running and where. Hover for
-/// the ship and what they're doing, click for the Dashboard. Returns true if clicked.
-fn commander_foot(ui: &mut Ui, foot: Rect, gs: &nexus_model::GameState, live: bool, wide: bool) -> bool {
+/// the ship and what they're doing, click for the Dashboard. With `count` commanders (two or more; 0 with one) a click
+/// opens the commander switcher (cmdr_switch.rs), and `other` marks a commander shown who isn't the one in the game.
+fn commander_foot(ui: &mut Ui, foot: Rect, gs: &nexus_model::GameState, live: bool, wide: bool, count: usize, other: bool) -> egui::Response {
     let line = foot.top() + 20.0;
     ui.painter().hline(foot.x_range(), line + 0.5, Stroke::new(1.0, pal::SEPARATOR));
     let hit = Rect::from_min_max(egui::pos2(foot.left(), line + 7.0), egui::pos2(foot.right(), foot.bottom() + 7.0));
@@ -1938,7 +2045,7 @@ fn commander_foot(ui: &mut Ui, foot: Rect, gs: &nexus_model::GameState, live: bo
     let (dot, state) = if live { (pal::GOOD, "In game") } else { (pal::GRAY, "Offline") };
     if wide {
         let x = avatar.x + 16.0 + 10.0;
-        let width = (foot.right() - 8.0 - x).max(0.0);
+        let width = (foot.right() - if count > 1 { 28.0 } else { 8.0 } - x).max(0.0);
         let one_line = |text: String, look: Role, width: f32| {
             let mut job = LayoutJob::single_section(text, look.format());
             job.wrap = egui::text::TextWrapping::truncate_at_width(width);
@@ -1952,9 +2059,16 @@ fn commander_foot(ui: &mut Ui, foot: Rect, gs: &nexus_model::GameState, live: bo
         p.galley(egui::pos2(x, top), name, pal::TEXT);
         p.galley(egui::pos2(x + 12.0, below), status, pal::DIM);
     }
-    let tip = if wide { format!("{ship}\n{} · {}", gs.location.system, gs.location.situation()) } else { format!("CMDR {}\n{ship}\n{state} · {}", gs.cmdr.name, gs.location.system) };
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("CMDR {}: open the Dashboard", gs.cmdr.name)));
-    resp.on_hover_text(tip).clicked()
+    if count > 1 {
+        crate::cmdr_switch::foot_marks(ui, hit, avatar, wide, count, other);
+    }
+    let mut tip = if wide { format!("{ship}\n{} · {}", gs.location.system, gs.location.situation()) } else { format!("CMDR {}\n{ship}\n{state} · {}", gs.cmdr.name, gs.location.system) };
+    if count > 1 {
+        tip.push_str(&format!("\n\nYour journals hold {count} commanders: click to switch"));
+    }
+    let what = if count > 1 { "switch commander" } else { "open the Dashboard" };
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("CMDR {}: {what}", gs.cmdr.name)));
+    resp.on_hover_text(tip)
 }
 
 /// A hovered row in the sidebar: halfway from a card to `CARD_HI`.
@@ -2071,7 +2185,9 @@ impl eframe::App for NexusApp {
         self.assistant.poll();
         self.sync.tick(&self.core);
         self.sample_eddn();
-        // A route the assistant planned goes to the Navigation page (and the clipboard flow).
+        self.switch_tick();
+        // A route the assistant planned goes to the Navigation page (and the clipboard flow), for the commander in the
+        // game, whose question it answered.
         let planned = self.ai_routes.lock().take();
         if let Some(route) = planned {
             let first = route.waypoints.first().map(|w| w.system.clone());
@@ -2079,7 +2195,8 @@ impl eframe::App for NexusApp {
                 Alert::new(nexus_journal::Timestamp::now(), nexus_model::AlertKind::Navigation, Priority::Low, format!("{} route ready", route.kind)).about(nexus_model::Topic::RouteReady)
                     .detail(first.map(|s| format!("{} · first stop {s} (see Navigation)", route.summary)).unwrap_or_else(|| route.summary.clone())),
             );
-            self.nav.planned = Some(route);
+            let active = self.core.model.read().active.clone();
+            self.nav.give_route(active.as_deref(), route);
         }
         self.watch_game();
         // While the game runs, a downloaded update waits for Elite Nexus to close (the banner says so).
@@ -2194,7 +2311,7 @@ impl NexusApp {
             let live = game_live(phase_live, last_live, gs);
             let src = crate::overlay::Sources {
                 // A finished tour hands over to the in-game route, as on Navigation and for the clipboard.
-                route: self.nav.planned.as_ref().filter(|p| !p.complete()),
+                route: self.nav.route_of(model.active.as_deref()).filter(|p| !p.complete()),
                 pins: &self.settings.market.pins,
                 mining: &self.settings.mining,
                 auto_copy: self.settings.auto_copy_next_system,
@@ -2207,6 +2324,8 @@ impl NexusApp {
             self.settings_dirty = Some(Instant::now());
         }
         if let Some(page) = requests.open {
+            // The overlay is the game's: the page it opens shows the commander in the game.
+            self.switcher.back();
             self.page = page;
         }
     }
