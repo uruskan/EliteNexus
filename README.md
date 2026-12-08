@@ -127,6 +127,8 @@ else's report, idea or help. Thank you, commanders.
 * **[CallumCarmicheal](https://github.com/CallumCarmicheal)**: history from before December 2018 counted for the
   right commander ([PR #33](https://github.com/uruskan/EliteNexus/pull/33)), and the Inara key check for accounts
   with commander identity protection ([PR #34](https://github.com/uruskan/EliteNexus/pull/34)).
+* **[fernandofig](https://github.com/fernandofig)**: on Linux under Wayland, the overlay knowing which window is in
+  front, and the next system reaching the clipboard after a jump ([PR #36](https://github.com/uruskan/EliteNexus/pull/36)).
 
 **Sponsors**
 

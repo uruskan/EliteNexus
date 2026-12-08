@@ -12,7 +12,8 @@ the summary it opens with (the lines before its first group), with a link to the
   Elite Nexus running natively on Wayland, the overlay hides when you switch to another window and comes back when
   the game or Elite Nexus is in front again. It asks XWayland, where the game runs under Proton or Wine; a game
   running natively on Wayland (Proton's Wayland driver) with another Wayland window in front still can't be told
-  apart, so there the overlay stays visible.
+  apart, so there the overlay stays visible. It needs XWayland running and libX11 1.7 or later; if XWayland stops
+  while Elite Nexus runs, the overlay is meant to stay visible until the next start (not tried on a real desktop yet).
 - **Linux: "copy next system" on Wayland** (GitHub pull request #36 by fernandofig): after a jump the next system now
   reaches the clipboard on desktops that offer Wayland's data-control protocol (KDE Plasma, and wlroots desktops such
   as Sway and Hyprland), even with the game in front. Elsewhere it goes through XWayland as before.
