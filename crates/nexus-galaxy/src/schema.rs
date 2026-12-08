@@ -117,9 +117,42 @@ CREATE TABLE IF NOT EXISTS system_factions (
     pending_states    TEXT,
     recovering_states TEXT,
     updated           INTEGER NOT NULL,
+    -- 1 when the report stored here came from the commander's own journal (an EDDN copy of it, same time, keeps it);
+    -- NULL or 0 for EDDN, a dump, or a row stored before this column.
+    own               INTEGER,
     PRIMARY KEY (system_id64, faction)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS system_factions_faction ON system_factions(faction);
+
+-- A followed faction's past (BGS & Powerplay › Faction, `GalaxyDb::follow_factions`): every faction of a system that
+-- holds a followed one, at each tick day it was reported, the last report of that day. Systems without a followed
+-- faction store nothing, which keeps this to a few thousand rows a month instead of every populated system's every
+-- report. day: tick days since 1970 (`faction::tick_day`); influence 0..=1 as in system_factions; updated: the report
+-- (unix seconds); own: it came from the commander's own journal. Kept for 400 days.
+CREATE TABLE IF NOT EXISTS faction_history (
+    system_id64 INTEGER NOT NULL,
+    faction     TEXT NOT NULL,
+    day         INTEGER NOT NULL,
+    influence   REAL,
+    updated     INTEGER NOT NULL,
+    own         INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (system_id64, faction, day)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS faction_history_faction ON faction_history(faction, day);
+
+-- The days each side had won in the conflicts of those same systems, at each tick day reported (the last report of the
+-- day; status as in system_conflicts). Kept with faction_history.
+CREATE TABLE IF NOT EXISTS conflict_history (
+    system_id64 INTEGER NOT NULL,
+    faction1    TEXT NOT NULL,
+    faction2    TEXT NOT NULL,
+    day         INTEGER NOT NULL,
+    won1        INTEGER NOT NULL DEFAULT 0,
+    won2        INTEGER NOT NULL DEFAULT 0,
+    status      TEXT NOT NULL,
+    updated     INTEGER NOT NULL,
+    PRIMARY KEY (system_id64, faction1, faction2, day)
+) WITHOUT ROWID;
 
 -- Wars, civil wars and elections: the game's own list (Conflicts[] of FSDJump / Location / CarrierJump), replaced with
 -- the system's factions. systems.conflicts_updated says when; NULL there means the stored factions came without the
@@ -203,6 +236,7 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("stations", "history_since", "INTEGER"),
     ("stations", "history_at", "INTEGER"),
     ("systems", "conflicts_updated", "INTEGER"),
+    ("system_factions", "own", "INTEGER"),
 ];
 
 /// What earlier versions created and nothing reads any more: `market_goods`, a view whose rare goods queries read
@@ -218,6 +252,8 @@ DROP TABLE IF EXISTS commodities;
 DROP TABLE IF EXISTS market;
 DROP TABLE IF EXISTS system_factions;
 DROP TABLE IF EXISTS system_conflicts;
+DROP TABLE IF EXISTS faction_history;
+DROP TABLE IF EXISTS conflict_history;
 DROP TABLE IF EXISTS ring_signals;
 DROP TABLE IF EXISTS price_history;
 DROP TABLE IF EXISTS bodies;

@@ -130,6 +130,8 @@ else's report, idea or help. Thank you, commanders.
 * **[CallumCarmicheal](https://github.com/CallumCarmicheal)**: history from before December 2018 counted for the
   right commander ([PR #33](https://github.com/uruskan/EliteNexus/pull/33)), and the Inara key check for accounts
   with commander identity protection ([PR #34](https://github.com/uruskan/EliteNexus/pull/34)).
+* **[fernandofig](https://github.com/fernandofig)**: on Linux under Wayland, the overlay knowing which window is in
+  front, and the next system reaching the clipboard after a jump ([PR #36](https://github.com/uruskan/EliteNexus/pull/36)).
 
 **Sponsors**
 
@@ -182,6 +184,10 @@ else's report, idea or help. Thank you, commanders.
   ([issue #30](https://github.com/uruskan/EliteNexus/issues/30)).
 * **[zykzv8bmpz-blip](https://github.com/zykzv8bmpz-blip)**: the overlay's "Jumping to" that stayed after the jump
   ([issue #35](https://github.com/uruskan/EliteNexus/issues/35)).
+* **[Falcon911](https://github.com/Falcon911)**: following your own faction and its rivals on BGS & Powerplay
+  ([discussion #29](https://github.com/uruskan/EliteNexus/discussions/29)).
+* **[fernandofig](https://github.com/fernandofig)**: the surface compass
+  ([discussion #23](https://github.com/uruskan/EliteNexus/discussions/23)).
 
 **Bug reports and ideas on the Frontier Forums**
 
@@ -189,7 +195,8 @@ else's report, idea or help. Thank you, commanders.
   comparison with EDDiscovery.
 * **Alvarrune**: a Steam library on another drive, a colonisation depot that wasn't theirs, the route countdown, the
   dimmer crash, screenshots saved as PNG, a notice in the app when a new version is out, what the fleet carrier
-  holds, and the overlay's carrier cooldown and next jumps.
+  holds, the overlay's carrier cooldown and next jumps, and the Community goals page.
+* **Tuomasi**: two commanders in one journal folder, and switching between them.
 * **ejms07**: how many weeks of upkeep a fleet carrier's balance covers.
 * **Asmodeus**: Elite Nexus changing bindings (it never touches them now), and clearing the recent mission history.
 * **Smallfishnz**: the window vanishing, which is why there is a crash log.
@@ -230,7 +237,7 @@ page in one line; the
 | **Fleet** | Every ship and where it is, in transit included, with the landing pad it needs, its full loadout, engineering and modifier deltas; one-click **Open in EDSY / Coriolis** with the exact build. **Plan a loadout**: start from a new hull, one of your ships or a pasted build, change its modules and engineering and watch its jump range, speed, shields, armour, weapons, power, heat, mass and cost follow, with the materials the engineering takes; save builds, compare them and share them with EDSY or Coriolis. **Where to buy** one ship or module, or a whole build: the nearest stations that sell it, leaving out what you already have. |
 | **Missions** | Active missions with expiry and cargo or kill progress, and a **massacre-stack tracker** that counts a kill once per issuing faction, so you see the true kills remaining; the goods your missions ask you to source, mine or donate, with where to get them; the recent history, which you can clear and bring back. |
 | **Combat** | **Fights near you**: the nearest wars and civil wars, the fights with conflict zones, with how far, active or pending, the two factions with the days each has won and what each stands to lose, the system's government, how old the report is and a route there; your current system first, with the combat sites your scans found and a warning in an anarchy. **How to fight legally**: where killing isn't a crime, how to pick a side, what makes you wanted and when you end up in the detention centre, written for the game until Frontier's Law & Disorder update (December 2026). |
-| **BGS & Powerplay** | What you did for which faction and power since the tick (missions, trade, bounties and combat bonds, every sale of data), with your tick hour and period remembered, and the Powerplay merits you earned in each system. |
+| **BGS & Powerplay** | Your faction across every system it is in, read as a briefing: who is pushing on it, its wars and elections, where to go first, and a copy of it as orders for your squadron. And what you did for which faction and power since the tick (missions, trade, bounties and combat bonds, every sale of data), with your tick hour and period remembered, and the Powerplay merits you earned in each system. |
 | **Logbook** | Activity, every journal event with its JSON and full-text search, travel, docking, and a credit ledger. |
 | **Statistics** | Your career from the game's own statistics, in plain words: where your credits came from and went, each activity with its rank, records and the milestones within reach. What you did over 7, 30 or 90 days or all time, from your journals: time in the game, credits per hour, money in and out with trade counted by its profit, your balance over time (with a log scale), a chart by day and the period before for comparison. The same period ship by ship: time, jumps, earnings, kills, deaths and costs for each ship you flew. And every figure the game keeps, searchable. |
 | **Bindings** | Your active presets per category, conflicts, missing essentials, a searchable list of every bound action and a printable reference card. Read-only: the app never changes your bindings. |

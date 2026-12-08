@@ -345,7 +345,7 @@ impl MarketPrefs {
     }
 
     /// Pins an entry, or unpins it when it already is.
-    fn toggle_pin(&mut self, pin: Pin) {
+    pub(crate) fn toggle_pin(&mut self, pin: Pin) {
         let before = self.pins.len();
         self.pins.retain(|p| !p.same(pin.market_id, &pin.symbol, pin.sell_here));
         if self.pins.len() == before && self.pins.len() < MAX_PINS {
@@ -412,6 +412,8 @@ pub struct CommodityPage {
     /// pad and station-type filters are ignored (the age limit still applies).
     buy_hint: Option<CommodityHit>,
     sell_hint: Option<CommodityHit>,
+    /// How many markets each list was asked for: a list this long may have more behind it.
+    limit: usize,
 }
 
 /// A market picked in a commodity page's list: everything it trades, this commodity's price history there, and how
@@ -441,6 +443,9 @@ pub struct MarketUi {
     /// Whether the shown page is the Rare Goods page, and the query it was loaded with: any change (filters,
     /// commodity, position) reloads it.
     page_key: Option<(bool, CommodityQuery)>,
+    /// How many markets each of Find commodity's lists asks for (Show more adds [`PAGE_LIMIT`]; a new commodity starts
+    /// again at it).
+    page_limit: usize,
     /// A new commodity is loading: once it arrives, an empty list may give way to one with results.
     fresh: bool,
     /// Text that matched no commodity.
@@ -551,6 +556,7 @@ impl MarketUi {
             commodities: Vec::new(),
             page: Slot::default(),
             page_key: None,
+            page_limit: PAGE_LIMIT,
             fresh: true,
             not_found: None,
             pick: None,
@@ -628,6 +634,7 @@ impl MarketUi {
         if name != self.prefs.commodity || self.prefs.rare_goods.is_some() {
             self.pick = None;
             self.fresh = true;
+            self.page_limit = PAGE_LIMIT;
         }
         self.prefs.rare_goods = None;
         self.prefs.remember(&name);
@@ -643,6 +650,7 @@ impl MarketUi {
         if self.prefs.rare_goods.is_none() {
             self.pick = None;
             self.fresh = true;
+            self.page_limit = PAGE_LIMIT;
         }
         self.prefs.rare_goods = Some(String::new());
         self.input = RARE_GOODS.to_string();
@@ -767,8 +775,31 @@ impl MarketUi {
 /// across, and the database itself has no limit).
 const MAX_SEARCH_LY: f64 = 100_000.0;
 
-/// Most rows a commodity page lists per side.
+/// How many markets each of a commodity page's lists holds at first, in its order, and how many Show more adds: a cap
+/// that keeps the page quick to search and draw, never one on what can be listed.
 const PAGE_LIMIT: usize = 100;
+
+/// The count beside a list's name under Show: "100+" when the list reached `limit` (there may be more).
+fn list_count(n: usize, limit: usize) -> String {
+    if n >= limit { format!("{limit}+") } else { n.to_string() }
+}
+
+/// The Show choice's tooltip: what the counts are and what "+" means.
+fn show_tip(limit: usize) -> String {
+    format!(
+        "How many markets each list found. A list holds the first {limit} in its order (the one Sort by sets; Latest prices: newest first), \
+         a cap that keeps the page quick; \"{limit}+\" means there are more, and Show {PAGE_LIMIT} more under the list goes further."
+    )
+}
+
+/// The fact under the filters when a list reached `limit`: which of them are listed.
+fn cap_fact(n: usize, limit: usize, order: &str, sorted: bool) -> String {
+    match (n >= limit, sorted) {
+        (false, _) => String::new(),
+        (true, true) => format!("The first {limit}, {order}, are listed."),
+        (true, false) => format!("The first {limit} are listed."),
+    }
+}
 
 const SERVICES: &[(&str, &str)] = &[
     ("Raw material trader", "raw"),
@@ -1368,7 +1399,8 @@ fn price_index_banner(ui: &mut Ui, db: &GalaxyDb) {
                  Until then each average is looked up the slow way, so this search can take a minute or more. Searches keep working meanwhile; \
                  if you close Elite Nexus first, it starts again at the next start."
             );
-            widgets::banner(ui, widgets::Tone::Info, "Preparing the price index", &detail);
+            // Work in progress: it may be closed to a sign that stays while the index is prepared.
+            widgets::progress_banner(ui, "market.price-index", "Preparing the price index.", &detail);
         }
         PriceIndex::Unavailable => widgets::banner(
             ui,
@@ -1639,11 +1671,13 @@ fn commodity_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, 
         st.commodities = db.commodities();
     }
     let origin = gs.location.star_pos;
-    // How many each list holds, for the Show choice: "100+" where the page stopped.
+    // How many each list holds, for the Show choice: "100+" where the page stopped (at the limit the shown page was
+    // asked for, so the words stay true while Show more searches again).
     let counts = match &st.page.last {
-        Some(Ok(Some(page))) => Some([page.buy.len(), page.sell.len(), page.latest.len()]),
+        Some(Ok(Some(page))) => Some(([page.buy.len(), page.sell.len(), page.latest.len()], page.limit)),
         _ => None,
     };
+    let show_tip = show_tip(counts.map_or(st.page_limit, |c| c.1));
     let browse = std::mem::take(&mut st.browse);
     let recent = st.prefs.recent.clone();
     let (mut look_up, mut reset) = (None::<String>, false);
@@ -1669,14 +1703,14 @@ fn commodity_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, 
                     }
                 });
             });
-            f.field("Show", "", |ui| {
-                let count = |i: usize| match counts {
-                    Some(c) if c[i] >= PAGE_LIMIT => format!("  {PAGE_LIMIT}+"),
-                    Some(c) => format!("  {}", c[i]),
-                    None => String::new(),
-                };
+            f.field("Show", &show_tip, |ui| {
+                let count = |i: usize| counts.map_or_else(String::new, |(c, limit)| format!("  {}", list_count(c[i], limit)));
                 let labels = [format!("Where to buy{}", count(0)), format!("Where to sell{}", count(1)), format!("Latest prices{}", count(2))];
-                if widgets::segmented(ui, side, &[(Side::Buy, labels[0].as_str()), (Side::Sell, labels[1].as_str()), (Side::Latest, labels[2].as_str())]) {
+                let r = ui.scope(|ui| widgets::segmented(ui, side, &[(Side::Buy, labels[0].as_str()), (Side::Sell, labels[1].as_str()), (Side::Latest, labels[2].as_str())]));
+                if counts.is_some() {
+                    r.response.on_hover_text(&show_tip);
+                }
+                if r.inner {
                     p.side = *side;
                 }
             });
@@ -1717,7 +1751,7 @@ fn commodity_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, 
         min_quantity: p.min_qty,
         include_carriers: p.carriers,
         include_planetary: p.planetary,
-        limit: PAGE_LIMIT,
+        limit: st.page_limit,
         sort: p.sort,
     };
     let key = (p.rare_goods.is_some(), q);
@@ -1808,11 +1842,9 @@ fn commodity_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, 
         what.push_str(" Click a row for that market's details and price history.");
     }
     // A cap is a fact about this result: it stays when the explanation is closed.
-    let fact = match (n >= PAGE_LIMIT, sorted) {
-        (false, _) => String::new(),
-        (true, true) => format!("The first {PAGE_LIMIT}, {order}, are listed."),
-        (true, false) => format!("The first {PAGE_LIMIT} are listed."),
-    };
+    let fact = cap_fact(n, page.limit, order, sorted);
+    // A full list may have more behind it: Show more under it.
+    let more_room = n >= page.limit;
     let count = if busy { String::new() } else { took_text(n, st.page.took) };
     widgets::results_note(ui, "market.find", &what, &fact, &count);
     let mut note = String::new();
@@ -1871,7 +1903,8 @@ fn commodity_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, 
             }
         }
     };
-    let table = |ui: &mut Ui, rows: Option<f32>| -> (Option<RowAction>, Option<Relax>) {
+    let table = |ui: &mut Ui, rows: Option<f32>| -> (Option<RowAction>, Option<Relax>, bool) {
+        let rows = rows.map(|r| (r - if more_room { MORE_H } else { 0.0 }).max(ROW_H));
         let (action, empty) = match side {
             Side::Buy | Side::Sell => {
                 let (hits, mode) = if side == Side::Buy { (&page.buy, TradeMode::BuyFromStation) } else { (&page.sell, TradeMode::SellToStation) };
@@ -1879,9 +1912,18 @@ fn commodity_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, 
             }
             Side::Latest => (latest_table(ui, &page.latest, page.summary.average, selected, good, prefs, rare_page, rows), page.latest.is_empty()),
         };
-        (action, if empty { empty_side(ui, page, side, prefs, origin.is_some()) } else { None })
+        let relax = if empty { empty_side(ui, page, side, prefs, origin.is_some()) } else { None };
+        let mut more = false;
+        if more_room {
+            ui.add_space(space::S12);
+            more = widgets::button(ui, &format!("Show {PAGE_LIMIT} more"))
+                .on_hover_text(format!("The next {PAGE_LIMIT} markets in this list's order. The first {} are listed now: the cap keeps the page quick.", page.limit))
+                .clicked();
+            ui.add_space(space::S12);
+        }
+        (action, relax, more)
     };
-    let (mut row_action, mut relax, mut pick_action) = (None, None, PickAction::None);
+    let (mut row_action, mut relax, mut pick_action, mut more) = (None, None, PickAction::None, false);
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = space::S8;
         widgets::loading(ui, busy, SEARCHING, "", |ui| {
@@ -1904,7 +1946,7 @@ fn commodity_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, 
                     };
                     let mut left = column(ui, at.x, table_w, "market-pick-table");
                     let mut right = column(ui, at.x + table_w + widgets::GAP, DETAIL_W, "market-pick-card");
-                    (row_action, relax) = table_card(&mut left, room, true, |ui, rows| table(ui, rows));
+                    (row_action, relax, more) = table_card(&mut left, room, true, |ui, rows| table(ui, rows));
                     egui::ScrollArea::vertical().id_salt("market-pick").max_height(room.unwrap_or(f32::INFINITY)).auto_shrink([false, true]).show(&mut right, |ui| {
                         // Only as far as its first lines need: it starts level with the table.
                         pick_action = detail(ui, None);
@@ -1912,13 +1954,16 @@ fn commodity_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, 
                     let bottom = left.min_rect().bottom().max(right.min_rect().bottom());
                     ui.advance_cursor_after_rect(egui::Rect::from_min_max(at, egui::pos2(at.x + width, bottom)));
                 } else {
-                    (row_action, relax) = table_card(ui, room, true, |ui, rows| table(ui, rows));
+                    (row_action, relax, more) = table_card(ui, room, true, |ui, rows| table(ui, rows));
                 }
             });
         });
     });
     if let Some(r) = relax {
         r.apply(&mut st.prefs);
+    }
+    if more {
+        st.page_limit = page.limit + PAGE_LIMIT;
     }
     let mut nav = None;
     match row_action {
@@ -2002,7 +2047,7 @@ fn load_page(db: &GalaxyDb, rare: bool, q: &CommodityQuery) -> nexus_galaxy::Res
     };
     let buy_hint = hint(TradeMode::BuyFromStation, !buy.is_empty(), summary.sellers)?;
     let sell_hint = hint(TradeMode::SellToStation, !sell.is_empty(), summary.buyers)?;
-    Ok(Some(CommodityPage { summary, buy, sell, latest, buy_hint, sell_hint }))
+    Ok(Some(CommodityPage { summary, buy, sell, latest, buy_hint, sell_hint, limit: q.limit }))
 }
 
 /// The commodity's strip over its table: its name with its category and, for a rare good, a ★ Rare tag (both neutral);
@@ -6270,7 +6315,15 @@ fn feed_card(ui: &mut Ui, svc: &mut MarketService) {
         });
         return;
     };
-    let (dot, word) = if f.connected { (pal::GOOD, "Connected") } else { (pal::WARN, "Connecting") };
+    // Quiet as the toolbar says it: connected, but the whole stream silent (nexus_eddn::FeedState).
+    let quiet = matches!(svc.feed_state(), Some((nexus_eddn::FeedState::Quiet { .. }, _)));
+    let (dot, word) = if quiet {
+        (pal::WARN, "Quiet")
+    } else if f.connected {
+        (pal::GOOD, "Connected")
+    } else {
+        (pal::WARN, "Connecting")
+    };
     widgets::panel(ui, "Live feed (EDDN)", "What commanders all over the galaxy report as they dock, since Elite Nexus started.", |ui| {
         // From the right (the title row lays its control out that way): the word, then its dot before it.
         ui.label(role::SECONDARY.text(word));
@@ -6294,7 +6347,17 @@ fn feed_card(ui: &mut Ui, svc: &mut MarketService) {
             rows.push(("Dropped (backlog)", RichText::new(digits(f.dropped_backlog))));
         }
         widgets::kv_list(ui, rows);
-        if let Some(e) = &f.last_error {
+        if quiet {
+            // The watchdog's reconnections are expected in a silence: what it means, not "the connection failed".
+            widgets::block_gap(ui);
+            widgets::callout(
+                ui,
+                widgets::Tone::Warn,
+                "Nothing has arrived for two minutes or more.",
+                "Connected, but the whole stream is silent. That usually means the game's servers are down (the weekly maintenance, say) or EDDN itself has stopped; Elite Nexus can't tell which, it only sees the silence.",
+                "",
+            );
+        } else if let Some(e) = &f.last_error {
             widgets::block_gap(ui);
             widgets::callout(ui, widgets::Tone::Danger, "The last connection failed.", e, "");
         }
@@ -7025,6 +7088,21 @@ fn alerts_table(ui: &mut Ui, svc: &MarketService, watches: &mut Vec<PriceWatch>,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Find commodity's counts and the line under the filters name the limit the list was searched with, so they stay
+    /// true after Show more (the maintainer couldn't tell what "100+" meant).
+    #[test]
+    fn find_commodity_names_the_limit_it_searched_with() {
+        assert_eq!(list_count(42, 100), "42");
+        assert_eq!(list_count(100, 100), "100+");
+        assert_eq!(list_count(150, 200), "150", "after Show more, a list that ended early is whole");
+        assert_eq!(list_count(200, 200), "200+");
+        assert_eq!(cap_fact(100, 100, "nearest first", false), "The first 100 are listed.");
+        assert_eq!(cap_fact(200, 200, "nearest first", true), "The first 200, nearest first, are listed.");
+        assert_eq!(cap_fact(150, 200, "nearest first", false), "");
+        let tip = show_tip(200);
+        assert!(tip.contains("first 200") && tip.contains("\"200+\"") && tip.contains("Show 100 more") && tip.contains("quick"), "{tip}");
+    }
 
     /// A station's line in the Station tab's list keeps how old its prices are, however long its name and kind
     /// (nhok0169, issue 4: "Planetary Outpost · 112 goods · reported…" lost the age).

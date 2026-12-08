@@ -61,11 +61,16 @@
 #        With -Page Combat: guide opens How to fight legally, elections Fights near you with Elections
 #        switched on (give Fights near you -Delay 5: a journal's systems reach the galaxy database
 #        after the first query, so a fresh data folder needs a second run).
-#        With -Page Bgs: merits-table shows Merits by day as its table.
+#        With -Page Bgs: merits-table shows Merits by day as its table; faction shows the Faction tab with a
+#        sample faction (faction-more, faction-table, faction-since, faction-7d, faction-war, faction-day1,
+#        faction-small, faction-first: see AGENTS.md; give them -Delay 6 for the scroll).
 #        With -Page Settings: display scrolls to the Display card (Hide explanations, Show closed texts again);
 #        voice scrolls to Voice's Speak these with its first group (Exploration) open.
 #        With -Page Accounts: sync shows every service switched on with sample states (an upload
 #        accepted, one paused, an error, Inara's key confirmed), from a copy never saved or applied.
+#        On any page, with -JournalDir holding two commanders or more: cmdr-open opens the commander switcher's list,
+#        cmdr-other shows a commander who isn't the one in the game (the band and Back); combine them with a page's own
+#        tab, e.g. sidebar-icons,cmdr-open or journal,cmdr-other.
 #        On any page: welcome shows the first-run welcome sheet (a fresh data folder hasn't seen it).
 #        On any page: support shows the support card of each start with its countdown running,
 #        support-close with the countdown over and Close showing, support-thanks as a commander in

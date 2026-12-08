@@ -1168,6 +1168,33 @@ fn patterns(ui: &mut Ui) {
         .note("Whole database: cheapest anywhere 2,565 Cr · best price anywhere 128,606 Cr · newest price 2 min ago.")
         .show(ui);
     widgets::page_gap(ui);
+    widgets::card(ui, "A road and a pit wall", |ui| {
+        label(ui, "A road follows one thing through its stops (Community goals); the stop that waits for the commander is lit. Beside it, calls on what is coming");
+        ui.add_space(space::S12);
+        widgets::cards_weighted(ui, &[3.0, 1.0], &[480.0, 260.0], |c| {
+            c.add(|ui| {
+                let stops = [
+                    widgets::Stop { title: "Out there", caption: "to fetch", waiting: false, holds: true },
+                    widgets::Stop { title: "Aboard", caption: "not counted yet", waiting: true, holds: true },
+                    widgets::Stop { title: "Handed in", caption: "counted", waiting: false, holds: true },
+                    widgets::Stop { title: "Yours", caption: "paid when it ends", waiting: false, holds: false },
+                ];
+                widgets::road(ui, &stops, 220.0, |ui, i| {
+                    let (v, u) = [("114,750", "t"), ("752", "t"), ("2,256", "t"), ("4.8 M", "Cr")][i];
+                    ui.horizontal(|ui| {
+                        ui.label(role::HEADING.text(v));
+                        ui.label(role::SECONDARY.text(u));
+                    });
+                });
+            });
+            c.add(|ui| {
+                widgets::call(ui, icon::CLOCK, pal::TEXT, "Time: none in sight", "2 d 6 h left: about 135 more round trips.");
+                widgets::hairline(ui);
+                widgets::call(ui, icon::WARNING, pal::WARN, "Vouchers at risk", "8.7 M Cr aboard, twice your rebuy.");
+            });
+        });
+    });
+    widgets::page_gap(ui);
     widgets::card(ui, "Summary beside a table", |ui| {
         widgets::beside(
             ui,

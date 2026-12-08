@@ -4,7 +4,8 @@ use crate::alerts::{Alert, AlertKind, Alerts, Priority, Topic};
 use crate::bgs::{Bgs, BgsKind, Here};
 use crate::carrier::{Carrier, CarrierKind};
 use crate::colonisation::Colonisation;
-use crate::commander::{Commander, PowerplayStatus, Squadron};
+use crate::community_goals::{At, CommunityGoals};
+use crate::commander::{Commander, PowerplayStatus, Squadron, SquadronFaction};
 use crate::exobio::{ExoBio, ScanOutcome};
 use crate::exploration::{is_high_value, notable_kinds, BodyKind, Exploration, Interest};
 use crate::fleet::{Fleet, Ship, ShipLocation, ShipPlace};
@@ -72,6 +73,11 @@ pub struct GameState {
     pub status: Option<Arc<Status>>,
     /// Status.json updates applied so far: a new value means a new Status.json.
     pub status_writes: u64,
+    /// When the last Status.json was read, unix milliseconds: set by the app as it reads it (the file's own timestamp is
+    /// in whole seconds, too coarse for the surface compass's speeds).
+    pub status_read_ms: Option<i64>,
+    /// Where the ship touched down and the settlements approached, by body (the surface compass's places).
+    pub visited: crate::compass::plan::Visited,
     pub fleet: Fleet,
     pub inventory: Inventory,
     pub missions: Missions,
@@ -86,6 +92,8 @@ pub struct GameState {
     /// Their squadron's carrier, tracked apart from their own.
     pub squadron_carrier: Carrier,
     pub colonisation: Colonisation,
+    /// Community goals signed up to, and the vouchers held.
+    pub community_goals: CommunityGoals,
     pub history: History,
     pub bgs: Bgs,
     pub session: Session,
@@ -144,6 +152,12 @@ impl GameState {
     }
 
     /// The game is running: it hasn't closed (`Shutdown`), nor ended without one (`game_gone`).
+    /// When the commander last played: the end of their last session's time in the game. Not `last_event`, which also
+    /// takes the first lines of the next journal, whoever's it is.
+    pub fn last_played(&self) -> Timestamp {
+        self.history.play.last().map(|s| s.end).filter(|t| !t.is_zero()).unwrap_or(self.cmdr.last_login)
+    }
+
     pub fn game_running(&self) -> bool {
         !self.game_closed && self.game_gone.is_none()
     }
@@ -153,6 +167,18 @@ impl GameState {
     /// lights' calibration) waits for this.
     pub fn game_stopped(&self) -> bool {
         self.game_closed || self.game_gone == Some(GameGone::Process)
+    }
+
+    /// The faction the commander's squadron supports, as last seen on an arrival ([`SquadronFaction`]).
+    pub fn squadron_faction(&self) -> Option<&SquadronFaction> {
+        self.cmdr.squadron_faction.as_ref()
+    }
+
+    /// An arrival marks the squadron's faction among the system's factions when it's there.
+    fn note_squadron_faction(&mut self, a: &ev::SystemArrival, ts: Timestamp) {
+        if let Some(f) = a.factions.iter().find(|f| f.squadron_faction == Some(true) && !f.name.trim().is_empty()) {
+            self.cmdr.squadron_faction = Some(SquadronFaction { name: f.name.trim().to_string(), system: a.star_system.clone(), seen: ts });
+        }
     }
 
     pub fn carrier_of(&self, kind: CarrierKind) -> &Carrier {
@@ -204,6 +230,51 @@ impl GameState {
         self.push_feed(FeedItem { ts, event: event.to_string(), text, system_at: if system.is_some() { before.len() } else { 0 }, system });
     }
 
+    /// The station docked at and its system, for community-goal hand-ins.
+    fn docked_names(&self) -> Option<(String, String)> {
+        self.location.station.as_ref().filter(|_| self.location.docked).map(|s| (s.name.clone(), if s.system.is_empty() { self.location.system.clone() } else { s.system.clone() }))
+    }
+
+    /// Bounties and bonds aboard reach twice the ship's rebuy while a community goal runs: said once, until they're
+    /// handed in or lost.
+    fn vouchers_at_risk(&mut self, ts: Timestamp, alerts: &mut Alerts) {
+        let cg = &mut self.community_goals;
+        let rebuy = self.fleet.current().map_or(0, |s| s.rebuy);
+        let held = cg.vouchers.total();
+        if cg.vouchers_announced || rebuy <= 0 || held < 2 * rebuy || cg.running(ts).is_empty() {
+            return;
+        }
+        cg.vouchers_announced = true;
+        let hand_in = cg.running(ts).into_iter().find(|g| g.asks.as_ref().is_some_and(|(a, _)| matches!(a, crate::community_goals::Asks::Bounties | crate::community_goals::Asks::CombatBonds))).map(|g| g.station.clone()).filter(|s| !s.is_empty());
+        let (held_words, rebuy_words) = (compact_credits(held), compact_credits(rebuy));
+        alerts.push_with(|| {
+            Alert::new(ts, AlertKind::Combat, Priority::High, format!("{held_words} Cr aboard"))
+                .about(Topic::CgVouchers)
+                .detail(format!("More than twice your rebuy of {rebuy_words} Cr{}", hand_in.as_ref().map(|s| format!(" · hand in at {s}")).unwrap_or_default()))
+                .speak(format!("You are carrying {} in bounties and bonds, more than twice your rebuy.", spoken_credits(held)))
+        });
+    }
+
+    /// Arriving within a jump of a community goal's reward still to collect: said once a session per goal.
+    fn reward_near(&mut self, pos: [f64; 3], ts: Timestamp, alerts: &mut Alerts) {
+        let range = self.fleet.current().map_or(0.0, |s| s.max_jump_range).max(1.0);
+        let visited = &self.history.visited;
+        let where_is = |name: &str| visited.values().find(|v| v.name.eq_ignore_ascii_case(name)).and_then(|v| v.pos);
+        let Some((id, ly)) = self.community_goals.reward_near(pos, range, ts, where_is) else { return };
+        let Some(g) = self.community_goals.goals.get(&id) else { return };
+        let amount = g.last().and_then(|r| r.bonus).unwrap_or(0);
+        let station = if g.station.is_empty() { g.system.clone() } else { g.station.clone() };
+        let at = if ly < 0.01 { "in this system".to_string() } else { "one jump from here".to_string() };
+        let title = if amount > 0 { format!("{} Cr waiting", compact_credits(amount)) } else { "Reward waiting".to_string() };
+        let detail = format!("{station}, {at}: {}", g.title);
+        let speech = if amount > 0 {
+            format!("Your community goal reward, {}, is waiting at {station}, {at}.", spoken_credits(amount))
+        } else {
+            format!("Your community goal reward is waiting at {station}, {at}.")
+        };
+        alerts.push_with(|| Alert::new(ts, AlertKind::Missions, Priority::Normal, title).about(Topic::CgReward).detail(detail).speak(speech));
+    }
+
     fn push_feed(&mut self, item: FeedItem) {
         if self.feed.len() >= FEED_LEN {
             self.feed.pop_front();
@@ -242,6 +313,7 @@ impl GameState {
                 self.session = Session::start(ts, l.credits);
                 self.history.credit_sample(ts, l.credits);
                 self.history.login(ts);
+                self.community_goals.on_login();
                 // Logged in as: a suit means on foot, a taxi (adder_taxi, vulture_taxi…, which dropships are too) a ride,
                 // anything else aboard that ship; never crewing for another commander. (The Location that follows says
                 // OnFoot only when it's true, and older journals say nothing of taxis or crews, so the last session's
@@ -332,9 +404,12 @@ impl GameState {
             Event::JoinedSquadron(s) | Event::SquadronCreated(s) => {
                 self.cmdr.squadron = Some(Squadron { name: s.squadron_name.clone(), id: s.squadron_id, ..Default::default() });
                 self.cmdr.squadron_applications.clear();
+                // A new squadron's faction isn't known until it's seen.
+                self.cmdr.squadron_faction = None;
             }
             Event::LeftSquadron(_) | Event::KickedFromSquadron(_) | Event::DisbandedSquadron(_) => {
                 self.cmdr.squadron = None;
+                self.cmdr.squadron_faction = None;
                 // Its carrier isn't the commander's any more.
                 self.squadron_carrier = Carrier::default();
             }
@@ -354,6 +429,7 @@ impl GameState {
             // ---------------------------------------------------------------- travel
             Event::Location(a) => {
                 self.location.on_arrival(a, ts, ArrivalKind::Location);
+                self.note_squadron_faction(a, ts);
                 self.ship_follows(a, false);
                 self.history.visit(a.system_address, &a.star_system, a.star_pos, ts);
                 self.exobio.on_system(a.system_address);
@@ -364,6 +440,7 @@ impl GameState {
             }
             Event::FSDJump(a) => {
                 self.location.on_arrival(a, ts, ArrivalKind::Jump);
+                self.note_squadron_faction(a, ts);
                 self.ship_follows(a, false);
                 let dist = a.jump_dist.unwrap_or(0.0);
                 self.history.jump(JumpRecord {
@@ -402,9 +479,13 @@ impl GameState {
                         })
                 });
                 self.pending_star_class = None;
+                if let Some(p) = a.star_pos {
+                    self.reward_near(p, ts, alerts);
+                }
             }
             Event::CarrierJump(a) => {
                 self.location.on_arrival(a, ts, ArrivalKind::CarrierJump);
+                self.note_squadron_faction(a, ts);
                 self.ship_follows(a, true);
                 self.history.jump(JumpRecord {
                     ts,
@@ -502,6 +583,9 @@ impl GameState {
                 self.location.body_id = Some(t.body_id);
                 if let (Some(lat), Some(lon)) = (t.latitude, t.longitude) {
                     self.location.lat_lon = Some((lat, lon));
+                    if t.on_planet != Some(false) && t.taxi != Some(true) && t.multicrew != Some(true) {
+                        self.visited.landed(ts, t.system_address, &t.body, lat, lon);
+                    }
                 }
                 self.mining.on_landing(t, true);
                 // Back at a mining location the Rhino worked before (not when the ship lands itself, recalled).
@@ -523,6 +607,9 @@ impl GameState {
             Event::ApproachSettlement(s) => {
                 self.location.settlement = Some(s.name_localised.clone().unwrap_or_else(|| s.name.clone()));
                 self.location.settlement_pos = s.latitude.zip(s.longitude);
+                if let Some((lat, lon)) = self.location.settlement_pos {
+                    self.visited.settlement(ts, s.system_address, &s.body_name, s.name_localised.as_deref().unwrap_or(&s.name), lat, lon);
+                }
             }
             Event::Embark(e) => {
                 self.location.on_foot = false;
@@ -619,6 +706,9 @@ impl GameState {
                 self.history.deaths.push(DeathRecord { ts, system: self.location.system.clone(), killers: killers.clone() });
                 self.exploration.on_death();
                 self.exobio.on_death();
+                if self.location.ride_words().is_none() {
+                    self.community_goals.on_death();
+                }
                 // Killed aboard a taxi or another commander's ship, their own ship and its hold are where they left them,
                 // and it wasn't their ship that was destroyed.
                 let ride = self.location.ride_words();
@@ -812,6 +902,8 @@ impl GameState {
             Event::MultiSellExplorationData(s) => {
                 let names: Vec<String> = s.discovered.iter().map(|d| d.system_name.clone()).collect();
                 self.exploration.on_sell(&names, s.total_earnings, ts);
+                let at = self.docked_names();
+                self.community_goals.on_exploration_sale(s.total_earnings, ts, at.as_ref().map(|(st, sy)| At { station: st, system: sy }).as_ref());
                 {
                     let here = Here { system: &self.location.system, system_address: self.location.system_address, station_faction: self.location.station.as_ref().and_then(|s| s.faction.as_deref()) };
                     self.bgs.on_data_sale(BgsKind::Exploration, s.total_earnings, ts, &here);
@@ -822,6 +914,8 @@ impl GameState {
             // A sale in the older form (journals from older versions of the game): counted as MultiSellExplorationData is.
             Event::SellExplorationData(s) => {
                 self.exploration.on_sell(&s.systems, s.total_earnings, ts);
+                let at = self.docked_names();
+                self.community_goals.on_exploration_sale(s.total_earnings, ts, at.as_ref().map(|(st, sy)| At { station: st, system: sy }).as_ref());
                 {
                     let here = Here { system: &self.location.system, system_address: self.location.system_address, station_faction: self.location.station.as_ref().and_then(|s| s.faction.as_deref()) };
                     self.bgs.on_data_sale(BgsKind::Exploration, s.total_earnings, ts, &here);
@@ -836,6 +930,8 @@ impl GameState {
                     c.on_market_trade(&b.kind, b.kind_localised.as_deref(), -b.count, ts);
                 }
                 self.inventory.cargo.adjust(&b.kind, b.kind_localised.as_deref(), b.count, None);
+                let station = self.docked_names().map(|(st, _)| st).unwrap_or_default();
+                self.community_goals.on_buy(b, ts, &station);
                 let name = b.kind_localised.clone().unwrap_or_else(|| b.kind.clone());
                 self.money(ts, LedgerCategory::Trade, -b.total_cost, format!("Bought {} {}", b.count, name));
             }
@@ -844,6 +940,9 @@ impl GameState {
                     c.on_market_trade(&s.kind, s.kind_localised.as_deref(), s.count, ts);
                 }
                 self.inventory.cargo.adjust(&s.kind, s.kind_localised.as_deref(), -s.count, None);
+                if let Some((st, sy)) = self.docked_names() {
+                    self.community_goals.on_sell(s, ts, &At { station: &st, system: &sy });
+                }
                 {
                     let here = Here { system: &self.location.system, system_address: self.location.system_address, station_faction: self.location.station.as_ref().and_then(|s| s.faction.as_deref()) };
                     self.bgs.on_market_sell(s, ts, &here);
@@ -1058,6 +1157,8 @@ impl GameState {
             Event::Bounty(b) => {
                 self.session.kills += 1;
                 self.history.deed(ts, Deed::Kill { reward: b.total_reward.or(b.reward).unwrap_or(0), bond: false });
+                self.community_goals.on_bounty(b, ts);
+                self.vouchers_at_risk(ts, alerts);
                 let done = self.missions.on_bounty(b);
                 for id in done {
                     if let Some(m) = self.missions.active.get(&id) {
@@ -1073,12 +1174,16 @@ impl GameState {
             Event::FactionKillBond(k) | Event::CapShipBond(k) => {
                 self.session.kills += 1;
                 self.history.deed(ts, Deed::Kill { reward: k.reward, bond: true });
+                self.community_goals.on_bond(k, ts);
+                self.vouchers_at_risk(ts, alerts);
             }
             Event::RedeemVoucher(r) => {
                 {
                     let here = Here { system: &self.location.system, system_address: self.location.system_address, station_faction: None };
                     self.bgs.on_redeem_voucher(r, ts, &here);
                 }
+                let at = self.docked_names();
+                self.community_goals.on_redeem(r, ts, at.as_ref().map(|(st, sy)| At { station: st, system: sy }).as_ref());
                 let cat = match r.kind.to_ascii_lowercase().as_str() {
                     "bounty" => LedgerCategory::Bounties,
                     "combatbond" => LedgerCategory::CombatBonds,
@@ -1196,6 +1301,21 @@ impl GameState {
             Event::ColonisationSystemClaim(c) => self.colonisation.on_claim(c, ts),
             Event::ColonisationSystemClaimRelease(c) => self.colonisation.on_claim_release(c),
             Event::ColonisationBeaconDeployed(c) => self.colonisation.on_beacon(c, ts),
+
+            // ---------------------------------------------------------------- community goals
+            Event::CommunityGoal(c) => self.community_goals.on_reading(c, ts),
+            Event::CommunityGoalJoin(e) => {
+                let at = self.docked_names();
+                self.community_goals.on_join(e, ts, at.as_ref().map(|(st, sy)| At { station: st, system: sy }));
+                self.feed_in(ts, "CommunityGoalJoin", &format!("Signed up to {} in ", e.name), &e.system, "");
+            }
+            Event::CommunityGoalDiscard(e) => self.community_goals.on_discard(e, ts),
+            Event::CommunityGoalReward(e) => {
+                self.community_goals.on_reward(e, ts);
+                let reward = e.reward.unwrap_or(0);
+                self.money(ts, LedgerCategory::Missions, reward, format!("Community goal: {}", e.name));
+                self.feed(ts, "CommunityGoalReward", format!("Community goal reward: {} Cr, {}", group_digits(reward), e.name));
+            }
 
             Event::CommitCrime(c) => {
                 let here = Here { system: &self.location.system, system_address: self.location.system_address, station_faction: None };
@@ -1663,6 +1783,9 @@ pub struct Model {
     commander_ids: CommanderIds,
     pub events_applied: u64,
     pub last_event: Timestamp,
+    /// How many game sessions (`LoadGame`) the journals have started, whoever's: a new one tells the app's commander
+    /// switcher to go back to the commander in the game.
+    pub sessions: u64,
     /// Rhino drops recorded on earlier runs ([`Mining::drops`]), set before the journal is read: every commander's
     /// state starts with them.
     pub mining_drops: BTreeMap<Timestamp, SiteKey>,
@@ -1730,6 +1853,13 @@ impl Model {
         if let Some(h) = self.pending_header.take() {
             gs.apply_header(&h);
         }
+        // Another commander takes the journal: the one before stopped playing with their last line, Shutdown or not, so
+        // their session doesn't run on while another commander's pages are shown.
+        if let Some(prev) = self.active.as_ref().filter(|p| **p != key).and_then(|p| self.commanders.get_mut(p))
+            && prev.session.active()
+        {
+            prev.session.end = Some(prev.last_played());
+        }
         self.active = Some(key);
     }
 
@@ -1741,7 +1871,10 @@ impl Model {
                 self.pending_header = Some((**h).clone());
             }
             Event::Commander(c) | Event::NewCommander(c) => self.switch_to(&c.fid, &c.name, ctx.live),
-            Event::LoadGame(l) => self.switch_to(&l.fid, &l.commander, ctx.live),
+            Event::LoadGame(l) => {
+                self.switch_to(&l.fid, &l.commander, ctx.live);
+                self.sessions += 1;
+            }
             _ => {}
         }
         if let Some(gs) = self.active_mut() {

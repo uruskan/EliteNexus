@@ -172,7 +172,18 @@ struct AdminSearch {
     picked: Option<(String, String)>,
 }
 
+/// Navigation's tabs: the routes between systems, and the places on a body (the surface compass's plans).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tab {
+    #[default]
+    Routes,
+    Surface,
+}
+
+pub const TABS: [(Tab, &str); 2] = [(Tab::Routes, "Routes"), (Tab::Surface, "Surface")];
+
 pub struct NavUi {
+    pub tab: Tab,
     pub planner: Planner,
     /// Where a ship route starts: the current system, until something else is typed.
     pub from: String,
@@ -193,7 +204,11 @@ pub struct NavUi {
     /// Exact plotter options (as on spansh.co.uk/exact-plotter).
     pub exact: ExactOptions,
     pub job: Slot<Result<PlannedRoute, String>>,
+    /// The route the shown commander follows ([`NavUi::switch_commander`] keeps the others' in `parked`).
     pub planned: Option<PlannedRoute>,
+    /// Whose `planned` is (the model's key), and the other commanders' routes, by theirs.
+    owner: Option<String>,
+    parked: std::collections::BTreeMap<String, PlannedRoute>,
     /// A link to another page was clicked.
     pub goto: Option<Goto>,
     /// A route asked for with one click ("Route my ship here"), for this planner: plotted as soon as no other plot
@@ -263,7 +278,7 @@ impl NavUi {
             Some("neutron" | "route-neutron") => Planner::Neutron,
             _ => Planner::InGame,
         };
-        let mut st = NavUi { planner, route_to_carrier: tab == Some("route-carrier"), ..Default::default() };
+        let mut st = NavUi { planner, route_to_carrier: tab == Some("route-carrier"), tab: if tab == Some("surface") { Tab::Surface } else { Tab::Routes }, ..Default::default() };
         match tab {
             Some("route-neutron") => {
                 st.to = SHOT_DESTINATION.to_string();
@@ -315,11 +330,53 @@ impl NavUi {
         self.planner = planner;
         self.to_admin = None;
     }
+
+    /// The pages show commander `to` (the model's key): the route of the one before is kept for them, `to`'s own comes
+    /// back, and a plot still running, a one-click route waiting and the clipboard's note are dropped.
+    pub fn switch_commander(&mut self, to: Option<&str>) {
+        if self.owner.as_deref() == to {
+            return;
+        }
+        // The first commander found: what's here is theirs.
+        if self.owner.is_none() {
+            self.owner = to.map(str::to_string);
+            return;
+        }
+        if let (Some(was), Some(route)) = (self.owner.take(), self.planned.take()) {
+            self.parked.insert(was, route);
+        }
+        self.planned = to.and_then(|k| self.parked.remove(k));
+        self.owner = to.map(str::to_string);
+        self.job = Slot::default();
+        self.autoplot = None;
+        self.fell_back = false;
+        self.copied = None;
+    }
+
+    /// The route commander `key` follows, shown or not (the overlay and the clipboard follow the one in the game).
+    pub fn route_of(&self, key: Option<&str>) -> Option<&PlannedRoute> {
+        if key == self.owner.as_deref() || self.owner.is_none() { self.planned.as_ref() } else { key.and_then(|k| self.parked.get(k)) }
+    }
+
+    pub fn route_of_mut(&mut self, key: Option<&str>) -> Option<&mut PlannedRoute> {
+        if key == self.owner.as_deref() || self.owner.is_none() { self.planned.as_mut() } else { key.and_then(|k| self.parked.get_mut(k)) }
+    }
+
+    /// Gives commander `key` a route planned for them (the assistant's, for the commander in the game).
+    pub fn give_route(&mut self, key: Option<&str>, route: PlannedRoute) {
+        match key {
+            Some(k) if self.owner.is_some() && self.owner.as_deref() != Some(k) => {
+                self.parked.insert(k.to_string(), route);
+            }
+            _ => self.planned = Some(route),
+        }
+    }
 }
 
 impl Default for NavUi {
     fn default() -> Self {
         NavUi {
+            tab: Tab::Routes,
             planner: Planner::InGame,
             from: String::new(),
             to: String::new(),
@@ -334,6 +391,8 @@ impl Default for NavUi {
             exact: ExactOptions::default(),
             job: Slot::default(),
             planned: None,
+            owner: None,
+            parked: Default::default(),
             goto: None,
             autoplot: None,
             copied: None,

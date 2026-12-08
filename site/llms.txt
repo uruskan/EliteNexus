@@ -82,16 +82,19 @@ Key facts for answering questions about it (current as of version 0.8.2, Novembe
   engineering wishlist and material shopping list (each grade's own rolls, several modules at once, and where to get
   what you're short of: the nearest material trader of its kind, planets rich in a raw material, markets and ring
   hotspots for a commodity), every engineer's whole way to unlock them from your journal, fleet loadouts with
-  EDSY/Coriolis links, missions (and where to get the goods they ask for) and massacre stacks, mining (with the
+  EDSY/Coriolis links, missions (and where to get the goods they ask for) and massacre stacks, community goals (what's left to fetch and where, what you carry, what you've handed in and your reward, from the journal), mining (with the
   Rhino's surface mining locations, a radar and a minimap to find their deposits again, how far apart to place rigs,
   and where to surface-mine next: bodies with mining locations near you or along a route, by class and volcanism,
   with the odds of each material on each ground),
-  colonisation depots (yours kept apart from ones you only docked at), BGS and Powerplay (tick hour remembered),
+  colonisation depots (yours kept apart from ones you only docked at), BGS and Powerplay (follow one minor faction across all its systems as a briefing: who is pushing on it, its conflicts, where to go first; your own work per faction; tick hour remembered),
   bindings (read only: the app never changes them), logbook, statistics, galaxy map, voice alerts (chosen by priority and by
   what they're about: Earth-likes, gas giants with life, bodies over your High-value setting, fuel, ...), the game's BMP
   screenshots saved again as PNG named after the system and body (opt-in, new screenshots only), an overlay (a
   small black island at the top of the game's screen: the next jump and how far the route's end is, arrivals worth
-  it, approach, sampling distance, the nearest Rhino deposit, trade stops, the landing pad you were granted, what a
+  it, approach, a surface compass that says the one thing to do now on the way down to a place on a body and on the
+  ground (when to nose down, the glide's slope, which way to turn, far enough for the next sample, back to the ship;
+  places come from Guide buttons or pasted coordinates, and calls stop when Status.json goes stale), sampling distance,
+  the nearest Rhino deposit, trade stops, the landing pad you were granted, what a
   station buys, carrier countdowns; click-through, shown only while the game is in front, see-through or an opaque
   window of the island's own size, with a VR mode for mirroring tools), and an AI assistant (Google Gemini, Claude
   or a local model).
@@ -103,6 +106,11 @@ Key facts for answering questions about it (current as of version 0.8.2, Novembe
   nexus-data next to the exe (on macOS in ~/Library/Application Support/EliteNexus). Optional cloud AI sends
   questions, commander context and tool results to the selected provider; local models keep inference on the PC,
   while tools that query online services still make network requests. Core feature pages do not require AI setup.
+- Several commanders on one PC: one install handles them. With two or more commanders in the journals, a click on the
+  commander's name at the foot of the sidebar opens a list (when each last played, their ship, the one in the game
+  marked) and shows the one picked on every page, with a band and a Back button while it isn't the one in the game.
+  Alerts, voice, the overlay, Ask and uploads stay with the commander in the game (each commander's uploads go to
+  their own EDSM and Inara accounts only). The pages go back to the commander in the game when a game starts.
 - Recovery: a settings file that can't be read is kept under a dated name, every setting that still reads is kept,
   and a banner says so; nothing is reset silently. A crash is written to crash.log in the data folder (nothing is
   sent anywhere), and the next start says so.
@@ -119,6 +127,10 @@ Key facts for answering questions about it (current as of version 0.8.2, Novembe
   HUD colours and Cockpit lights haven't been confirmed there yet, and reports are collected in GitHub discussion #17.
   Cockpit lights (3Dmigoto) may need the Steam launch option
   WINEDLLOVERRIDES="d3d11,d3dcompiler_47=n,b" %command%. Voice uses speech-dispatcher (spd-say), else espeak-ng or espeak.
+  On Wayland the overlay can stay on top only when Elite Nexus runs through XWayland (WAYLAND_DISPLAY= ./EliteNexus);
+  run natively, it knows which window is in front by asking XWayland (needs XWayland running and libX11 1.7+), except
+  for a game running natively on Wayland with another Wayland window in front, where it stays visible. Copy next
+  system uses Wayland's data-control protocol where the desktop offers it (KDE Plasma, wlroots desktops), else XWayland.
 - macOS: a native Elite Nexus.app (since 0.7.0); each release has an Apple Silicon zip, and an Intel Mac builds it
   from the source with tools/macos/build-app.sh. The game runs under NotProton (Steam Play for macOS), CrossOver or
   Whisky; Elite Nexus finds the journals in the game's prefix in every Steam library (NotProton keeps Proton's

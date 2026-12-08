@@ -7,8 +7,10 @@ use crate::core::{Core, EventContext, LiveMsg, Phase};
 use crate::secrets;
 use crate::settings::Accounts;
 use crossbeam_channel::Receiver;
-use nexus_uplink::{EdsmCredentials, InaraCredentials, Uplink, UplinkConfig, UplinkStatus, UploadContext};
+use nexus_model::Model;
+use nexus_uplink::{EdsmCredentials, InaraCredentials, KeyService, KnownCommander, Uplink, UplinkConfig, UplinkStatus, UploadContext};
 use nexus_journal::{LineSource, RawEvent};
+use parking_lot::RwLock;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -19,6 +21,27 @@ pub struct SyncService {
     applied: UplinkConfig,
     /// Send the current session's profile to Inara once the journal history is loaded.
     inara_due: bool,
+    /// How many commanders the uplink was last told of (None: not yet, the journals are still being read).
+    told: Option<usize>,
+}
+
+/// The commanders the journals hold, for the uplink to tell whose EDSM account and Inara key is whose.
+/// Each carries what tells two of one name apart on Accounts & sync (when last played, in which ship): never the FID.
+pub fn known_commanders(m: &Model) -> Vec<KnownCommander> {
+    m.commanders
+        .values()
+        .map(|gs| {
+            let mut note = Vec::new();
+            if gs.last_event.0 > 0 {
+                note.push(format!("last played {}", gs.last_event.to_iso().get(..10).unwrap_or_default()));
+            }
+            if let Some(ship) = gs.fleet.current() {
+                note.push(ship.display_name());
+            }
+            KnownCommander::new(&gs.cmdr.name, &gs.cmdr.fid).with_note(note.join(" · "))
+        })
+        .filter(|k| !k.name.is_empty() || !k.fid.is_empty())
+        .collect()
 }
 
 impl SyncService {
@@ -26,24 +49,35 @@ impl SyncService {
         let cfg = config(acc);
         let uplink = Arc::new(Uplink::new(cfg.clone(), data_dir, rt));
         let inara_due = cfg.inara_enabled();
-        let sync = SyncService { uplink: Some(uplink), applied: cfg, inara_due };
+        let mut sync = SyncService { uplink: Some(uplink), applied: cfg, inara_due, told: None };
         sync.attach(core);
         sync
     }
 
     /// No uploads at all (screenshot / replay runs).
     pub fn disabled() -> SyncService {
-        SyncService { uplink: None, applied: UplinkConfig::default(), inara_due: false }
+        SyncService { uplink: None, applied: UplinkConfig::default(), inara_due: false, told: None }
     }
 
-    /// Call every frame: brings the Inara profile up to date when it is due (at start-up and
-    /// when sync is switched on or the key changes) and the journal history has been read.
+    /// Call every frame: once the journal history has been read, tells the uplink which commanders it holds (again
+    /// when one is added), and brings the Inara profile up to date when it is due (at start-up and when sync is
+    /// switched on or the key changes).
     pub fn tick(&mut self, core: &Core) {
-        if !self.inara_due || !matches!(core.status.read().phase, Phase::Live) {
+        let Some(u) = &self.uplink else { return };
+        if !matches!(core.status.read().phase, Phase::Live) {
+            return;
+        }
+        {
+            let m = core.model.read();
+            if self.told != Some(m.commanders.len()) {
+                self.told = Some(m.commanders.len());
+                u.set_commanders(known_commanders(&m));
+            }
+        }
+        if !self.inara_due {
             return;
         }
         self.inara_due = false;
-        let Some(u) = &self.uplink else { return };
         let events = current_session(core);
         if events.is_empty() {
             return;
@@ -59,10 +93,20 @@ impl SyncService {
         }
     }
 
-    /// Follows a (re)started core. The previous forwarder ends when its core stops.
-    pub fn attach(&self, core: &Core) {
+    /// Accounts & sync: `service`'s key uploads for the commander called `cmdr` from now on, or (None) is decided
+    /// again from scratch.
+    pub fn choose_commander(&self, service: KeyService, cmdr: Option<&str>) {
         if let Some(u) = &self.uplink {
-            forward(core.subscribe(), u.clone());
+            u.choose_commander(service, cmdr);
+        }
+    }
+
+    /// Follows a (re)started core. The previous forwarder ends when its core stops.
+    pub fn attach(&mut self, core: &Core) {
+        if let Some(u) = &self.uplink {
+            // A restarted core reads the journals again: tell the uplink once they are.
+            self.told = None;
+            forward(core.subscribe(), core.model.clone(), u.clone());
         }
     }
 
@@ -119,13 +163,23 @@ fn current_session(core: &Core) -> Vec<RawEvent> {
         .collect()
 }
 
-fn forward(rx: Receiver<LiveMsg>, uplink: Arc<Uplink>) {
+fn forward(rx: Receiver<LiveMsg>, model: Arc<RwLock<Model>>, uplink: Arc<Uplink>) {
     let spawned = std::thread::Builder::new().name("nexus-sync".into()).spawn(move || {
+        let mut told = None;
         // Watcher order is preserved (EDSM swaps Cargo/ShipLocker events for their companion files).
         for msg in rx {
+            // Live events come after the history is read: the model holds every commander. The uplink hears of them
+            // before the first event and of a new one before its first event, so it never has to guess (`tick` also
+            // tells it, for when the game isn't running).
+            let n = model.read().commanders.len();
+            if told != Some(n) {
+                told = Some(n);
+                uplink.set_commanders(known_commanders(&model.read()));
+            }
             match msg {
                 LiveMsg::Event(e, c) => uplink.on_event(&e, &upload_context(&c)),
                 LiveMsg::Companion(cmp, c) => uplink.on_companion(&cmp, &upload_context(&c)),
+                LiveMsg::OtherGame(live) => uplink.set_two_games(live),
             }
         }
     });
@@ -200,5 +254,148 @@ mod tests {
         assert!(!config(&acc).any_enabled(), "nothing is sent");
         acc.pause_uploads(false);
         assert!(config(&acc).edsm_enabled() && config(&acc).eddn_enabled() && config(&acc).edastro_enabled());
+    }
+
+    /// Two copies of the game on one PC, through the app's own path (the core reading the journal folder, its model's
+    /// context, this module's forwarder, the uplink with a fake transport). Alt Account's game started first and keeps
+    /// overwriting the shared files; Jameson's journal is the one followed, and the EDSM account and Inara key are
+    /// Jameson's. What reaches EDSM and Inara is Jameson's own, from his journal: his docking with his station, his
+    /// cargo as his journal states it; nothing of Alt Account's cargo, station or name, and no market from the shared
+    /// Market.json goes to EDDN.
+    #[test]
+    fn two_games_upload_only_the_followed_journal() {
+        use nexus_uplink::transport::simulated_response;
+        use nexus_uplink::{HttpResponse, RecordingTransport};
+        use std::io::Write;
+        use std::time::{Duration, Instant};
+        Uplink::use_test_timing();
+        let root = std::env::temp_dir().join(format!("nexus-two-games-{}-{}", std::process::id(), nexus_journal::Timestamp::now().0));
+        let journals = root.join("journals");
+        let data = root.join("data");
+        std::fs::create_dir_all(&journals).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        let file_alt = journals.join("Journal.2026-12-08T100000.01.log");
+        let file_jameson = journals.join("Journal.2026-12-08T100500.01.log");
+        let now = || nexus_journal::Timestamp::now().to_iso();
+        let line = |body: &str| format!("{{ \"timestamp\":\"{}\", {body} }}\n", now());
+        let header = r#""event":"Fileheader", "part":1, "language":"English/UK", "Odyssey":true, "gameversion":"4.4.1.1", "build":"r332841/r0 ""#;
+        let load = |fid: &str, name: &str| format!(r#""event":"LoadGame", "FID":"{fid}", "Commander":"{name}", "Horizons":true, "Odyssey":true, "Ship":"explorer_nx", "ShipID":22, "ShipName":"", "ShipIdent":"", "GameMode":"Solo", "Credits":100, "Loan":0, "language":"English/UK", "gameversion":"4.4.1.1", "build":"r332841/r0 ""#);
+        let alt_location = r#""event":"Location", "Docked":true, "StationName":"Alt Station", "StationType":"Coriolis", "MarketID":222, "StarSystem":"Alt Prime", "SystemAddress":1234567890123, "StarPos":[10.0,20.0,30.0], "Population":0"#;
+        let jameson_location = r#""event":"Location", "Docked":false, "StarSystem":"Synuefe BR-L c24-23", "SystemAddress":6406446944978, "StarPos":[220.96875,-124.8125,-12.59375], "Population":0"#;
+        std::fs::write(&file_alt, [line(header), line(&load("F2", "Alt Account")), line(alt_location)].concat()).unwrap();
+        std::fs::write(&file_jameson, [line(header), line(&load("F1", "Jameson")), line(jameson_location)].concat()).unwrap();
+        let append = |path: &std::path::Path, text: String| {
+            std::fs::OpenOptions::new().append(true).open(path).unwrap().write_all(text.as_bytes()).unwrap();
+        };
+
+        // Inara names the key's commander Jameson; everything else answers as the services do.
+        let transport = RecordingTransport::new(|r| {
+            if r.url != nexus_uplink::inara::API_URL {
+                return simulated_response(r);
+            }
+            let sent: serde_json::Value = serde_json::from_str(&r.body_text()).unwrap_or_default();
+            let events: Vec<serde_json::Value> = sent["events"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .iter()
+                .map(|e| match e["eventName"].as_str() {
+                    Some("getCommanderProfile") => serde_json::json!({"eventStatus": 200, "eventData": {"userName": "Test", "commanderName": "Jameson"}}),
+                    _ => serde_json::json!({"eventStatus": 200}),
+                })
+                .collect();
+            Ok(HttpResponse::new(200, serde_json::json!({"header": {"eventStatus": 200}, "events": events}).to_string()))
+        });
+        let cfg = UplinkConfig {
+            eddn: true,
+            eddn_test_mode: true,
+            edsm: Some(EdsmCredentials { commander_name: "Jameson".into(), api_key: "edsm-key".into() }),
+            inara: Some(InaraCredentials { api_key: "inara-key".into() }),
+            ..UplinkConfig::default()
+        };
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        let uplink = Arc::new(Uplink::with_transport(cfg, &data, rt.handle(), transport.clone()));
+        let core = Core::start(Some(journals.clone()), || {}, None, Default::default(), Default::default());
+        let until = |what: &str, secs: u64, ok: &dyn Fn() -> bool| {
+            let end = Instant::now() + Duration::from_secs(secs);
+            while !ok() {
+                assert!(Instant::now() < end, "timed out waiting for {what}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+        until("the journals to be read", 30, &|| matches!(core.status.read().phase, Phase::Live));
+        forward(core.subscribe(), core.model.clone(), uplink.clone());
+
+        // Alt Account's game is still writing: its journal grows. The watcher's first look only notes the sizes, and when
+        // that look comes isn't known here: the game writes a line every so often until it is seen.
+        let end = Instant::now() + Duration::from_secs(60);
+        while !uplink.status().two_games {
+            assert!(Instant::now() < end, "timed out waiting for the second game to be seen");
+            append(&file_alt, line(r#""event":"Music", "MusicTrack":"Exploration""#));
+            let look = Instant::now() + Duration::from_millis(1500);
+            while !uplink.status().two_games && Instant::now() < look {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        until("the core to say so", 60, &|| core.status.read().other_game);
+
+        // Jameson docks; Alt Account's game then writes Status.json (in supercruise: not docked), Cargo.json (its own
+        // hold) and Market.json (its own station) between Jameson's lines.
+        append(&file_jameson, line(r#""event":"Docked", "StationName":"Jameson Station", "StationType":"Coriolis", "StarSystem":"Synuefe BR-L c24-23", "SystemAddress":6406446944978, "MarketID":111, "StationEconomies":[], "DistFromStarLS":10.0"#));
+        std::thread::sleep(Duration::from_millis(300));
+        let t = now();
+        std::fs::write(journals.join("Status.json"), format!(r#"{{ "timestamp":"{t}", "event":"Status", "Flags":16, "Flags2":0, "Balance":99999999 }}"#)).unwrap();
+        std::fs::write(journals.join("Cargo.json"), format!(r#"{{ "timestamp":"{t}", "event":"Cargo", "Vessel":"Ship", "Count":50, "Inventory":[ {{ "Name":"painite", "Count":50, "Stolen":0 }} ] }}"#)).unwrap();
+        append(&file_jameson, format!("{{ \"timestamp\":\"{t}\", \"event\":\"Cargo\", \"Vessel\":\"Ship\", \"Count\":3 }}\n"));
+        std::thread::sleep(Duration::from_millis(300));
+        let t = now();
+        std::fs::write(journals.join("Market.json"), format!(r#"{{ "timestamp":"{t}", "event":"Market", "MarketID":222, "StationName":"Alt Station", "StarSystem":"Alt Prime", "Items":[ {{ "id":1, "Name":"$painite_name;", "Category":"$MARKET_category_minerals;", "BuyPrice":0, "SellPrice":300000, "MeanPrice":250000, "StockBracket":0, "DemandBracket":3, "Stock":0, "Demand":500, "Consumer":true, "Producer":false, "Rare":false }} ] }}"#)).unwrap();
+        append(&file_alt, format!("{{ \"timestamp\":\"{t}\", \"event\":\"Market\", \"MarketID\":222, \"StationName\":\"Alt Station\", \"StarSystem\":\"Alt Prime\" }}\n"));
+        append(&file_jameson, line(r#""event":"MarketBuy", "MarketID":111, "Type":"gold", "Count":3, "BuyPrice":9000, "TotalCost":27000"#));
+        std::thread::sleep(Duration::from_millis(600));
+        uplink.flush();
+        let posts = |url: &str| transport.requests().into_iter().filter(|r| r.url == url).collect::<Vec<_>>();
+        let edsm_events = || -> Vec<serde_json::Value> {
+            posts(nexus_uplink::edsm::JOURNAL_URL)
+                .iter()
+                .flat_map(|p| {
+                    let f = nexus_uplink::json::form_urldecode(&p.body_text());
+                    let msg = f.iter().find(|(k, _)| k == "message").map(|(_, v)| v.clone()).unwrap_or_default();
+                    serde_json::from_str::<Vec<serde_json::Value>>(&msg).unwrap_or_default()
+                })
+                .collect()
+        };
+        // Positive waits on what must arrive; the queues keep their order, so once the MarketBuy (Jameson's last line)
+        // is out, his Docked and Cargo before it are too.
+        until("EDSM to get the MarketBuy", 60, &|| edsm_events().iter().any(|e| e["event"] == "MarketBuy"));
+        until("Inara to get the docking", 60, &|| posts(nexus_uplink::inara::API_URL).iter().any(|p| p.body_text().contains("addCommanderTravelDock")));
+        // Then a moment for anything that must not go (the other game's) to show if it would.
+        std::thread::sleep(Duration::from_millis(500));
+        uplink.flush();
+        std::thread::sleep(Duration::from_millis(500));
+
+        // EDSM: Jameson's own events, with his station from his journal (Status.json said "not docked").
+        let edsm = edsm_events();
+        let event = |name: &str| edsm.iter().find(|e| e["event"] == name).cloned().unwrap_or_else(|| panic!("no {name} in {edsm:?}"));
+        let buy = event("MarketBuy");
+        assert_eq!(buy["_stationName"], "Jameson Station", "{buy}");
+        assert_eq!(buy["_marketId"], 111, "{buy}");
+        let cargo = event("Cargo");
+        assert_eq!(cargo["Count"], 3, "Jameson's cargo as his journal says: {cargo}");
+        assert!(cargo.get("Inventory").is_none(), "not the shared Cargo.json: {cargo}");
+        assert_eq!(event("Docked")["StationName"], "Jameson Station");
+        // Inara: Jameson's batch, his docking.
+        let inara: Vec<String> = posts(nexus_uplink::inara::API_URL).iter().map(|p| p.body_text()).collect();
+        assert!(inara.iter().any(|b| b.contains("addCommanderTravelDock") && b.contains("Jameson Station") && b.contains("\"commanderName\":\"Jameson\"")), "{inara:?}");
+        // Nothing of the other game's, anywhere.
+        let everything: Vec<String> = transport.requests().iter().map(|r| r.body_text()).collect();
+        for body in &everything {
+            for other in ["Alt Account", "Alt Station", "painite", "99999999"] {
+                assert!(!body.contains(other), "{other} went out: {body}");
+            }
+        }
+        assert!(posts(nexus_uplink::eddn::UPLOAD_URL).iter().all(|p| !p.body_text().contains("commodity")), "no market from the shared Market.json");
+        drop(core);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

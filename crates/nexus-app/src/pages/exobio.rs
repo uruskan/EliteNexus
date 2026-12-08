@@ -152,6 +152,16 @@ const VALUE: Role = role::BODY.semibold().tabular();
 const BONUS_TIP: &str = "Includes the first-logged bonus (5× total)";
 
 impl ExobioUi {
+    /// Another commander is shown: a Clear list waiting for its second click was for the one before's list, and the
+    /// planets found were found around them.
+    pub fn forget_commander(&mut self) {
+        self.confirm_clear = false;
+        self.job = Slot::default();
+        self.searched = None;
+        self.results_for = None;
+        self.known.job = Slot::default();
+    }
+
     /// Opens on `tab` ("untouched" or "known": Find planets with that strategy; "clear-unsold": This system, with the
     /// unsold list's Clear list asking to confirm); `autorun` starts its search on the first frame (screenshot runs).
     pub fn new(tab: Option<&str>, autorun: bool) -> Self {
@@ -972,6 +982,18 @@ fn sampling(ui: &mut Ui, cur: &SampleInProgress, pos: Option<(f64, f64)>, radius
         }
         Some(_) => widgets::meter(ui, "Nearest sample", &format!("{nearest:.0} m · OK to sample"), 1.0, None),
         None => widgets::kv_line(ui, "Nearest sample", role::SECONDARY.semibold().with_color(pal::TEXT).text(format!("{nearest:.0} m"))),
+    }
+    // The surface compass: the overlay calls the way to where the next sample counts, and the way back to the ship
+    // after the third.
+    if range.is_some() && cur.stage < 3 {
+        widgets::block_gap(ui);
+        let resp = widgets::button(ui, "Guide to the next sample").on_hover_text("The overlay calls the way to where the next sample counts: far enough from every sample taken. After the third, it calls the way back to your ship.");
+        if resp.clicked() {
+            use nexus_model::compass::plan::{Place, Rule, Stop};
+            let place = Place { name: format!("{}, next sample", cur.species), from: "Far enough from the samples taken".into(), added: nexus_journal::Timestamp::now().0, ..Place::default() };
+            let stop = Stop { rule: Some(Rule::Samples { species: cur.species.clone() }), ..Stop::at(place) };
+            crate::compass::request(ui.ctx(), crate::compass::GuideRequest { body: cur.body_name.clone(), system_address: Some(cur.system_address), stop });
+        }
     }
     widgets::block_gap(ui);
     radar(ui, cur, p, rad, heading.unwrap_or(0.0), range.unwrap_or(100.0));

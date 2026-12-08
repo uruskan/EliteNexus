@@ -67,19 +67,29 @@ pub enum Topic {
     Docking,
     NextCopied,
     RouteReady,
+    /// The surface compass's call changed (raised by the app from Status.json, not the journal). Off until switched on.
+    CompassCall,
     HullCritical,
     Destroyed,
     BeingInterdicted,
     Interdicted,
     Overheating,
+    /// Bounties and bonds aboard reach twice the rebuy while a community goal runs.
+    CgVouchers,
     Motherlode,
     RichAsteroid,
     MiningSite,
     MassacreDone,
     ObjectiveDone,
+    /// A community goal ends within the hour with what it counts still aboard (raised by the app's clock).
+    CgEnding,
+    /// Arriving within a jump of a community goal's reward still to collect.
+    CgReward,
     CarrierJump,
     PriceAlert,
     Promotion,
+    /// The whole EDDN stream fell silent, or came back (raised by the app, not the journal).
+    EddnQuiet,
     /// Not raised from the journal (a sample in a screenshot run): follows Speak from priority alone.
     Other,
 }
@@ -100,7 +110,8 @@ pub struct TopicInfo {
     pub priority: (Priority, Priority),
     /// Its alerts have words to speak. Those that don't (shown on screen only) aren't listed in Speak these.
     pub spoken: bool,
-    /// Spoken unless the commander switched it off. Every topic is, so that no one's voice changed when the list came.
+    /// Spoken unless the commander switched it off. Every topic that came before the list is, so that no one's voice
+    /// changed when it came; the surface compass's calls start off.
     pub default: bool,
 }
 
@@ -131,19 +142,24 @@ pub const TOPICS: &[TopicInfo] = &[
     t(Topic::Docking, "navigation.docking", K::Navigation, "Docking granted or denied", "", (Normal, Normal), false),
     t(Topic::NextCopied, "navigation.next_copied", K::Navigation, "Next system copied", "", (Low, Low), false),
     t(Topic::RouteReady, "navigation.route_ready", K::Navigation, "Route ready", "", (Low, Low), false),
+    TopicInfo { default: false, ..t(Topic::CompassCall, "navigation.compass_call", K::Navigation, "Surface compass calls", "Each new call of the surface compass while it guides you to a place on a body (Navigation › Surface): \u{201c}Hold level. Nose down in 10 seconds.\u{201d} \u{201c}Steeper. Aim 30 degrees down.\u{201d} Off until you switch it on.", (Normal, Normal), true) },
     t(Topic::HullCritical, "combat.hull_critical", K::Combat, "Hull critical", "The hull falls to a critical level: \u{201c}Warning. Hull integrity critical.\u{201d}", (Critical, Critical), true),
     t(Topic::BeingInterdicted, "combat.being_interdicted", K::Combat, "Interdiction attempt", "Someone starts to pull you out of supercruise: \u{201c}Interdiction attempt.\u{201d}", (High, High), true),
     t(Topic::Destroyed, "combat.destroyed", K::Combat, "Ship destroyed", "", (Critical, Critical), false),
     t(Topic::Interdicted, "combat.interdicted", K::Combat, "Interdiction", "", (High, High), false),
     t(Topic::Overheating, "combat.overheating", K::Combat, "Overheating", "", (Normal, Normal), false),
+    t(Topic::CgVouchers, "combat.cg_vouchers", K::Combat, "Community goal: bounties at risk", "While a community goal runs, the bounties and combat bonds you carry reach twice your rebuy, once until you hand them in: \u{201c}You are carrying 8.6 million credits in bounties and bonds, twice your rebuy.\u{201d}", (High, High), true),
     t(Topic::Motherlode, "mining.motherlode", K::Mining, "Motherlode", "A prospector finds a core: \u{201c}Motherlode detected. Void Opal.\u{201d}", (High, High), true),
     t(Topic::RichAsteroid, "mining.rich_asteroid", K::Mining, "Rich asteroid", "A prospector finds a rich share of a valuable material: \u{201c}Platinum, 42 percent.\u{201d}", (Normal, Normal), true),
     t(Topic::MiningSite, "mining.site", K::Mining, "Back at a mining location", "Arriving where you've mined before: \u{201c}Mining location 2. You refined 120 tonnes here before.\u{201d}", (Low, Low), true),
     t(Topic::MassacreDone, "missions.massacre_done", K::Missions, "Massacre mission complete", "Enough kills for a massacre mission: \u{201c}Massacre mission complete.\u{201d}", (High, High), true),
     t(Topic::ObjectiveDone, "missions.objective_done", K::Missions, "Mission objective complete", "", (Normal, Normal), false),
+    t(Topic::CgEnding, "missions.cg_ending", K::Missions, "Community goal ends with it aboard", "A goal you signed up to ends within the hour and what it counts is still aboard: \u{201c}The goal ends in 38 minutes and your hold is full. Marlowe Dock is 9 minutes away.\u{201d}", (High, High), true),
+    t(Topic::CgReward, "missions.cg_reward", K::Missions, "Community goal reward waiting", "Arriving within a jump of a goal's reward you haven't collected, once a session: \u{201c}Your community goal reward, 12.4 million credits, is waiting at Marlowe Dock, one jump from here.\u{201d}", (Normal, Normal), true),
     t(Topic::PriceAlert, "trade.price_alert", K::Trade, "Price alerts", "A market matches one of your price alerts (Market › Price alerts): \u{201c}Tritium sells for 52 thousand credits at Hub, 12 light years away.\u{201d}", (High, High), true),
     t(Topic::CarrierJump, "carrier.jump", K::Carrier, "Carrier jump scheduled", "", (Normal, Normal), false),
     t(Topic::Promotion, "commander.promotion", K::Commander, "Promotion", "A new rank: \u{201c}Congratulations commander. Exploration rank: Pioneer.\u{201d}", (Normal, Normal), true),
+    t(Topic::EddnQuiet, "system.eddn_quiet", K::System, "EDDN goes quiet or comes back", "Nothing at all has come from the live market feed for two minutes (the game's servers or EDDN may be down), and when it starts again: \u{201c}EDDN has gone quiet.\u{201d} \u{201c}EDDN is back.\u{201d}", (Low, Low), true),
 ];
 
 impl Topic {
@@ -274,7 +290,8 @@ mod tests {
             assert_eq!(group, i.kind.label().to_ascii_lowercase(), "{}", i.key);
             assert_eq!(i.spoken, !i.says.is_empty(), "{}", i.key);
             assert!(i.priority.0 <= i.priority.1, "{}", i.key);
-            assert!(i.default, "{}: every topic spoke before the list came", i.key);
+            // Every topic spoke before the list came; the compass came after it, and talks a lot, so it starts off.
+            assert!(i.default || i.topic == Topic::CompassCall, "{}: every topic spoke before the list came", i.key);
         }
         assert_eq!(TOPICS.len(), Topic::Other as usize, "every topic but Other has its row");
         assert!(Topic::Other.info().is_none());

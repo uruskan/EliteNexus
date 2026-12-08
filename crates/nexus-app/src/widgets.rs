@@ -1251,7 +1251,6 @@ fn closable_banner(ui: &mut Ui, key: &str, title: &str, detail: &str, gap: f32, 
 /// the caller keeps showing it (the work runs) a small sign stays in its place, its words in full in a tooltip and a
 /// click bringing the banner back; once the caller stops showing it, nothing is left. Closed stays closed across starts,
 /// as [`info_banner`].
-#[allow(dead_code)] // No work on main needs it yet; the price index's banner will (the kit shows it).
 pub fn progress_banner(ui: &mut Ui, key: &str, title: &str, detail: &str) {
     progress_impl(ui, key, title, detail, None, Sign::Working);
 }
@@ -5218,6 +5217,106 @@ pub fn status_dot(ui: &mut Ui, dot: Color32, word: &str) -> Response {
 }
 
 // ---------------------------------------------------------------------------------------------
+// The road: one thing on its way through stops (Community goals: out there, aboard, handed in, yours)
+
+/// One stop of a [`road`]: its name ("Aboard"), what it is ("not counted yet") and how it stands.
+#[derive(Clone, Copy, Debug)]
+pub struct Stop<'a> {
+    pub title: &'a str,
+    pub caption: &'a str,
+    /// Something waits here for the commander: the stop is drawn on `ACCENT_BG` with an accent rim, its dot filled
+    /// orange. At most one stop of a road waits.
+    pub waiting: bool,
+    /// Something is at this stop (a dot filled `QUIET_MARK`; hollow when nothing is).
+    pub holds: bool,
+}
+
+/// The stop on `ACCENT_BG` with its rim; the others on `FIELD`.
+fn stop_frame(waiting: bool) -> Frame {
+    let frame = Frame::new().corner_radius(corner::CALLOUT).inner_margin(Margin::same(space::S16 as i8));
+    if waiting { frame.fill(pal::ACCENT_BG).stroke(Stroke::new(1.0, pal::ACCENT)) } else { frame.fill(pal::FIELD) }
+}
+
+/// A road: `stops` side by side in equal tiles as tall as the tallest (all in a row down to `min_width` each, then
+/// two rows, then one under another), each headed by its dot, name and what it is, a hairline and an arrow to the next. `add` draws stop
+/// `i`'s content; [`card_bottom`] puts a block at a tile's bottom. Inside a card.
+pub fn road(ui: &mut Ui, stops: &[Stop<'_>], min_width: f32, mut add: impl FnMut(&mut Ui, usize)) {
+    // All in a row, else half (two rows of two), else one under another: never three and one.
+    let avail = ui.available_width();
+    let n = stops.len().max(1);
+    let fits = |cols: usize| (avail - GAP * (cols as f32 - 1.0)) / cols as f32 >= min_width;
+    let cols = [n, n.div_ceil(2), 1].into_iter().find(|c| fits(*c)).unwrap_or(1);
+    let width = (avail - GAP * (cols as f32 - 1.0)) / cols as f32;
+    let spans = (0..cols).map(|c| (c as f32 * (width + GAP), width)).collect();
+    cards_in(ui, spans, |c| {
+        for (i, s) in stops.iter().enumerate() {
+            let last = i + 1 == stops.len();
+            c.add(|ui| {
+                framed(ui, stop_frame(s.waiting), |ui| {
+                    stop_head(ui, s, !last);
+                    ui.add_space(space::S12);
+                    add(ui, i);
+                });
+            });
+        }
+    });
+}
+
+/// A stop's head: the dot, the name in `TEXT` SemiBold, what it is in `DIM`, then a hairline to an arrow when another
+/// stop follows.
+fn stop_head(ui: &mut Ui, s: &Stop<'_>, arrow: bool) {
+    let r = role::SECONDARY;
+    let h = r.line;
+    let w = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let p = ui.painter();
+    let c = Pos2::new(rect.left() + 4.5, rect.center().y);
+    match (s.waiting, s.holds) {
+        (true, _) => p.circle_filled(c, 4.5, pal::ACCENT),
+        (false, true) => p.circle_filled(c, 4.5, pal::QUIET_MARK),
+        (false, false) => p.circle_stroke(c, 4.0, Stroke::new(1.5, pal::QUIET_MARK)),
+    };
+    let mut x = rect.left() + 9.0 + space::S8;
+    let title = p.layout_no_wrap(s.title.to_owned(), r.semibold().font(), pal::TEXT);
+    let tw = title.size().x;
+    p.galley(Pos2::new(x, rect.center().y - title.size().y / 2.0), title, pal::TEXT);
+    x += tw + 6.0;
+    let room = (rect.right() - x - if arrow { 40.0 } else { 0.0 }).max(0.0);
+    let caption = truncated(p, s.caption, r.font(), pal::DIM, room);
+    let cw = caption.size().x;
+    p.galley(Pos2::new(x, rect.center().y - caption.size().y / 2.0), caption, pal::DIM);
+    x += cw;
+    if arrow {
+        let ink = if s.waiting { pal::ACCENT } else { pal::QUIET_MARK };
+        let end = rect.right() - 14.0;
+        if end - x > 24.0 {
+            p.hline((x + 10.0)..=(end - 4.0), rect.center().y, Stroke::new(1.0, if s.waiting { pal::ACCENT } else { pal::SEPARATOR }));
+        }
+        p.text(Pos2::new(rect.right(), rect.center().y), Align2::RIGHT_CENTER, egui_phosphor::regular::ARROW_RIGHT, FontId::proportional(14.0), ink);
+    }
+}
+
+/// A call on a list of what could go wrong or what is coming (Community goals' pit wall): a 36-pt [`icon_tile`], a
+/// title in `TEXT` SemiBold and a paragraph in `DIM` beside it. `ink` is `TEXT`, or `WARN` / `BAD` for a call that
+/// needs the commander. Hairlines between calls are the caller's ([`hairline`]).
+pub fn call(ui: &mut Ui, icon: &str, ink: Color32, title: &str, text: &str) {
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = space::S12;
+        icon_tile(ui, icon, 36.0, ink);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.add(egui::Label::new(role::SECONDARY.semibold().with_color(pal::TEXT).paragraph(title)).wrap());
+            if !text.is_empty() {
+                ui.add(egui::Label::new(role::SECONDARY.paragraph(text)).wrap());
+            }
+        });
+    });
+}
+
+// ---------------------------------------------------------------------------------------------
 // Formatting
 
 pub fn credits(v: i64) -> String {
@@ -5492,6 +5591,53 @@ pub mod island {
         p.rect_filled(rect, CornerRadius::same((size.y / 2.0).ceil().min(255.0) as u8), fill);
         p.galley(rect.min + Vec2::new(9.0 * k, 3.0 * k), g, col);
         size.x
+    }
+
+    /// A step of the surface compass's trip, `left` its left edge (vertically centred there): done ones dimmed with a
+    /// tick, the one now white with black words, the ones to come on the track's grey. With `paint` false it's only
+    /// measured. Returns its width.
+    pub fn step_chip(p: &Painter, left: Pos2, text: &str, state: StepLook, k: f32, min: f32, paint: bool) -> f32 {
+        let (fill, col) = match state {
+            StepLook::Done => (Color32::from_rgb(20, 20, 20), pal::ISLAND_DIM),
+            StepLook::Now => (Color32::WHITE, Color32::BLACK),
+            StepLook::Later => (pal::ISLAND_TRACK, Color32::WHITE),
+        };
+        let font = display(13.0_f32.max(min) * k);
+        let g = p.layout_no_wrap(text.to_owned(), font.clone(), col);
+        let tick = if state == StepLook::Done { 14.0 * k } else { 0.0 };
+        let size = Vec2::new(g.size().x + tick + 22.0 * k, g.size().y + 6.0 * k);
+        if paint {
+            let rect = Rect::from_min_size(Pos2::new(left.x, left.y - size.y / 2.0), size);
+            p.rect_filled(rect, CornerRadius::same((size.y / 2.0).ceil().min(255.0) as u8), fill);
+            if state == StepLook::Done {
+                let c = Pos2::new(rect.left() + 11.0 * k + 4.0 * k, rect.center().y);
+                p.add(Shape::line(vec![c + Vec2::new(-4.0, 0.5) * k, c + Vec2::new(-1.2, 3.2) * k, c + Vec2::new(4.0, -3.0) * k], Stroke::new(1.5 * k, col)));
+            }
+            p.galley(Pos2::new(rect.left() + 11.0 * k + tick, rect.center().y - g.size().y / 2.0), g, col);
+        }
+        size.x
+    }
+
+    /// A countdown in a disc of radius `r`: the seconds left in the middle, an orange arc for what's left of `of`.
+    pub fn countdown(p: &Painter, c: Pos2, r: f32, secs: u16, of: u16, k: f32) {
+        let w = 3.4 * k;
+        let ring = r - 4.0 * k;
+        p.circle_stroke(c, ring, Stroke::new(w, pal::ISLAND_TRACK));
+        let f = (f32::from(secs.min(of)) / f32::from(of.max(1))).clamp(0.0, 1.0);
+        if f > 0.0 {
+            let n = (48.0 * f).ceil().max(2.0) as usize;
+            let arc = (0..=n).map(|i| c + Vec2::angled(-std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * f * i as f32 / n as f32) * ring).collect();
+            p.add(Shape::line(arc, Stroke::new(w, pal::ACCENT)));
+        }
+        p.text(c, Align2::CENTER_CENTER, secs.to_string(), bold(15.0 * k), Color32::WHITE);
+    }
+
+    /// A step's look in the row of steps.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum StepLook {
+        Done,
+        Now,
+        Later,
     }
 
     /// The island's black shape with its hairline; over the game, a soft shadow under it.

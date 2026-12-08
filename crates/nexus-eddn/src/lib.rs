@@ -8,6 +8,8 @@
 //!   [`EddnStats`] and hands [`nexus_galaxy::Ingest`] items to the database writer (never blocking on I/O).
 //! * Watchdog: no message for 2 minutes (normal traffic is several per second) -> drop the socket and
 //!   reconnect with exponential backoff (5 s -> 60 s).
+//! * A fresh connection that still carries nothing for [`QUIET_AFTER_MS`] is [`FeedState::Quiet`]: the whole stream
+//!   is silent (the game's servers or EDDN itself down; the subscriber can't tell which).
 //!
 //! ```no_run
 //! let rt = tokio::runtime::Runtime::new().unwrap();
@@ -21,7 +23,7 @@ mod decode;
 mod dedupe;
 mod stats;
 
-pub use stats::{EddnStats, EddnStatsSnapshot, Headline};
+pub use stats::{Counters, EddnStats, EddnStatsSnapshot, FRESH_SILENT_MS, FeedState, Headline, QUIET_AFTER_MS, feed_state};
 
 use crossbeam_channel::TrySendError;
 use nexus_galaxy::GalaxyDb;
@@ -185,6 +187,7 @@ async fn socket_loop(
             Ok(Err(e)) => {
                 tracing::warn!(error = %e, retry_in = ?backoff, "EDDN connect failed");
                 stats.set_error(format!("connect: {e}"));
+                stats.broken();
                 if sleep_or_stop(backoff, &mut stop).await {
                     break;
                 }
@@ -194,6 +197,7 @@ async fn socket_loop(
             Err(_) => {
                 tracing::warn!(retry_in = ?backoff, "EDDN connect timed out");
                 stats.set_error("connect: timed out");
+                stats.broken();
                 if sleep_or_stop(backoff, &mut stop).await {
                     break;
                 }
@@ -215,6 +219,7 @@ async fn socket_loop(
             match next {
                 Ok(Ok(msg)) => {
                     received = true;
+                    stats.frame(stats::now_ms());
                     for frame in msg.iter() {
                         match frames.try_send(frame.to_vec()) {
                             Ok(()) => {}
@@ -229,11 +234,13 @@ async fn socket_loop(
                 Ok(Err(e)) => {
                     tracing::warn!(error = %e, "EDDN receive failed; reconnecting");
                     stats.set_error(format!("receive: {e}"));
+                    stats.broken();
                     break;
                 }
                 Err(_) => {
                     tracing::warn!(after = ?cfg.watchdog, "no EDDN traffic; reconnecting");
                     stats.set_error("watchdog: no traffic");
+                    stats.silent_drop();
                     break;
                 }
             }

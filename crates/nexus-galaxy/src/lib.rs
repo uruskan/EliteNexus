@@ -36,6 +36,8 @@ mod conflicts;
 mod convert;
 mod deals;
 mod error;
+pub mod faction;
+mod following;
 mod index;
 mod model;
 mod names;
@@ -51,6 +53,7 @@ mod writer;
 pub use commodities::normalize_symbol;
 pub use convert::{eddn_schema_name, journal_line_useful};
 pub use error::{GalaxyError, Result};
+pub use faction::{FactionConflict, FactionHit, FactionOverview, FactionQuery, FactionStanding, FactionSystem, tick_day};
 pub use model::*;
 pub use names::clean_station_name;
 pub use services::{MaterialTrader, Services, TechBroker};
@@ -251,6 +254,31 @@ impl GalaxyDb {
         let n = items.len();
         self.ingest_many(items);
         n
+    }
+
+    /// Follows minor factions (BGS & Powerplay › Faction), replacing the set followed before: from now on every report
+    /// of a system holding one of them (any case) keeps each of its factions' influence and its conflicts' days won at
+    /// the report's tick day, the last report of each day, for 400 days ([`FactionStanding::history`]). Systems without
+    /// a followed faction keep nothing. A name not followed before gets what's stored now: each of its systems' last
+    /// report, at that report's own tick day. The set lives as long as the writer, so call this at every start (again
+    /// changes nothing kept already); it only queues a message.
+    pub fn follow_factions(&self, names: Vec<String>, tick_hour_utc: u32) {
+        if self.send(WriterMsg::Follow(names, tick_hour_utc)).is_err() {
+            tracing::warn!("galaxy writer stopped; not following factions");
+        }
+    }
+
+    /// Factions whose name holds `text` (any case), in the most systems first, with how many of them each controls.
+    /// One pass over the faction name index: about a tenth of a second on a database of a million faction rows, the
+    /// same for any text, so run it off the UI thread.
+    pub fn faction_search(&self, text: &str, limit: usize) -> Result<Vec<FactionHit>> {
+        following::search(&*self.inner.pool.get()?, text, limit)
+    }
+
+    /// One faction in every system it is in, nearest first, with every faction there, its conflicts and what each kept
+    /// tick day said (see [`FactionOverview`]). The name is matched as stored, or without case when it isn't.
+    pub fn faction_overview(&self, q: &FactionQuery) -> Result<FactionOverview> {
+        following::overview(&*self.inner.pool.get()?, q)
     }
 
     /// Blocks until everything queued before this call is committed.

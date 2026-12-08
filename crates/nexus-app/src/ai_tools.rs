@@ -238,8 +238,47 @@ impl NexusTools {
         me.pos.map(|p| (p, me.system.clone())).ok_or_else(|| "The commander's position is not known yet.".to_string())
     }
 
-    fn commander(&self) -> Result<Value, String> {
+    fn community_goals(&self) -> Result<Value, String> {
+        use nexus_model::community_goals::{aboard, Stage};
         let model = self.model.read();
+        let gs: &GameState = model.active().ok_or("No commander loaded yet.")?;
+        let now = nexus_journal::Timestamp::now();
+        let cg = &gs.community_goals;
+        let goal = |g: &nexus_model::community_goals::Goal| {
+            let asks = g.asks.as_ref().map(|(a, _)| a);
+            let last = g.last();
+            json!({
+                "title": g.title, "system": g.system, "station": g.station,
+                "ends": g.expiry.map(|e| e.to_iso()), "minutes_left": g.secs_left(now).map(|s| s / 60),
+                "stage": match g.stage(now) { Stage::Running => "running", Stage::Waiting => "ended, reward to collect", Stage::Done => "done" },
+                "asks_for": asks.map(|a| a.words().to_string()),
+                "asks_for_sure": g.asks.as_ref().map(|(_, sure)| *sure),
+                "aboard_that_counts": asks.map(|a| aboard(a, |s| gs.inventory.cargo.count(s), &cg.vouchers, gs.exploration.unsold_value())),
+                "hand_ins": g.hand_in_count(),
+                "handed_in_since_last_reading": g.since_reading(),
+                "your_contribution_now": g.contributed(),
+                "last_reading": last.map(|r| json!({
+                    "read_minutes_ago": (now.0 - r.ts.0) / 60,
+                    "goal_total": r.total, "your_contribution": r.contribution, "contributors": r.contributors,
+                    "your_band": r.band_words(), "times_the_average_contribution": r.times_average().map(|x| (x * 100.0).round() / 100.0),
+                    "tier": r.tier, "tiers": r.tiers, "reward_if_it_ended_now_cr": r.bonus, "complete": r.complete,
+                })),
+                "round_trip_minutes": g.lap_average(6).map(|(s, n)| json!({ "average": s / 60, "over_laps": n })),
+                "reward_collected": g.reward.map(|(ts, cr)| json!({ "when": ts.to_iso(), "credits": cr })),
+            })
+        };
+        let running: Vec<Value> = cg.running(now).into_iter().map(goal).collect();
+        let waiting: Vec<Value> = cg.waiting(now).into_iter().map(goal).collect();
+        Ok(json!({
+            "running": running,
+            "ended_reward_waiting": waiting,
+            "earlier_goals": cg.earlier(now).len(),
+            "vouchers_aboard_cr": { "bounties": cg.vouchers.bounty_total(), "combat_bonds": cg.vouchers.bond_total() },
+            "notes": "From the journal only: the game writes a goal's board (total, contribution, band, tier) now and then, so last_reading is as old as it says; handed_in_since_last_reading (and your_contribution_now, the reading plus it) is counted from the commander's own hand-ins since. The journal never names what a goal asks for (asks_for is learned from hand-ins) nor its tier thresholds, and lists only goals the commander joined. The Community goals page shows the same, with sellers near the goal.",
+        }))
+    }
+
+    fn commander(&self) -> Result<Value, String> {        let model = self.model.read();
         let gs: &GameState = model.active().ok_or("No commander loaded yet.")?;
         let loc = &gs.location;
         let ship = gs.fleet.current();
@@ -1916,8 +1955,7 @@ pub static TOOLS: &[Tool] = &[
         run: |t, _| t.commander(),
     },
     Tool {
-        name: "find_commodity",
-        title: "Where to buy or sell a commodity",
+        name: "find_commodity",        title: "Where to buy or sell a commodity",
         description: "Where to buy or sell one commodity near a system, from the live market database (EDDN, refreshed in real time). Results respect the ship's landing pad size.",
         params: || {
             schema(
@@ -2482,6 +2520,19 @@ pub static TOOLS: &[Tool] = &[
         online: false,
         run: NexusTools::shopping_trip,
     },
+    Tool {
+        name: "community_goals",
+        title: "Your community goals",
+        description: "The commander's community goals from the journal: time left, what they carry that counts, contribution, band, tier, reward, round trips, rewards to collect.",
+        params: || schema(json!({}), &[]),
+        working: "Checking your community goals…",
+        noun: "your community goals",
+        read_only: true,
+        ask: true,
+        mcp: true,
+        online: false,
+        run: |t, _| t.community_goals(),
+    },
 ];
 
 /// One line about the commander for each question (location, ship, credits, date).
@@ -2546,8 +2597,30 @@ mod tests {
     }
 
     #[test]
-    fn tools_answer_from_the_commanders_data() {
-        let t = TempDb::new("ai-tools");
+    fn community_goals_tool_reads_the_goal() {
+        let (m, _) = crate::pages::community_goals::sample_model("trade", nexus_journal::Timestamp::now());
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let tools = NexusTools {
+            model: Arc::new(RwLock::new(m)),
+            db: None,
+            index: Arc::new(RwLock::new(JournalIndex::default())),
+            spansh: Spansh::new(),
+            rt: rt.handle().clone(),
+            routes: Arc::new(Mutex::new(None)),
+            caller: Caller::Ask,
+            budget: Caller::Ask.budget(),
+        };
+        let cg = tools.call("community_goals", &json!({})).unwrap();
+        let g = &cg["running"][0];
+        assert_eq!(g["station"], "Marlowe Dock", "{cg}");
+        assert_eq!(g["stage"], "running");
+        assert_eq!(g["aboard_that_counts"], 752);
+        assert_eq!(g["last_reading"]["your_band"], "Top 50 %");
+        assert_eq!(cg["ended_reward_waiting"].as_array().map(Vec::len), Some(0), "the earlier reward was collected");
+    }
+
+    #[test]
+    fn tools_answer_from_the_commanders_data() {        let t = TempDb::new("ai-tools");
         let db = t.db();
         station(db, ("Alpha", 1001, 0.0), "Alpha Port", 5001, serde_json::json!([good("gold", 0, 0, 60_000, 80)]));
         station(db, ("Beta", 1002, 10.0), "Beta Hub", 5002, serde_json::json!([good("gold", 0, 0, 55_000, 1000), good("tritium", 40_000, 500, 0, 0)]));
@@ -2767,8 +2840,10 @@ mod tests {
         // couldn't run before, to 17,000; conflicts_near, the Combat page's nearest wars (play-test finding 19, its spec
         // cut to under 400 characters), to 17,500; shopping_trip, Market's Shopping trip, which a commander asked Ask for
         // (GitHub issue #4: goods sold in different places, chained from stop to stop instead of each found near them),
-        // and trade_routes' cargo_t, to 17,800, with near_system's words, in most specs, cut by half to make room.
-        assert!(ask <= 17_800, "{ask} characters of tool specs go with every Ask question");
+        // and trade_routes' cargo_t, to 17,800, with near_system's words, in most specs, cut by half to make room;
+        // community_goals, the Community goals page's answer to "how is my goal going" (asked for on the Frontier Forums),
+        // to 18,100.
+        assert!(ask <= 18_100, "{ask} characters of tool specs go with every Ask question");
     }
 
     /// `fit` finds the most detail that fits in a few tries.
