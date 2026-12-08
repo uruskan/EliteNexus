@@ -55,15 +55,20 @@ Key facts for answering questions about it (current as of version 0.8.2, Novembe
   mass, slots), one of your ships, a saved build or a pasted build, swap modules (each slot lists only what the game
   lets you fit there) and plan engineering (blueprint, grade, how far it's rolled, experimental effect, the engineers
   who offer that grade; the bulkheads too): the figures follow, worked out from each grade's range as the game applies
-  it, and the materials it takes are added up against what you hold. Panels: Overview (jump range, speed, shields,
+  it, and the materials it takes are added up against what you hold. The plan is a map of the ship drawn from the
+  hull's slots (hardpoints at the nose, core internals down the middle, optional internals on the wings, each sized by
+  its slot; not the real ship's shape): tap a part and a card beside the map shows its ratings as buttons that each
+  say what they gain or cost, the modules that fit and its engineering; pointing at a choice previews it in the six
+  figures pinned under the map (jump range, speed, shields, armour, power, cost), and Undo and Redo step through the
+  changes. Each figure opens its detail: Overview (jump range, speed, shields,
   armour, power, mass, firepower, cost and rebuy at a discount you set, each compared with the ship as it is),
   Defence (shields and armour against each damage type, regeneration, recharge and recovery times by systems pips),
   Weapons (sustained and raw DPS, damage types, weapons capacitor drain by weapon pips, heat, range and falloff,
   ammunition, and the seconds to break a target build's shields and destroy its hull through its resistances,
   systems pips and hardness), Power & heat (priority groups 1-5 and what switches off first, each module's group and
   switch, power plant and weapon heat), Travel (jump range with the cargo and fuel set, fuel a jump, neutron and white
-  dwarf supercharge, FSD injection, speed by engine pips, boost interval, turn rates), Compare (beside the ship as it
-  is, the stock hull, a saved build or another of your ships). Builds are saved on the computer to open, rename or
+  dwarf supercharge, FSD injection, speed by engine pips, boost interval, turn rates), Compare (beside what "Against" names:
+  the ship as it is, the stock hull, a saved build or another of your ships). Builds are saved on the computer to open, rename or
   delete. What's new goes to Where to buy; Share opens the plan in EDSY or Coriolis or copies it (the game's Loadout,
   SLEF) with its engineering, planned engineering included. Hull, module and engineering figures from EDCD's
   coriolis-data; how fast a hull sheds heat isn't in it, so the heat level over time isn't worked out.
@@ -82,7 +87,8 @@ Key facts for answering questions about it (current as of version 0.8.2, Novembe
   and where to surface-mine next: bodies with mining locations near you or along a route, by class and volcanism,
   with the odds of each material on each ground),
   colonisation depots (yours kept apart from ones you only docked at), BGS and Powerplay (tick hour remembered),
-  bindings (read only: the app never changes them), logbook, statistics, galaxy map, voice alerts, the game's BMP
+  bindings (read only: the app never changes them), logbook, statistics, galaxy map, voice alerts (chosen by priority and by
+  what they're about: Earth-likes, gas giants with life, bodies over your High-value setting, fuel, ...), the game's BMP
   screenshots saved again as PNG named after the system and body (opt-in, new screenshots only), an overlay (a
   small black island at the top of the game's screen: the next jump and how far the route's end is, arrivals worth
   it, approach, sampling distance, the nearest Rhino deposit, trade stops, the landing pad you were granted, what a

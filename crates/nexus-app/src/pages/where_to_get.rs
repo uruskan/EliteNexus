@@ -1,7 +1,8 @@
 //! Where to get a material or a commodity: the nearest material trader of its kind, the nearest markets that sell it,
 //! rings with hotspots for it, and, for a raw material, the planets near you richest in it. A button on a row opens a
 //! panel for it (Engineering's needs and shopping list, Missions' goods): a well with one table of places, each row
-//! saying where it comes from and how fresh it is, then links to the Market page's full lists. Each answer says what it
+//! saying where it comes from and how fresh it is, then links to the full lists (the Market page's, and Mining › Ring
+//! hotspots). Each answer says what it
 //! can't know.
 
 use crate::jobs::Slot;
@@ -35,7 +36,7 @@ pub enum Goto {
     Trader(MaterialKind),
     /// Find commodity, on where to buy this commodity (its name).
     Commodity(String),
-    /// Mining hotspots, for this signal (a name the Mining hotspots tab lists).
+    /// Mining › Ring hotspots, for this signal (a name its picker lists).
     Hotspots(String),
 }
 
@@ -317,7 +318,7 @@ impl WhereToGet {
                     }
                     let rings = local.is_some_and(|l| !l.hotspots.is_empty());
                     if let Some(s) = crate::pages::market::hotspot_signal(&c.name).filter(|_| rings)
-                        && widgets::link(ui, "Mining hotspots").on_hover_text("Every ring with hotspots for it, on the Market page").clicked()
+                        && widgets::link(ui, "Ring hotspots").on_hover_text("Every ring with hotspots for it, on the Mining page").clicked()
                     {
                         goto = Some(Goto::Hotspots(s.to_string()));
                     }

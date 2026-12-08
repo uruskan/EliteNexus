@@ -51,13 +51,14 @@ $views = @(
     'Exploration|unsold', 'Exploration|history', 'Exploration|codex',
     'Exobiology|', 'Exobiology|clear-unsold', 'GalaxyMap|', 'GalaxyMap|galaxy',
     'Navigation|', 'Navigation|carrier', 'Navigation|exact', 'Navigation|neutron',
-    'Mining|', 'Mining|where-idle',
+    'Mining|', 'Mining|where-idle', 'Mining|hotspots-idle',
     'Market|commodity', 'Market|browse', 'Market|pick', 'Market|plan', 'Market|services', 'Market|alerts',
     'Market|database', 'Colonisation|', 'Carrier|',
     'Engineering|', 'Engineering|materials', 'Engineering|engineers', 'Engineering|engineers:selene',
     'Engineering|suits', 'Engineering|synthesis', 'Engineering|merc', 'Engineering|rolls', 'Engineering|list',
     'Fleet|', 'Fleet|plan', 'Fleet|plan-fsd', 'Fleet|plan-new', 'Fleet|plan-hull', 'Fleet|plan-defence',
-    'Fleet|plan-weapons', 'Fleet|plan-power', 'Fleet|plan-travel', 'Fleet|plan-compare', 'Fleet|buy-build',
+    'Fleet|plan-weapons', 'Fleet|plan-power', 'Fleet|plan-travel', 'Fleet|plan-compare', 'Fleet|plan-overview',
+    'Fleet|plan-armour', 'Fleet|plan-buy', 'Fleet|plan-save', 'Fleet|plan-hull:anaconda', 'Fleet|buy-build',
     'Missions|', 'Combat|guide', 'Bgs|', 'Bgs|merits-table',
     'Logbook|', 'Logbook|journal', 'Logbook|journal-open', 'Logbook|travel', 'Logbook|docking', 'Logbook|ledger',
     'Statistics|career', 'Statistics|activity', 'Statistics|activity-table', 'Statistics|ships', 'Statistics|all',
@@ -82,9 +83,17 @@ function Read-Blocks($json) {
     $d = [IO.File]::ReadAllText($json) | ConvertFrom-Json
     $seen = @{}
     $list = @()
+    # A block pinned to the page's bottom (Fleet > Plan a loadout's figures): what scrolls above it is cut by its
+    # scroll area, so a block that reaches further ends 16 above the pinned one, and one that starts there isn't shown.
+    $pin = $d.rects | Where-Object { $_.kind -eq 'pinned' -and $_.layer -eq 'Background' } | Select-Object -First 1
     foreach ($r in $d.rects) {
         if ($r.layer -ne 'Background') { continue }
         $x0 = [double]$r.rect[0]; $y0 = [double]$r.rect[1]; $x1 = [double]$r.rect[2]; $y1 = [double]$r.rect[3]
+        if ($pin -and $r.kind -ne 'pinned' -and $r.clip -and [double]$r.clip[3] -lt $y1 - $EPS) {
+            $floor = [double]$pin.rect[1] - 16
+            if ($y0 -ge $floor - $EPS) { continue }
+            $y1 = [math]::Min($y1, $floor)
+        }
         if ($x1 - $x0 -le $EPS -or $y1 - $y0 -le $EPS) { continue }
         $key = '{0}|{1:0.0}|{2:0.0}|{3:0.0}|{4:0.0}' -f $r.kind, $x0, $y0, $x1, $y1
         if ($seen.ContainsKey($key)) { continue }

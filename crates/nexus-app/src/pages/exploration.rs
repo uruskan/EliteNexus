@@ -871,14 +871,14 @@ fn system_view(ui: &mut Ui, gs: &GameState, sys: &SystemScan, st: &mut Explorati
                     let top = ui.cursor().top();
                     let down = (ui.clip_rect().top() + space::S8 - top).min(table.bottom() - top - height).max(0.0);
                     ui.add_space(down);
-                    let card = ui.scope(|ui| body_detail(ui, sys, b, st)).response.rect;
+                    let card = ui.scope(|ui| body_detail(ui, sys, b, st, high_value)).response.rect;
                     ui.data_mut(|d| d.insert_temp(key, card.height()));
                     st.reveal = false;
                 });
             });
         }
         Some(b) => {
-            let card = ui.scope(|ui| body_detail(ui, sys, b, st)).response.rect;
+            let card = ui.scope(|ui| body_detail(ui, sys, b, st, high_value)).response.rect;
             if std::mem::take(&mut st.reveal) {
                 ui.scroll_to_rect(card, Some(Align::TOP));
             }
@@ -1351,8 +1351,8 @@ const VERY_HIGH_G: f64 = 2.5;
 
 /// What's notable about a body, as tags (text, colour, tooltip): whether you can land there (green once you've walked
 /// there), a gravity to mind, its signals, and why it's worth a look.
-fn body_tags(b: &Body, sys: &SystemScan) -> Vec<(String, Color32, String)> {
-    let interests = interesting(b, sys);
+fn body_tags(b: &Body, sys: &SystemScan, high_value: i64) -> Vec<(String, Color32, String)> {
+    let interests = interesting(b, sys, high_value);
     let mut out = Vec::new();
     if b.footfall {
         out.push(("Walked".to_string(), pal::GOOD, "You have walked here".to_string()));
@@ -1404,7 +1404,7 @@ fn body_table(ui: &mut Ui, sys: &SystemScan, bodies: &[&Body], st: &mut Explorat
     let recent = st.body_order == BodyOrder::NewestFirst;
     let lead = if recent { 1 } else { 0 };
     let wide = ui.available_width() >= BODIES_WIDE + if recent { SCAN_W } else { 0.0 };
-    let tags: Vec<Vec<(String, Color32, String)>> = bodies.iter().map(|b| body_tags(b, sys)).collect();
+    let tags: Vec<Vec<(String, Color32, String)>> = bodies.iter().map(|b| body_tags(b, sys, high_value)).collect();
     let ctx = ui.ctx().clone();
     let year = nexus_journal::Timestamp::now().to_local_string("%Y");
     let id = match (wide, recent) {
@@ -1563,7 +1563,7 @@ fn body_cell(ui: &mut Ui, sys: &SystemScan, b: &Body, under: &str, tree: bool) {
 
 /// Everything the scans say about a body: what it is and its tags, its value, its physical facts, then its signals,
 /// biology, predicted species, materials and rings.
-fn body_detail(ui: &mut Ui, sys: &SystemScan, b: &Body, st: &mut ExplorationUi) {
+fn body_detail(ui: &mut Ui, sys: &SystemScan, b: &Body, st: &mut ExplorationUi, high_value: i64) {
     let mut close = false;
     widgets::card_with(
         ui,
@@ -1577,7 +1577,7 @@ fn body_detail(ui: &mut Ui, sys: &SystemScan, b: &Body, st: &mut ExplorationUi) 
                 widgets::copy_button(ui, &b.name).on_hover_text(format!("Copy {}", b.name));
             });
             ui.label(role::SECONDARY.text(type_label(b)));
-            let tags = body_tags(b, sys);
+            let tags = body_tags(b, sys, high_value);
             if !tags.is_empty() {
                 ui.add_space(space::S8);
                 widgets::badge_wrap_tips(ui, tags.iter().map(|(t, c, tip)| (t.as_str(), *c, tip.as_str())));

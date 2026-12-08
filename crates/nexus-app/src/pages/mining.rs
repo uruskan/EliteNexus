@@ -1,12 +1,14 @@
 //! Mining: the live session and earlier ones. For Rhino surface mining, the planetary mining locations worked (with
-//! the number to pick in the game's navigation panel to go back) and a radar of the deposits around you; and on its
-//! own tab, where to mine next (where_to_mine.rs).
+//! the number to pick in the game's navigation panel to go back) and a radar of the deposits around you; on its own
+//! tab, where to mine next with the Rhino (where_to_mine.rs); and on a third, rings with hotspots for ship mining
+//! (Ring hotspots, drawn by market.rs, whose database and state it uses).
 //!
 //! Laid out as the redesign's pages are (docs/DESIGN.md): the live session as a card with its summary beside what came
 //! out, the radar in a panel with its legend and the deposits in a hairline table, the sites and earlier sessions as
 //! panels with tables, tags that wrap and copy buttons on every system.
 
 use crate::pages::galaxy_map::MapAction;
+use crate::pages::market;
 use crate::pages::navigation::PlannedRoute;
 use crate::pages::where_to_mine::{self, WhereUi};
 use crate::theme::{Role, Weight, pal, role, space};
@@ -197,6 +199,8 @@ pub enum Tab {
     #[default]
     Sites,
     Where,
+    /// Ring hotspots: the Market page's Mining hotspots view, hosted here ([`market::show_hotspots`]).
+    Hotspots,
 }
 
 /// State of the Mining page while the app runs.
@@ -208,19 +212,39 @@ pub struct MiningUi {
 
 impl MiningUi {
     /// `where` (or `where-route`, `where:Monazite`, `where-idle`) opens Where to mine; `autorun` starts its search on the
-    /// first frame (screenshots), except `where-idle`'s.
+    /// first frame (screenshots), except `where-idle`'s. `hotspots` opens Ring hotspots (the app starts its search),
+    /// `hotspots-idle` before its search.
     pub fn new(tab: Option<&str>, autorun: bool) -> Self {
         let find = WhereUi::new(tab, autorun);
-        let tab = if tab.is_some_and(|t| matches!(t, "where" | "where-route" | "where-idle") || t.starts_with("where:")) { Tab::Where } else { Tab::Sites };
+        let tab = match tab {
+            Some("hotspots" | "hotspots-idle") => Tab::Hotspots,
+            Some(t) if matches!(t, "where" | "where-route" | "where-idle") || t.starts_with("where:") => Tab::Where,
+            _ => Tab::Sites,
+        };
         MiningUi { tab, find }
     }
 }
 
-/// The page's tabs, drawn in its header bar (`widgets::page_tabs`).
-pub const TABS: [(Tab, &str); 2] = [(Tab::Sites, "Sessions and sites"), (Tab::Where, "Where to mine")];
+/// The page's tabs, drawn in its header bar (`widgets::page_tabs`). Two finders, named by what they find: bodies for
+/// the Rhino (Spansh) and rings for the ship (Elite Nexus's own database).
+pub const TABS: [(Tab, &str); 3] = [(Tab::Sites, "Sessions and sites"), (Tab::Where, "Where to mine (Rhino)"), (Tab::Hotspots, "Ring hotspots")];
 
-/// Returns whether `prefs` changed (to be saved), a system to plot a route to, and a route to follow. `route_end` is
-/// where the active route ends, Where to mine's destination when none is typed.
+/// What [`show`] asks the app to do.
+#[derive(Default)]
+pub struct MiningOut {
+    /// `prefs` changed (to be saved).
+    pub changed: bool,
+    /// A system to plot a route to.
+    pub plot: Option<MapAction>,
+    /// A route to follow.
+    pub follow: Option<PlannedRoute>,
+    /// Ring hotspots opened something on the Market page: show it.
+    pub to_market: bool,
+}
+
+/// `route_end` is where the active route ends, Where to mine's destination when none is typed. `market` and
+/// `market_ui`: Ring hotspots' database and state, which are the Market page's. The page scrolls itself.
+#[allow(clippy::too_many_arguments)]
 pub fn show(
     ui: &mut Ui,
     gs: &GameState,
@@ -229,21 +253,25 @@ pub fn show(
     spansh: &nexus_spansh::Spansh,
     rt: &tokio::runtime::Handle,
     route_end: Option<&str>,
-) -> (bool, Option<MapAction>, Option<PlannedRoute>) {
+    market: (&crate::market::MarketService, &mut market::MarketUi),
+) -> MiningOut {
     if let Some(t) = widgets::page_tabs(ui, st.tab, &TABS) {
         st.tab = t;
     }
+    let mut out = MiningOut::default();
     match st.tab {
-        Tab::Sites => {
-            let (changed, action) = sessions_and_sites(ui, gs, prefs);
-            (changed, action, None)
-        }
-        Tab::Where => match where_to_mine::show(ui, gs, &mut st.find, spansh, rt, route_end) {
-            Some(where_to_mine::Action::PlotTo(s)) => (false, Some(MapAction::PlotTo(s)), None),
-            Some(where_to_mine::Action::Follow(r)) => (false, None, Some(r)),
-            None => (false, None, None),
-        },
+        Tab::Sites => widgets::page_scroll(ui, "mining-page", |ui| {
+            (out.changed, out.plot) = sessions_and_sites(ui, gs, prefs);
+        }),
+        Tab::Where => widgets::page_scroll(ui, "mining-page", |ui| match where_to_mine::show(ui, gs, &mut st.find, spansh, rt, route_end) {
+            Some(where_to_mine::Action::PlotTo(s)) => out.plot = Some(MapAction::PlotTo(s)),
+            Some(where_to_mine::Action::Follow(r)) => out.follow = Some(r),
+            None => {}
+        }),
+        // It scrolls itself, the pins on top, as it did on the Market page.
+        Tab::Hotspots => out.to_market = market::show_hotspots(ui, gs, market.0, market.1),
     }
+    out
 }
 
 /// A table's heading row; a row with a two-line name cell ([`widgets::NameCell`]) needs 58, one of single lines 44.

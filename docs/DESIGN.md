@@ -187,7 +187,7 @@ version doesn't know read as Compact.
    Each page keeps its tabs as a `TABS` constant, so the bar knows them, and its height, before the page draws: the
    bar is the right height in the very frame a page or tab changes, and nothing under it jumps. The bar draws the
    pills; the page's own `widgets::page_tabs` call gets the tab clicked there in the same frame and takes no room
-   (where no bar drew them, it draws ordinary `tabs`). Tabs a page draws lower down (Fleet › Plan a loadout's panels,
+   (where no bar drew them, it draws ordinary `tabs`). Tabs a page draws lower down (the details of Fleet › Plan a loadout's figures,
    Fleet carrier's) are ordinary underline `tabs`.
 
    **Compact header bar.** In a small window the bar is tighter: 6 above and below instead of 8, 12 under it instead
@@ -209,7 +209,7 @@ version doesn't know read as Compact.
    they close up and then wrap onto as many rows as they need at any window size, and never go under More (Roomy is
    never `compact`). Content starts 16 under the last row of tabs, 24 under the title block on a page without tabs:
    at 1600x1000 Market 164 pt down (one row of tabs; 114 under the bar), the Dashboard 108 (78); at 1000x760 Market's
-   11 tabs take two rows (204; 106 under the compact bar).
+   10 tabs take two rows (204; 106 under the compact bar).
    The header draws the tabs in its own flow and hands the click to the page's `page_tabs` as the bar does, and
    their rows follow the width alone (`roomy_tabs`), so a dragged window never flaps between rows. Ordinary tabs lower
    in a page are never compact under Roomy either: they wrap as the header's do.
@@ -291,6 +291,9 @@ sidebar) shows each one in each of its states with sample data.
 | Explanation | `explain`, `explain_with` | Anything longer about where a card's figures come from, what it can't show or how it works: an info icon and a short title ("Where these figures come from") at the end of the card it explains, closed until clicked and remembered, the whole text inside. Never loose under the last card, never a long paragraph on top of a card. What changes what to do right now is not an explanation: that stays a visible `callout` or `banner` |
 | Hero figure | `hero`, `Change` | The view's one big figure (40 pt, unit 18 `DIM`), the exact value and the change under it |
 | Figure row | `figure_row`, `Figure`, `key_figures` | Two to four figures, 22 pt with the unit 13 `DIM` and the label under; a zero in `DIM`; `key_figures` puts the labels over the figures with a colour key before each, heading the chart they key |
+| Instruments | `instruments`, `Instrument` | A strip of a page's main figures that stays in view while the rest changes (Fleet › Plan a loadout): one card, a tile each, the figure at 34 pt counting to its new value, its change under it in `GOOD` or `BAD_TEXT` with what it is against, a 4-pt meter where the figure has a limit, a last line in caption. A tile is a button for its detail (`CARD_HI` while open). `preview` shows a figure a choice under the pointer would give, in `ACCENT_SOFT`. Under 170 pt a tile it drops to the stat-tile size and loses the last line |
+| Choice tile | `choice_tile` | A few choices side by side that each say what they do (a module's ratings): the choice at 20 pt, what picking it gains or costs in `GOOD`/`BAD_TEXT`, a last line in `DIM` (its price); `CARD_HI`, the picked one on `ACCENT_BG` with the accent's ring |
+| Choice row | `choice_row` | One of a list of choices with its gain at the right (blueprints, armour): `CARD_HI`, picked on `ACCENT_BG` with the ring and a tick; long names end in an ellipsis with the whole name on hover |
 | Stat strip | `StatStrip` | A slim card heading a list: a title and its chips, then the figures on the same row (15 pt, `PANEL_TITLE`, the caption under), then a note in `DIM` that wraps to two lines beside them or waits behind an info icon at the strip's end; the figures go on a second row only when one row is too narrow. Use it over a table, where a `figure_row` card would push the rows the commander came for out of view |
 | Facts | `facts` | Label over value in two columns |
 | Facts line | `facts_line`, `freshness_tag` | The line under a place's name (a station, a ship, a material): the system with its copy button first, each fact a neutral tag ("0.0 ly", "L pad", "1,684 ls"), how fresh as a freshness tag; each piece wraps whole, never dotted plain text that breaks at random |
@@ -377,7 +380,13 @@ order, each step its own change:
    * **Fleet**: done (Ships, Plan a loadout, Where to buy): a ship list and a Ship card (`figure_row`, `facts`),
      `widgets::choices` and a `filter_card` for Where to buy's search and Plan's pips, tables with two-line name cells
      and right-aligned tabular figures, callouts for search outcomes, figure tiles with their change, meters neutral
-     until 90 %.
+     until 90 %. Plan a loadout is a map of the ship (`pages/fleet/plan/map.rs`: a layout worked out from the hull's
+     slots by one rule, tested over every hull) beside one card (`plan/card.rs`) over an `instruments` strip pinned
+     to the page's bottom. It departs from the page checklist on purpose: the page doesn't scroll as one column (the
+     map and the card each scroll if they must, the strip never), the map's parts are painted cells, not table rows
+     (`CARD_HI` on a `CARD` plate, the picked one on `ACCENT_BG` with the accent's ring, an empty slot outlined), and
+     its header is a row of its own with the view's one primary action (Where to buy). The details of its figures
+     are the earlier panels, whole, under ordinary `tabs` in the map's place.
    * **Statistics and Logbook**: done. Statistics › Activity rebuilt to the canvas (`Statistics.dc.html`): stat tiles
      with trends, Balance filling its card (`card_fill`), Money in and out as `charts::in_out_table` under
      `key_figures`, By day. Career, Ships and All statistics in its language (`charts::bars` for rankings, rank meters,
@@ -419,7 +428,7 @@ order, each step its own change:
      feed: figure rows, `kv_list`s, the feed's message kinds as `charts::bars` and its newest messages as `FeedRow`s, the
      Spansh import's progress as a `meter`. Price alerts: the new alert's fields in a `filter_card` (Measure it against
      among them), the alerts in a table card with a switch and a delete button per row. Services and Mining hotspots
-     follow the search tabs; a picked market's card holds the price history (`charts::line`, with its table). Market
+     (now Mining › Ring hotspots, drawn by market.rs) follow the search tabs; a picked market's card holds the price history (`charts::line`, with its table). Market
      was the last user of `settings_bar`, which is gone.
    * **Fleet carrier, Colonisation and Missions**: done. Fleet carrier: `tabs` for your carrier and your squadron's; a
      Carrier card (its name as the heading, the system with `system_name`, its settings as badges, a `figure_row` of
@@ -459,7 +468,9 @@ order, each step its own change:
      then a table whose notes are `text_field`s keyed to their deposit, so a note keeps its focus as the rows reorder;
      Placing rigs as a `figure_row` of rigs over widths; Surface mining sites as a `filter_card` (Gave, a `select`)
      over a `results_line` and a panel whose table has `NameCell`s and tags that wrap with the note under them; Previous
-     sessions as a table. Where to mine is Market › Mining hotspots' sibling: one `filter_card` (Search, a `segmented`,
+     sessions as a table. Where to mine (Rhino) is Ring hotspots' sibling, on the same page; each says before its
+     first search what it finds and from where (Where to mine in its `results_note`, Ring hotspots in its empty
+     state's text), so the two finders don't read as one: one `filter_card` (Search, a `segmented`,
      first; the ground as `select`s; Off the line and Stops as `whole_field`s stepping through the old picks up to
      Spansh's limits, so Options is gone; Sort once there are results; the material's grounds as pills on a row of
      their own after Search), a `results_line` with the count and Spansh's time, Bodies and Stops as panels with

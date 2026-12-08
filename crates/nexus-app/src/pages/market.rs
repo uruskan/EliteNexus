@@ -14,7 +14,7 @@ use egui_extras::Column;
 use egui_phosphor::regular as icon;
 use nexus_galaxy::{
     CommodityHit, CommodityInfo, CommodityQuery, CommodityQuote, CommoditySummary, Deal, DealQuery, GalaxyDb, HotspotHit, HotspotQuery, MaterialTrader, PricePoint,
-    PriceSince, Services, Sort, StationHit, StationInfo, StationMarket, StationQuery, Stood, TechBroker, TradeMode, TradeQuery, TradeRoute,
+    PriceIndex, PriceSince, Services, Sort, StationHit, StationInfo, StationMarket, StationQuery, Stood, TechBroker, TradeMode, TradeQuery, TradeRoute,
 };
 use nexus_model::GameState;
 use rustc_hash::FxHashMap;
@@ -31,6 +31,8 @@ pub enum Tab {
     Sell,
     Routes,
     Services,
+    /// No longer a tab here: Mining hotspots is on the Mining page (`mining::Tab::Hotspots`). Kept so a settings file
+    /// that saved it still reads; [`MarketPrefs`] opens it as Find commodity, and the app opens Mining's tab instead.
     Hotspots,
     Alerts,
     Docked,
@@ -39,8 +41,8 @@ pub enum Tab {
 
 impl Tab {
     /// For `--tab` (screenshots): `commodity` (or `browse`: its search field's whole list open; `pick`: its first row
-    /// picked, with the market's card), `trip`, `abnormal`, `sell`, `routes`, `services`, `hotspots`, `alerts`, `station`
-    /// (or `docked`), `database`.
+    /// picked, with the market's card), `trip`, `abnormal`, `sell`, `routes`, `services`, `alerts`, `station` (or
+    /// `docked`), `database`. (`hotspots` is Mining's now.)
     pub fn from_name(name: &str) -> Option<Tab> {
         Some(match name.to_ascii_lowercase().as_str() {
             "commodity" | "browse" | "pick" => Tab::Commodity,
@@ -50,7 +52,6 @@ impl Tab {
             "sell" => Tab::Sell,
             "routes" => Tab::Routes,
             "services" => Tab::Services,
-            "hotspots" => Tab::Hotspots,
             "alerts" => Tab::Alerts,
             "docked" | "station" => Tab::Docked,
             "database" => Tab::Database,
@@ -218,6 +219,10 @@ impl MarketPrefs {
         // One Rare Goods page now, with every rare good.
         if self.rare_goods.is_some() {
             self.rare_goods = Some(String::new());
+        }
+        // Mining hotspots moved to the Mining page (the app opens it there when it was the tab left open).
+        if self.tab == Tab::Hotspots {
+            self.tab = Tab::Commodity;
         }
         self
     }
@@ -482,9 +487,11 @@ pub struct MarketUi {
     trip: Slot<Result<finder::Trip, String>>,
     trip_key: Option<String>,
     trip_for: Option<String>,
-    /// Search on the next frame: Trade routes (screenshot runs: `--tab routes`), or Mining hotspots (opened from a
-    /// "where to get it" panel).
+    /// Search on the next frame: Trade routes (screenshot runs: `--tab routes`), or the Station tab's markets.
     pub autorun: bool,
+    /// Mining hotspots, on the Mining page, searches on the next frame (opened from a "where to get it" panel;
+    /// screenshot runs: `--tab hotspots`).
+    pub hotspots_autorun: bool,
     /// Find commodity: the search field's whole list opens on the next frame (screenshot runs: `--tab browse`).
     pub browse: bool,
     /// Find commodity: the first row is picked once the page has loaded (screenshot runs: `--tab pick`).
@@ -572,6 +579,7 @@ impl MarketUi {
             trip_key: None,
             trip_for: None,
             autorun: false,
+            hotspots_autorun: false,
             browse: false,
             pick_first: false,
             service: 0,
@@ -743,12 +751,15 @@ impl MarketUi {
                 Some(db) => self.go(db, Nav::Commodity { name, side: Some(Side::Buy) }),
                 None => self.set_tab(Tab::Commodity),
             },
-            Goto::Hotspots(signal) => {
-                self.prefs.hotspot_signal = signal;
-                self.autorun = true;
-                self.set_tab(Tab::Hotspots);
-            }
+            // The app opens the Mining page on it.
+            Goto::Hotspots(signal) => self.open_hotspots(&signal),
         }
+    }
+
+    /// Mining hotspots (on the Mining page) for this signal, searched at once.
+    pub fn open_hotspots(&mut self, signal: &str) {
+        self.prefs.hotspot_signal = signal.to_string();
+        self.hotspots_autorun = true;
     }
 }
 
@@ -1339,6 +1350,35 @@ fn notes_explain(ui: &mut Ui, id: &str, notes: &[String]) {
         }
     });
 }
+
+/// Above the searches that need galactic averages (Find commodity's summary, Abnormal prices): while the price index
+/// is being prepared, once after an update, why they are slow, for how long, and that they keep working.
+fn price_index_banner(ui: &mut Ui, db: &GalaxyDb) {
+    match db.price_index() {
+        PriceIndex::Ready => {}
+        PriceIndex::Preparing { since_unix } => {
+            let mins = age_secs(since_unix) / 60;
+            let so_far = match mins {
+                0 => "started under a minute ago".to_string(),
+                1 => "1 minute so far".to_string(),
+                m => format!("{m} minutes so far"),
+            };
+            let detail = format!(
+                "Once, after this update, Elite Nexus indexes the galactic averages in its database: a few minutes on a large database ({so_far}). \
+                 Until then each average is looked up the slow way, so this search can take a minute or more. Searches keep working meanwhile; \
+                 if you close Elite Nexus first, it starts again at the next start."
+            );
+            widgets::banner(ui, widgets::Tone::Info, "Preparing the price index", &detail);
+        }
+        PriceIndex::Unavailable => widgets::banner(
+            ui,
+            widgets::Tone::Warn,
+            "The price index couldn't be prepared",
+            "Galactic averages are looked up the slow way, so this search can take a minute or more. Elite Nexus tries again at the next start; its log says what went wrong.",
+        ),
+    }
+}
+
 /// [`crate::widgets::results_count`] in seconds once a search takes one or more: "200 results in 24.2 s".
 fn took_text(n: usize, took: Option<std::time::Duration>) -> String {
     took_words(n, "result", "results", took)
@@ -1453,7 +1493,7 @@ fn ratio_frac(ratio: f64) -> f32 {
 const RATIO_TIP: &str = "Bars use a log scale: 10× is halfway, 100× is full";
 
 /// The page's tabs, drawn in its header bar (`widgets::page_tabs`).
-pub const TABS: [(Tab, &str); 11] = [
+pub const TABS: [(Tab, &str); 10] = [
     (Tab::Commodity, "Find commodity"),
     (Tab::Trip, "Shopping trip"),
     (Tab::Abnormal, "Abnormal prices"),
@@ -1461,7 +1501,6 @@ pub const TABS: [(Tab, &str); 11] = [
     (Tab::Sell, "Sell my cargo"),
     (Tab::Routes, "Trade routes"),
     (Tab::Services, "Services"),
-    (Tab::Hotspots, "Mining hotspots"),
     (Tab::Alerts, "Price alerts"),
     (Tab::Docked, "Station"),
     (Tab::Database, "Database & feed"),
@@ -1478,8 +1517,6 @@ pub fn show(ui: &mut Ui, gs: &GameState, svc: &mut MarketService, st: &mut Marke
     st.station_found.tick();
     st.routes.tick();
     st.stations.tick();
-    st.hotspots.tick();
-    st.hotspot_prices.tick();
     st.sell.tick();
     st.abn.tick();
     st.pins_live.tick();
@@ -1556,12 +1593,12 @@ pub fn show(ui: &mut Ui, gs: &GameState, svc: &mut MarketService, st: &mut Marke
                 Tab::Sell => nav = sell_tab(ui, gs, &db, st, height, top).or(nav.take()),
                 Tab::Routes => nav = routes_tab(ui, gs, &db, st, height, top).or(nav.take()),
                 Tab::Services => nav = services_tab(ui, gs, &db, st, known_stations, height, top).or(nav.take()),
-                Tab::Hotspots => nav = hotspots_tab(ui, gs, &db, st, height, top).or(nav.take()),
                 Tab::Alerts => {
                     changed |= alerts_tab(ui, gs, svc, &db, st, watches, height, top);
                 }
                 Tab::Database => database_tab(ui, svc, st, rt),
-                Tab::Docked => {}
+                // Drawn on the Mining page ([`show_hotspots`]); a saved one opens as Find commodity.
+                Tab::Docked | Tab::Hotspots => {}
             }
         });
         if let Some(n) = nav {
@@ -1669,6 +1706,7 @@ fn commodity_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, 
         message_card(ui, icon::MAGNIFYING_GLASS, "Find the best price for anything", "Type a commodity: where to buy it, where to sell it, and the latest prices, nearest or best first.");
         return None;
     }
+    price_index_banner(ui, db);
     let q = CommodityQuery {
         commodity: p.commodity.clone(),
         mode: TradeMode::BuyFromStation,
@@ -2825,6 +2863,7 @@ fn abnormal_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, h
     if refresh {
         st.abn_key = None;
     }
+    price_index_banner(ui, db);
     let p = &st.prefs;
     let key = (p.abn_mode, (p.abn_ratio * 100.0) as u64, p.abn_radius.map(|r| r as u64), p.abn_age_h as u64, p.abn_carriers, p.min_pad);
     // A distance needs to know where you are; the whole galaxy doesn't.
@@ -4554,13 +4593,44 @@ const RINGS_TABLE: &str = "hotspot-rings";
 /// Rings Mining hotspots shows before its table scrolls, so the buyers under it stay in reach.
 const RINGS_SHOWN: f32 = 6.0;
 
+/// Mining › Ring hotspots, drawn on the Mining page: the view was a tab of this page, and its searches, prefs, pins and
+/// links are still the Market page's (the Mining page only hosts it). It scrolls itself, as the Market page's tabs do,
+/// with the pins on top. Returns true when a click opened something on the Market page (a buyer's station, a
+/// commodity's buyers, a pin, Plan a run), which the app then shows.
+pub fn show_hotspots(ui: &mut Ui, gs: &GameState, svc: &MarketService, st: &mut MarketUi) -> bool {
+    st.hotspots.tick();
+    st.hotspot_prices.tick();
+    st.pins_live.tick();
+    let Some(db) = svc.db.clone() else {
+        empty(ui, icon::DATABASE, "Market database unavailable", svc.db_error.as_deref().unwrap_or("Starting…"));
+        return false;
+    };
+    refresh_pins(&ui.ctx().clone(), gs, &db, st);
+    let tab = st.tab;
+    let mut nav = None;
+    let height = ui.available_height();
+    widgets::page_scroll(ui, "mining-hotspots", |ui| {
+        ui.spacing_mut().item_spacing.y = widgets::GAP;
+        let top = ui.min_rect().top();
+        if !st.prefs.pins.is_empty() {
+            nav = pins_panel(ui, gs, st);
+        }
+        nav = hotspots_tab(ui, gs, &db, st, height, top).or(nav.take());
+    });
+    let opened = nav.is_some();
+    if let Some(n) = nav {
+        st.go(&db, n);
+    }
+    opened || st.tab != tab
+}
+
 /// Mining hotspots (`Market.dc.html`'s anatomy): which commodity, how many hotspots one ring needs and how far, in a card
 /// that ends with Find hotspots; what the results are under it; the rings with hotspots of it, nearest first, and where
 /// it sells best within twice that distance, each in a table card; where hotspots come from at the end. The search
 /// waits for Find hotspots (opened from a "where to get it" panel, it runs at once). `height` and `top`: the body's,
 /// for [`with_notes`].
 fn hotspots_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, height: f32, top: f32) -> Option<Nav> {
-    let mut find = std::mem::take(&mut st.autorun);
+    let mut find = std::mem::take(&mut st.hotspots_autorun);
     {
         let p = &mut st.prefs;
         widgets::filter_card(ui, |f| {
@@ -4615,7 +4685,7 @@ fn hotspots_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, h
         st.hotspots_for = p.hotspot_signal.clone();
     }
     let busy = st.hotspots.busy() || st.hotspot_prices.busy();
-    let notes = ["Hotspots come from the ring scans (DSS) commanders share over the live feed, and your own. For galaxy-wide searches use Navigation › Spansh.".to_string()];
+    let notes = ["Hotspots come from Elite Nexus's own database on this PC, not Spansh: the ring scans (DSS) commanders share over the live feed, your own, and a Spansh dump if you imported one. A ring nobody has mapped, or whose scan never reached Elite Nexus, isn't listed.".to_string()];
     const FINDING: &str = "Finding hotspots";
     let rings = match &st.hotspots.last {
         None if busy => {
@@ -4623,11 +4693,12 @@ fn hotspots_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, h
             return None;
         }
         None => {
+            // What it finds and from where, so it doesn't read as Where to mine (Rhino), the page's other finder.
             message_card(
                 ui,
                 icon::DIAMOND,
                 "Find mining hotspots",
-                "Pick a commodity and press Find hotspots: the rings with hotspots of it, nearest first, and where it sells best within twice that distance, with prices up to 72 h old.",
+                "Pick a commodity and press Find hotspots: the rings with hotspots of it, for mining from your ship, nearest first, and where it sells best within twice that distance, with prices up to 72 h old. It searches Elite Nexus's own database; for planets to mine with the Rhino, use Where to mine (Rhino).",
             );
             if !notes.is_empty() {
                 widgets::page_gap(ui);
@@ -5024,10 +5095,19 @@ fn list_heading(ui: &mut Ui, text: &str, right: impl FnOnce(&mut Ui)) {
 }
 
 /// The line under a name in the Station tab's list: its words, and a freshness dot before them when they say how old
-/// its market is (`widgets::freshness`'s colours).
+/// its market is (`widgets::freshness`'s colours). `tail` ends the line and is never cut short: in a narrow list the
+/// words before it give up their room ("Planetary Outpost · 112 g… · 12 h ago"), so a long station kind can't hide how
+/// old the prices are.
 struct ListLine {
     text: String,
+    tail: String,
     dot: Option<Color32>,
+}
+
+impl ListLine {
+    fn whole(&self) -> String {
+        format!("{}{}", self.text, self.tail)
+    }
 }
 
 /// A row of the Station tab's list (the name cell's anatomy): its kind on a 28-pt icon tile, its name in Medium (a
@@ -5069,15 +5149,21 @@ fn list_row(ui: &mut Ui, name: &str, kind: &str, access: Option<Option<&str>>, l
     let ink = if open_able { pal::TEXT } else { pal::DIM };
     let title = one_line(ui, name, NAME.with_color(ink), room - tag_w);
     let dot_w = if line.dot.is_some() { 7.0 + 6.0 } else { 0.0 };
-    let sub = one_line(ui, &line.text, FOOT, room - dot_w);
-    let top = rect.center().y - (title.size().y + 2.0 + sub.size().y) / 2.0;
+    let tail = one_line(ui, &line.tail, FOOT, room - dot_w);
+    let sub = one_line(ui, &line.text, FOOT, (room - dot_w - tail.size().x).max(0.0));
+    let cut = title.elided || sub.elided || tail.elided;
+    let top = rect.center().y - (title.size().y + 2.0 + sub.size().y.max(tail.size().y)) / 2.0;
     let (title_w, title_h) = (title.size().x, title.size().y);
     p.galley(egui::pos2(left, top), title, ink);
     let under = top + title_h + 2.0;
     if let Some(dot) = line.dot {
-        p.circle_filled(egui::pos2(left + 3.5, under + sub.size().y / 2.0), 3.5, dot);
+        p.circle_filled(egui::pos2(left + 3.5, under + sub.size().y.max(tail.size().y) / 2.0), 3.5, dot);
     }
+    let sub_w = sub.size().x;
     p.galley(egui::pos2(left + dot_w, under), sub, pal::DIM);
+    p.galley(egui::pos2(left + dot_w + sub_w, under), tail, pal::DIM);
+    // Cut short: the whole name and line on hover.
+    let resp = if cut { resp.on_hover_text(format!("{name}\n{}", line.whole())) } else { resp };
     if let Some(a) = access {
         let size = widgets::badge_size(ui, access_tag(a).0);
         let at = egui::Rect::from_min_size(egui::pos2(left + title_w + space::S8, top + (title_h - size.y) / 2.0), size);
@@ -5091,14 +5177,14 @@ fn list_row(ui: &mut Ui, name: &str, kind: &str, access: Option<Option<&str>>, l
 /// its prices are, with the freshness dot.
 fn market_line(lead: &str, s: &StationInfo) -> ListLine {
     if s.market_updated_unix <= 0 {
-        return ListLine { text: format!("{lead}no market in the database"), dot: None };
+        return ListLine { text: format!("{lead}no market in the database"), tail: String::new(), dot: None };
     }
-    ListLine { text: format!("{lead}{} goods · {}", s.commodity_count, widgets::age_text(age_secs(s.market_updated_unix))), dot: Some(age(s.market_updated_unix).1) }
+    ListLine { text: format!("{lead}{} goods", s.commodity_count), tail: format!(" · {}", widgets::age_text(age_secs(s.market_updated_unix))), dot: Some(age(s.market_updated_unix).1) }
 }
 
 /// A plain line under a name in the list.
 fn plain(text: &str) -> ListLine {
-    ListLine { text: text.to_string(), dot: None }
+    ListLine { text: text.to_string(), tail: String::new(), dot: None }
 }
 
 /// A station's icon in the list, from its kind.
@@ -5136,8 +5222,9 @@ fn market_list(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi) {
                 }
                 (None, Some(m)) if m.market_id != 0 => {
                     list_heading(ui, "Last market you opened", |_| {});
-                    let when = format!("{} · {}", m.star_system, m.timestamp.to_local_string("%d %b %H:%M"));
-                    if list_row(ui, &m.station_name, icon::HEXAGON, None, &plain(&when), tiles.contains(&m.market_id), true).clicked() {
+                    // Its time is the tail, never cut by a long system name.
+                    let when = ListLine { text: m.star_system.clone(), tail: format!(" · {}", m.timestamp.to_local_string("%d %b %H:%M")), dot: None };
+                    if list_row(ui, &m.station_name, icon::HEXAGON, None, &when, tiles.contains(&m.market_id), true).clicked() {
                         open.push(m.market_id);
                     }
                 }
@@ -6939,6 +7026,35 @@ fn alerts_table(ui: &mut Ui, svc: &MarketService, watches: &mut Vec<PriceWatch>,
 mod tests {
     use super::*;
 
+    /// A station's line in the Station tab's list keeps how old its prices are, however long its name and kind
+    /// (nhok0169, issue 4: "Planetary Outpost · 112 goods · reported…" lost the age).
+    #[test]
+    fn a_long_station_line_keeps_its_age() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let line = ListLine { text: "Planetary Outpost · 112 goods".into(), tail: " · 12 h ago".into(), dot: Some(pal::DIM) };
+        let mut texts: Vec<(String, bool)> = Vec::new();
+        let mut whole_cut = false;
+        for _ in 0..2 {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(LIST_W, 200.0))), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                ui.set_width(LIST_W - 24.0);
+                list_row(ui, "Gallun's Inheritance of the Long Name", icon::HEXAGON, None, &line, false, true);
+                // As one line, as it was drawn before, the row's room cuts it at the end: the age.
+                let room = LIST_W - 24.0 - space::S8 - 28.0 - space::S12 - 34.0 - 13.0;
+                whole_cut = one_line(ui, &line.whole(), FOOT, room).elided;
+            });
+            out.textures_delta.clear();
+            texts = out.shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some((t.galley.text().to_string(), t.galley.elided)),
+                _ => None,
+            }).collect();
+        }
+        assert!(whole_cut, "the line is long enough to be cut");
+        assert!(texts.iter().any(|(t, cut)| t == " · 12 h ago" && !cut), "{texts:?}");
+        assert!(texts.iter().any(|(t, cut)| t.starts_with("Planetary") && *cut), "the kind gives up its room: {texts:?}");
+    }
+
     fn info(name: &str, symbol: &str, category: &str, rare: bool) -> CommodityInfo {
         CommodityInfo { symbol: symbol.into(), name: name.into(), category: category.into(), is_rare: rare }
     }
@@ -7185,6 +7301,20 @@ mod tests {
         assert_eq!(names(&all, "salvage"), vec!["Thargoid Probe", "Thargoid Sensor"], "by category");
         assert!(names(&all, "zzz").is_empty());
         assert!(names(&all, "  ").is_empty());
+    }
+
+    /// Mining hotspots moved to the Mining page: a settings file that left it open still reads, keeps the hotspot
+    /// choices, and the Market page opens on Find commodity. `--tab hotspots` is no Market tab now.
+    #[test]
+    fn a_saved_hotspots_tab_still_reads() {
+        let saved: MarketPrefs = serde_json::from_str(r#"{"tab": "Hotspots", "hotspot_signal": "Painite", "hotspot_min": 3}"#).unwrap();
+        assert_eq!(saved.tab, Tab::Hotspots, "the app looks at it to open the Mining page instead");
+        let ui = MarketUi::new(saved);
+        assert_eq!(ui.tab, Tab::Commodity);
+        assert_eq!(ui.prefs.tab, Tab::Commodity);
+        assert_eq!((ui.prefs.hotspot_signal.as_str(), ui.prefs.hotspot_min), ("Painite", 3));
+        assert_eq!(Tab::from_name("hotspots"), None);
+        assert!(TABS.iter().all(|(t, _)| *t != Tab::Hotspots));
     }
 
     #[test]

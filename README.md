@@ -124,6 +124,9 @@ else's report, idea or help. Thank you, commanders.
 * **[MrProSpectrumPT](https://github.com/MrProSpectrumPT)**: Exploration › Current system in Newest First order
   ([PR #25](https://github.com/uruskan/EliteNexus/pull/25)), and the fix for the window that grew and closed when
   moved between screens with different display scales ([PR #27](https://github.com/uruskan/EliteNexus/pull/27)).
+* **[CallumCarmicheal](https://github.com/CallumCarmicheal)**: history from before December 2018 counted for the
+  right commander ([PR #33](https://github.com/uruskan/EliteNexus/pull/33)), and the Inara key check for accounts
+  with commander identity protection ([PR #34](https://github.com/uruskan/EliteNexus/pull/34)).
 
 **Sponsors**
 
@@ -153,7 +156,8 @@ else's report, idea or help. Thank you, commanders.
 * **[nhok0169](https://github.com/nhok0169)**: Ask answering from old data, the empty Services tab, the window
   freezing with the live feed, the synthesis and chart drawing, long module names, shared missions, the "where do
   I get this material" idea, the shopping trip for several goods, trade routes for another ship's cargo with stock
-  and demand, rolls at each grade, a number of modules, and the whole way to each engineer
+  and demand, rolls at each grade, a number of modules, the whole way to each engineer, mining hotspots on the
+  Mining page, and the market's age cut off under a long station kind
   ([issue #4](https://github.com/uruskan/EliteNexus/issues/4)).
 * **[hangerhead](https://github.com/hangerhead)**: a carrier's docking access in the market lists, how long a buy
   order has been live, and a louder voice.
@@ -173,17 +177,23 @@ else's report, idea or help. Thank you, commanders.
   ([issue #22](https://github.com/uruskan/EliteNexus/issues/22)).
 * **[MightyHalfGinger](https://github.com/MightyHalfGinger)**: the tiny module lists in Fleet › Plan a loadout
   ([issue #30](https://github.com/uruskan/EliteNexus/issues/30)).
+* **[zykzv8bmpz-blip](https://github.com/zykzv8bmpz-blip)**: the overlay's "Jumping to" that stayed after the jump
+  ([issue #35](https://github.com/uruskan/EliteNexus/issues/35)).
 
 **Bug reports and ideas on the Frontier Forums**
 
 * **cmdr chequers**: journals on a network share, the fleet carrier jump and cooldown timers, and the memory
   comparison with EDDiscovery.
 * **Alvarrune**: a Steam library on another drive, a colonisation depot that wasn't theirs, the route countdown, the
-  dimmer crash, screenshots saved as PNG, and a notice in the app when a new version is out.
+  dimmer crash, screenshots saved as PNG, a notice in the app when a new version is out, what the fleet carrier
+  holds, and the overlay's carrier cooldown and next jumps.
+* **ejms07**: how many weeks of upkeep a fleet carrier's balance covers.
 * **Asmodeus**: Elite Nexus changing bindings (it never touches them now), and clearing the recent mission history.
 * **Smallfishnz**: the window vanishing, which is why there is a crash log.
 * **NetworX**: the BGS tick hour resetting, the merits earned in each system, trade routes from the station you're
-  docked at, and Where to mine for the Rhino.
+  docked at, Where to mine for the Rhino, a taxi's fuel shown as the ship's, Operations' ships named by a symbol,
+  the overlay keeping a pinned order in view, the Rhino's hold, the planets worth mapping after the FSS, and
+  choosing which alerts are spoken.
 * **BigOldChicken**: searching outfitting for a module, and **Jo Bangles**: the first impressions.
 
 **Community knowledge Elite Nexus is built on**
@@ -209,8 +219,8 @@ page in one line; the
 | **Exobiology** | A live **sampling radar** turned to your heading, with every previous sample's colony-range circle and a big "OK to sample / too close" readout; the bio bodies and the genera found on them; species **predictions** from a body's atmosphere, gravity, temperature, volcanism and stars before you land, with the expected value; unsold Vista Genomics data, with the first-logged bonus (×5) only where it can still be paid; **Find planets** two ways: a **bonus hunt** for planets where a valuable species should grow and nobody has a record of sampling it (every exclusion counted and explained), or **sure value**, Spansh's exobiology planner; **Tour the best 15** plans the route. |
 | **Navigation** | Your in-game route with scoopable, neutron and white-dwarf stars flagged and the longest non-scoopable streak; the **next system copied to the clipboard** after every jump; Spansh's **exact** (your ship's real jump range), **neutron** and **fleet-carrier** planners, each saying what it's for, the carrier one with where your carrier is and a one-click route back to it, the nearest **Fleet Carrier Administration**, its tritium, jump timer and an arrival estimate; tours and routes the assistant plans land here too and tick off as you arrive. |
 | **Galaxy map** | The Milky Way with everywhere you've been, your travel path, the active route, your carriers, parked ships and landmarks; search any visited system; click one to copy its name or plot a route to it. |
-| **Market** | A local galaxy database fed live by EDDN, your journal and, if you like, Spansh's daily dump (every station known from day one). **Commodity pages** with where to buy, where to sell, latest prices and price history, filtered by distance (up to the whole galaxy), pad, price age, stock or demand and carriers, and every commodity to browse by category from the search field; **Station**: up to eight markets side by side, with the cheapest place to buy a good and the best to sell it standing out, and a market you open in the game opening there by itself; **sell my cargo**, the best single stop for your hold, re-planned after every jump; a **shopping trip** for several goods, from one seller to the next on the shortest route it finds; **trade routes** for your ship's hold (or one you set) and credits, with stock and demand, pinned for the run planner in one click, or only those from the station you're docked at; **abnormal prices**, stations and carriers paying far above or selling far below the galactic average; **pins** and a **run planner** that buys and sells your pinned orders on the shortest trip; **price alerts** spoken seconds after any commander's update; the nearest material traders, brokers, Interstellar Factors and Vista Genomics; mining hotspots with their best sell prices; fleet carriers that say who may dock and, when you click one, how long its price has stood; and the live feed in a slim bar along the bottom. |
-| **Mining** | Live sessions: tonnes per hour, prospector quality, motherlodes. For Rhino surface mining, every planetary mining location you worked, with the body and the number to pick in the navigation panel to go back, what came out there and your notes, plus a surface radar to the numbered deposits and your ship, a minimap with a ring round the ground the Rhino worked at each deposit, and how far apart rigs go. **Where to mine**: landable bodies with planetary mining locations near you or along a route and, for a material (Monazite, Platinum, Iridium…), the odds of finding it on each ground, from the locations commanders read in the game. |
+| **Market** | A local galaxy database fed live by EDDN, your journal and, if you like, Spansh's daily dump (every station known from day one). **Commodity pages** with where to buy, where to sell, latest prices and price history, filtered by distance (up to the whole galaxy), pad, price age, stock or demand and carriers, and every commodity to browse by category from the search field; **Station**: up to eight markets side by side, with the cheapest place to buy a good and the best to sell it standing out, and a market you open in the game opening there by itself; **sell my cargo**, the best single stop for your hold, re-planned after every jump; a **shopping trip** for several goods, from one seller to the next on the shortest route it finds; **trade routes** for your ship's hold (or one you set) and credits, with stock and demand, pinned for the run planner in one click, or only those from the station you're docked at; **abnormal prices**, stations and carriers paying far above or selling far below the galactic average; **pins** and a **run planner** that buys and sells your pinned orders on the shortest trip; **price alerts** spoken seconds after any commander's update; the nearest material traders, brokers, Interstellar Factors and Vista Genomics; fleet carriers that say who may dock and, when you click one, how long its price has stood; and the live feed in a slim bar along the bottom. |
+| **Mining** | Live sessions: tonnes per hour, prospector quality, motherlodes. For Rhino surface mining, every planetary mining location you worked, with the body and the number to pick in the navigation panel to go back, what came out there and your notes, plus a surface radar to the numbered deposits and your ship, a minimap with a ring round the ground the Rhino worked at each deposit, and how far apart rigs go. **Where to mine (Rhino)**: landable bodies with planetary mining locations near you or along a route (from Spansh) and, for a material (Monazite, Platinum, Iridium…), the odds of finding it on each ground, from the locations commanders read in the game. **Ring hotspots**, for mining from your ship: the rings with hotspots of a commodity near you, how many in one ring, and where it sells best nearby. |
 | **Colonisation** | Construction depots with the remaining tonnage per commodity, what you already carry, and **where to buy** each commodity near the site with enough stock for a full hold; stale depots marked, other commanders' depots kept apart. |
 | **Fleet carrier** | Your fleet carrier and your squadron's: tritium, finances, capacity, crew and services, orders, jump schedule and history, a live jump countdown and cooldown, decommissioning, and a route for your ship back to it in one click. |
 | **Engineering** | A blueprint **wishlist** (each grade's own rolls, several modules at once, Merc blueprints with their Merc Coins, or quick-add "upgrade to G5" from your ship) that becomes a **shopping list** and a **trader plan**, exactly what to trade at which material trader, with **where to get** what you're short of: the nearest material trader of its kind, planets rich in a raw material or markets that sell a commodity; engineers with your next step and the whole way to unlock each, unlocked first then by distance; Odyssey suits and weapons; synthesis; your materials and ship locker. |

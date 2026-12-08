@@ -6,6 +6,82 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+### Fixed
+
+- **EDSM and Inara: with two commanders, one could upload into the other's account.** An EDSM account or Inara key
+  went to the first commander Elite Nexus saw with it, for good. If that was your second commander (it played
+  first after you entered the key, or, for Inara, it was the last one played when the app started, even with the
+  game closed), its events went to your main account, and your main commander was refused after that. Now Elite
+  Nexus knows whose account it is only from a name: the EDSM commander name, or the commander Inara names for the
+  key. When neither is one of your commanders, Accounts & sync asks which commander the account is for, and nothing
+  goes to that service until you answer. The EDSM and Inara cards say which commander a key uploads for, with
+  **Change** and **Reset**; events that wait for the answer are kept for 7 days. While nobody knows whose an Inara
+  key is, the key check names no commander; a wrong or revoked key still shows Inara's own words, not the question.
+  Two commanders of one name are told apart by when each last played and in which ship. Players with one commander
+  see no change, unless an older version bound a key to a commander their journals no longer hold, or to their name
+  before a rename in game: then the card asks once. A name only your oldest journals hold (from before Frontier IDs,
+  such as the name you had before a rename) doesn't count as a second commander. If your EDSM name isn't your
+  in-game name and you have two commanders, uploads to EDSM wait for that one click, even where they went to the
+  right account before.
+## [0.9.0-beta.4] - 2026-12-06
+
+**Two things that missed beta 3.** Fleet › Plan a loadout is now a map of the ship, and Find commodity's summary and
+Abnormal prices answer in about a second where they took seconds to minutes. The first start after this update
+prepares a small price index once, in the background (about two minutes on a full database); a banner on those two
+tabs says so.
+
+### Changed
+
+- **Fleet › Plan a loadout is a map of the ship.** Every slot of the hull is a part you can tap: hardpoints under
+  the nose, utility mounts, core internals and bulkheads down the middle, optional internals on the wings, each sized
+  by its slot, with its class and rating, its engineering and a bar for the rating. The map is drawn from the hull's
+  slots, the same way for all 49 hulls; it isn't the real ship's shape, and a note on it says so until you close it.
+  A card beside the map shows the part you tapped: its ratings as buttons that each say what picking them gains or
+  costs, the modules that fit, and the engineering as plain picks (blueprints with what they gain, grade, roll,
+  experimental effect, engineers, materials, your module's real figures). **Same on the other N** plans the same
+  engineering for every module of that kind, and **Lightest (D)**, **Best (A)** and **As it was** fit all core
+  modules at once. Six figures stay in view under the map (jump range, speed, shields, armour, power, cost): point
+  at a choice and they show what it would do before you pick it; click one for its detail, which holds everything the
+  old panels did (Overview, Defence, Weapons, Power & heat, Travel, Compare). New: **Undo** and **Redo** (Ctrl+Z,
+  Ctrl+Y) step through your changes (a drag of a number is one step), and **Against** picks what every change is
+  measured from, Overview's differences too. Save, Share and Where to buy are in the row over the map; Where to buy
+  still searches in one click. The figures and their sums are unchanged. Two things work differently: a module you
+  swap in keeps the engineering planned for the one it replaces where the game offers that blueprint for it (another
+  rating of the same drive), with its experimental effect only where the new module takes it, instead of coming plain;
+  and other bulkheads drop the engineering planned for the old ones, while going back to the bulkheads the plan started
+  with brings theirs back.
+- **Find commodity's summary and Abnormal prices answer in about a second**, where with the Spansh import they took
+  seconds to minutes: a commodity's galactic average now comes from a small price index instead of hundreds of
+  thousands of market rows (on a 6.7 GB database, gold's summary straight after a start went from 20 to 0.6 seconds,
+  Abnormal prices within 100 ly from almost two minutes to under half a second). The first start after this update
+  prepares that index once, in the background: about two minutes on a full database (well under a minute if Windows
+  still holds the file), while the window works as usual. A banner on those two tabs says so; until it's done they
+  still answer, the slow way. Closing Elite Nexus meanwhile is safe: the next start begins again. The database grows
+  by about 19 MB.
+- **Abnormal prices within 100 or 500 ly** reads only the markets in range, with the same results: prices up to 30
+  days old within 100 ly take under a second straight after a start (over three minutes before), and a few seconds
+  within 500 ly. The whole galaxy still reads the indexes of unusual prices: under half a second for 72 hours, a few
+  seconds for 30 days.
+
+### Fixed
+
+- **A long search held up the others**: while Abnormal prices scanned the galaxy, a market report from the live feed
+  made every other search, and the feed itself, wait until the scan was done (half a second with the database in
+  memory, several seconds straight after a start). Searches and the feed no longer wait for each other.
+
+## [0.9.0-beta.3] - 2026-12-06
+
+**The first things asked for since the beta began, and a second round of fixes.** The pages sit where they did, with
+one move: Mining hotspots is now on the Mining page, as Ring hotspots.
+
+- **Fleet carrier**: what your carrier holds, how many weeks of upkeep its balance covers, and Colonisation counts
+  the carrier's hold beside your ship's.
+- **Overlay**: the carrier's cooldown, the next three jumps of the route, a pinned order that stays in view, the
+  Rhino's hold, and the planets worth mapping once the FSS is done.
+- **Voice**: choose which alerts are spoken, by what they're about.
+- **Fixes**: "Jumping to" that stayed after the jump, a taxi's fuel shown as your ship's, Operations' ships named by
+  a symbol, history from before December 2018, and an Inara key rejected with identity protection on.
+
 ### Added
 
 - **Fleet carrier › Cargo: what your carrier holds** (asked for by Alvarrune on the Frontier Forums): the goods you
@@ -22,21 +98,89 @@ the summary it opens with (the lines before its first group), with a link to the
   before jumps.
 - **Colonisation counts your carrier's hold**: beside what your ship carries, each construction's list shows what
   your carrier holds of it and what's still to get, each as its own figure.
+- **Overlay: the carrier's cooldown** (asked for by Alvarrune on the Frontier Forums): the carrier's capsule counts
+  down to the departure and says the cooldown that follows ("Carrier → Colonia 7:42 +5:00", the cooldown in cyan),
+  then counts the cooldown itself until the carrier can jump again ("Carrier cooldown ≈4:12"); beside something else
+  its small capsule says "Cooldown". The journal doesn't write the cooldown: the 5 minutes are the game's usual figure,
+  and the open island says so. Before the departure, when it can jump again is an estimate ("≈12:42"); counted from
+  the departure because you weren't aboard ("≈"), the cooldown ends a little later, by however long the jump took.
+  With your own carrier and your squadron's both jumping, the island says which is which and shows the other beside
+  it.
+- **Overlay: the next jumps of the route** (asked for by Alvarrune on the Frontier Forums): open for the next jump
+  (charging, in hyperspace, in the galaxy map), the island lists the two stops after it too, each with its star and
+  whether you can scoop it, so you see the next three jumps; in hyperspace they follow the star you're arriving at, and
+  the route's last system is named once. They come from the galaxy map's route, else from a route planned for your ship
+  on Navigation. A planned stop with no star given says "Star not known" rather than guessing, and one several jumps on
+  (a neutron route's) says how many. The open island is a little taller to fit them; VR's panel, which is shorter,
+  leaves the list out.
+- **Overlay: what it says stays on screen** (asked for by NetworX on the Frontier Forums): a pinned market's order
+  went away after a few seconds, and "Keep it when idle" kept an empty capsule. Now the trade stop's small island
+  keeps what to do there and where ("Buy Tritium · Ray Gateway") from supercruise to the pad; near a body the body's
+  approach comes first (a pin doesn't say which body its station is on), open with the order on its last line and
+  small with the order in a capsule beside it; in
+  a cockpit panel or the station's menus the island keeps its words ("Pinned here · Buy Tritium", "Pad 36") instead
+  of turning into an empty capsule (it still doesn't open there, and alerts still wait for the panel to close); and
+  **Keep it when idle** keeps your next jump, or else a market you pinned (here, or the first one elsewhere), with an
+  empty capsule only when there's neither (a pinned fleet carrier by its callsign: it may have jumped since).
+- **Overlay: the Rhino's hold** (asked for by NetworX on the Frontier Forums): mining in the Rhino, the island says
+  the tonnes aboard ("Hold 12 t"): the Rhino's cargo list, shown while Status.json's figure agrees with it, so a list
+  from an earlier drive or the ship's hold never shows as the Rhino's. The game doesn't write how much the Rhino's hold
+  takes, so it can't say how full it is, and the open island says so.
+- **Overlay: the planets worth mapping after the FSS** (asked for by NetworX on the Frontier Forums): the open arrival
+  island lists the planets worth at least your High-value body setting once mapped and not mapped yet, the most
+  valuable first, with what each is and is worth; with more than fit, the last line says how many more and what
+  they're worth together. Once every body is found (closing the FSS, or found another way) it opens with that list
+  for eight seconds, once per system, as soon as the island is about the system.
+- **Settings › Voice: Speak these** (asked for by NetworX on the Frontier Forums): choose which alerts are spoken by
+  what they're about, each with a switch, what it announces and an example. Scans have three rows of their own:
+  Earth-like, water and ammonia worlds and terraformables; gas giants with life (most are worth little); and bodies
+  over High-value body, so a cheap gas giant can stay quiet while an Earth-like world is still announced. An alert
+  is spoken when its row is on and it reaches Speak from priority. Every row starts on, so nothing changes until you
+  switch one off.
+
+### Changed
+
+- Overlay: while a cockpit panel or the station's menus are open, the small island keeps its words instead of
+  turning into an empty capsule; it still doesn't open there.
+- Overlay: **Keep it when idle** now keeps your next jump or a pinned market in view, not only an empty capsule.
+- Overlay: the carrier's island stays through the cooldown after a jump, and opens for five seconds at each
+  departure when nothing else is going on.
+- Overlay: the trade stop's small island leads with the order ("Buy Tritium") rather than the station's name.
+- Overlay: an arrival's small island says how many planets are worth mapping ("2 worth mapping") before "First
+  discovery".
+- Overlay: the island opens only for the moment it is showing; an opening for something it isn't about no longer
+  opens it on something else.
+- Overlay: the small island shares its width differently in every moment: the part on the right can always take at
+  least half when it needs it, where it used to get at most 60 %.
+- **Mining hotspots moved to the Mining page** (GitHub issue #4, asked for by nhok0169): Market › Mining hotspots is now
+  Mining › Ring hotspots, beside the Rhino's Where to mine, now called Where to mine (Rhino). The search, its results,
+  the pins and the links to a buyer's market work as before, and a "where to get it" panel's Ring hotspots link opens
+  it there. Each finder now says before its first search what it finds and from where: Ring hotspots, rings for
+  mining from your ship, from Elite Nexus's own database; Where to mine, bodies for the Rhino, from Spansh. Left open
+  on the Market page, it opens on the Mining page next time.
 
 ### Fixed
 
-- **EDSM and Inara: with two commanders, one could upload into the other's account.** An EDSM account or Inara key
-  went to the first commander Elite Nexus saw with it, for good. If that was your second commander (it played
-  first after you entered the key, or, for Inara, it was the last one played when the app started, even with the
-  game closed), its events went to your main account, and your main commander was refused after that. Now Elite
-  Nexus knows whose account it is only from a name: the EDSM commander name, or the commander Inara names for the
-  key. When neither is one of your commanders, Accounts & sync asks which commander the account is for, and nothing
-  goes to that service until you answer. The EDSM and Inara cards say which commander a key uploads for, with
-  **Change** and **Reset**; events that wait for the answer are kept for 7 days. While nobody knows whose an Inara
-  key is, the key check names no commander. Players with one commander see no change, unless an older version bound a
-  key to a commander their journals no longer hold, or to their name before a rename in game: then the card asks once. A name only your oldest journals hold (from before Frontier IDs, such as the name you
-  had before a rename) doesn't count as a second commander. If your EDSM name isn't your in-game name and you have two
-  commanders, uploads to EDSM wait for that one click, even where they went to the right account before.
+- **Overlay: a fleet carrier's planned route on the ship's jump island**: a route planned on Navigation for your
+  carrier fed the ship's jump island its next system, jumps left and where the route ends, and the trade island its
+  "Then" stop. Only a route planned for your ship does now.
+- **Scan alerts ignored High-value body**: Settings › Exploration › High-value body says bodies worth at least it are
+  announced, but the scan alert counted from a fixed 1 M Cr, and so did Exploration's and the Dashboard's "High value"
+  tag. Alert and tag now both use the setting (bold values already did). With the setting under 1 M Cr, bodies worth
+  more than it are now announced: class II gas giants, metal-rich bodies and plain high metal content worlds, as a
+  banner, in the alert history and on the overlay, not only spoken. With it over 1 M Cr, bodies worth between 1 M and
+  the setting no longer are (an Earth-like world is still announced for its kind). At the default 1 M Cr nothing
+  changes. A low setting speaks a lot in a busy system: Settings › Voice › Speak these › "Bodies over High-value
+  body" switches that off. A hand-edited setting outside 0.1 to 10 M Cr is read as the nearest end.
+- **A body was announced again on every scan of it**: the game writes a body's scan more than once (a nav beacon's,
+  the scan after mapping, the FSS's after the discovery scan's), and each spoke again. A body is now announced once,
+  and again only when something new makes it notable: its kind becomes known, or it reaches High-value body.
+- **BGS & Powerplay: the merits chart's tooltip no longer grows as the pointer moves** (GitHub issue #4, reported by
+  nhok0169): it no longer happens since the chart was redrawn in 0.9.0-beta.1; a test now holds each tooltip to its
+  words.
+- **Market › Station: a long station kind hid how old its prices are** (GitHub issue #4, reported by nhok0169): the
+  line under a market's name now shortens the kind and keeps the age whole, "Last market you opened" keeps its time
+  whole the same way, and a name or line cut short shows whole on hover.
 - **History from before December 2018 was missing** (GitHub pull request #33 by CallumCarmicheal): journals written
   before Elite Dangerous 3.3 name the commander without a Frontier ID, so Elite Nexus kept what they hold as a second
   commander that never showed, and Statistics, the Logbook and the ledger began in December 2018. When later journals

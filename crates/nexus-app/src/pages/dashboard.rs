@@ -44,7 +44,7 @@ const FEED_ROWS: usize = 12;
 const RANKS: [RankKind; 7] = [RankKind::Combat, RankKind::Trade, RankKind::Explore, RankKind::Soldier, RankKind::Exobiologist, RankKind::Empire, RankKind::Federation];
 
 /// `hidden_depots`: construction depots hidden on the Colonisation page. Returns where a link asked to go.
-pub fn show(ui: &mut Ui, gs: &GameState, hidden_depots: &[u64]) -> Option<Goto> {
+pub fn show(ui: &mut Ui, gs: &GameState, hidden_depots: &[u64], high_value: i64) -> Option<Goto> {
     let mut goto = None;
     let now = Timestamp::now();
     widgets::cards(ui, 3, 320.0, |c| {
@@ -52,7 +52,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, hidden_depots: &[u64]) -> Option<Goto> 
         c.add(|ui| ship(ui, gs, &mut goto));
         c.add(|ui| location(ui, gs, now));
         c.add(|ui| session(ui, gs, now));
-        c.add(|ui| system(ui, gs, &mut goto));
+        c.add(|ui| system(ui, gs, high_value, &mut goto));
         c.add(|ui| holdings(ui, gs, hidden_depots, now, &mut goto));
     });
     widgets::page_gap(ui);
@@ -292,7 +292,7 @@ fn session(ui: &mut Ui, gs: &GameState, now: Timestamp) {
     );
 }
 
-fn system(ui: &mut Ui, gs: &GameState, goto: &mut Option<Goto>) {
+fn system(ui: &mut Ui, gs: &GameState, high_value: i64, goto: &mut Option<Goto>) {
     let l = &gs.location;
     let scan = gs.exploration.current_system();
     let name = scan.map(|s| s.name.as_str()).filter(|n| !n.is_empty()).unwrap_or(&l.system);
@@ -306,7 +306,7 @@ fn system(ui: &mut Ui, gs: &GameState, goto: &mut Option<Goto>) {
         },
         |ui| {
             match scan {
-                Some(sys) => scanned(ui, sys),
+                Some(sys) => scanned(ui, sys, high_value),
                 None => {
                     ui.add(egui::Label::new(role::SECONDARY.paragraph("No scan data for this system yet: it fills in as you scan.")).wrap());
                 }
@@ -333,7 +333,7 @@ fn system(ui: &mut Ui, gs: &GameState, goto: &mut Option<Goto>) {
 }
 
 /// The Current system card's figures, signals and best bodies, for a system with scans.
-fn scanned(ui: &mut Ui, sys: &SystemScan) {
+fn scanned(ui: &mut Ui, sys: &SystemScan, high_value: i64) {
     let count = sys.scanned_bodies();
     let total = sys.fss_body_count.unwrap_or(0) as usize;
     let bodies = if total > 0 { format!("{count} / {total}") } else { count.to_string() };
@@ -356,7 +356,7 @@ fn scanned(ui: &mut Ui, sys: &SystemScan) {
     let worth: Vec<_> = best
         .into_iter()
         .take(4)
-        .map(|b| (b, nexus_model::exploration::interesting(b, sys)))
+        .map(|b| (b, nexus_model::exploration::interesting(b, sys, high_value)))
         .filter(|(b, tags)| !tags.is_empty() || b.value.mapped >= 300_000)
         .collect();
     if worth.is_empty() {

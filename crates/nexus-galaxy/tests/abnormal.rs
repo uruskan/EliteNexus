@@ -113,6 +113,15 @@ fn abnormal_prices_find_carrier_orders_and_far_off_station_prices() {
 
     let near = db.price_deals(&DealQuery { max_distance_ly: Some(10.0), ..q.clone() }).expect("scan");
     assert_eq!(near.iter().map(|d| d.station.as_str()).collect::<Vec<_>>(), vec!["Alpha Port"], "the radius applies");
+    // With a radius the search goes market by market; the anomaly indexes give the same answer.
+    for mode in [TradeMode::SellToStation, TradeMode::BuyFromStation] {
+        for r in [10.0, 50.0, 2000.0] {
+            let q = DealQuery { mode, max_distance_ly: Some(r), ..q.clone() };
+            let by_market = db.price_deals_path(&q, true).expect("by market");
+            assert_eq!(by_market, db.price_deals_path(&q, false).expect("indexes"), "{mode:?} within {r} ly");
+            assert_eq!(by_market, db.price_deals(&q).expect("scan"));
+        }
+    }
 
     let no_carriers = db.price_deals(&DealQuery { include_carriers: false, ..q.clone() }).expect("scan");
     assert!(no_carriers.iter().all(|d| !d.is_carrier));

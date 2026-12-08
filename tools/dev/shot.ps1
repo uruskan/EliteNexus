@@ -8,11 +8,11 @@
 #        history / unsold / codex (Exploration; recent: Current system in Newest First order, recent-body with a body open too; body:
 #        Current system with its most valuable body's details open), untouched / known (Exobiology >
 #        Find planets), where / where:Monazite /
-#        where-route (Mining > Where to mine: near you, near you for that material, or along a route
+#        where-route (Mining > Where to mine (Rhino): near you, near you for that material, or along a route
 #        towards Colonia; where-idle: near you before Search), clear-unsold (Exobiology > This system, the unsold list's Clear list
 #        asking to confirm). find, untouched, known and the where tabs (not where-idle) start their search on the first
 #        frame, so give them -Delay 15-25 for Spansh. routes (Market > Trade routes) and hotspots
-#        (Market > Mining hotspots) search the local database on the first frame too, station
+#        (Mining > Ring hotspots; hotspots-idle waits for Find hotspots) search the local database on the first frame too, station
 #        (Market > Station) opens four markets side by side, browse opens Find commodity with its
 #        search field's whole list open, and pick opens it with its first row picked.
 #        With -Page Hud: glare or cockpit (those tabs), or a preset name (mocha, royalpurple, ...)
@@ -33,9 +33,12 @@
 #        ticked (a second ship like it), and searches on the first frame (give it -Delay 15-25
 #        for Spansh); buy-one searches for one module (a 6A frame shift drive) the same way;
 #        buy-build opens A whole build with nothing loaded (the paste box and your ships);
-#        plan opens Plan a loadout with the current ship, plan-fsd with its frame shift
-#        drive's module list open, scrolled to the window's bottom, and engineering planned for
-#        it (its materials show),
+#        plan opens Plan a loadout with the map of the current ship, plan-fsd with its frame
+#        shift drive picked and engineering planned for it; plan-armour / plan-weapon / plan-pick
+#        pick the bulkheads, the first hardpoint or the first empty optional slot (all that
+#        fits it listed); plan-preview / plan-same / plan-core hold the pointer on a blueprint, on Same
+#        on the other N or on Lightest (D); plan-buy / plan-save open what to buy or the name to
+#        save under; plan-overview opens the cost's detail; plan-hull:<part of a name> any hull,
 #        plan-new at its start (a hull, one of your ships, a saved or pasted build, and
 #        every hull), plan-hull with a new Python as a shipyard sells it; plan-defence,
 #        plan-weapons, plan-power, plan-travel and plan-compare open that panel for the
@@ -59,7 +62,8 @@
 #        switched on (give Fights near you -Delay 5: a journal's systems reach the galaxy database
 #        after the first query, so a fresh data folder needs a second run).
 #        With -Page Bgs: merits-table shows Merits by day as its table.
-#        With -Page Settings: display scrolls to the Display card (Hide explanations, Show closed texts again).
+#        With -Page Settings: display scrolls to the Display card (Hide explanations, Show closed texts again);
+#        voice scrolls to Voice's Speak these with its first group (Exploration) open.
 #        With -Page Accounts: sync shows every service switched on with sample states (an upload
 #        accepted, one paused, an error, Inara's key confirmed), from a copy never saved or applied.
 #        On any page: welcome shows the first-run welcome sheet (a fresh data folder hasn't seen it).
@@ -69,8 +73,8 @@
 #        update-notes or updated shows the update banner in that state, for a made-up next
 #        version with notes from CHANGELOG.md (with -Page Settings, About's Updates row too).
 # -JournalDir: read a test journal folder instead of the real one (test runs never upload).
-# -Overlay: an overlay moment with sample content, compact and expanded (jump, hyperspace, arrival, approach,
-#        sampling, close, mining, trade, docking, docked, carrier, two, alert, quiet).
+# -Overlay: an overlay moment with sample content, compact and expanded (jump, hyperspace, route, arrival, fss, approach, approach-trade,
+#        sampling, close, mining, trade, trade-unlisted, idle, docking, docked, station, carrier, cooldown, carriers, two, two-cooldown, alert, quiet).
 # -Demo: a sample Ask conversation, an alert banner, sample alerts in the alert history and ten
 #        minutes of the toolbar's EDDN trend line; with -Tab bell the history (the list under the
 #        toolbar's bell) is open.

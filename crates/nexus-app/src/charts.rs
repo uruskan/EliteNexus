@@ -1568,6 +1568,50 @@ mod tests {
         frame(&ctx, Some(Pos2::new(400.0, 500.0)));
     }
 
+    /// A column chart's tooltip is as wide as what it says, wherever the pointer went before (nhok0169, issue 4: on
+    /// BGS & Powerplay's merits chart in 0.8.0, egui_plot's tooltip grew as the pointer moved from bar to bar).
+    #[test]
+    fn a_column_tooltip_never_grows_as_the_pointer_moves() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let values = [3.0, 120.0, 0.0, 45_000.0, 7.0];
+        let draw = |x: f32| -> Option<Rect> {
+            let mut input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 400.0))), ..Default::default() };
+            input.events.push(egui::Event::PointerMoved(Pos2::new(x, 200.0)));
+            let mut out = ctx.run_ui(input, |ui| {
+                let label = |i: usize| format!("{:02} Nov", i + 1);
+                let mark = |i: usize| format!("{}", values[i]);
+                let tip = |i: usize| (format!("{:02} Nov", i + 1), vec![if values[i] == 0.0 { "no merits".to_string() } else { format!("{} merits", values[i]) }]);
+                let count = |v: f64| format!("{v}");
+                let y = Y { log: false, unit: 1.0, reach: None, label: &count };
+                columns(ui, "tip-test", &Columns { name: "Merits by day", values: &values, label: &label, mark: &mark, tip: &tip, y, height: 300.0, color: 0, pinned: None });
+            });
+            out.textures_delta.clear();
+            // The tooltip's surface: the only shape filled with CARD_HI itself (the hovered slot's band is paler).
+            out.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.fill == pal::CARD_HI => Some(r.rect),
+                _ => None,
+            })
+        };
+        // Across every slot and back, twice: each slot's tooltip is the same size each time.
+        let xs = [100.0, 250.0, 400.0, 550.0, 700.0];
+        let mut first: Vec<Rect> = Vec::new();
+        for round in 0..2 {
+            for (i, x) in xs.iter().chain(xs.iter().rev()).enumerate() {
+                draw(*x);
+                let r = draw(*x).expect("a tooltip while hovered");
+                if round == 0 && i < xs.len() {
+                    first.push(r);
+                } else {
+                    let slot = if i < xs.len() { i } else { 2 * xs.len() - 1 - i };
+                    assert_eq!(r.size(), first[slot].size(), "slot {slot}");
+                }
+            }
+        }
+        // And no wider than its words need.
+        assert!(first.iter().all(|r| r.width() < 160.0), "{first:?}");
+    }
+
     #[test]
     fn a_legend_wraps_whole_items_in_rows_as_tall_as_the_names() {
         let ctx = egui::Context::default();
