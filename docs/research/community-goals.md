@@ -5,15 +5,21 @@ whether a commander's reward band can be estimated ahead of time.
 
 ## What the game writes
 
-From `journal.md` §"Missions / community goals" (the fields), Inara's mapping in `nexus-uplink/src/inara.rs` and the
-journal manual:
+From the community's JSON schemas of the journal (`jixxed/ed-journal-schemas`, `schemas/CommunityGoal*/`, read
+2026-12-08; their "When written" text is the journal manual's), `journal.md` §"Missions / community goals" and Inara's
+mapping in `nexus-uplink/src/inara.rs`. The schemas give each field's type and example values, not a whole line, so the
+test fixtures in `nexus-model` are assembled from those fields and examples.
 
-| Event | Fields | When |
+| Event | Fields | When written (schema) |
 |---|---|---|
-| `CommunityGoal` | `CurrentGoals[]`: `CGID`, `Title`, `SystemName`, `MarketName`, `Expiry` (ISO-8601), `IsComplete`, `CurrentTotal`, `PlayerContribution`, `NumContributors`, `TopTier{Name, Bonus}`, `TopRankSize?`, `PlayerInTopRank?`, `TierReached?` ("Tier 3"), `PlayerPercentileBand` (10, 25, 50, 75, 100), `Bonus?` (the reward at the commander's band and the tier reached) | The manual: periodically, to update the commander's progress. Commonly said to come after login and when a goal's board is opened (not checked). **Not observed on this PC** (see below). |
-| `CommunityGoalJoin` | `CGID`, `Name`, `System` | When the commander signs up at the goal's board. |
-| `CommunityGoalDiscard` | `CGID`, `Name`, `System` | When the commander leaves a goal. |
-| `CommunityGoalReward` | `CGID`, `Name`, `System`, `Reward` | When the commander collects the reward. |
+| `CommunityGoal` | `CurrentGoals[]`, each: `CGID` int, `Title`, `SystemName`, `MarketName`, `Expiry` (date-time), `IsComplete` ("whether the CG has ended"), `CurrentTotal` int, `PlayerContribution` int, `NumContributors` int ("commanders signed up"), `TopTier{Name ("Tier 8"), Bonus (string, "" in every example)}`, `PlayerPercentileBand` int ("topX → 0, no contribution → 100"; examples 100, 75, 50, 25, 0), optional `TopRankSize` int, `PlayerInTopRank` bool, `TierReached` ("Tier 3", present once the first tier is reached), `Bonus` int ("the bonus for the given PlayerPercentileBand and TierReached", present once the first tier is reached) | "when the game retrieves info on community goals from the server, and the data has changed since last time"; it holds every goal the commander is subscribed to. So a reading comes only when something changed, at moments the game chooses. **Not observed on this PC** (see below). |
+| `CommunityGoalJoin` | `CGID`, `Name`, `System` | "when signing up to a community goal" |
+| `CommunityGoalDiscard` | `CGID`, `Name`, `System` | "when opting out of a community goal" |
+| `CommunityGoalReward` | `CGID`, `Name`, `System`, `Reward` int | "when receiving a reward for a community goal" |
+
+`PlayerPercentileBand` 0 means the commander is in the goal's fixed-size top rank (`TopRankSize`, e.g. top 10), and
+100 means no contribution yet (or the last band). The schemas don't say whether other values occur; the page shows
+"Top N %" for any value from 1 to 99, "Top N commanders" for 0, and nothing for 100 without a contribution.
 
 What the journal **does not** carry:
 
@@ -33,12 +39,13 @@ readings of `PlayerContribution` tells what the goal counted.
 
 The default journal folder (`%USERPROFILE%\Saved Games\Frontier Developments\Elite Dangerous`) holds three journals
 (26 Oct, 3 Nov and 4 Nov 2026). None has a `CommunityGoal`, `CommunityGoalJoin`, `CommunityGoalDiscard` or
-`CommunityGoalReward` line. A search of every `Journal.*.log` on the PC's drives found only made-up test journals from
-earlier sessions, none with a community-goal line. A web search for a published real `CommunityGoal` line found
-none either. So:
+`CommunityGoalReward` line. All 92 `Journal.*.log` files on the PC's drives (C, D, F; the rest are made-up test
+journals from earlier sessions) were searched: none has a community-goal line. The schemas above carry no whole sample
+line, and a web search found none published. So:
 
-* **When the game writes `CommunityGoal` is unverified here.** The page treats every line as a reading with its own
-  time and never asks the commander to open the board; it says how old the last reading is.
+* **When the game writes `CommunityGoal` in practice is unverified here** beyond the schema's sentence. The page
+  treats every line as a reading with its own time and never asks the commander to open the board; it says how old
+  the last reading is.
 * **Whether an ended goal stays in `CurrentGoals` until collected is unverified.** The page keeps an ended goal as
   "reward waiting" until a `CommunityGoalReward` with its `CGID` appears, whatever later readings list.
 
@@ -69,9 +76,9 @@ the estimate needs are already collected.
 ## Notes for the page
 
 * `TierReached` is text ("Tier 3"); the number is its last word. `TopTier.Name` gives the number of tiers the same way.
-* `PlayerPercentileBand` is the top percentage (25 means Top 25 %); `PlayerInTopRank` with `TopRankSize` is the
+* `PlayerPercentileBand` is the top percentage (25 means Top 25 %); 0 with `PlayerInTopRank` and `TopRankSize` is the
   separate "top N commanders" reward.
-* `Bonus` is the reward if the goal ended now; it grows with the tier and the band, and the final payout is fixed only
-  when the goal ends.
+* `Bonus` is the reward at the band and tier of that reading: what the commander would get if the goal ended then.
+  The final payout is fixed only when the goal ends (`CommunityGoalReward.Reward` says what it was).
 * What a trade goal asks for is guessed from the goal station's market: a commodity it buys at well over the galactic
   average is a likely goal commodity; the first `MarketSell` there followed by a higher `PlayerContribution` settles it.
