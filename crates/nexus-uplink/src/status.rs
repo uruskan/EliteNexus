@@ -24,6 +24,8 @@ pub struct ServiceStatus {
     pub last_success: Option<Timestamp>,
     /// Set while sending is suspended (bad credentials, blocked software, rate limit, backoff).
     pub paused: Option<String>,
+    /// `paused` is a stop until the settings change (a rejected key, a refused app), not a wait that ends by itself.
+    pub stopped: bool,
     /// The account the service confirmed for the key (Inara: the commander and its profile).
     pub account: Option<Account>,
     /// A connection check is waiting for its turn (rate limits apply to checks too).
@@ -133,8 +135,18 @@ impl Counters {
         s.skipped_cmdr = None;
     }
 
+    /// Paused for a while (rate limit, backoff), or (None) sending again.
     pub fn set_paused(&self, reason: Option<String>) {
-        self.inner.lock().paused = reason;
+        let mut s = self.inner.lock();
+        s.paused = reason;
+        s.stopped = false;
+    }
+
+    /// Stopped until the settings change (a rejected key, a refused app).
+    pub fn set_stopped(&self, reason: String) {
+        let mut s = self.inner.lock();
+        s.paused = Some(reason);
+        s.stopped = true;
     }
 
     pub fn snapshot(&self, enabled: bool, queued: usize) -> ServiceStatus {

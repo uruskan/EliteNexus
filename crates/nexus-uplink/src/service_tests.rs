@@ -743,7 +743,7 @@ fn inara_wrong_key_with_two_commanders_is_a_key_error() {
         let st = wait_status(&h, |s| s.paused.is_some());
         assert!(st.paused.as_deref().unwrap_or_default().contains(text.trim_end_matches('.')), "[{text}] {st:?}");
         let owner = st.owner.clone().expect("a key");
-        assert!(!owner.inara_needs_name && owner.cmdr.is_none(), "[{text}] not the question: {st:?}");
+        assert!(!owner.inara_needs_name && owner.cmdr.is_none() && st.stopped, "[{text}] a stop, not the question: {st:?}");
         h.settle();
         assert!(inara_uploads(&h.transport.requests()).is_empty());
     }

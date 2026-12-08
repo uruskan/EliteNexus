@@ -1003,7 +1003,7 @@ impl Gate {
     fn stop(&mut self, epoch: u64, counters: &Counters, reason: String) {
         tracing::warn!(%reason, "uplink: service stopped until the settings change");
         counters.error(reason.clone());
-        counters.set_paused(Some(format!("{reason} (paused until the settings change)")));
+        counters.set_stopped(format!("{reason} (paused until the settings change)"));
         self.stopped_at_epoch = Some(epoch);
     }
 

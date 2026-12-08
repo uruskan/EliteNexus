@@ -28,8 +28,8 @@ pub struct AccountsUi {
     pub choose: Option<(KeyService, Option<String>)>,
     /// Change was clicked: the commanders are offered (EDSM, Inara).
     changing: [bool; 2],
-    /// Screenshot runs (`sync…,inara`): the page scrolled down to Inara's card.
-    to_inara: bool,
+    /// Screenshot samples only (`sync…,inara`): Inara's card drawn first in its column, so a screenful shows it.
+    inara_first: bool,
 }
 
 /// Which commander a key uploads for, and the question when nobody knows: with two or more commanders in the journals,
@@ -43,8 +43,8 @@ fn owner_rows(g: &mut Group, o: &KeyOwner, s: &ServiceStatus, service: KeyServic
         return;
     }
     // Stopped by a rejection (a wrong key, say): that is the news, in the service's own words below; whose key it is can
-    // be asked once the key works.
-    if o.cmdr.is_none() && s.paused.is_some() {
+    // be asked once the key works. A wait that ends by itself (a rate limit) keeps the question.
+    if o.cmdr.is_none() && s.stopped {
         return;
     }
     // Two commanders of one name (two accounts) are told apart by what the app knows of them, never by the Frontier ID.
@@ -93,7 +93,12 @@ fn owner_rows(g: &mut Group, o: &KeyOwner, s: &ServiceStatus, service: KeyServic
                 let left_out = match (s.skipped, &s.skipped_cmdr) {
                     (n, Some(other)) if n > 0 => {
                         let events = if n == 1 { "event" } else { "events" };
-                        format!(" {n} {events} of CMDR {other} left out: they never go to CMDR {c}'s {site}.")
+                        if twin(other) && twin(c) {
+                            // Of the same name: the other account's, which the owner line's note already tells apart.
+                            format!(" {n} {events} of the other CMDR {other} left out: they never go with this {what}.")
+                        } else {
+                            format!(" {n} {events} of CMDR {other} left out: they never go to CMDR {c}'s {site}.")
+                        }
                     }
                     _ => String::new(),
                 };
@@ -300,7 +305,12 @@ pub fn show(ui: &mut Ui, acc: &mut Accounts, st: &mut AccountsUi, cmdr_name: &st
     let width = if two { (avail - gap) / 2.0 } else { avail };
     let origin = ui.cursor().min;
     let mut bottom = origin.y;
-    let columns: [&[u8]; 2] = if two { [&[0, 1, 2], &[3, 4]] } else { [&[0, 3, 4, 1, 2], &[]] };
+    let columns: [&[u8]; 2] = match (two, st.inara_first) {
+        (true, false) => [&[0, 1, 2], &[3, 4]],
+        (true, true) => [&[0, 1, 2], &[4, 3]],
+        (false, false) => [&[0, 3, 4, 1, 2], &[]],
+        (false, true) => [&[4, 0, 3, 1, 2], &[]],
+    };
     for (i, cards) in columns.iter().enumerate() {
         let rect = egui::Rect::from_min_size(egui::pos2(origin.x + i as f32 * (width + gap), origin.y), egui::vec2(width, f32::INFINITY));
         let mut col = ui.new_child(egui::UiBuilder::new().id_salt(("accounts-column", i)).max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
@@ -426,10 +436,6 @@ fn inara(ui: &mut Ui, acc: &mut Accounts, st: &mut AccountsUi, status: &StatusVi
     let refused = inara_refused(s);
     let ready = !acc.inara_api_key.is_empty();
     let tag = (acc.inara_enabled && ready, acc.inara_paused);
-    let top = ui.cursor().min;
-    if std::mem::take(&mut st.to_inara) {
-        ui.scroll_to_rect(egui::Rect::from_min_size(top, egui::vec2(1.0, 1.0)), Some(egui::Align::TOP));
-    }
     widgets::settings_card(ui, "Inara · commander profile", move |ui| state_tag(ui, tag.0, tag.1, s, "Syncing"), |g| {
         changed |= g.switch(&mut acc.inara_enabled, "Sync my commander profile to Inara", "");
         sends(
@@ -546,7 +552,7 @@ fn inara(ui: &mut Ui, acc: &mut Accounts, st: &mut AccountsUi, status: &StatusVi
 pub fn show_sample(ui: &mut Ui, st: &mut AccountsUi, tab: &str) {
     let mut parts = tab.split(',');
     let variant = parts.next().unwrap_or_default();
-    st.to_inara = parts.any(|p| p == "inara");
+    let to_inara = parts.any(|p| p == "inara");
     let mut acc = Accounts {
         eddn_listen: true,
         eddn_upload: true,
@@ -633,7 +639,9 @@ pub fn show_sample(ui: &mut Ui, st: &mut AccountsUi, tab: &str) {
         uplink.inara.skipped_cmdr = Some("Test Pilot".into());
     }
     let status = StatusView { eddn_feed: Some("63 msgs/min · 2,140 received · 812 updates stored".into()), uplink };
+    st.inara_first = to_inara;
     show(ui, &mut acc, st, "Test Pilot", &status);
+    st.inara_first = false;
     st.check_inara = false;
     st.choose = None;
 }
