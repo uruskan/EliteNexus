@@ -1399,7 +1399,8 @@ fn price_index_banner(ui: &mut Ui, db: &GalaxyDb) {
                  Until then each average is looked up the slow way, so this search can take a minute or more. Searches keep working meanwhile; \
                  if you close Elite Nexus first, it starts again at the next start."
             );
-            widgets::banner(ui, widgets::Tone::Info, "Preparing the price index", &detail);
+            // Work in progress: it may be closed to a sign that stays while the index is prepared.
+            widgets::progress_banner(ui, "market.price-index", "Preparing the price index.", &detail);
         }
         PriceIndex::Unavailable => widgets::banner(
             ui,

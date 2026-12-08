@@ -11,6 +11,9 @@ the summary it opens with (the lines before its first group), with a link to the
 - **Find commodity says what "100+" means, and lists more on request.** Each list holds the first 100 markets in its
   order, a cap that keeps the page quick; the Show choice's tooltip now says so, and **Show 100 more** under a full
   list adds the next 100, as often as you like. The counts and the line under the filters name the number listed.
+- **"Preparing the price index" can be made small.** Its X leaves an hourglass and its title while the index is
+  prepared (hover it for the text, click it for the banner), as other work in progress does; once the index is ready,
+  nothing is left.
 
 ## [0.9.0-beta.4] - 2026-12-06
 
