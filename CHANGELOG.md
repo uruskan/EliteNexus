@@ -18,7 +18,8 @@ the summary it opens with (the lines before its first group), with a link to the
 - **Market › Station: Demand no longer hides** (NetworX on the Frontier Forums). A market now shows only the columns
   its goods fill: no empty Buy and Stock under Sell here or at a carrier that only buys, no empty Avg where no good
   has a galactic average. As a market narrows, long commodity names end in "…" before a column goes, and Demand,
-  then Stock, stay longer than Avg.
+  then Stock, stay longer than Avg. In a small window with the list of markets open, the filters above the markets
+  take another row instead of pushing them past the window's edge, where Demand was cut off.
 - **Market › Station** no longer sorts and filters every open market again on each frame: it does so when the
   prices, the filters or the sort change, which keeps scrolling smooth with several markets open.
 

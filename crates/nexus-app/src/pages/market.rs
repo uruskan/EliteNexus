@@ -5882,44 +5882,46 @@ fn tile_actions(ui: &mut Ui, p: &mut MarketPrefs, n: usize, close_all: &mut bool
 /// The Station tab's filters when room is short ([`station_compact`]): the same controls in one slim card without
 /// their labels (they say it in their tooltips), how many markets are open at the right end, and what the tab shows in
 /// the tooltip of an info icon beside that, in place of the sentence under the roomy card. Too narrow for one row, the
-/// goods filter takes a row of its own above the rest.
+/// goods filter takes a row of its own above the rest; narrower still, Show takes the next.
 fn tile_filters_slim(ui: &mut Ui, p: &mut MarketPrefs, filter: &mut String, close_all: &mut bool, what: &str, count: &str) {
     let n = p.tiles.len();
     let key = ui.id().with("station-slim-widths");
     let card_dump = widgets::card_frame().inner_margin(egui::Margin::symmetric(space::S16 as i8, space::S8 as i8)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         let width = ui.available_width();
-        // The controls but the filter field, as wide as they were last frame, with their gaps.
-        let rest: f32 = ui.data(|d| d.get_temp(key)).unwrap_or(0.0);
+        // Show's and the actions' widths as they were last frame. They're measured the same way in every layout, so the
+        // choice between layouts can't flip from one frame to the next.
+        let (show_w, acts_w): (f32, f32) = ui.data(|d| d.get_temp(key)).unwrap_or((0.0, 0.0));
+        let count_w = text_width(ui, icon::INFO, role::SECONDARY) + space::S8 + text_width(ui, count, role::SECONDARY.tabular()) + 1.0;
+        // The controls but the field, with the count and the gaps.
+        let rest = show_w + space::S12 + acts_w + count_w + space::S24 + space::S12;
         let one_row = width - rest >= SLIM_FIELD_MIN;
+        // Under the field: Show, the actions and the count on one row while they fit, else Show on a row of its own, so
+        // nothing pushes the card (and the markets under it) past the page's edge.
+        let two_rows = !one_row && width >= show_w + space::S12 + acts_w + space::S12 + count_w;
         let field_w = if one_row { (width - rest).min(200.0) } else { width };
-        let field = |ui: &mut Ui, filter: &mut String| {
-            widgets::text_field(ui, filter, "Filter goods", field_w).on_hover_text(GOODS_TIP);
-        };
         if !one_row {
-            field(ui, filter);
+            widgets::text_field(ui, filter, "Filter goods", field_w).on_hover_text(GOODS_TIP);
         }
-        let row = ui.horizontal(|ui| {
+        let mut measured = (show_w, acts_w);
+        if !one_row && !two_rows {
+            measured.0 = ui.horizontal(|ui| slim_show(ui, &mut p.tiles_show)).inner;
+        }
+        ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = space::S8;
             if one_row {
-                field(ui, filter);
+                widgets::text_field(ui, filter, "Filter goods", field_w).on_hover_text(GOODS_TIP);
                 ui.add_space(space::S12 - space::S8);
             }
-            let start = ui.cursor().left();
-            ui.scope(|ui| widgets::segmented(ui, &mut p.tiles_show, TILE_SHOW)).response.on_hover_text(SHOW_TIP);
-            ui.add_space(space::S12 - space::S8);
-            tile_actions(ui, p, n, close_all);
-            let used = ui.cursor().left() - start;
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                count_with_info(ui, what, count);
-                // What the row needs beside the field: its own controls, the count and the gaps.
-                used + (ui.max_rect().right() - ui.min_rect().left()) + space::S24 + space::S12
-            })
-            .inner
+            if one_row || two_rows {
+                measured.0 = slim_show(ui, &mut p.tiles_show);
+                ui.add_space(space::S12 - space::S8);
+            }
+            measured.1 = ui.scope(|ui| tile_actions(ui, p, n, close_all)).response.rect.width();
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| count_with_info(ui, what, count));
         });
-        let need = row.inner;
-        if (need - rest).abs() > 0.5 {
-            ui.data_mut(|d| d.insert_temp(key, need));
+        if (measured.0 - show_w).abs() > 0.5 || (measured.1 - acts_w).abs() > 0.5 {
+            ui.data_mut(|d| d.insert_temp(key, measured));
             ui.ctx().request_repaint();
         }
     });
@@ -5937,6 +5939,11 @@ fn count_with_info(ui: &mut Ui, what: &str, count: &str) {
         ui.add(egui::Label::new(role::SECONDARY.with_color(pal::DIM).text(icon::INFO)).selectable(false)).on_hover_text(what);
         ui.label(role::SECONDARY.tabular().text(count));
     });
+}
+
+/// The slim row's Show, and how wide it is.
+fn slim_show(ui: &mut Ui, show: &mut TileShow) -> f32 {
+    ui.scope(|ui| widgets::segmented(ui, show, TILE_SHOW)).response.on_hover_text(SHOW_TIP).rect.width()
 }
 
 /// The goods filter's narrowest in the slim row before it takes a row of its own.
