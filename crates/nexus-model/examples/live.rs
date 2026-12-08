@@ -26,7 +26,7 @@ fn main() {
     let mut out = out.lock();
     let _ = writeln!(out, "history loaded: {} events; tailing {:?} for {minutes} min", model.events_applied, resume.as_ref().map(|r| &r.0));
     let (tx, rx) = crossbeam_channel::unbounded();
-    let cfg = WatcherConfig { dir, poll: Duration::from_millis(100), resume, emit_initial_companions: false };
+    let cfg = WatcherConfig { poll: Duration::from_millis(100), resume, emit_initial_companions: false, ..WatcherConfig::new(dir) };
     let _w = Watcher::spawn(cfg, tx).expect("watcher");
     let end = Instant::now() + Duration::from_secs(minutes * 60);
     let mut unknown = std::collections::BTreeMap::<String, u32>::new();
@@ -57,6 +57,9 @@ fn main() {
             }
             WatchMsg::FileOpened(f) => {
                 let _ = writeln!(out, "-- new journal file {}", f.file_name);
+            }
+            WatchMsg::OtherGame(live) => {
+                let _ = writeln!(out, "-- a second game writing its own journal: {live}");
             }
             WatchMsg::Error(e) => {
                 let _ = writeln!(out, "!! watcher error: {e}");

@@ -66,6 +66,9 @@ pub struct KeyOwner {
     /// Inara refused to say whose key it is when asked naming no commander (its commander protection wants a name, and
     /// a key that may be another commander's is never told one): the user chooses.
     pub inara_needs_name: bool,
+    /// Inara refused the key check that named no commander, in words that may or may not be its commander protection
+    /// (`stopped` shows them): the page lets the user say whose key it is all the same, which asks again naming them.
+    pub inara_refused_nameless: bool,
 }
 
 /// Who a service says the API key belongs to.
@@ -86,6 +89,8 @@ pub struct UplinkStatus {
     pub edsm: ServiceStatus,
     pub inara: ServiceStatus,
     pub edastro: ServiceStatus,
+    /// A second copy of the game is writing its own journal: nothing is taken from the companion files meanwhile.
+    pub two_games: bool,
 }
 
 /// Live counters for one service (the `queued`/`enabled` fields are filled in at snapshot time).

@@ -43,8 +43,10 @@ fn owner_rows(g: &mut Group, o: &KeyOwner, s: &ServiceStatus, service: KeyServic
         return;
     }
     // Stopped by a rejection (a wrong key, say): that is the news, in the service's own words below; whose key it is can
-    // be asked once the key works. A wait that ends by itself (a rate limit) keeps the question.
-    if o.cmdr.is_none() && s.stopped {
+    // be asked once the key works. A wait that ends by itself (a rate limit) keeps the question. Inara refusing the
+    // nameless check is the exception: its words may be its commander protection in a wording Elite Nexus doesn't know,
+    // so the choice stays on offer (choosing asks again naming that commander; a wrong key is refused again).
+    if o.cmdr.is_none() && s.stopped && !(o.inara_refused_nameless && o.commanders.len() >= 2) {
         return;
     }
     // Two commanders of one name (two accounts) are told apart by what the app knows of them, never by the Frontier ID.
@@ -141,6 +143,9 @@ fn owner_rows(g: &mut Group, o: &KeyOwner, s: &ServiceStatus, service: KeyServic
                     // since changed in game).
                     (1, Some(p)) => format!(
                         "Until now it uploaded for CMDR {p}, a name your journals don't hold, so nothing goes to {site} until you say whose it is. {waits}"
+                    ),
+                    (n, _) if o.inara_refused_nameless => format!(
+                        "Your journals hold {n} commanders, and Inara refused to say whose key it is (its answer is below). If the key is right, Inara may want a commander's name with the question: choose whose key it is and Elite Nexus asks again naming them. If the key is wrong, paste the right one. {waits}{before}"
                     ),
                     (n, _) if o.inara_needs_name => format!(
                         "Your journals hold {n} commanders. Inara won't say whose key it is without a commander's name, and Elite Nexus never gives a commander's name to a key that may not be theirs, so nothing goes to Inara until you choose. {waits}{before}"
@@ -327,6 +332,16 @@ pub fn show(ui: &mut Ui, acc: &mut Accounts, st: &mut AccountsUi, cmdr_name: &st
         &format!("Everything is off until you switch it on, keys are {}, and history is never uploaded: only what happens while Elite Nexus is running.", secrets::KEPT),
         widgets::GAP,
     );
+    // Two copies of the game writing two journals: what that changes for uploads, while it lasts.
+    if status.uplink.two_games {
+        widgets::info_banner(
+            ui,
+            "accounts.two-games",
+            "Two copies of the game are running.",
+            "Elite Nexus follows the one started last and uploads only what its journal says. The files both games overwrite (cargo, ship locker, market, status) could be either's, so nothing from them is uploaded until one game has been closed for two minutes.",
+            widgets::GAP,
+        );
+    }
     let gap = widgets::GAP;
     let two = avail >= 2.0 * CARD_MIN + gap;
     let width = if two { (avail - gap) / 2.0 } else { avail };
@@ -579,7 +594,8 @@ fn inara(ui: &mut Ui, acc: &mut Accounts, st: &mut AccountsUi, status: &StatusVi
 pub fn show_sample(ui: &mut Ui, st: &mut AccountsUi, tab: &str) {
     let mut parts = tab.split(',');
     let variant = parts.next().unwrap_or_default();
-    let to_inara = parts.any(|p| p == "inara");
+    let mods: Vec<&str> = parts.collect();
+    let to_inara = mods.contains(&"inara");
     let mut acc = Accounts {
         eddn_listen: true,
         eddn_upload: true,
@@ -623,6 +639,7 @@ pub fn show_sample(ui: &mut Ui, st: &mut AccountsUi, tab: &str) {
             skipped_cmdr: Some("Second Pilot".into()),
             ..Default::default()
         },
+        two_games: false,
     };
     let mut uplink = uplink;
     if variant == "sync-one" {
@@ -665,6 +682,8 @@ pub fn show_sample(ui: &mut Ui, st: &mut AccountsUi, tab: &str) {
         uplink.inara.owner = Some(KeyOwner { cmdr: Some("Test Pilot".into()), cmdr_fid: Some("F1".into()), how: Some(OwnerHow::Chosen), commanders: twins, fids, notes, ..Default::default() });
         uplink.inara.skipped_cmdr = Some("Test Pilot".into());
     }
+    // `,games`: two copies of the game running.
+    uplink.two_games = mods.contains(&"games");
     let status = StatusView { eddn_feed: Some("63 msgs/min · 2,140 received · 812 updates stored".into()), uplink };
     st.inara_first = to_inara;
     show(ui, &mut acc, st, "Test Pilot", &status);

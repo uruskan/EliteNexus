@@ -99,7 +99,6 @@ pub(crate) const PRODUCTION: Timing = Timing {
 };
 
 /// Test pacing: same logic, millisecond waits; batches only go out when flushed or urgent.
-#[cfg(test)]
 pub(crate) const FAST: Timing = Timing {
     eddn_spacing: Duration::from_millis(2),
     edsm_min_gap: Duration::from_millis(40),
@@ -114,6 +113,9 @@ pub(crate) const FAST: Timing = Timing {
     backoff_unit: Duration::from_millis(1),
 };
 
+/// Set by another crate's tests ([`Uplink::use_test_timing`]): the fast timing this crate's own tests run with.
+static TEST_TIMING: AtomicBool = AtomicBool::new(false);
+
 fn timing() -> &'static Timing {
     #[cfg(test)]
     {
@@ -121,7 +123,7 @@ fn timing() -> &'static Timing {
     }
     #[cfg(not(test))]
     {
-        &PRODUCTION
+        if TEST_TIMING.load(Ordering::Relaxed) { &FAST } else { &PRODUCTION }
     }
 }
 
@@ -143,6 +145,8 @@ enum Input {
     /// The current session for an Inara profile update (see [`Uplink::sync_inara_profile`]).
     InaraSnapshot(Vec<RawEvent>, Box<UploadContext>),
     Config(Box<UplinkConfig>),
+    /// A second game is writing its own journal (see [`Uplink::set_two_games`]).
+    TwoGames(bool),
     Flush,
     Stop,
 }
@@ -228,6 +232,12 @@ struct Shared {
     inara_named: Mutex<Option<Option<String>>>,
     /// Inara refused to say whose key it is when asked naming no commander (its commander protection): the user says.
     inara_needs_name: AtomicBool,
+    /// The nameless key check was refused, with words that may or may not be about commander protection (a wrong key,
+    /// or Inara's wording for its protection that `inara::wants_commander_identity` doesn't know): the page still lets
+    /// the user say whose key it is, which asks again naming them.
+    inara_nameless_refused: AtomicBool,
+    /// A second game is writing its own journal (see [`Uplink::set_two_games`]).
+    two_games: AtomicBool,
     /// The commanders the journals hold, and whether the app has said so yet.
     commanders: RwLock<Commanders>,
     /// Which commander each EDSM/Inara key uploads for (`bindings.json`).
@@ -327,6 +337,7 @@ impl Shared {
                     && self.inara_named.lock().is_none()
                     && self.inara_check.load(Ordering::Relaxed),
                 inara_needs_name: service == KeyService::Inara && self.inara_needs_name.load(Ordering::Relaxed),
+            inara_refused_nameless: service == KeyService::Inara && self.inara_nameless_refused.load(Ordering::Relaxed),
                 commanders,
                 previous,
             },
@@ -438,6 +449,8 @@ impl Uplink {
             inara_account: Mutex::new(None),
             inara_named: Mutex::new(None),
             inara_needs_name: AtomicBool::new(false),
+            inara_nameless_refused: AtomicBool::new(false),
+            two_games: AtomicBool::new(false),
             commanders: RwLock::new(Commanders::default()),
             bindings: Mutex::new(bindings),
         });
@@ -480,6 +493,7 @@ impl Uplink {
             *self.shared.inara_account.lock() = None;
             *self.shared.inara_named.lock() = None;
             self.shared.inara_needs_name.store(false, Ordering::Relaxed);
+            self.shared.inara_nameless_refused.store(false, Ordering::Relaxed);
             self.shared.inara_check.store(new_key.is_some(), Ordering::Relaxed);
             self.shared.inara_check_now.store(new_key.is_some(), Ordering::Relaxed);
         }
@@ -491,6 +505,13 @@ impl Uplink {
 
     pub fn config(&self) -> UplinkConfig {
         self.shared.config.read().clone()
+    }
+
+    /// Tests in other crates only: the fast timing (no rate-limit waits, no gathering) for every uplink in this process.
+    /// Never called by the app.
+    #[doc(hidden)]
+    pub fn use_test_timing() {
+        TEST_TIMING.store(true, Ordering::Relaxed);
     }
 
     /// Per-service counters.
@@ -516,7 +537,15 @@ impl Uplink {
                 ..inara
             },
             edastro: s.edastro.counters.snapshot(cfg.edastro_enabled(), s.edastro.queue.lock().len()),
+            two_games: s.two_games.load(Ordering::Relaxed),
         }
+    }
+
+    /// A second copy of the game is writing its own journal into the folder (true), or has stopped (false). While it
+    /// holds nothing is taken from the companion files (`Cargo.json`, `Market.json`, `Status.json`, ...): either game may
+    /// have written them. With one game nothing changes.
+    pub fn set_two_games(&self, live: bool) {
+        let _ = self.tx.send(Input::TwoGames(live));
     }
 
     /// The commanders the journals hold (`Model::commanders`, once the journals are read; again when one is added).
@@ -556,6 +585,7 @@ impl Uplink {
         self.shared.counters(service).clear_skipped();
         if service == KeyService::Inara {
             self.shared.inara_needs_name.store(false, Ordering::Relaxed);
+            self.shared.inara_nameless_refused.store(false, Ordering::Relaxed);
             // Ask Inara again, as (or for) the commander now chosen: an earlier check sent with another commander's name
             // may have been refused, and that stops Inara until something changes.
             self.check_inara();
@@ -640,6 +670,11 @@ struct Processor {
     /// EDDN station data (market, outfitting, shipyard) held until the commander undocks, so the
     /// pause button still keeps a market private that was opened a moment ago.
     held: Vec<EddnMessage>,
+    /// A second game is writing its own journal: companion files may be its, so nothing is taken from them.
+    two_games: bool,
+    /// Station and market from the journal alone (EDSM's `_stationName`/`_marketId` while two games run: the app's
+    /// docked state follows `Status.json`, which either game may have written).
+    journal: crate::context::ContextTracker,
 }
 
 fn eddn_options(cfg: &UplinkConfig) -> EddnOptions {
@@ -666,6 +701,8 @@ impl Processor {
             stub: None,
             last_ctx: UploadContext::default(),
             held: Vec::new(),
+            two_games: false,
+            journal: crate::context::ContextTracker::new(),
         }
     }
 
@@ -706,6 +743,7 @@ impl Processor {
                 // Anything queued under the old configuration for a now-disabled service goes.
                 clear_disabled_queues(&self.shared, &self.cfg);
             }
+            Input::TwoGames(live) => self.set_two_games(live),
             Input::InaraSnapshot(events, ctx) => self.inara_snapshot(&events, &ctx),
             Input::Flush => {
                 self.release_stub();
@@ -735,6 +773,7 @@ impl Processor {
             return;
         };
         let name: &str = &raw.name;
+        self.journal.apply_json(name, &ev);
         let now = Timestamp::now();
         let live = is_live(raw.ts, now);
 
@@ -782,9 +821,10 @@ impl Processor {
                 event_time: raw.ts,
                 queued_at: now,
                 urgent: edsm::URGENT_EVENTS.contains(&name),
-                json: Value::Object(edsm::with_transient_fields(&ev, ctx)).to_string(),
+                json: Value::Object(edsm::with_transient_fields(&ev, &self.edsm_context(ctx))).to_string(),
             };
-            match edsm::stub_companion(name, &ev) {
+            // Two games: the companion file may be the other game's, so the stub goes as the journal wrote it.
+            match edsm::stub_companion(name, &ev).filter(|_| !self.two_games) {
                 Some(kind) => self.stub = Some(PendingStub { kind, ts: raw.ts, item, ctx: ctx.clone() }),
                 None => {
                     self.shared.edsm.push(item);
@@ -814,6 +854,13 @@ impl Processor {
     }
 
     fn on_companion(&mut self, c: &Companion, ctx: &UploadContext) {
+        if self.two_games {
+            // Either game may have written it: nothing of it is uploaded, and Status.json changes nothing that
+            // uploads or their blocks depend on. Inara's wait for the file ends (it would take the next one).
+            self.release_stub();
+            let _ = self.inara.on_companion(c);
+            return;
+        }
         let now = Timestamp::now();
         if let Some(stub) = self.stub.take() {
             let mut item = stub.item;
@@ -835,6 +882,30 @@ impl Processor {
         if !inara_events.is_empty() && self.journal_sync_allowed(ctx, None, true) {
             self.queue_inara(inara_events, ctx, now);
         }
+    }
+
+    fn set_two_games(&mut self, live: bool) {
+        if live == self.two_games {
+            return;
+        }
+        tracing::info!(live, "uplink: a second game is writing its own journal: nothing is taken from companion files");
+        self.two_games = live;
+        self.shared.two_games.store(live, Ordering::Relaxed);
+        if live {
+            // Station data read from the shared files before now may be the other game's; Status.json's state too.
+            self.held.retain(|m| !m.schema.is_station_data());
+            self.session.clear_status();
+            self.release_stub();
+        }
+    }
+
+    /// EDSM's transient fields: the app's context, but while two games run the station from the journal alone.
+    fn edsm_context(&self, ctx: &UploadContext) -> UploadContext {
+        if !self.two_games {
+            return ctx.clone();
+        }
+        let j = self.journal.context();
+        UploadContext { market_id: j.market_id, station_name: j.station_name.clone(), ..ctx.clone() }
     }
 
     fn release_stub(&mut self) {
@@ -1452,6 +1523,7 @@ async fn run_inara(shared: Arc<Shared>) {
                         shared.inara_check.store(shared.inara_check_now.load(Ordering::Relaxed), Ordering::Relaxed);
                         *shared.inara_named.lock() = Some(account.cmdr_name.clone());
                         *shared.inara_account.lock() = Some(account);
+                        shared.inara_nameless_refused.store(false, Ordering::Relaxed);
                         gate.success();
                     }
                     Err(InaraOutcome::RateLimited(text)) => {
@@ -1469,8 +1541,11 @@ async fn run_inara(shared: Arc<Shared>) {
                         *shared.inara_named.lock() = Some(None);
                         shared.inara_needs_name.store(true, Ordering::Relaxed);
                     }
+                    // Any other refusal stops Inara and shows its words. Asked naming nobody, it may still be commander
+                    // protection in words not known here: the page then also lets the user say whose key it is.
                     Err(InaraOutcome::Rejected(text)) => {
                         shared.inara_check.store(false, Ordering::Relaxed);
+                        shared.inara_nameless_refused.store(anonymous, Ordering::Relaxed);
                         gate.stop(epoch, &svc.counters, text);
                     }
                     // The key works, but Inara returned no profile for it.

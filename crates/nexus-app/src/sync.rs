@@ -179,6 +179,7 @@ fn forward(rx: Receiver<LiveMsg>, model: Arc<RwLock<Model>>, uplink: Arc<Uplink>
             match msg {
                 LiveMsg::Event(e, c) => uplink.on_event(&e, &upload_context(&c)),
                 LiveMsg::Companion(cmp, c) => uplink.on_companion(&cmp, &upload_context(&c)),
+                LiveMsg::OtherGame(live) => uplink.set_two_games(live),
             }
         }
     });
@@ -253,5 +254,138 @@ mod tests {
         assert!(!config(&acc).any_enabled(), "nothing is sent");
         acc.pause_uploads(false);
         assert!(config(&acc).edsm_enabled() && config(&acc).eddn_enabled() && config(&acc).edastro_enabled());
+    }
+
+    /// Two copies of the game on one PC, through the app's own path (the core reading the journal folder, its model's
+    /// context, this module's forwarder, the uplink with a fake transport). Alt Account's game started first and keeps
+    /// overwriting the shared files; Jameson's journal is the one followed, and the EDSM account and Inara key are
+    /// Jameson's. What reaches EDSM and Inara is Jameson's own, from his journal: his docking with his station, his
+    /// cargo as his journal states it; nothing of Alt Account's cargo, station or name, and no market from the shared
+    /// Market.json goes to EDDN.
+    #[test]
+    fn two_games_upload_only_the_followed_journal() {
+        use nexus_uplink::transport::simulated_response;
+        use nexus_uplink::{HttpResponse, RecordingTransport};
+        use std::io::Write;
+        use std::time::{Duration, Instant};
+        Uplink::use_test_timing();
+        let root = std::env::temp_dir().join(format!("nexus-two-games-{}-{}", std::process::id(), nexus_journal::Timestamp::now().0));
+        let journals = root.join("journals");
+        let data = root.join("data");
+        std::fs::create_dir_all(&journals).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        let file_alt = journals.join("Journal.2026-12-08T100000.01.log");
+        let file_jameson = journals.join("Journal.2026-12-08T100500.01.log");
+        let now = || nexus_journal::Timestamp::now().to_iso();
+        let line = |body: &str| format!("{{ \"timestamp\":\"{}\", {body} }}\n", now());
+        let header = r#""event":"Fileheader", "part":1, "language":"English/UK", "Odyssey":true, "gameversion":"4.4.1.1", "build":"r332841/r0 ""#;
+        let load = |fid: &str, name: &str| format!(r#""event":"LoadGame", "FID":"{fid}", "Commander":"{name}", "Horizons":true, "Odyssey":true, "Ship":"explorer_nx", "ShipID":22, "ShipName":"", "ShipIdent":"", "GameMode":"Solo", "Credits":100, "Loan":0, "language":"English/UK", "gameversion":"4.4.1.1", "build":"r332841/r0 ""#);
+        let alt_location = r#""event":"Location", "Docked":true, "StationName":"Alt Station", "StationType":"Coriolis", "MarketID":222, "StarSystem":"Alt Prime", "SystemAddress":1234567890123, "StarPos":[10.0,20.0,30.0], "Population":0"#;
+        let jameson_location = r#""event":"Location", "Docked":false, "StarSystem":"Synuefe BR-L c24-23", "SystemAddress":6406446944978, "StarPos":[220.96875,-124.8125,-12.59375], "Population":0"#;
+        std::fs::write(&file_alt, [line(header), line(&load("F2", "Alt Account")), line(alt_location)].concat()).unwrap();
+        std::fs::write(&file_jameson, [line(header), line(&load("F1", "Jameson")), line(jameson_location)].concat()).unwrap();
+        let append = |path: &std::path::Path, text: String| {
+            std::fs::OpenOptions::new().append(true).open(path).unwrap().write_all(text.as_bytes()).unwrap();
+        };
+
+        // Inara names the key's commander Jameson; everything else answers as the services do.
+        let transport = RecordingTransport::new(|r| {
+            if r.url != nexus_uplink::inara::API_URL {
+                return simulated_response(r);
+            }
+            let sent: serde_json::Value = serde_json::from_str(&r.body_text()).unwrap_or_default();
+            let events: Vec<serde_json::Value> = sent["events"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .iter()
+                .map(|e| match e["eventName"].as_str() {
+                    Some("getCommanderProfile") => serde_json::json!({"eventStatus": 200, "eventData": {"userName": "Test", "commanderName": "Jameson"}}),
+                    _ => serde_json::json!({"eventStatus": 200}),
+                })
+                .collect();
+            Ok(HttpResponse::new(200, serde_json::json!({"header": {"eventStatus": 200}, "events": events}).to_string()))
+        });
+        let cfg = UplinkConfig {
+            eddn: true,
+            eddn_test_mode: true,
+            edsm: Some(EdsmCredentials { commander_name: "Jameson".into(), api_key: "edsm-key".into() }),
+            inara: Some(InaraCredentials { api_key: "inara-key".into() }),
+            ..UplinkConfig::default()
+        };
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        let uplink = Arc::new(Uplink::with_transport(cfg, &data, rt.handle(), transport.clone()));
+        let core = Core::start(Some(journals.clone()), || {}, None, Default::default(), Default::default());
+        let until = |what: &str, secs: u64, ok: &dyn Fn() -> bool| {
+            let end = Instant::now() + Duration::from_secs(secs);
+            while !ok() {
+                assert!(Instant::now() < end, "timed out waiting for {what}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+        until("the journals to be read", 30, &|| matches!(core.status.read().phase, Phase::Live));
+        forward(core.subscribe(), core.model.clone(), uplink.clone());
+
+        // Alt Account's game is still writing: after the watcher's first look, its journal grows.
+        std::thread::sleep(Duration::from_millis(1500));
+        append(&file_alt, line(r#""event":"Music", "MusicTrack":"Exploration""#));
+        until("the second game to be seen", 10, &|| uplink.status().two_games);
+        assert!(core.status.read().other_game);
+
+        // Jameson docks; Alt Account's game then writes Status.json (in supercruise: not docked), Cargo.json (its own
+        // hold) and Market.json (its own station) between Jameson's lines.
+        append(&file_jameson, line(r#""event":"Docked", "StationName":"Jameson Station", "StationType":"Coriolis", "StarSystem":"Synuefe BR-L c24-23", "SystemAddress":6406446944978, "MarketID":111, "StationEconomies":[], "DistFromStarLS":10.0"#));
+        std::thread::sleep(Duration::from_millis(300));
+        let t = now();
+        std::fs::write(journals.join("Status.json"), format!(r#"{{ "timestamp":"{t}", "event":"Status", "Flags":16, "Flags2":0, "Balance":99999999 }}"#)).unwrap();
+        std::fs::write(journals.join("Cargo.json"), format!(r#"{{ "timestamp":"{t}", "event":"Cargo", "Vessel":"Ship", "Count":50, "Inventory":[ {{ "Name":"painite", "Count":50, "Stolen":0 }} ] }}"#)).unwrap();
+        append(&file_jameson, format!("{{ \"timestamp\":\"{t}\", \"event\":\"Cargo\", \"Vessel\":\"Ship\", \"Count\":3 }}\n"));
+        std::thread::sleep(Duration::from_millis(300));
+        let t = now();
+        std::fs::write(journals.join("Market.json"), format!(r#"{{ "timestamp":"{t}", "event":"Market", "MarketID":222, "StationName":"Alt Station", "StarSystem":"Alt Prime", "Items":[ {{ "id":1, "Name":"$painite_name;", "Category":"$MARKET_category_minerals;", "BuyPrice":0, "SellPrice":300000, "MeanPrice":250000, "StockBracket":0, "DemandBracket":3, "Stock":0, "Demand":500, "Consumer":true, "Producer":false, "Rare":false }} ] }}"#)).unwrap();
+        append(&file_alt, format!("{{ \"timestamp\":\"{t}\", \"event\":\"Market\", \"MarketID\":222, \"StationName\":\"Alt Station\", \"StarSystem\":\"Alt Prime\" }}\n"));
+        append(&file_jameson, line(r#""event":"MarketBuy", "MarketID":111, "Type":"gold", "Count":3, "BuyPrice":9000, "TotalCost":27000"#));
+        std::thread::sleep(Duration::from_millis(600));
+        uplink.flush();
+        let posts = |url: &str| transport.requests().into_iter().filter(|r| r.url == url).collect::<Vec<_>>();
+        let edsm_events = || -> Vec<serde_json::Value> {
+            posts(nexus_uplink::edsm::JOURNAL_URL)
+                .iter()
+                .flat_map(|p| {
+                    let f = nexus_uplink::json::form_urldecode(&p.body_text());
+                    let msg = f.iter().find(|(k, _)| k == "message").map(|(_, v)| v.clone()).unwrap_or_default();
+                    serde_json::from_str::<Vec<serde_json::Value>>(&msg).unwrap_or_default()
+                })
+                .collect()
+        };
+        until("EDSM to get the MarketBuy", 15, &|| edsm_events().iter().any(|e| e["event"] == "MarketBuy"));
+        until("Inara to get the docking", 15, &|| posts(nexus_uplink::inara::API_URL).iter().any(|p| p.body_text().contains("addCommanderTravelDock")));
+        std::thread::sleep(Duration::from_millis(500));
+        uplink.flush();
+        std::thread::sleep(Duration::from_millis(500));
+
+        // EDSM: Jameson's own events, with his station from his journal (Status.json said "not docked").
+        let edsm = edsm_events();
+        let event = |name: &str| edsm.iter().find(|e| e["event"] == name).cloned().unwrap_or_else(|| panic!("no {name} in {edsm:?}"));
+        let buy = event("MarketBuy");
+        assert_eq!(buy["_stationName"], "Jameson Station", "{buy}");
+        assert_eq!(buy["_marketId"], 111, "{buy}");
+        let cargo = event("Cargo");
+        assert_eq!(cargo["Count"], 3, "Jameson's cargo as his journal says: {cargo}");
+        assert!(cargo.get("Inventory").is_none(), "not the shared Cargo.json: {cargo}");
+        assert_eq!(event("Docked")["StationName"], "Jameson Station");
+        // Inara: Jameson's batch, his docking.
+        let inara: Vec<String> = posts(nexus_uplink::inara::API_URL).iter().map(|p| p.body_text()).collect();
+        assert!(inara.iter().any(|b| b.contains("addCommanderTravelDock") && b.contains("Jameson Station") && b.contains("\"commanderName\":\"Jameson\"")), "{inara:?}");
+        // Nothing of the other game's, anywhere.
+        let everything: Vec<String> = transport.requests().iter().map(|r| r.body_text()).collect();
+        for body in &everything {
+            for other in ["Alt Account", "Alt Station", "painite", "99999999"] {
+                assert!(!body.contains(other), "{other} went out: {body}");
+            }
+        }
+        assert!(posts(nexus_uplink::eddn::UPLOAD_URL).iter().all(|p| !p.body_text().contains("commodity")), "no market from the shared Market.json");
+        drop(core);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

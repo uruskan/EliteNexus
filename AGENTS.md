@@ -129,7 +129,7 @@ a layout changes.
   applied: EDSM asks which of two commanders its account is for; `sync-owner`: EDSM's says whom it uploads for and
   Inara's waits for Inara's answer; `sync-one`: one commander, the cards as they always were; `sync-inara`: Inara refused a check naming no commander and
   its card asks; `sync-twins`: two commanders of one name, told apart by last played and ship; add `,inara` to any of
-  them to draw Inara's card first in its column, in the sample only, so a screenful shows it), `welcome` (any page: the first-run welcome sheet), `sidebar-full`, `sidebar-icons` (any page: the sidebar with page
+  them to draw Inara's card first in its column, in the sample only, so a screenful shows it, and `,games` for the line shown while two copies of the game run), `welcome` (any page: the first-run welcome sheet), `sidebar-full`, `sidebar-icons` (any page: the sidebar with page
 names or as the icon rail whatever the window's size, never saved; add `-hover` for its edge's arrow drawn hovered), `support`, `support-close` (any page: the support card shown at
   each start, which screenshot runs otherwise never show; its countdown running, or over with Close showing), `update`,
   `update-blocked`, `update-download`, `update-ready`, `update-failed`, `update-notes`, `updated` (any page: the update

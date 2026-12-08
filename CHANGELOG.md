@@ -35,6 +35,12 @@ the summary it opens with (the lines before its first group), with a link to the
   such as the name you had before a rename) doesn't count as a second commander. If your EDSM name isn't your
   in-game name and you have two commanders, uploads to EDSM wait for that one click, even where they went to the
   right account before.
+- **Two copies of the game at once could mix their shared files into uploads.** With two accounts running on one PC,
+  each game writes its own journal but both overwrite `Cargo.json`, `ShipLocker.json`, `Market.json`, `Status.json`
+  and the like. Elite Nexus follows the game started last; while the other is still writing its journal, nothing is
+  uploaded from those files (EDSM gets cargo as the journal states it, EDDN no market, outfitting or shipyard), and
+  `Status.json` changes nothing uploads depend on. Accounts & sync says so while it lasts. A later journal part that
+  doesn't follow its own `Continued` line is treated as a new session, never as the previous file's commander.
 
 ## [0.9.0-beta.4] - 2026-12-06
 
