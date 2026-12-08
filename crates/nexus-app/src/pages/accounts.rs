@@ -88,8 +88,13 @@ fn owner_rows(g: &mut Group, o: &KeyOwner, s: &ServiceStatus, service: KeyServic
                     Some(OwnerHow::Chosen) => "You chose them.",
                     _ => "Your journals hold this one commander.",
                 };
-                let who = (0..o.commanders.len()).find(|&i| is_owner(i)).filter(|_| twin(c)).map(label).unwrap_or_else(|| format!("CMDR {c}"));
-                widgets::status_dot(ui, pal::GOOD, &format!("This {what} uploads for {who}"));
+                widgets::status_dot(ui, pal::GOOD, &format!("This {what} uploads for CMDR {c}"));
+                // Which of two of that name: in the wrapping line under it (the dot's line doesn't wrap).
+                let which = (0..o.commanders.len())
+                    .find(|&i| is_owner(i))
+                    .filter(|_| twin(c))
+                    .and_then(|i| o.notes.get(i).filter(|n| !n.is_empty()).map(|n| format!("The one {n}. ")))
+                    .unwrap_or_default();
                 let left_out = match (s.skipped, &s.skipped_cmdr) {
                     (n, Some(other)) if n > 0 => {
                         let events = if n == 1 { "event" } else { "events" };
@@ -102,7 +107,7 @@ fn owner_rows(g: &mut Group, o: &KeyOwner, s: &ServiceStatus, service: KeyServic
                     }
                     _ => String::new(),
                 };
-                ui.add(egui::Label::new(role::SECONDARY.text(format!("{why}{left_out}"))).wrap());
+                ui.add(egui::Label::new(role::SECONDARY.text(format!("{which}{why}{left_out}"))).wrap());
                 // A name match is the surest answer: it changes with the name, not here.
                 let can_change = o.commanders.len() >= 2 && o.how != Some(OwnerHow::Name) && !offer;
                 let can_reset = o.how == Some(OwnerHow::Chosen);
@@ -148,21 +153,43 @@ fn owner_rows(g: &mut Group, o: &KeyOwner, s: &ServiceStatus, service: KeyServic
         }
         // Nobody's yet: every commander is offered (one, when the key was a commander's these journals don't hold).
         if offer && (o.commanders.len() >= 2 || (o.cmdr.is_none() && !o.commanders.is_empty())) {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = space::S8;
-                for (i, name) in o.commanders.iter().enumerate() {
-                    let fid = o.fids.get(i).map(String::as_str).unwrap_or_default();
-                    let label = label(i);
-                    if !is_owner(i) && widgets::button(ui, &label).on_hover_text(format!("This {what} uploads for {label} only")).clicked() {
-                        // The Frontier ID picks one of two of a name; it is never shown.
-                        st.choose = Some((service, Some(if twin(name) && !fid.is_empty() { fid.to_string() } else { name.clone() })));
-                        st.changing[slot] = false;
-                    }
+            // The Frontier ID picks one of two of a name; it is never shown.
+            let pick = |i: usize| {
+                let name = &o.commanders[i];
+                let fid = o.fids.get(i).map(String::as_str).unwrap_or_default();
+                if twin(name) && !fid.is_empty() { fid.to_string() } else { name.clone() }
+            };
+            if o.commanders.iter().any(|n| twin(n)) {
+                // Two of one name: one row each, the button with what tells them apart beside it (wrapping, so a
+                // narrow card keeps its width).
+                for i in (0..o.commanders.len()).filter(|&i| !is_owner(i)) {
+                    let note = label(i).trim_start_matches(&format!("CMDR {}", o.commanders[i])).trim().trim_matches(['(', ')']).to_string();
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = space::S12;
+                        if widgets::button(ui, &format!("CMDR {}", o.commanders[i])).on_hover_text(format!("This {what} uploads for {} only", label(i))).clicked() {
+                            st.choose = Some((service, Some(pick(i))));
+                            st.changing[slot] = false;
+                        }
+                        ui.add(egui::Label::new(role::SECONDARY.text(note)).wrap());
+                    });
                 }
                 if st.changing[slot] && o.cmdr.is_some() && widgets::button(ui, "Cancel").clicked() {
                     st.changing[slot] = false;
                 }
-            });
+            } else {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = space::S8;
+                    for (i, name) in o.commanders.iter().enumerate() {
+                        if !is_owner(i) && widgets::button(ui, &format!("CMDR {name}")).on_hover_text(format!("This {what} uploads for CMDR {name} only")).clicked() {
+                            st.choose = Some((service, Some(pick(i))));
+                            st.changing[slot] = false;
+                        }
+                    }
+                    if st.changing[slot] && o.cmdr.is_some() && widgets::button(ui, "Cancel").clicked() {
+                        st.changing[slot] = false;
+                    }
+                });
+            }
         }
     });
 }
