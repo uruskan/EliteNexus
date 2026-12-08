@@ -383,7 +383,10 @@ mod tests {
     /// for its next) doesn't; quiet for the window, it stops counting.
     #[test]
     fn a_second_game_is_a_journal_that_grows() {
-        let window = Duration::from_millis(300);
+        // A window no test run outlasts, and one that is over as soon as it starts: which side of it a look falls on
+        // never depends on how fast the runner is.
+        let window = Duration::from_secs(3600);
+        let over = Duration::ZERO;
         let followed = PathBuf::from("Journal.2026-12-08T100500.01.log");
         let mut o = OtherGames::default();
         let files = |a: u64, b: u64| vec![file("Journal.2026-12-07T090000.01.log", 5000), file("Journal.2026-12-08T100000.01.log", a), file("Journal.2026-12-08T100500.01.log", b)];
@@ -391,8 +394,7 @@ mod tests {
         assert_eq!(o.look(&files(100, 50), Some(&followed), window), None, "the followed journal growing is the one game");
         assert_eq!(o.look(&files(160, 60), Some(&followed), window), Some(true), "another journal grew: a second game");
         assert_eq!(o.look(&files(160, 70), Some(&followed), window), None, "still within the window");
-        std::thread::sleep(Duration::from_millis(350));
-        assert_eq!(o.look(&files(160, 80), Some(&followed), window), Some(false), "quiet for the window: one game again");
+        assert_eq!(o.look(&files(160, 80), Some(&followed), over), Some(false), "quiet for the window: one game again");
         // A game rolling over to its next part: the part left behind was read to its end and doesn't grow.
         let mut o = OtherGames::default();
         let part1 = PathBuf::from("Journal.2026-12-08T100000.01.log");

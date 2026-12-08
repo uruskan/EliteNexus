@@ -326,11 +326,18 @@ mod tests {
         until("the journals to be read", 30, &|| matches!(core.status.read().phase, Phase::Live));
         forward(core.subscribe(), core.model.clone(), uplink.clone());
 
-        // Alt Account's game is still writing: after the watcher's first look, its journal grows.
-        std::thread::sleep(Duration::from_millis(1500));
-        append(&file_alt, line(r#""event":"Music", "MusicTrack":"Exploration""#));
-        until("the second game to be seen", 10, &|| uplink.status().two_games);
-        assert!(core.status.read().other_game);
+        // Alt Account's game is still writing: its journal grows. The watcher's first look only notes the sizes, and when
+        // that look comes isn't known here: the game writes a line every so often until it is seen.
+        let end = Instant::now() + Duration::from_secs(60);
+        while !uplink.status().two_games {
+            assert!(Instant::now() < end, "timed out waiting for the second game to be seen");
+            append(&file_alt, line(r#""event":"Music", "MusicTrack":"Exploration""#));
+            let look = Instant::now() + Duration::from_millis(1500);
+            while !uplink.status().two_games && Instant::now() < look {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        until("the core to say so", 60, &|| core.status.read().other_game);
 
         // Jameson docks; Alt Account's game then writes Status.json (in supercruise: not docked), Cargo.json (its own
         // hold) and Market.json (its own station) between Jameson's lines.
@@ -358,8 +365,11 @@ mod tests {
                 })
                 .collect()
         };
-        until("EDSM to get the MarketBuy", 15, &|| edsm_events().iter().any(|e| e["event"] == "MarketBuy"));
-        until("Inara to get the docking", 15, &|| posts(nexus_uplink::inara::API_URL).iter().any(|p| p.body_text().contains("addCommanderTravelDock")));
+        // Positive waits on what must arrive; the queues keep their order, so once the MarketBuy (Jameson's last line)
+        // is out, his Docked and Cargo before it are too.
+        until("EDSM to get the MarketBuy", 60, &|| edsm_events().iter().any(|e| e["event"] == "MarketBuy"));
+        until("Inara to get the docking", 60, &|| posts(nexus_uplink::inara::API_URL).iter().any(|p| p.body_text().contains("addCommanderTravelDock")));
+        // Then a moment for anything that must not go (the other game's) to show if it would.
         std::thread::sleep(Duration::from_millis(500));
         uplink.flush();
         std::thread::sleep(Duration::from_millis(500));

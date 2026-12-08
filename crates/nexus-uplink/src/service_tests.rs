@@ -22,6 +22,41 @@ fn live_event(body: &str, ts: Timestamp) -> LiveEvent {
     LiveEvent { raw, event }
 }
 
+/// How long a test waits for something that must happen: generous, so a slow CI runner under load never fails a test
+/// that a fast one passes. Waits end as soon as the condition holds.
+const DEADLINE: Duration = Duration::from_secs(30);
+
+/// Polls `cond` until it holds (true) or `DEADLINE` passes (false).
+fn until(cond: impl Fn() -> bool) -> bool {
+    let end = std::time::Instant::now() + DEADLINE;
+    loop {
+        if cond() {
+            return true;
+        }
+        if std::time::Instant::now() >= end {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Polls a status until `pred` holds and returns that very snapshot; panics with the last one after `DEADLINE`. Put
+/// every field the test then asserts into `pred`: the status reads its fields one by one while the sender changes them,
+/// so one field holding says nothing about another.
+fn wait_until<S: std::fmt::Debug>(get: impl Fn() -> S, pred: impl Fn(&S) -> bool) -> S {
+    let end = std::time::Instant::now() + DEADLINE;
+    loop {
+        let st = get();
+        if pred(&st) {
+            return st;
+        }
+        if std::time::Instant::now() >= end {
+            panic!("timed out waiting; last status: {st:?}");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 struct Harness {
     rt: tokio::runtime::Runtime,
     dir: TempDir,
@@ -61,18 +96,14 @@ impl Harness {
         self.send(FSDJUMP);
     }
 
-    /// Polls until `pred` holds for the recorded requests (5 s max).
+    /// Polls until `pred` holds for the recorded requests (`DEADLINE` at most). A recorded request is one the sender
+    /// made, not one whose answer it has handled yet: wait on the status for that.
     fn wait_for(&self, pred: impl Fn(&[HttpRequest]) -> bool) -> bool {
-        for _ in 0..500 {
-            if pred(&self.transport.requests()) {
-                return true;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        false
+        until(|| pred(&self.transport.requests()))
     }
 
-    /// Lets the uplink run for a while (to prove that something does *not* happen).
+    /// Lets the uplink run for a while (to prove that something does *not* happen). Never assert that something did
+    /// happen after it alone: wait on that condition instead.
     fn settle(&self) {
         std::thread::sleep(Duration::from_millis(300));
     }
@@ -174,12 +205,9 @@ fn eddn_rejections_are_dropped_not_retried() {
     });
     let mut h = Harness::new(eddn_cfg(), t);
     h.session();
-    assert!(h.wait_for(|_| h.uplink().status().eddn.failed == 1));
+    wait_until(|| h.uplink().status().eddn, |s| s.failed == 1 && s.queued == 0 && s.last_error.as_deref().unwrap_or_default().contains("HTTP 400"));
     h.settle();
     assert_eq!(h.transport.requests_to("eddn").len(), 1, "a 400 is never retried");
-    let st = h.uplink().status();
-    assert_eq!(st.eddn.queued, 0);
-    assert!(st.eddn.last_error.as_deref().unwrap_or_default().contains("HTTP 400"));
 }
 
 #[test]
@@ -190,10 +218,9 @@ fn eddn_transient_errors_back_off_then_give_up() {
     let mut h = Harness::new(eddn_cfg(), t);
     h.session();
     assert!(h.wait_for(|r| r.len() >= EDDN_MAX_ATTEMPTS as usize));
-    assert!(h.wait_for(|_| h.uplink().status().eddn.failed == 1));
+    wait_until(|| h.uplink().status().eddn, |s| s.failed == 1 && s.queued == 0);
     h.settle();
     assert_eq!(h.transport.requests_to("eddn").len(), EDDN_MAX_ATTEMPTS as usize, "bounded retries");
-    assert_eq!(h.uplink().status().eddn.queued, 0);
 }
 
 #[test]
@@ -205,9 +232,9 @@ fn eddn_repeated_403_stops_until_settings_change() {
         h.send(DISCOVERY);
     }
     assert!(h.wait_for(|r| r.len() >= 3));
+    wait_until(|| h.uplink().status().eddn, |s| s.paused.is_some());
     h.settle();
     assert_eq!(h.transport.requests().len(), 3, "stopped after three 403s");
-    assert!(h.uplink().status().eddn.paused.is_some());
     h.uplink().set_config(eddn_cfg());
     assert!(h.wait_for(|r| r.len() >= 4), "resumes after a settings change");
 }
@@ -300,15 +327,14 @@ fn edsm_bad_credentials_stop_until_settings_change() {
     let mut h = Harness::new(edsm_cfg(), t);
     h.session();
     h.uplink().flush();
-    assert!(h.wait_for(|r| r.iter().any(|q| q.url == edsm::JOURNAL_URL)));
+    h.edsm_status(|s| s.paused.is_some());
     h.send(DISCOVERY);
     h.uplink().flush();
+    // Events are kept for when the key is fixed.
+    h.edsm_status(|s| s.paused.is_some() && s.queued > 0);
     h.settle();
     let posts = h.transport.requests().iter().filter(|r| r.url == edsm::JOURNAL_URL).count();
     assert_eq!(posts, 1, "no more posts with bad credentials");
-    let st = h.uplink().status();
-    assert!(st.edsm.paused.is_some());
-    assert!(st.edsm.queued > 0, "events are kept for when the key is fixed");
 }
 
 fn inara_cfg() -> UplinkConfig {
@@ -345,15 +371,14 @@ fn inara_rate_limit_pauses_for_an_hour() {
     let mut h = Harness::new(inara_cfg(), t);
     h.session();
     h.uplink().flush();
-    assert!(h.wait_for(|r| !r.is_empty()));
+    wait_status(&h, |s| s.paused.is_some());
     h.send(FSDJUMP);
     h.uplink().flush();
     h.uplink().check_inara();
+    // Events kept for after the lock-out.
+    wait_status(&h, |s| s.paused.is_some() && s.queued > 0);
     h.settle();
     assert_eq!(h.transport.requests().len(), 1, "manual check must not bypass the rate limit");
-    let st = h.uplink().status();
-    assert!(st.inara.paused.is_some());
-    assert!(st.inara.queued > 0, "events kept for after the lock-out");
 }
 
 #[test]
@@ -437,14 +462,7 @@ impl Harness {
     }
 
     fn edsm_status(&self, pred: impl Fn(&ServiceStatus) -> bool) -> ServiceStatus {
-        for _ in 0..500 {
-            let st = self.uplink().status().edsm;
-            if pred(&st) {
-                return st;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        self.uplink().status().edsm
+        wait_until(|| self.uplink().status().edsm, pred)
     }
 }
 
@@ -494,11 +512,9 @@ fn edsm_name_of_one_commander_keeps_the_alt_out() {
     h.two_commanders();
     h.alt_session();
     h.uplink().flush();
-    let st = h.edsm_status(|s| s.skipped > 0);
-    assert_eq!(owner_of(&st), Some(("Jameson".into(), Some(OwnerHow::Name))));
-    assert_eq!(st.skipped_cmdr.as_deref(), Some("Alt Account"));
+    let st = h.edsm_status(|s| s.skipped > 0 && owner_of(s) == Some(("Jameson".into(), Some(OwnerHow::Name))) && s.skipped_cmdr.as_deref() == Some("Alt Account"));
     assert!(st.last_error.is_none(), "an alt left out is no error: {st:?}");
-    h.settle();
+    // The alt's events were dropped when they were skipped: none of them is left to go out.
     assert!(edsm_posts(&h.transport.requests()).is_empty(), "nothing of the alt's went out");
 
     h.session();
@@ -521,22 +537,20 @@ fn edsm_name_of_nobody_waits_for_a_choice() {
     h.settle();
     h.session();
     h.uplink().flush();
+    // The events wait for the answer.
+    let st = h.edsm_status(|s| s.queued > 0);
     h.settle();
     assert!(edsm_posts(&h.transport.requests()).is_empty(), "nothing is sent before the choice");
-    let st = h.uplink().status().edsm;
     let owner = st.owner.clone().expect("EDSM has a key");
     assert_eq!(owner.cmdr, None);
     assert!(!owner.asking_inara);
     assert_eq!(owner.commanders, ["Jameson", "Alt Account"], "the page offers both");
-    assert!(st.queued > 0, "the events wait for the answer");
 
     h.uplink().choose_commander(KeyService::Edsm, Some("jameson"));
     assert!(h.wait_for(|r| edsm_logins(r) == ["Jameson"]), "the chosen commander's events go");
+    h.edsm_status(|s| owner_of(s) == Some(("Jameson".into(), Some(OwnerHow::Chosen))) && s.skipped_cmdr.as_deref() == Some("Alt Account") && s.queued == 0);
     h.settle();
     assert_eq!(edsm_logins(&h.transport.requests()), ["Jameson"], "the alt's never");
-    let st = h.uplink().status().edsm;
-    assert_eq!(owner_of(&st), Some(("Jameson".into(), Some(OwnerHow::Chosen))));
-    assert_eq!(st.skipped_cmdr.as_deref(), Some("Alt Account"));
 
     // Reset: nobody again, and the page asks again.
     h.uplink().choose_commander(KeyService::Edsm, None);
@@ -615,9 +629,8 @@ fn inara_alt_first_only_the_check_goes() {
     h.two_commanders();
     h.alt_session();
     h.uplink().flush();
-    let st = wait_status(&h, |s| s.skipped > 0);
-    assert_eq!(owner_of(&st), Some(("Jameson".into(), Some(OwnerHow::Name))), "Inara's answer says whose key it is");
-    assert_eq!(st.skipped_cmdr.as_deref(), Some("Alt Account"));
+    // Inara's answer says whose key it is, and the alt's events are left out.
+    wait_status(&h, |s| s.skipped > 0 && owner_of(s) == Some(("Jameson".into(), Some(OwnerHow::Name))) && s.skipped_cmdr.as_deref() == Some("Alt Account"));
     h.settle();
     let posts = inara_posts(&h.transport.requests());
     assert_eq!(posts.len(), 1, "{posts:?}");
@@ -650,8 +663,7 @@ fn inara_profile_sync_never_hands_the_key_to_the_last_player() {
         }
         h.uplink().sync_inara_profile(events, tracker.context());
         h.uplink().flush();
-        let st = wait_status(&h, |s| owner_of(s).is_some());
-        assert_eq!(owner_of(&st), Some(("Jameson".into(), Some(OwnerHow::Name))), "[{days} d]");
+        wait_status(&h, |s| owner_of(s) == Some(("Jameson".into(), Some(OwnerHow::Name))));
         h.settle();
         assert!(inara_uploads(&h.transport.requests()).is_empty(), "[{days} d] nothing of the alt's: {:?}", inara_posts(&h.transport.requests()));
 
@@ -671,12 +683,12 @@ fn inara_naming_nobody_waits_for_a_choice() {
     h.session();
     h.uplink().flush();
     assert!(h.wait_for(|r| !r.is_empty()), "the check goes");
-    let st = wait_status(&h, |s| s.account.is_some());
+    // Inara has answered: the page asks the user.
+    let st = wait_status(&h, |s| s.account.is_some() && s.owner.as_ref().is_some_and(|o| !o.asking_inara));
     h.settle();
     assert!(inara_uploads(&h.transport.requests()).is_empty(), "{:?}", inara_posts(&h.transport.requests()));
     let owner = st.owner.expect("a key");
     assert_eq!(owner.cmdr, None);
-    assert!(!h.uplink().status().inara.owner.unwrap().asking_inara, "Inara has answered: the page asks the user");
 
     h.uplink().choose_commander(KeyService::Inara, Some("Jameson"));
     assert!(h.wait_for(|r| !inara_uploads(r).is_empty()), "held events go once chosen");
@@ -703,9 +715,9 @@ fn inara_refusing_a_nameless_check_leaves_the_choice_to_the_user() {
     h.two_commanders();
     h.alt_session();
     h.uplink().flush();
-    let st = wait_status(&h, |s| s.owner.as_ref().is_some_and(|o| o.inara_needs_name));
+    let st = wait_status(&h, |s| s.owner.as_ref().is_some_and(|o| o.inara_needs_name && !o.asking_inara));
     let owner = st.owner.clone().expect("a key");
-    assert!(owner.inara_needs_name && owner.cmdr.is_none() && !owner.asking_inara, "{st:?}");
+    assert!(owner.cmdr.is_none(), "{st:?}");
     assert!(st.paused.is_none() && st.last_error.is_none(), "not a fault of the key: {st:?}");
     h.settle();
     let posts = h.transport.requests_to(inara::API_URL);
@@ -714,8 +726,8 @@ fn inara_refusing_a_nameless_check_leaves_the_choice_to_the_user() {
     assert!(check["header"].get("commanderName").is_none() && check["header"].get("commanderFrontierID").is_none());
 
     h.uplink().choose_commander(KeyService::Inara, Some("Jameson"));
-    let st = wait_status(&h, |s| s.account.is_some());
-    assert_eq!(owner_of(&st), Some(("Jameson".into(), Some(OwnerHow::Name))), "asked again as the chosen commander: {st:?}");
+    // Asked again as the chosen commander.
+    wait_status(&h, |s| s.account.is_some() && owner_of(s) == Some(("Jameson".into(), Some(OwnerHow::Name))));
     h.session();
     h.uplink().flush();
     assert!(h.wait_for(|r| !inara_uploads(r).is_empty()), "uploads go after the choice");
@@ -740,12 +752,12 @@ fn inara_wrong_key_with_two_commanders_is_a_key_error() {
         h.two_commanders();
         h.alt_session();
         h.uplink().flush();
-        let st = wait_status(&h, |s| s.paused.is_some());
+        // A stop with Inara's words. They may be commander protection in a wording not known here: the choice stays on
+        // offer beside them.
+        let st = wait_status(&h, |s| s.paused.is_some() && s.stopped && s.owner.as_ref().is_some_and(|o| o.inara_refused_nameless));
         assert!(st.paused.as_deref().unwrap_or_default().contains(text.trim_end_matches('.')), "[{text}] {st:?}");
         let owner = st.owner.clone().expect("a key");
-        assert!(!owner.inara_needs_name && owner.cmdr.is_none() && st.stopped, "[{text}] a stop with Inara's words: {st:?}");
-        // The words may be commander protection in a wording not known here: the choice stays on offer beside them.
-        assert!(owner.inara_refused_nameless, "[{text}] {st:?}");
+        assert!(!owner.inara_needs_name && owner.cmdr.is_none(), "[{text}] {st:?}");
         h.settle();
         assert!(inara_uploads(&h.transport.requests()).is_empty());
     }
@@ -786,13 +798,13 @@ fn inara_refusal_in_unknown_words_still_offers_the_choice() {
     h.two_commanders();
     h.alt_session();
     h.uplink().flush();
-    let st = wait_status(&h, |s| s.stopped);
+    let st = wait_status(&h, |s| s.stopped && s.paused.is_some() && s.owner.as_ref().is_some_and(|o| o.inara_refused_nameless));
     let owner = st.owner.clone().expect("a key");
-    assert!(owner.inara_refused_nameless && !owner.inara_needs_name && owner.cmdr.is_none(), "{st:?}");
+    assert!(!owner.inara_needs_name && owner.cmdr.is_none(), "{st:?}");
     assert!(st.paused.as_deref().unwrap_or_default().contains("Commander name required"), "Inara's own words: {st:?}");
     h.uplink().choose_commander(KeyService::Inara, Some("Jameson"));
-    let st = wait_status(&h, |s| s.account.is_some());
-    assert!(!st.stopped && !st.owner.clone().unwrap().inara_refused_nameless, "{st:?}");
+    // Accepted: the stop and the refusal are gone.
+    wait_status(&h, |s| s.account.is_some() && !s.stopped && s.owner.as_ref().is_some_and(|o| !o.inara_refused_nameless));
     h.session();
     h.uplink().flush();
     assert!(h.wait_for(|r| !inara_uploads(r).is_empty()), "uploads go after the choice");
@@ -811,14 +823,15 @@ fn change_between_two_commanders_of_one_name_and_back() {
     h.session();
     h.uplink().flush();
     assert!(h.wait_for(|r| edsm_logins(r).len() == 1), "F1 plays: sent");
+    // Everything of that session is out before the change, or the change would decide where its rest goes.
+    h.edsm_status(|s| s.queued == 0);
     // Change to the other Jameson: F1's play is left out.
     h.uplink().choose_commander(KeyService::Edsm, Some("F9"));
     assert_eq!(owner_fid(&h).as_deref(), Some("F9"));
     h.session();
     h.uplink().flush();
-    let st = h.edsm_status(|s| s.skipped > 0);
-    assert!(st.skipped > 0, "{st:?}");
-    h.settle();
+    // Its LoadGame and FSDJump skipped (the Fileheader is on EDSM's discard list), nothing left waiting.
+    h.edsm_status(|s| s.skipped >= 2 && s.queued == 0);
     assert_eq!(edsm_logins(&h.transport.requests()).len(), 1, "nothing of F1's went to F9's account");
     // And back.
     h.uplink().choose_commander(KeyService::Edsm, Some("F1"));
@@ -851,23 +864,46 @@ fn two_commanders_of_one_name_are_two() {
 
 const ALT_FSDJUMP: &str = r#""event":"FSDJump", "Taxi":false, "Multicrew":false, "StarSystem":"Alt Prime", "SystemAddress":1234567890123, "StarPos":[10.0,20.0,30.0], "SystemAllegiance":"Independent", "Population":0, "Body":"Alt Prime A", "BodyID":1, "BodyType":"Star", "JumpDist":5.0, "FuelUsed":0.4, "FuelLevel":7.5, "Factions":[ { "Name":"Alt Faction", "FactionState":"None", "Influence":0.5, "MyReputation":0.0 } ]"#;
 
-/// Drains the watcher into the uplink the way the app's forwarder does (the context follows the stream), until it
-/// has been quiet a moment. Returns how many files the watcher opened.
-fn pump(rx: &crossbeam_channel::Receiver<WatchMsg>, tracker: &mut ContextTracker, uplink: &Uplink) -> usize {
-    let mut opened = 0;
-    while let Ok(msg) = rx.recv_timeout(Duration::from_millis(250)) {
+/// What the watcher has handed on so far.
+#[derive(Default, Debug)]
+struct Pumped {
+    /// Files the watcher opened.
+    opened: usize,
+    /// The `StarSystem` of every `FSDJump` forwarded, in order.
+    jumps: Vec<String>,
+}
+
+/// Drains the watcher into the uplink the way the app's forwarder does (the context follows the stream), until `done`
+/// holds for what has been forwarded (panics after `DEADLINE`), then until it has been quiet a moment.
+fn pump(rx: &crossbeam_channel::Receiver<WatchMsg>, tracker: &mut ContextTracker, uplink: &Uplink, got: &mut Pumped, done: impl Fn(&Pumped) -> bool) {
+    let end = std::time::Instant::now() + DEADLINE;
+    loop {
+        let reached = done(got);
+        if !reached && std::time::Instant::now() >= end {
+            panic!("the watcher never got there: {got:?}");
+        }
+        let Ok(msg) = rx.recv_timeout(Duration::from_millis(if reached { 250 } else { 20 })) else {
+            if reached {
+                return;
+            }
+            continue;
+        };
         match msg {
             WatchMsg::Event(e) => {
                 tracker.apply(&e.raw);
+                if &*e.raw.name == "FSDJump"
+                    && let Ok(v) = serde_json::from_str::<Value>(&e.raw.line)
+                {
+                    got.jumps.push(v["StarSystem"].as_str().unwrap_or_default().to_string());
+                }
                 uplink.on_event(&e, tracker.context());
             }
             WatchMsg::Companion(c) => uplink.on_companion(&c, tracker.context()),
-            WatchMsg::FileOpened(_) => opened += 1,
+            WatchMsg::FileOpened(_) => got.opened += 1,
             WatchMsg::OtherGame(live) => uplink.set_two_games(live),
             WatchMsg::Error(e) => panic!("watcher error: {e}"),
         }
     }
-    opened
 }
 
 /// Two copies of the game on one PC, two commanders, each writing its own journal into the same folder at the same
@@ -895,15 +931,17 @@ fn two_games_at_once_never_mix_commanders() {
         let mut f = std::fs::OpenOptions::new().append(true).open(path).unwrap();
         writeln!(f, r#"{{ "timestamp":"{}", {body} }}"#, Timestamp::now().to_iso()).unwrap();
     };
-    let mut opened = pump(&rx, &mut tracker, h.uplink());
+    let mut got = Pumped::default();
+    let alt_jumps = |g: &Pumped| g.jumps.iter().filter(|s| *s == "Alt Prime").count();
+    pump(&rx, &mut tracker, h.uplink(), &mut got, |g| g.opened == 1);
 
     // Game A: Jameson.
     for body in [FILEHEADER, LOADGAME, FSDJUMP] {
         append(&file_a, body);
-        std::thread::sleep(Duration::from_millis(60));
     }
-    opened += pump(&rx, &mut tracker, h.uplink());
-    // Game B starts: Alt Account. From here the two journals grow line by line, interleaved.
+    pump(&rx, &mut tracker, h.uplink(), &mut got, |g| !g.jumps.is_empty());
+    // Game B starts: Alt Account. From here the two journals grow line by line, interleaved. (The pauses only spread
+    // the lines out in time; nothing below depends on how long they are.)
     std::fs::write(&file_b, "").unwrap();
     let b = [FILEHEADER, ALT_LOADGAME, ALT_FSDJUMP, ALT_FSDJUMP, ALT_FSDJUMP];
     let a = [FSDJUMP, FSDJUMP, FSDJUMP, FSDJUMP, FSDJUMP];
@@ -912,21 +950,23 @@ fn two_games_at_once_never_mix_commanders() {
         std::thread::sleep(Duration::from_millis(60));
         append(&file_a, la);
         std::thread::sleep(Duration::from_millis(60));
-        opened += pump(&rx, &mut tracker, h.uplink());
     }
-    // Long enough for the watcher's once-a-second look for a newer journal.
-    std::thread::sleep(Duration::from_millis(1200));
+    // The watcher's once-a-second look for a newer journal moves it to B, which it reads from its start.
+    pump(&rx, &mut tracker, h.uplink(), &mut got, |g| g.opened == 2 && alt_jumps(g) == 3);
     append(&file_a, FSDJUMP);
     append(&file_b, ALT_FSDJUMP);
-    opened += pump(&rx, &mut tracker, h.uplink());
+    pump(&rx, &mut tracker, h.uplink(), &mut got, |g| alt_jumps(g) == 4);
     watcher.stop();
-    h.uplink().flush();
-    assert!(h.wait_for(|r| !eddn_bodies(r).is_empty() && !edsm_posts(r).is_empty()));
-    h.settle();
-    h.uplink().flush();
-    h.settle();
+    assert_eq!(got.opened, 2, "A, then B once; never back");
 
-    assert_eq!(opened, 2, "A, then B once; never back");
+    // Every event goes to every service's queue before EDDN can send it: once EDDN has all of the jumps forwarded,
+    // EDSM and Inara have every event too, and an empty queue then means each was sent or left out.
+    let eddn_jumps = |r: &[HttpRequest], system: &str| eddn_bodies(r).iter().filter(|m| m["message"]["StarSystem"] == system).count();
+    let a_jumps = got.jumps.len() - alt_jumps(&got);
+    assert!(h.wait_for(|r| eddn_jumps(r, "Alt Prime") == alt_jumps(&got) && eddn_jumps(r, "Synuefe BR-L c24-23") == a_jumps), "{got:?}");
+    h.uplink().flush();
+    h.edsm_status(|s| s.queued == 0 && s.skipped_cmdr.as_deref() == Some("Alt Account"));
+    wait_status(&h, |s| s.queued == 0);
     let reqs = h.transport.requests();
     // EDDN: each message names the commander whose journal it came from.
     let eddn = eddn_bodies(&reqs);
@@ -973,8 +1013,14 @@ fn a_later_part_after_another_commanders_journal_is_nobodys() {
     assert!(h.wait_for(|r| eddn_bodies(r).iter().any(|m| m["message"]["event"] == "FSDJump")));
     h.send(r#""event":"Fileheader", "part":2, "language":"English/UK", "Odyssey":true, "gameversion":"4.4.1.1", "build":"r332841/r0 ""#);
     h.send(r#""event":"FSDJump", "Taxi":false, "Multicrew":false, "StarSystem":"Part Two", "SystemAddress":99, "StarPos":[1.0,2.0,3.0], "Population":0, "JumpDist":5.0, "FuelUsed":0.4, "FuelLevel":7.5"#);
+    // Then the part's commander shows, and jumps. The queues keep their order: once that jump is out, whatever became
+    // of "Part Two" has happened.
+    h.send(LOADGAME);
+    h.send(FSDJUMP);
     h.uplink().flush();
-    h.settle();
+    let synuefe = |r: &[HttpRequest]| eddn_bodies(r).iter().filter(|m| m["message"]["StarSystem"] == "Synuefe BR-L c24-23").count();
+    assert!(h.wait_for(|r| synuefe(r) == 2 && edsm_logins(r) == ["Jameson"]));
+    h.edsm_status(|s| s.queued == 0);
     let reqs = h.transport.requests();
     assert!(eddn_bodies(&reqs).iter().all(|m| m["message"]["StarSystem"] != "Part Two"), "not sent as Alt Account");
     assert!(edsm_posts(&reqs).iter().all(|(_, evs)| !Value::Array(evs.clone()).to_string().contains("Part Two")));
@@ -1056,7 +1102,8 @@ fn inara_lockout_survives_a_restart() {
     let mut h = Harness::new(inara_cfg(), limited());
     h.session();
     h.uplink().flush();
-    assert!(h.wait_for(|r| !r.is_empty()));
+    // The answer handled (the lock-out is saved before the pause shows), not just the request made.
+    wait_status(&h, |s| s.paused.is_some());
     h.restart(inara_cfg(), RecordingTransport::simulated());
     h.send(FSDJUMP);
     h.uplink().flush();
@@ -1246,22 +1293,15 @@ fn pausing_drops_the_queue() {
     assert!(h.wait_for(|_| h.uplink().status().inara.queued > 0));
     h.uplink().set_config(UplinkConfig { inara_paused: true, ..inara_cfg() });
     h.uplink().flush();
+    wait_status(&h, |s| s.queued == 0);
     h.settle();
-    assert_eq!(h.uplink().status().inara.queued, 0);
     assert!(inara_events(&h.transport.requests()).is_empty(), "nothing of it was sent");
 }
 
 // ---- Inara: who is this key, and syncing the current profile -------------------------------
 
 fn wait_status(h: &Harness, pred: impl Fn(&ServiceStatus) -> bool) -> ServiceStatus {
-    for _ in 0..500 {
-        let st = h.uplink().status().inara;
-        if pred(&st) {
-            return st;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    h.uplink().status().inara
+    wait_until(|| h.uplink().status().inara, pred)
 }
 
 #[test]
@@ -1270,17 +1310,17 @@ fn inara_check_rides_along_with_the_first_batch() {
     assert!(h.uplink().status().inara.checking, "a configured key is confirmed every run");
     h.session();
     h.uplink().flush();
-    let st = wait_status(&h, |s| s.account.is_some());
+    // The status reads its fields one at a time while the sender sets them: wait for the whole answer handled.
+    let st = wait_status(&h, |s| s.account.is_some() && !s.checking && s.sent > 0);
     let account = st.account.clone().expect("account confirmed");
     assert_eq!(account.name, "Jameson");
     assert_eq!(account.url.as_deref(), Some("https://inara.cz/elite/cmdr/1/"));
-    assert!(!st.checking);
     let posts = h.transport.requests_to(inara::API_URL);
     assert_eq!(posts.len(), 1, "no extra request for the check");
     let body: Value = serde_json::from_str(&posts[0].body_text()).unwrap();
     assert_eq!(body["events"][0]["eventName"], "getCommanderProfile");
     assert_eq!(st.failed, 0);
-    assert!(st.sent > 0 && st.last_error.is_none(), "{st:?}");
+    assert!(st.last_error.is_none(), "{st:?}");
 }
 
 /// A last session too old to upload, but with a valid journal-derived identity.
@@ -1333,8 +1373,7 @@ fn inara_check_again_right_after_a_request_is_still_sent() {
     let posts = h.transport.requests_to(inara::API_URL);
     let body: Value = serde_json::from_str(&posts[1].body_text()).unwrap();
     assert_eq!(body["events"][0]["eventName"], "getCommanderProfile");
-    let st = wait_status(&h, |s| !s.checking);
-    assert_eq!(st.account.map(|a| a.name), Some("Jameson".into()));
+    wait_status(&h, |s| !s.checking && s.account.as_ref().is_some_and(|a| a.name == "Jameson"));
 }
 
 #[test]
@@ -1349,9 +1388,9 @@ fn inara_rejected_key_is_reported() {
     let h = Harness::new(UplinkConfig::default(), t);
     h.uplink().set_config(inara_cfg());
     stale_inara_snapshot(&h);
-    let st = wait_status(&h, |s| s.paused.is_some());
+    let st = wait_status(&h, |s| s.paused.is_some() && !s.checking);
     assert!(st.paused.as_deref().unwrap_or_default().contains("Invalid API key"));
-    assert!(st.account.is_none() && !st.checking, "{st:?}");
+    assert!(st.account.is_none(), "{st:?}");
 }
 
 #[test]
@@ -1371,9 +1410,8 @@ fn inara_manual_check_can_retry_a_header_rejection() {
     h.settle();
     assert_eq!(h.transport.requests_to(inara::API_URL).len(), 1, "no automatic retry after rejection");
     h.uplink().check_inara();
-    let st = wait_status(&h, |s| s.account.is_some());
+    let st = wait_status(&h, |s| s.account.is_some() && s.paused.is_none());
     assert_eq!(st.account.map(|a| a.name), Some("Jameson".into()));
-    assert!(st.paused.is_none());
     let posts = h.transport.requests_to(inara::API_URL);
     assert_eq!(posts.len(), 2);
     for post in posts {
