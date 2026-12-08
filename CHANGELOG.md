@@ -6,6 +6,13 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+### Fixed
+
+- **Market › Station: Demand no longer hides** (NetworX on the Frontier Forums). A market now shows only the columns
+  its goods fill: no empty Buy and Stock under Sell here or at a carrier that only buys, no empty Avg where no good
+  has a galactic average. As a market narrows, long commodity names end in "…" before a column goes, and Demand,
+  then Stock, stay longer than Avg.
+
 ## [0.9.0-beta.5] - 2026-12-09
 
 **Four new things to try, and uploads that keep two commanders apart.** All of it is new since beta 4 and little of

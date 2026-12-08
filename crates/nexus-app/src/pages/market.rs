@@ -42,9 +42,10 @@ pub enum Tab {
 impl Tab {
     /// For `--tab` (screenshots): `commodity` (or `browse`: its search field's whole list open; `pick`: its first row
     /// picked, with the market's card), `trip`, `abnormal`, `sell`, `routes`, `services`, `alerts`, `station` (or
-    /// `docked`), `database`. (`hotspots` is Mining's now.)
+    /// `docked`; `station-5`, `station-sell`: see [`MarketUi::shot_station`]), `database`. (`hotspots` is Mining's now.)
     pub fn from_name(name: &str) -> Option<Tab> {
         Some(match name.to_ascii_lowercase().as_str() {
+            "station-5" | "station-sell" => Tab::Docked,
             "commodity" | "browse" | "pick" => Tab::Commodity,
             "trip" => Tab::Trip,
             "abnormal" => Tab::Abnormal,
@@ -501,6 +502,8 @@ pub struct MarketUi {
     pub browse: bool,
     /// Find commodity: the first row is picked once the page has loaded (screenshot runs: `--tab pick`).
     pub pick_first: bool,
+    /// How many markets a screenshot run of the Station tab opens ([`MarketUi::shot_station`]).
+    shot_markets: usize,
     service: usize,
     stations: Slot<Res<StationHit>>,
     /// What the Services list was searched for: (service, system, pad, carriers, planetary, how many). It searches again
@@ -546,6 +549,17 @@ impl Default for MarketUi {
 }
 
 impl MarketUi {
+    /// A screenshot run's Station tab as the forum report had it: `station-5` opens the five nearest orbital stations'
+    /// markets with the list of markets hidden (three tiles across at 1920 with the one you're docked at),
+    /// `station-sell` shows Sell here (only what each market buys).
+    pub fn shot_station(&mut self, tab: &str) {
+        match tab {
+            "station-5" => self.shot_markets = 5,
+            "station-sell" => self.prefs.tiles_show = TileShow::Buys,
+            _ => {}
+        }
+    }
+
     pub fn new(prefs: MarketPrefs) -> Self {
         let prefs = prefs.sanitized();
         MarketUi {
@@ -588,6 +602,7 @@ impl MarketUi {
             hotspots_autorun: false,
             browse: false,
             pick_first: false,
+            shot_markets: 4,
             service: 0,
             stations: Slot::default(),
             services_key: None,
@@ -4953,19 +4968,16 @@ fn station_compact(n: usize, w: f32, h: f32, gap: f32, row_gap: f32) -> bool {
     (area - gap * (rows - 1.0)) / rows < tile_floor(false, tile_w < TILE_TWO_LINE_W, row_gap)
 }
 
-/// The least room a commodity's name keeps beside Avg, and below which names take two lines.
+/// The least room a commodity's name keeps, and below which names take two lines.
 const NAME_MIN: f32 = 110.0;
-/// The room a name keeps before Stock and Demand show: "Agronomic Treatment", "Consumer Technology", "Hydrogen
-/// Peroxide" and the like whole.
-const NAME_ROOM: f32 = 180.0;
 /// The pin's column.
 const PIN_W: f32 = 22.0;
-/// A dense tile's metrics when its names would otherwise lose Avg: the pin's column and the gap between columns.
+/// A dense tile's metrics when its names would otherwise lose a column: the pin's column and the gap between columns.
 const TIGHT_PIN_W: f32 = 18.0;
 const TIGHT_GAP: f32 = 4.0;
-/// The room a name keeps beside Avg when not every name fits whole: longer names end in an ellipsis (the whole name in
-/// their tooltip). Below it Avg gives way.
-const AVG_NAME_MIN: f32 = 170.0;
+/// The room a name keeps beside Stock, Demand or Avg when not every name fits whole: longer names end in an ellipsis
+/// (the whole name in their tooltip). Below it the column gives way.
+const NAME_CUT_MIN: f32 = 120.0;
 /// A price column's narrowest, whatever it holds.
 const PRICE_MIN_W: f32 = 48.0;
 /// A table heading's look, as `widgets::th_sort` writes it: for sizing a column to its heading.
@@ -4975,9 +4987,13 @@ const TH_LOOK: Role = role::LABEL.semibold();
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct TileCols {
     name_w: f32,
+    /// The prices: a side shows when some row has a price on it ([`TileWidths::has_buy`]).
+    buy: bool,
+    sell: bool,
+    /// Stock beside Buy, Demand beside Sell, how far from the galactic average.
+    stock: bool,
+    demand: bool,
     avg: bool,
-    /// Stock and Demand.
-    qty: bool,
     /// The name's column is too narrow for most names on one line: they wrap.
     two_line: bool,
     /// The price columns: as wide as their figures, narrower only where a single column of tiles is too narrow for a
@@ -4986,7 +5002,7 @@ struct TileCols {
     sell_w: f32,
     /// Best prices' capsules carry the tick ([`capsule`]).
     tick: bool,
-    /// Names longer than the column end in an ellipsis: Avg kept beside them ([`AVG_NAME_MIN`]).
+    /// Names longer than the column end in an ellipsis: a column kept beside them ([`NAME_CUT_MIN`]).
     cut: bool,
     /// The pin's column and the gap between columns.
     pin_w: f32,
@@ -5010,52 +5026,79 @@ struct TileWidths {
     word: f32,
     /// Between columns.
     gap: f32,
+    /// What the goods hold: some row has a price to buy at (Buy and Stock), to sell at (Sell and Demand), a galactic
+    /// average on a side shown (Avg). A column with nothing in it isn't drawn.
+    has_buy: bool,
+    has_sell: bool,
+    has_avg: bool,
 }
 
-/// A goods table's columns in `w` (`dense`: the compact state's tiles). The prices always. Avg while every name still
-/// fits whole beside it: with the best prices' ticks, else on capsules without them, else (dense) with a narrower pin
-/// column and gaps ([`TIGHT_PIN_W`], [`TIGHT_GAP`]); failing those, Avg still shows while the name keeps
-/// [`AVG_NAME_MIN`], longer names ending in an ellipsis; below that it gives way (its figure stays in the prices'
-/// tooltips). Stock and Demand only beside whole names, with at least [`NAME_ROOM`] for them. Names on two lines when
-/// the name is left less than [`NAME_MIN`] (only in a single column of tiles: [`fit_columns`] takes a column fewer
-/// first); even then the name keeps its longest word whole, the prices giving way.
+/// The optional columns a goods table tries (Stock, Demand, Avg), most wanted first: Avg goes first (a seller needs
+/// the demand more than how the price compares with the average), then Stock, then Demand, so Avg never shows without
+/// every quantity the goods have. A set the goods leave nothing of is skipped.
+const EXTRAS: [(bool, bool, bool); 3] = [(true, true, true), (true, true, false), (false, true, false)];
+
+/// A goods table's columns in `w` (`dense`: the compact state's tiles). The prices always, each side only where some
+/// row trades on it. Then as many of Stock, Demand and Avg as fit, in [`EXTRAS`]' order: each set while every name
+/// fits whole beside it (with the best prices' ticks, else on capsules without them, else (dense) with a narrower pin
+/// column and gaps: [`TIGHT_PIN_W`], [`TIGHT_GAP`]), or failing that while the name keeps [`NAME_CUT_MIN`], longer
+/// names ending in an ellipsis. Names are cut before a column goes. What gives way stays in the prices' and names'
+/// tooltips. With none of them, names take two lines when the name is left less than [`NAME_MIN`] (only in a single
+/// column of tiles: [`fit_columns`] takes a column fewer first); even then the name keeps its longest word whole, the
+/// prices giving way.
 fn tile_cols(w: f32, c: TileWidths, dense: bool) -> TileCols {
     let roomy = (PIN_W, c.gap);
     let tight = if dense { (TIGHT_PIN_W, TIGHT_GAP.min(c.gap)) } else { roomy };
-    let with_tick = cols_for(w, c, c.buy, c.sell, true, roomy);
-    if with_tick.avg {
-        return with_tick;
+    let whole = c.name.max(NAME_MIN);
+    let mut tried: Vec<(bool, bool, bool)> = Vec::new();
+    for (stock, demand, avg) in EXTRAS {
+        let set = (stock && c.has_buy, demand && c.has_sell, avg && c.has_avg);
+        if set == (false, false, false) || tried.contains(&set) {
+            continue;
+        }
+        tried.push(set);
+        for (tick, metrics) in [(true, roomy), (false, roomy), (false, tight)] {
+            let t = cols_for(w, c, set, tick, metrics);
+            if t.name_w >= whole {
+                return t;
+            }
+        }
+        let t = cols_for(w, c, set, false, tight);
+        if t.name_w >= NAME_CUT_MIN {
+            return TileCols { cut: true, ..t };
+        }
     }
-    let plain = cols_for(w, c, c.buy_plain, c.sell_plain, false, roomy);
-    if plain.avg {
-        return plain;
-    }
-    let plain = cols_for(w, c, c.buy_plain, c.sell_plain, false, tight);
-    if plain.avg {
-        return plain;
-    }
-    // Avg beside names cut short: the room the plain capsules and the tightest metrics leave.
-    let (pin_w, gap) = tight;
-    let name_w = w - pin_w - c.buy_plain - c.sell_plain - c.avg - gap * 4.0;
-    if name_w >= AVG_NAME_MIN {
-        return TileCols { name_w, avg: true, qty: false, two_line: false, buy_w: c.buy_plain, sell_w: c.sell_plain, tick: false, cut: true, pin_w, gap };
-    }
-    // No Avg: as before, so a tile whose names would break still takes a column fewer ([`fit_columns`]).
-    with_tick
+    // The prices alone: as before, so a tile whose names would break still takes a column fewer ([`fit_columns`]).
+    cols_for(w, c, (false, false, false), true, roomy)
 }
 
-/// [`tile_cols`] for one set of price widths and metrics (the pin's column, the gap): Avg only beside whole names.
-fn cols_for(w: f32, c: TileWidths, buy: f32, sell: f32, tick: bool, (pin_w, gap): (f32, f32)) -> TileCols {
-    let whole = c.name.max(NAME_MIN);
-    let base = w - pin_w - buy - sell - gap * 3.0;
-    let avg = base - c.avg - gap >= whole;
-    let name = if avg { base - c.avg - gap } else { base };
-    let with_qty = name - c.stock - c.demand - gap * 2.0;
-    let qty = avg && with_qty >= whole.max(NAME_ROOM);
-    let name_w = if qty { with_qty } else { name };
-    // Short of a name's longest word: the prices give up what it lacks, half each.
+/// [`tile_cols`] for one set of optional columns (Stock, Demand, Avg), the capsules with or without the tick, and
+/// metrics (the pin's column, the gap): the name takes what's left.
+fn cols_for(w: f32, c: TileWidths, (stock, demand, avg): (bool, bool, bool), tick: bool, (pin_w, gap): (f32, f32)) -> TileCols {
+    let (buy, sell) = if tick { (c.buy, c.sell) } else { (c.buy_plain, c.sell_plain) };
+    let (buy, sell) = (if c.has_buy { buy } else { 0.0 }, if c.has_sell { sell } else { 0.0 });
+    // Each column shown with the gap before it; the name after the pin's.
+    let shown = [(c.has_buy, buy), (stock, c.stock), (c.has_sell, sell), (demand, c.demand), (avg, c.avg)];
+    let used: f32 = shown.iter().filter(|s| s.0).map(|s| s.1 + gap).sum();
+    let name_w = w - pin_w - gap - used;
+    // Short of a name's longest word: the prices give up what it lacks, half each (all of it when there's one).
     let short = (c.word - name_w).max(0.0);
-    TileCols { name_w: name_w.max(c.word), avg, qty, two_line: name_w < NAME_MIN, buy_w: buy - short / 2.0, sell_w: sell - short / 2.0, tick, cut: false, pin_w, gap }
+    let share = if c.has_buy && c.has_sell { short / 2.0 } else { short };
+    TileCols {
+        name_w: name_w.max(c.word),
+        buy: c.has_buy,
+        sell: c.has_sell,
+        stock,
+        demand,
+        avg,
+        two_line: name_w < NAME_MIN,
+        buy_w: if c.has_buy { buy - share } else { 0.0 },
+        sell_w: if c.has_sell { sell - share } else { 0.0 },
+        tick,
+        cut: false,
+        pin_w,
+        gap,
+    }
 }
 
 /// The tiles' padding beside their goods table: the card's margins (16 and 8).
@@ -5399,17 +5442,25 @@ fn here_list(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, dock
         .collect();
     let unknown = stations.iter().filter(|s| !has_market(s)).count() + carriers.iter().filter(|c| !c.1.is_some_and(has_market)).count();
     if std::mem::take(&mut st.autorun) {
-        // A screenshot run of the Station tab: four markets side by side, this system's first, then the nearest stations'.
-        let mut ids: Vec<u64> = openable.iter().copied().take(4).collect();
-        if let Some(origin) = gs.location.star_pos.filter(|_| ids.len() < 4) {
-            let q = StationQuery { origin, services: Services::MARKET, limit: 12, ..Default::default() };
+        // A screenshot run of the Station tab: four markets side by side, this system's first, then the nearest
+        // stations'; or (`station-5`) the five nearest orbital stations, whose markets report galactic averages.
+        let n = st.shot_markets;
+        let orbital = n == 5;
+        let mut ids: Vec<u64> = if orbital { Vec::new() } else { openable.iter().copied().take(n).collect() };
+        if let Some(origin) = gs.location.star_pos.filter(|_| ids.len() < n) {
+            let q = StationQuery { origin, services: Services::MARKET, limit: if orbital { 60 } else { 12 }, ..Default::default() };
             for h in db.stations_near(&q).unwrap_or_default() {
-                if ids.len() < 4 && h.station.commodity_count > 5 && !ids.contains(&h.station.market_id) {
+                let fits = !orbital || !(h.station.is_planetary || h.station.is_carrier || h.station.is_odyssey_settlement);
+                if ids.len() < n && fits && h.station.commodity_count > 5 && !ids.contains(&h.station.market_id) {
                     ids.push(h.station.market_id);
                 }
             }
         }
         *open_here = Some(ids);
+        // As the forum report had them: three across, without the list.
+        if orbital {
+            st.prefs.tiles_list = false;
+        }
     }
     let all = st.prefs.tiles_unknown;
     list_heading(ui, &format!("In {system}"), |ui| {
@@ -5711,7 +5762,7 @@ fn market_tiles(ui: &mut Ui, gs: &GameState, st: &mut MarketUi) -> Option<Nav> {
             for m in live.into_iter().flat_map(|l| tiles.iter().filter_map(|id| l.get(id)?.as_ref())) {
                 let rows = tile_goods(m, show, &filter);
                 if !rows.is_empty() {
-                    w = w.max(goods_widths(ui, &rows, &best));
+                    w = w.max(goods_widths(ui, &rows, &best, show));
                 }
             }
             st.tile_widths = Some((key, w));
@@ -5998,10 +6049,24 @@ fn tile_goods<'a>(m: &'a StationMarket, show: TileShow, filter: &str) -> Vec<&'a
         .collect()
 }
 
+/// Which of a tile's columns its goods fill (`rows`, shown as `show` picks): Buy and Stock where some row sells,
+/// Sell and Demand where some row buys (neither on the side Buy here or Sell here leaves out), and Avg where a row on
+/// a side shown has a galactic average.
+fn tile_sides(rows: &[&nexus_galaxy::MarketRow], show: TileShow) -> (bool, bool, bool) {
+    let buy = show != TileShow::Buys && rows.iter().any(|i| trades(i).0);
+    let sell = show != TileShow::Sells && rows.iter().any(|i| trades(i).1);
+    let avg = rows.iter().any(|i| {
+        let (sells, buys) = trades(i);
+        i.mean > 0 && ((buy && sells) || (sell && buys))
+    });
+    (buy, sell, avg)
+}
+
 /// What the goods tables' columns need for `rows`: each price as wide as its widest figure (on its capsule with the
 /// tick when it's the best), Stock and Demand as their widest, never narrower than their headings with a sort arrow,
-/// and the longest name.
-fn goods_widths(ui: &Ui, rows: &[&nexus_galaxy::MarketRow], best: &FxHashMap<String, Best>) -> TileWidths {
+/// and the longest name; and which columns the goods fill at all ([`tile_sides`]).
+fn goods_widths(ui: &Ui, rows: &[&nexus_galaxy::MarketRow], best: &FxHashMap<String, Best>, show: TileShow) -> TileWidths {
+    let (has_buy, has_sell, has_avg) = tile_sides(rows, show);
     let heading_w = |t: &str| text_width(ui, &format!("{t} {}", icon::CARET_DOWN), TH_LOOK).ceil();
     let figure_w = |v: i64| text_width(ui, &group(v), NUM).ceil();
     let capsule_w = |v: i64, tick: bool| {
@@ -6032,6 +6097,9 @@ fn goods_widths(ui: &Ui, rows: &[&nexus_galaxy::MarketRow], best: &FxHashMap<Str
         // A hyphen may end a line too, but a whole word, hyphens and all, is the safe width.
         word: rows.iter().flat_map(|i| i.name.split_whitespace()).map(|w| text_width(ui, w, NAME).ceil() + 1.0).fold(0.0, f32::max),
         gap: ui.spacing().item_spacing.x,
+        has_buy,
+        has_sell,
+        has_avg,
     }
 }
 
@@ -6059,8 +6127,45 @@ impl TileWidths {
             name: self.name.max(o.name),
             word: self.word.max(o.word),
             gap: self.gap.max(o.gap),
+            has_buy: self.has_buy || o.has_buy,
+            has_sell: self.has_sell || o.has_sell,
+            has_avg: self.has_avg || o.has_avg,
         }
     }
+}
+
+/// The order a tile shows `rows` in, sorted as every tile is (a heading sorts them all): 0 commodity, 2 buy price,
+/// 3 stock, 4 sell price, 5 demand, 6 against the average. A column the tile's goods leave out (`sides`, as
+/// [`tile_sides`] gives them: Buy here has no Sell) sorts nothing there, and Avg judges a side drawn. A price the
+/// station doesn't trade at comes last whichever way the column is sorted.
+fn tile_order(rows: &[&nexus_galaxy::MarketRow], sort: TableSort, (has_buy, has_sell, has_avg): (bool, bool, bool)) -> Vec<usize> {
+    let desc = sort.descending;
+    let price = move |v: i64, qty: i64| if v > 0 && qty > 0 { Some(v as f64) } else if desc { Some(f64::NEG_INFINITY) } else { None };
+    // How far its price is from the galactic average, on the side drawn (good for you = high).
+    let deal = |i: &&nexus_galaxy::MarketRow| {
+        let (sells, buys) = trades(i);
+        if i.mean <= 0 {
+            None
+        } else if has_buy && sells {
+            Some((i.mean - i.buy) as f64 / i.mean as f64)
+        } else if has_sell && buys {
+            Some((i.sell - i.mean) as f64 / i.mean as f64)
+        } else {
+            None
+        }
+    };
+    let none_last = move |v: Option<f64>| v.or(if desc { Some(f64::NEG_INFINITY) } else { None });
+    sort.order(rows, |a, b, c| match c {
+        0 => cmp_text(&a.name, &b.name),
+        2 if has_buy => cmp_opt(price(a.buy, a.stock), price(b.buy, b.stock)),
+        3 if has_buy => a.stock.cmp(&b.stock),
+        4 if has_sell => cmp_opt(price(a.sell, a.demand), price(b.sell, b.demand)),
+        5 if has_sell => a.demand.cmp(&b.demand),
+        6 if has_avg => cmp_opt(none_last(deal(a)), none_last(deal(b))),
+        // Another tab's column (the category), or one this tile doesn't have: the database's order, by category then
+        // name.
+        _ => std::cmp::Ordering::Equal,
+    })
 }
 
 fn tile_table(ui: &mut Ui, m: &StationMarket, cx: &TileCtx, sort: &mut TableSort, action: &mut Option<TileAction>) {
@@ -6082,76 +6187,47 @@ fn tile_table(ui: &mut Ui, m: &StationMarket, cx: &TileCtx, sort: &mut TableSort
         return;
     }
     // The columns' widths are every open market's ([`goods_widths`]), so tiles of one width show the same columns, as
-    // wide, and their tables line up; the name takes the rest.
+    // wide, and their tables line up; the name takes the rest. Which columns this tile's goods fill is its own: a side
+    // none of them trades on isn't drawn.
     // The table's own scroll bar keeps its room beside the columns.
     let w = ui.available_width() - ui.spacing().scroll.allocated_width();
     if cx.dense {
         ui.spacing_mut().item_spacing.y = DENSE_GAP;
     }
-    let widths = TileWidths { gap: ui.spacing().item_spacing.x, ..cx.widths };
+    let (has_buy, has_sell, has_avg) = tile_sides(&rows, cx.prefs.tiles_show);
+    let widths = TileWidths { gap: ui.spacing().item_spacing.x, has_buy, has_sell, has_avg, ..cx.widths };
     let c = tile_cols(w, widths, cx.dense);
     ui.spacing_mut().item_spacing.x = c.gap;
     let (buy_w, sell_w, stock_w, demand_w, avg_w) = (c.buy_w, c.sell_w, widths.stock, widths.demand, widths.avg);
     let (head_h, row_h) = tile_row_h(cx.dense, c.two_line);
+    let shown = [c.buy, c.stock, c.sell, c.demand, c.avg, c.two_line].map(|b| char::from(b'0' + u8::from(b))).iter().collect::<String>();
     // Keyed by market and the columns shown: where it was scrolled stays with it when the tiles move.
-    widgets::table(ui, &format!("market-tile/{}/{}{}{}", m.station.market_id, u8::from(c.avg), u8::from(c.qty), u8::from(c.two_line)), |t| {
+    widgets::table(ui, &format!("market-tile/{}/{shown}", m.station.market_id), |t| {
         // A low tile's table scrolls in what's left of it (egui_extras would take at least 200 points).
-        let mut t = t.vscroll(true).auto_shrink([false, false]).min_scrolled_height(0.0).column(Column::exact(c.pin_w)).column(Column::exact(c.name_w)).column(Column::exact(buy_w));
-        if c.qty {
-            t = t.column(Column::exact(stock_w));
-        }
-        t = t.column(Column::exact(sell_w));
-        if c.qty {
-            t = t.column(Column::exact(demand_w));
-        }
-        if c.avg {
-            t = t.column(Column::exact(avg_w));
+        let mut t = t.vscroll(true).auto_shrink([false, false]).min_scrolled_height(0.0).column(Column::exact(c.pin_w)).column(Column::exact(c.name_w));
+        for (on, w) in [(c.buy, buy_w), (c.stock, stock_w), (c.sell, sell_w), (c.demand, demand_w), (c.avg, avg_w)] {
+            if on {
+                t = t.column(Column::exact(w));
+            }
         }
         // Sortable columns, as every tile has them: 0 commodity, 2 buy price, 3 stock, 4 sell price, 5 demand, 6 against
         // the average.
         let t = t.header(head_h, |mut h| {
             h.col(|_| {});
             h.col(|ui| widgets::th_sort(ui, "Commodity", 0, sort, "db-market", false));
-            h.col(|ui| widgets::right(ui, |ui| widgets::th_sort(ui, "Buy", 2, sort, "db-market", false)));
-            if c.qty {
-                h.col(|ui| widgets::right(ui, |ui| widgets::th_sort(ui, "Stock", 3, sort, "db-market", true)));
-            }
-            h.col(|ui| widgets::right(ui, |ui| widgets::th_sort(ui, "Sell", 4, sort, "db-market", true)));
-            if c.qty {
-                h.col(|ui| widgets::right(ui, |ui| widgets::th_sort(ui, "Demand", 5, sort, "db-market", true)));
-            }
-            if c.avg {
-                h.col(|ui| widgets::right(ui, |ui| widgets::th_sort(ui, "Avg", 6, sort, "db-market", true)));
+            for (on, head, col, desc_first) in [(c.buy, "Buy", 2, false), (c.stock, "Stock", 3, true), (c.sell, "Sell", 4, true), (c.demand, "Demand", 5, true), (c.avg, "Avg", 6, true)] {
+                if on {
+                    h.col(|ui| widgets::right(ui, |ui| widgets::th_sort(ui, head, col, sort, "db-market", desc_first)));
+                }
             }
         });
-        let desc = sort.descending;
-        // A price the station doesn't trade at: last whichever way the column is sorted.
-        let price = move |v: i64, qty: i64| if v > 0 && qty > 0 { Some(v as f64) } else if desc { Some(f64::NEG_INFINITY) } else { None };
-        // How far its price is from the galactic average, on the side it trades (good for you = high).
-        let deal = |i: &&nexus_galaxy::MarketRow| {
-            if i.mean <= 0 {
-                None
-            } else if i.buy > 0 && i.stock > 0 {
-                Some((i.mean - i.buy) as f64 / i.mean as f64)
-            } else {
-                Some((i.sell - i.mean) as f64 / i.mean as f64)
-            }
-        };
-        let none_last = move |v: Option<f64>| v.or(if desc { Some(f64::NEG_INFINITY) } else { None });
-        let order = sort.order(&rows, |a, b, c| match c {
-            0 => cmp_text(&a.name, &b.name),
-            2 => cmp_opt(price(a.buy, a.stock), price(b.buy, b.stock)),
-            3 => a.stock.cmp(&b.stock),
-            4 => cmp_opt(price(a.sell, a.demand), price(b.sell, b.demand)),
-            5 => a.demand.cmp(&b.demand),
-            6 => cmp_opt(none_last(deal(a)), none_last(deal(b))),
-            // Another tab's column (the category): the database's order, by category then name.
-            _ => std::cmp::Ordering::Equal,
-        });
+        let order = tile_order(&rows, *sort, (has_buy, has_sell, has_avg));
         t.body(|body| {
             body.rows(row_h, rows.len(), |mut row| {
                 let i = rows[order[row.index()]];
+                // Only the sides drawn: Buy here and Sell here leave the other out.
                 let (sells, buys) = trades(i);
+                let (sells, buys) = (sells && c.buy, buys && c.sell);
                 let best = cx.best.get(&i.symbol).copied().unwrap_or_default();
                 row.col(|ui| {
                     // Pins the side it trades (where it buys, when it does both).
@@ -6174,12 +6250,10 @@ fn tile_table(ui: &mut Ui, m: &StationMarket, cx: &TileCtx, sort: &mut TableSort
                 row.col(|ui| {
                     let mut tip = format!("{} ({}): where to buy and sell it, latest prices", i.name, i.category);
                     // Stock and demand, when their columns don't show.
-                    if !c.qty {
-                        let qty = [sells.then(|| format!("{} in stock", group(i.stock))), buys.then(|| format!("{} wanted", group(i.demand)))];
-                        let qty: Vec<String> = qty.into_iter().flatten().collect();
-                        if !qty.is_empty() {
-                            tip = format!("{tip}\n{}", qty.join(" · "));
-                        }
+                    let qty = [(sells && !c.stock).then(|| format!("{} in stock", group(i.stock))), (buys && !c.demand).then(|| format!("{} wanted", group(i.demand)))];
+                    let qty: Vec<String> = qty.into_iter().flatten().collect();
+                    if !qty.is_empty() {
+                        tip = format!("{tip}\n{}", qty.join(" · "));
                     }
                     let clicked = if c.two_line {
                         let r = ui.add(egui::Label::new(NAME.text(&i.name)).wrap().sense(egui::Sense::click()));
@@ -6196,28 +6270,32 @@ fn tile_table(ui: &mut Ui, m: &StationMarket, cx: &TileCtx, sort: &mut TableSort
                     }
                 });
                 let avg = if i.mean > 0 { format!(" · galactic average {}", cr(i.mean)) } else { String::new() };
-                row.col(|ui| {
-                    if sells {
-                        let top = best.buys >= 2 && best.buy == i.buy;
-                        let more = if top { "\nThe cheapest of the open markets" } else { "" };
-                        tile_price(ui, i.buy, top, c.tick).on_hover_text(format!("{} Cr · {} in stock{avg}{more}", group(i.buy), group(i.stock)));
-                    }
-                });
-                if c.qty {
+                if c.buy {
+                    row.col(|ui| {
+                        if sells {
+                            let top = best.buys >= 2 && best.buy == i.buy;
+                            let more = if top { "\nThe cheapest of the open markets" } else { "" };
+                            tile_price(ui, i.buy, top, c.tick).on_hover_text(format!("{} Cr · {} in stock{avg}{more}", group(i.buy), group(i.stock)));
+                        }
+                    });
+                }
+                if c.stock {
                     row.col(|ui| {
                         if sells {
                             widgets::right(ui, |ui| ui.label(NUM_DIM.text(group(i.stock))));
                         }
                     });
                 }
-                row.col(|ui| {
-                    if buys {
-                        let top = best.sells >= 2 && best.sell == i.sell;
-                        let more = if top { "\nThe best price of the open markets" } else { "" };
-                        tile_price(ui, i.sell, top, c.tick).on_hover_text(format!("{} Cr · {} wanted{avg}{more}", group(i.sell), group(i.demand)));
-                    }
-                });
-                if c.qty {
+                if c.sell {
+                    row.col(|ui| {
+                        if buys {
+                            let top = best.sells >= 2 && best.sell == i.sell;
+                            let more = if top { "\nThe best price of the open markets" } else { "" };
+                            tile_price(ui, i.sell, top, c.tick).on_hover_text(format!("{} Cr · {} wanted{avg}{more}", group(i.sell), group(i.demand)));
+                        }
+                    });
+                }
+                if c.demand {
                     row.col(|ui| {
                         if buys {
                             widgets::right(ui, |ui| ui.label(NUM_DIM.text(group(i.demand))));
@@ -7622,68 +7700,146 @@ mod tests {
         }
     }
 
+    /// Every column filled: both sides traded, averages known.
+    const ALL_SIDES: TileWidths = TileWidths {
+        buy: 60.0,
+        sell: 60.0,
+        buy_plain: 60.0,
+        sell_plain: 60.0,
+        stock: 50.0,
+        demand: 50.0,
+        avg: 46.0,
+        name: 100.0,
+        word: 80.0,
+        gap: 8.0,
+        has_buy: true,
+        has_sell: true,
+        has_avg: true,
+    };
+
     #[test]
     fn goods_columns_give_names_the_room() {
+        let widths = ALL_SIDES;
         // A narrow tile keeps the prices, at their own width; the name takes the rest, on two lines when that's little.
-        let widths = TileWidths { buy: 60.0, sell: 60.0, buy_plain: 60.0, sell_plain: 60.0, stock: 50.0, demand: 50.0, avg: 46.0, name: 100.0, word: 80.0, gap: 8.0 };
-        // Avg gives way before a name is cut: with names 160 wide, a tile that would cut them shows none.
-        let long = tile_cols(360.0, TileWidths { name: 160.0, ..widths }, false);
-        assert!(!long.avg && !long.two_line && long.name_w >= 160.0);
-        assert!(tile_cols(420.0, TileWidths { name: 160.0, ..widths }, false).avg);
         let narrow = tile_cols(250.0, widths, false);
-        assert!(!narrow.avg && !narrow.qty && narrow.two_line);
+        assert!(!narrow.avg && !narrow.stock && !narrow.demand && narrow.two_line);
         assert_eq!(narrow.name_w, 250.0 - PIN_W - 120.0 - 8.0 * 3.0);
-        // Wider, Avg shows while the name keeps its least room; Stock and Demand only once it keeps room for long names.
+        // Wider, Stock and Demand come before Avg.
         let mid = tile_cols(400.0, widths, false);
-        assert!(mid.avg && !mid.qty && !mid.two_line);
+        assert!(mid.stock && mid.demand && !mid.avg && !mid.two_line && !mid.cut);
         assert!(mid.name_w >= NAME_MIN);
         let wide = tile_cols(560.0, widths, false);
-        assert!(wide.avg && wide.qty);
-        assert!(wide.name_w >= NAME_ROOM);
-        // Wide prices (a market with figures in the hundreds of thousands) cost Stock and Demand before the name.
-        let dear = tile_cols(560.0, TileWidths { buy: 90.0, sell: 90.0, stock: 70.0, demand: 70.0, ..widths }, false);
-        assert!(dear.avg && !dear.qty && dear.name_w >= NAME_ROOM);
+        assert!(wide.stock && wide.demand && wide.avg && !wide.cut);
+        // Wide prices (a market with figures in the hundreds of thousands) and long names: the names are cut before a
+        // column goes.
+        let dear = tile_cols(560.0, TileWidths { buy: 90.0, sell: 90.0, buy_plain: 90.0, sell_plain: 90.0, stock: 70.0, demand: 70.0, name: 160.0, ..widths }, false);
+        assert!(dear.stock && dear.demand && dear.avg && dear.cut && dear.name_w >= NAME_CUT_MIN && dear.name_w < 160.0);
         // Too narrow even for a name's longest word (only in a single column): the prices give way, never the word.
         let tight = tile_cols(200.0, TileWidths { buy: 84.0, sell: 84.0, word: 90.0, ..widths }, false);
         assert!(tight.two_line && tight.name_w >= 90.0);
         assert_eq!(PIN_W + tight.name_w + tight.buy_w + tight.sell_w + 8.0 * 3.0, 200.0);
     }
 
+    /// NetworX on the Frontier Forums (0.9.0-beta.4): Demand was hidden most of the time, behind an empty Buy and an
+    /// empty Avg. A column only shows where the goods fill it.
     #[test]
-    fn avg_keeps_its_column_beside_cut_names() {
+    fn goods_columns_follow_their_goods() {
+        let both = ALL_SIDES;
+        // Where it only buys (Sell here, or a carrier buying mining goods): no Buy, no Stock, and Demand fits where with
+        // both sides it doesn't.
+        let sell_only = TileWidths { has_buy: false, ..both };
+        let c = tile_cols(300.0, sell_only, false);
+        assert!(!c.buy && !c.stock && c.sell && c.demand && !c.avg && !c.two_line);
+        assert_eq!(c.buy_w, 0.0);
+        assert_eq!(PIN_W + c.name_w + c.sell_w + both.demand + 8.0 * 3.0, 300.0);
+        let c = tile_cols(300.0, both, false);
+        assert!(c.buy && c.sell && !c.stock && !c.demand && !c.avg);
+        // No galactic average on any row: no Avg, however wide; its room goes to the name.
+        let c = tile_cols(560.0, TileWidths { has_avg: false, ..both }, false);
+        assert!(c.stock && c.demand && !c.avg);
+        assert_eq!(c.name_w, 560.0 - PIN_W - 60.0 - 50.0 - 60.0 - 50.0 - 8.0 * 5.0);
+        // Where it only sells: Stock, never Demand.
+        let c = tile_cols(560.0, TileWidths { has_sell: false, ..both }, false);
+        assert!(c.buy && c.stock && !c.sell && !c.demand && c.avg);
+        // Nothing loaded yet: no column but the name's.
+        let c = tile_cols(300.0, TileWidths::default(), false);
+        assert!(!c.buy && !c.sell && !c.two_line);
+    }
+
+    #[test]
+    fn quantities_keep_their_columns_beside_cut_names() {
         // The four markets at 1480 × 920 with the list open (dense): a 376-pt table, names up to 215 pt wide.
-        let w = TileWidths { buy: 73.0, sell: 91.0, buy_plain: 49.0, sell_plain: 67.0, stock: 72.0, demand: 90.0, avg: 51.0, name: 215.0, word: 117.0, gap: 8.0 };
-        // Not every name fits whole beside Avg even on tick-less capsules and tight metrics: Avg stays, as the name
-        // keeps AVG_NAME_MIN, and longer names are cut, on one line.
+        let w = TileWidths { buy: 73.0, sell: 91.0, buy_plain: 49.0, sell_plain: 67.0, stock: 72.0, demand: 90.0, avg: 51.0, name: 215.0, word: 117.0, ..ALL_SIDES };
+        // Demand stays beside names cut to what's left (on tick-less capsules and the tight metrics); Stock and Avg give
+        // way, their figures in the tooltips.
         let c = tile_cols(376.0, w, true);
-        assert!(c.avg && c.cut && !c.tick && !c.qty && !c.two_line);
-        assert!(c.name_w >= AVG_NAME_MIN);
+        assert!(c.demand && !c.stock && !c.avg && c.cut && !c.tick && !c.two_line);
+        assert!(c.name_w >= NAME_CUT_MIN);
         assert_eq!((c.pin_w, c.gap), (TIGHT_PIN_W, TIGHT_GAP));
-        assert_eq!(c.pin_w + c.name_w + c.buy_w + c.sell_w + w.avg + c.gap * 4.0, 376.0);
-        // A little narrower, Avg gives way; the roomy layout's metrics leave too little at that width too.
-        assert!(!tile_cols(360.0, w, true).avg);
-        assert!(!tile_cols(376.0, w, false).avg);
-        // Shorter names fit whole beside Avg on tick-less capsules with the tight metrics: nothing is cut.
-        let whole = tile_cols(376.0, TileWidths { name: 150.0, ..w }, true);
-        assert!(whole.avg && !whole.cut && !whole.tick && whole.name_w >= 150.0);
-        // Wide tiles are as before: ticks, whole names, the roomy metrics.
-        let wide = tile_cols(560.0, w, true);
-        assert!(wide.avg && !wide.cut && wide.tick && wide.name_w >= 215.0);
-        assert_eq!((wide.pin_w, wide.gap), (PIN_W, 8.0));
-        // Cut names never take two lines, so they never cost a column of tiles.
+        assert_eq!(c.pin_w + c.name_w + c.buy_w + c.sell_w + w.demand + c.gap * 4.0, 376.0);
+        // Wider, every column, the names still cut; wider still, whole names, ticks and the roomy metrics.
+        let c = tile_cols(560.0, w, true);
+        assert!(c.stock && c.demand && c.avg && c.cut);
+        let c = tile_cols(700.0, w, true);
+        assert!(c.stock && c.demand && c.avg && !c.cut && c.tick && c.name_w >= 215.0);
+        assert_eq!((c.pin_w, c.gap), (PIN_W, 8.0));
+        // Shorter names fit whole beside Demand: nothing is cut.
+        let c = tile_cols(376.0, TileWidths { name: 120.0, ..w }, true);
+        assert!(c.demand && !c.cut && c.name_w >= 120.0);
+        // Too narrow for Demand beside a cut name: Avg doesn't take its place (as it did in 0.9.0-beta.4), the prices
+        // stand alone.
+        let c = tile_cols(345.0, w, true);
+        assert!(!c.demand && !c.stock && !c.avg && !c.two_line);
+        // Wide enough for Demand and Avg but not Stock too: Demand alone, as Avg comes only with every quantity.
+        let c = tile_cols(425.0, w, true);
+        assert!(c.demand && !c.stock && !c.avg);
+        // Narrower, the prices alone, with the roomy metrics, as before.
+        let c = tile_cols(300.0, w, true);
+        assert!(!c.stock && !c.demand && !c.avg && c.tick && c.two_line && (c.pin_w, c.gap) == (PIN_W, 8.0));
+        // Cut names never take two lines, so they never cost a column of tiles; eight markets in three columns at
+        // 1700 × 1000 (tiles about 300 wide) still go to two, rather than three columns of names on two lines.
         assert_eq!(fit_columns(4, 2, 846.0, 16.0, 35.0, w, true), 2);
-        // Without Avg the roomy metrics hold: eight markets in three columns at 1700 × 1000 (tiles about 335 wide) still
-        // go to two, rather than three columns of cut names.
-        let no_avg = tile_cols(300.0, w, true);
-        assert!(!no_avg.avg && no_avg.tick && no_avg.two_line && (no_avg.pin_w, no_avg.gap) == (PIN_W, 8.0));
         assert_eq!(fit_columns(8, 3, 1040.0, 16.0, 35.0, w, true), 2);
+    }
+
+    #[test]
+    fn tiles_sort_by_the_columns_they_draw() {
+        let row = |name: &str, buy: i64, stock: i64, sell: i64, demand: i64, mean: i64| nexus_galaxy::MarketRow {
+            symbol: name.to_lowercase(),
+            name: name.into(),
+            category: "Metals".into(),
+            buy,
+            sell,
+            mean,
+            stock,
+            stock_bracket: None,
+            demand,
+            demand_bracket: None,
+            updated_unix: 0,
+        };
+        // Gold sold cheap and bought dear; Silver only bought, at its average; Tin only sold.
+        let (gold, silver, tin) = (row("Gold", 900, 50, 1_200, 10, 1_000), row("Silver", 0, 0, 500, 300, 500), row("Tin", 100, 9, 0, 0, 200));
+        let rows = vec![&gold, &silver, &tin];
+        let by = |column: u8, descending: bool| TableSort { column: Some(column), descending };
+        // Sell here (no buy side): Buy and Stock sort nothing; Avg judges what it pays.
+        let sell_here = (false, true, true);
+        assert_eq!(tile_order(&rows, by(2, false), sell_here), vec![0, 1, 2]);
+        assert_eq!(tile_order(&rows, by(6, true), sell_here), vec![0, 1, 2], "Gold +20%, Silver 0%, Tin not judged");
+        // Both sides: Gold is judged as a purchase (10 % under), Tin too (50 % under).
+        assert_eq!(tile_order(&rows, by(6, true), (true, true, true)), vec![2, 0, 1]);
+        // A price it doesn't trade at is last either way.
+        assert_eq!(tile_order(&rows, by(2, false), (true, true, true)), vec![2, 0, 1]);
+        assert_eq!(tile_order(&rows, by(2, true), (true, true, true)), vec![0, 2, 1]);
+        assert_eq!(tile_order(&rows, by(5, true), (true, true, true)), vec![1, 0, 2]);
+        // The rows as the database has them when nothing is sorted.
+        assert_eq!(tile_order(&rows, TableSort::default(), (true, true, true)), vec![0, 1, 2]);
     }
 
     #[test]
     fn station_takes_fewer_columns_before_names_break() {
         // Four markets at 1280 × 800 with the list open: two columns of 310-pt tiles would leave the names under
         // NAME_MIN with wide best-price capsules, so one column of wide tiles that scrolls instead.
-        let wide_prices = TileWidths { buy: 84.0, sell: 92.0, buy_plain: 76.0, sell_plain: 84.0, stock: 70.0, demand: 70.0, avg: 46.0, name: 150.0, word: 80.0, gap: 8.0 };
+        let wide_prices = TileWidths { buy: 84.0, sell: 92.0, buy_plain: 76.0, sell_plain: 84.0, stock: 70.0, demand: 70.0, avg: 46.0, name: 150.0, word: 80.0, ..ALL_SIDES };
         let cols = tile_columns(4, 640.0, 470.0, 16.0);
         assert_eq!(cols, 2);
         assert_eq!(fit_columns(4, cols, 628.0, 16.0, 36.0, wide_prices, false), 1);
