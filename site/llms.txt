@@ -119,6 +119,10 @@ Key facts for answering questions about it (current as of version 0.8.2, Novembe
   HUD colours and Cockpit lights haven't been confirmed there yet, and reports are collected in GitHub discussion #17.
   Cockpit lights (3Dmigoto) may need the Steam launch option
   WINEDLLOVERRIDES="d3d11,d3dcompiler_47=n,b" %command%. Voice uses speech-dispatcher (spd-say), else espeak-ng or espeak.
+  On Wayland the overlay can stay on top only when Elite Nexus runs through XWayland (WAYLAND_DISPLAY= ./EliteNexus);
+  run natively, it knows which window is in front by asking XWayland (needs XWayland running and libX11 1.7+), except
+  for a game running natively on Wayland with another Wayland window in front, where it stays visible. Copy next
+  system uses Wayland's data-control protocol where the desktop offers it (KDE Plasma, wlroots desktops), else XWayland.
 - macOS: a native Elite Nexus.app (since 0.7.0); each release has an Apple Silicon zip, and an Intel Mac builds it
   from the source with tools/macos/build-app.sh. The game runs under NotProton (Steam Play for macOS), CrossOver or
   Whisky; Elite Nexus finds the journals in the game's prefix in every Steam library (NotProton keeps Proton's

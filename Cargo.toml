@@ -73,7 +73,7 @@ egui = "0.36"
 egui_extras = { version = "0.36", features = ["all_loaders"] }
 # Regular icons for the app, filled ones for the overlay.
 egui-phosphor = { version = "0.14", features = ["fill"] }
-arboard = "3"
+arboard = { version = "3", features = ["wayland-data-control"] }
 tts = "0.26"
 # bmp: the game saves its screenshots as BMP (Settings › Screenshots saves them again as PNG).
 image = { version = "0.25", default-features = false, features = ["png", "bmp"] }
