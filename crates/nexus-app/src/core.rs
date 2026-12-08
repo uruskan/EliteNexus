@@ -14,6 +14,10 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+/// `--record-status`: where the journal watcher appends every Status.json it reads (the surface compass's recorder,
+/// `nexus_journal::watcher::STATUS_RECORDING` in the data folder). Set once at start; unset, nothing is recorded.
+pub static RECORD_STATUS: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Phase {
     Starting,
@@ -272,7 +276,7 @@ fn run(
 
     // ---- 2. live ------------------------------------------------------------------------
     let (tx, rx) = crossbeam_channel::unbounded();
-    let cfg = WatcherConfig { dir: dir.clone(), poll: Duration::from_millis(100), resume, emit_initial_companions: false };
+    let cfg = WatcherConfig { dir: dir.clone(), poll: Duration::from_millis(100), resume, emit_initial_companions: false, record_status: RECORD_STATUS.get().cloned() };
     let _watcher = match Watcher::spawn(cfg, tx) {
         Ok(w) => w,
         Err(e) => {

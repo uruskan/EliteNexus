@@ -148,6 +148,11 @@ fn main() -> eframe::Result {
     // `--updated <version>`: an update's Restart now started this copy, from that version.
     let restarted_from = std::env::args().skip_while(|a| a != "--updated").nth(1);
     let gpu_reset = std::env::args().any(|a| a == gpu::RESTART_FLAG);
+    // `--record-status`: the surface compass's recorder appends every Status.json read to the data folder. Never in a
+    // screenshot run.
+    if std::env::args().any(|a| a == "--record-status") && !screenshot_run {
+        let _ = crate::core::RECORD_STATUS.set(data_dir.join(nexus_journal::watcher::STATUS_RECORDING));
+    }
     let _instance = match single_instance(&data_dir, restarted_from.is_some() || gpu_reset) {
         Some(lock) => Some(lock),
         None if screenshot_run => None,

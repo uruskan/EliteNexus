@@ -26,7 +26,7 @@ fn main() {
     let mut out = out.lock();
     let _ = writeln!(out, "history loaded: {} events; tailing {:?} for {minutes} min", model.events_applied, resume.as_ref().map(|r| &r.0));
     let (tx, rx) = crossbeam_channel::unbounded();
-    let cfg = WatcherConfig { dir, poll: Duration::from_millis(100), resume, emit_initial_companions: false };
+    let cfg = WatcherConfig { dir, poll: Duration::from_millis(100), resume, emit_initial_companions: false, record_status: None };
     let _w = Watcher::spawn(cfg, tx).expect("watcher");
     let end = Instant::now() + Duration::from_secs(minutes * 60);
     let mut unknown = std::collections::BTreeMap::<String, u32>::new();
