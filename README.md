@@ -181,6 +181,10 @@ else's report, idea or help. Thank you, commanders.
   ([issue #30](https://github.com/uruskan/EliteNexus/issues/30)).
 * **[zykzv8bmpz-blip](https://github.com/zykzv8bmpz-blip)**: the overlay's "Jumping to" that stayed after the jump
   ([issue #35](https://github.com/uruskan/EliteNexus/issues/35)).
+* **[Falcon911](https://github.com/Falcon911)**: following your own faction and its rivals on BGS & Powerplay
+  ([discussion #29](https://github.com/uruskan/EliteNexus/discussions/29)).
+* **[fernandofig](https://github.com/fernandofig)**: the surface compass
+  ([discussion #23](https://github.com/uruskan/EliteNexus/discussions/23)).
 
 **Bug reports and ideas on the Frontier Forums**
 
@@ -188,7 +192,8 @@ else's report, idea or help. Thank you, commanders.
   comparison with EDDiscovery.
 * **Alvarrune**: a Steam library on another drive, a colonisation depot that wasn't theirs, the route countdown, the
   dimmer crash, screenshots saved as PNG, a notice in the app when a new version is out, what the fleet carrier
-  holds, and the overlay's carrier cooldown and next jumps.
+  holds, the overlay's carrier cooldown and next jumps, and the Community goals page.
+* **Tuomasi**: two commanders in one journal folder, and switching between them.
 * **ejms07**: how many weeks of upkeep a fleet carrier's balance covers.
 * **Asmodeus**: Elite Nexus changing bindings (it never touches them now), and clearing the recent mission history.
 * **Smallfishnz**: the window vanishing, which is why there is a crash log.

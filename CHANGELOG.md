@@ -6,6 +6,22 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+## [0.9.0-beta.5] - 2026-12-09
+
+**Four new things to try, and uploads that keep two commanders apart.** All of it is new since beta 4 and little of
+it has been flown: tell us what breaks.
+
+- **Community goals**: a page for the goals you signed up to, as four stops (out there, aboard, handed in, yours),
+  with alerts for a hold that can't make the end and a reward not collected.
+- **BGS & Powerplay › Faction**: follow your faction across every system it is in, with what changed since you last
+  looked, who is pushing on you, and its wars.
+- **Surface compass**: calls in the overlay that guide you to a place on a body, from orbit to the last metres on
+  foot.
+- **Switch between commanders**: with two commanders in your journals, the name at the sidebar's foot picks whose
+  pages you see.
+- **Fixes**: with two commanders, one could upload into the other's EDSM or Inara account; on Linux under Wayland
+  the overlay now knows which window is in front.
+
 ### Added
 
 - **Switch between commanders** (asked for by Tuomasi on the Frontier Forums). With two or more commanders in your
