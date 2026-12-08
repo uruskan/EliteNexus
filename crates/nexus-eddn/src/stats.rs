@@ -415,6 +415,21 @@ mod tests {
         }
     }
 
+    /// A run that has just started and connected, nothing arrived yet: live (the rate reads 0/min), never quiet, until
+    /// the threshold of silence has passed since listening started.
+    #[test]
+    fn just_connected_is_not_quiet() {
+        let s = EddnStats::new(1);
+        let start = s.started_unix_ms;
+        s.set_connected_at(true, start + 1_500);
+        for after in [1_500, 2_000, 10_000, 60_000, QUIET_AFTER_MS - 1] {
+            assert_eq!(s.feed_at(start + after), FeedState::Live, "{after} ms after starting");
+        }
+        // Slow to connect (40 s): still counted from when listening started, and only once the connection had its moment.
+        let c = Counters { connected: true, connects: 1, connected_ms: T0 + 40_000, silent_drops: 0, last_frame_ms: 0, started_ms: T0 };
+        assert_eq!(feed_state(c, T0 + 42_000), FeedState::Live);
+    }
+
     #[test]
     fn coming_back_after_an_outage_is_not_quiet_at_once() {
         // This PC was offline ten minutes (connections failed, which clears the watchdog's count); the connection is

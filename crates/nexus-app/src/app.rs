@@ -722,17 +722,22 @@ impl NexusApp {
             let figure = if short > 0 { nexus_data::names::compact_credits(cr) } else { nexus_data::names::group_digits(cr) };
             items.push(CapItem::new(&[(&figure, CAP_FIGURE), (" Cr", CAP_UNIT)]).tip("Credit balance"));
         }
-        // `--tab eddn-quiet` screenshots: the stream silent for 14 minutes, whatever the run's own feed is doing.
-        let quiet_shot = self.shot.is_some() && self.overrides.tab.as_deref() == Some("eddn-quiet");
-        let feed = if quiet_shot {
-            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
-            Some((FeedState::Quiet { since_unix_ms: now - 14 * 60_000, heard: true }, 0))
-        } else {
-            self.market.feed_state()
+        // `--tab eddn-quiet`, `eddn-live`, `eddn-connecting`, `eddn-off` screenshots: that state of the feed, whatever the
+        // run's own feed is doing (quiet: silent for 14 minutes).
+        let forced = self.shot.as_ref().and(self.overrides.tab.as_deref()).filter(|t| t.starts_with("eddn-"));
+        let feed = match forced {
+            Some("eddn-quiet") => {
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+                Some((FeedState::Quiet { since_unix_ms: now - 14 * 60_000, heard: true }, 0))
+            }
+            Some("eddn-live") => Some((FeedState::Live, 512)),
+            Some("eddn-connecting") => Some((FeedState::Connecting { again: false }, 0)),
+            Some("eddn-off") => None,
+            _ => self.market.feed_state(),
         };
         if let Some((state, per_min)) = feed {
             // `--demo` screenshots: the rate where the sample line ends, not the few seconds the run has been connected.
-            let per_min = if self.overrides.demo && self.shot.is_some() && !quiet_shot { self.eddn_trend.back().map_or(per_min, |v| *v as u64) } else { per_min };
+            let per_min = if self.overrides.demo && self.shot.is_some() && forced.is_none() { self.eddn_trend.back().map_or(per_min, |v| *v as u64) } else { per_min };
             let item = if widest { widest_feed_item() } else { feed_item(state, per_min, &self.eddn_trend, short) };
             items.push(item);
         }
@@ -1869,7 +1874,9 @@ fn feed_item(state: FeedState, per_min: u64, trend: &VecDeque<f64>, short: u8) -
             } else {
                 "Connecting to EDDN's live market feed."
             };
-            (CapItem::new(&[("EDDN…", CAP_DIM)]).dot(pal::WARN), tip.to_string())
+            // Spelled out: "EDDN…" read as a label cut short.
+            let item = if short > 1 { CapItem::new(&[("Connecting", CAP_DIM)]) } else { CapItem::new(&[("EDDN ", CAP_DIM), ("connecting", CAP_DIM)]) };
+            (item.dot(pal::WARN), tip.to_string())
         }
     };
     item.action(CapAction::MarketDb).tip(tip + " Click for the market database.")
@@ -2486,7 +2493,7 @@ mod tests {
         assert_eq!(title_line("", ""), ("", ""));
     }
 
-    /// One row or two is decided with the capsule at its widest, so the feed connecting ("EDDN…") and then showing its
+    /// One row or two is decided with the capsule at its widest, so the feed connecting ("EDDN connecting") and then showing its
     /// rate and trend line, or the credits and uploads gaining a digit, never changes the bar's height. The case: a page
     /// whose bar fits on one row while the feed connects and wouldn't once the rate shows.
     #[test]

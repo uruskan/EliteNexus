@@ -57,7 +57,7 @@ sidebar highlights the page you're on. When everything fits on one line the tabs
 otherwise they get a second line inside the bar. What a page is for (Market's "Prices from EDDN…" and the like) is
 in the title's tooltip: hover the title. At the bar's right end the **toolbar** shows, left to right: your credits,
 the live market feed (**EDDN n/min**, messages in the last minute, with a small line showing how that went over the last ten minutes: click it for the market
-database; **EDDN…** while it connects, or connects again after the connection dropped; **EDDN quiet** with an amber
+database; **EDDN connecting** while it connects, or connects again after the connection dropped; **EDDN quiet** with an amber
 dot when it is connected but nothing at all has arrived for two minutes. The whole stream going silent like that
 usually means the game's servers are down, as in the weekly maintenance, or that EDDN itself has stopped. Elite
 Nexus can't tell which: it asks no server, it only sees that the stream is silent, and the tooltip says since when.
