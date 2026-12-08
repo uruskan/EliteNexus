@@ -26,6 +26,14 @@ the summary it opens with (the lines before its first group), with a link to the
 - **"Preparing the price index" can be made small.** Its X leaves an hourglass and its title while the index is
   prepared (hover it for the text, click it for the banner), as other work in progress does; once the index is ready,
   nothing is left.
+- **EDDN quiet.** The toolbar's EDDN item says **EDDN quiet**, with an amber dot, when the live market feed is
+  connected but nothing at all has arrived for two minutes. A stream that normally carries hundreds of messages a
+  minute going silent usually means the game's servers are down (the weekly maintenance) or EDDN itself has stopped;
+  the tooltip says so, says since when, and that Elite Nexus can't tell the two apart: it asks no server, it only sees
+  the silence. A slow minute never shows it, and connecting or a dropped connection still shows **EDDN…**. The
+  silence and its end are one alert each (**EDDN quiet**, **EDDN is back**) in the alert history; they're low
+  priority, so they're spoken only if you lower Speak from priority, and Settings › Voice › Speak these has a new
+  System group to switch them off.
 
 ## [0.9.0-beta.4] - 2026-12-06
 

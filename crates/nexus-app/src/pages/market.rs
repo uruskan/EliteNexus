@@ -6315,7 +6315,15 @@ fn feed_card(ui: &mut Ui, svc: &mut MarketService) {
         });
         return;
     };
-    let (dot, word) = if f.connected { (pal::GOOD, "Connected") } else { (pal::WARN, "Connecting") };
+    // Quiet as the toolbar says it: connected, but the whole stream silent (nexus_eddn::FeedState).
+    let quiet = matches!(svc.feed_state(), Some((nexus_eddn::FeedState::Quiet { .. }, _)));
+    let (dot, word) = if quiet {
+        (pal::WARN, "Quiet")
+    } else if f.connected {
+        (pal::GOOD, "Connected")
+    } else {
+        (pal::WARN, "Connecting")
+    };
     widgets::panel(ui, "Live feed (EDDN)", "What commanders all over the galaxy report as they dock, since Elite Nexus started.", |ui| {
         // From the right (the title row lays its control out that way): the word, then its dot before it.
         ui.label(role::SECONDARY.text(word));
@@ -6339,7 +6347,17 @@ fn feed_card(ui: &mut Ui, svc: &mut MarketService) {
             rows.push(("Dropped (backlog)", RichText::new(digits(f.dropped_backlog))));
         }
         widgets::kv_list(ui, rows);
-        if let Some(e) = &f.last_error {
+        if quiet {
+            // The watchdog's reconnections are expected in a silence: what it means, not "the connection failed".
+            widgets::block_gap(ui);
+            widgets::callout(
+                ui,
+                widgets::Tone::Warn,
+                "Nothing has arrived for two minutes or more.",
+                "Connected, but the whole stream is silent. That usually means the game's servers are down (the weekly maintenance, say) or EDDN itself has stopped; Elite Nexus can't tell which, it only sees the silence.",
+                "",
+            );
+        } else if let Some(e) = &f.last_error {
             widgets::block_gap(ui);
             widgets::callout(ui, widgets::Tone::Danger, "The last connection failed.", e, "");
         }

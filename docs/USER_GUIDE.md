@@ -43,7 +43,13 @@ sidebar highlights the page you're on. When everything fits on one line the tabs
 otherwise they get a second line inside the bar. What a page is for (Market's "Prices from EDDN…" and the like) is
 in the title's tooltip: hover the title. At the bar's right end the **toolbar** shows, left to right: your credits,
 the live market feed (**EDDN n/min**, messages in the last minute, with a small line showing how that went over the last ten minutes: click it for the market
-database), uploads sent this session (**Sent n**, once you enable a service; an amber dot = a service is paused or
+database; **EDDN…** while it connects, or connects again after the connection dropped; **EDDN quiet** with an amber
+dot when it is connected but nothing at all has arrived for two minutes. The whole stream going silent like that
+usually means the game's servers are down, as in the weekly maintenance, or that EDDN itself has stopped. Elite
+Nexus can't tell which: it asks no server, it only sees that the stream is silent, and the tooltip says since when.
+It turns back to the rate with the next message. The silence and its end are also alerts, **EDDN quiet** and **EDDN
+is back**, once each, in the alert history, and spoken if you switch voice on for low-priority alerts: Settings ›
+Voice › Speak these › System), uploads sent this session (**Sent n**, once you enable a service; an amber dot = a service is paused or
 rejecting, click for details), **Pause uploads / Resume uploads** when you share with EDDN, EDSM, Inara or EDAstro
 (**Pause EDDN** and so on when you share with only one): it pauses every service you share with, or resumes them all,
 and what happens while they're paused is dropped, not sent later (market prices go to EDDN only when you undock, so
@@ -265,7 +271,7 @@ through the system's `say`). Settings › **Test voice** says which one spoke, o
 
 Two settings choose what is spoken. **Speak from priority** is the quick one: alerts less important than it aren't
 spoken. **Speak these**, under it, lists the alerts that speak by what they're about, in groups that fold open
-(Exploration, Exobiology, Navigation, Combat, Mining, Missions, Trade, Commander), each row with a switch, what it
+(Exploration, Exobiology, Navigation, Combat, Mining, Missions, Trade, Commander, System), each row with a switch, what it
 announces and an example of what is said, and its priority. An alert is spoken when its row is on **and** it is at
 least as important as Speak from priority; a row below that priority says it's silent. Every row starts on, so
 nothing changes until you switch one off. Exploration has three rows for scans: **Earth-like, water and ammonia
