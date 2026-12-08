@@ -46,6 +46,18 @@ pub struct LogbookUi {
     open_newest: bool,
     /// Runs the search in the field once the journals are indexed (a screenshot of its results).
     search_now: bool,
+    /// With two commanders or more, Every event lists the shown one's: whose, from how many entries, and which.
+    mine: Option<(String, usize, Vec<usize>)>,
+}
+
+impl LogbookUi {
+    /// Another commander is shown: what was open or found was the one before's.
+    pub fn forget_commander(&mut self) {
+        self.selected = None;
+        self.detail = None;
+        self.search_hits = Slot::default();
+        self.mine = None;
+    }
 }
 
 impl LogbookUi {
@@ -95,7 +107,9 @@ const SIDE_BY_SIDE: f32 = 760.0;
 /// The page's tabs, drawn in its header bar (`widgets::page_tabs`).
 pub const TABS: [(Tab, &str); 5] = [(Tab::Activity, "Activity"), (Tab::Journal, "Every event"), (Tab::Jumps, "Travel"), (Tab::Docks, "Docking"), (Tab::Ledger, "Credits ledger")];
 
-pub fn show(ui: &mut Ui, gs: &GameState, st: &mut LogbookUi, index: &Arc<RwLock<JournalIndex>>) {
+/// `owner`: with two commanders or more in the journals, the key of the one shown, whose files Every event lists; None
+/// lists every file.
+pub fn show(ui: &mut Ui, gs: &GameState, st: &mut LogbookUi, index: &Arc<RwLock<JournalIndex>>, owner: Option<&str>) {
     st.search_hits.tick();
     if let Some(t) = widgets::page_tabs(ui, st.tab, &TABS) {
         st.tab = t;
@@ -105,7 +119,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut LogbookUi, index: &Arc<RwLock<
         ui.set_max_width((ui.available_width() - widgets::GUTTER).max(0.0));
         match st.tab {
             Tab::Activity => activity(ui, gs, st),
-            Tab::Journal => journal(ui, st, index),
+            Tab::Journal => journal(ui, st, index, owner),
             Tab::Jumps => travel(ui, gs, st),
             Tab::Docks => docking(ui, gs, st),
             Tab::Ledger => ledger(ui, gs, st),
@@ -273,15 +287,36 @@ fn feed_row(ui: &mut Ui, f: &FeedItem) {
 // ---------------------------------------------------------------------------------------------
 // Every event
 
-fn journal(ui: &mut Ui, st: &mut LogbookUi, index: &Arc<RwLock<JournalIndex>>) {
+fn journal(ui: &mut Ui, st: &mut LogbookUi, index: &Arc<RwLock<JournalIndex>>, owner: Option<&str>) {
     let idx = index.read();
-    if idx.is_empty() {
+    // The shown commander's entries, kept and topped up as lines arrive.
+    match owner {
+        Some(o) => match st.mine.as_mut() {
+            Some((who, seen, rows)) if who == o && *seen <= idx.len() => {
+                rows.extend((*seen..idx.len()).filter(|&i| idx.owner(idx.entries[i].file) == Some(o)));
+                *seen = idx.len();
+            }
+            _ => st.mine = Some((o.to_string(), idx.len(), idx.entries_of(o))),
+        },
+        None => st.mine = None,
+    }
+    let mine = st.mine.take();
+    journal_rows(ui, st, index, &idx, owner.zip(mine.as_ref().map(|m| m.2.as_slice())));
+    st.mine = mine;
+}
+
+/// Every event, of one commander's files (`mine`: their key and entries) or of all.
+fn journal_rows(ui: &mut Ui, st: &mut LogbookUi, index: &Arc<RwLock<JournalIndex>>, idx: &JournalIndex, mine: Option<(&str, &[usize])>) {
+    let total = mine.map_or(idx.len(), |(_, m)| m.len());
+    if total == 0 {
         widgets::empty(ui, icon::BOOK_OPEN, "No journals read yet", "Every event shows here once Elite Nexus has read your journal folder (Settings › Journal folder).");
         return;
     }
+    let first = mine.map_or(0, |(_, m)| m[0]);
+    let last = mine.map_or(idx.len() - 1, |(_, m)| m[m.len() - 1]);
     if st.open_newest {
         st.open_newest = false;
-        st.selected = Some(idx.len() - 1);
+        st.selected = Some(last);
     }
     let mut go = std::mem::take(&mut st.search_now);
     // The picker 200 and the field 300 wide (as the other tabs' search): in a 1000-point window the row still has room
@@ -290,11 +325,23 @@ fn journal(ui: &mut Ui, st: &mut LogbookUi, index: &Arc<RwLock<JournalIndex>>) {
         f.field("Event", "Only events of one kind, by the journal's own name; beside each, how many your journals hold", |ui| {
             let current = st.event.map(|id| idx.name(id).to_string()).unwrap_or_else(|| "All events".into());
             egui::ComboBox::from_id_salt("evfilter").width(200.0).selected_text(current).show_ui(ui, |ui| {
-                if ui.selectable_label(st.event.is_none(), format!("All events ({})", group_digits(idx.len() as i64))).clicked() {
+                if ui.selectable_label(st.event.is_none(), format!("All events ({})", group_digits(total as i64))).clicked() {
                     st.event = None;
                     st.selected = None;
                 }
-                for (id, name, n) in idx.name_counts() {
+                let counts = match mine {
+                    Some((_, m)) => {
+                        let mut n: rustc_hash::FxHashMap<u16, u32> = Default::default();
+                        for &i in m {
+                            *n.entry(idx.entries[i].name).or_default() += 1;
+                        }
+                        let mut v: Vec<(u16, &str, u32)> = n.into_iter().map(|(id, c)| (id, idx.name(id), c)).collect();
+                        v.sort_by(|a, b| b.2.cmp(&a.2).then(a.1.cmp(b.1)));
+                        v
+                    }
+                    None => idx.name_counts(),
+                };
+                for (id, name, n) in counts {
                     if ui.selectable_label(st.event == Some(id), format!("{name} ({})", group_digits(i64::from(n)))).clicked() {
                         st.event = Some(id);
                         st.selected = None;
@@ -325,22 +372,28 @@ fn journal(ui: &mut Ui, st: &mut LogbookUi, index: &Arc<RwLock<JournalIndex>>) {
     }
     // Newest first: the search's hits while the field holds a search, all of them otherwise; then one kind of event.
     let hits = st.search_hits.last.as_ref().filter(|_| !st.search.trim().is_empty());
-    let mut rows: Vec<usize> = match hits {
-        Some((_, h)) => h.iter().rev().copied().collect(),
-        None => (0..idx.len()).rev().collect(),
+    let mut rows: Vec<usize> = match (hits, mine) {
+        (Some((_, h)), None) => h.iter().rev().copied().collect(),
+        (Some((_, h)), Some((o, _))) => h.iter().rev().copied().filter(|&i| idx.entries.get(i).is_some_and(|e| idx.owner(e.file) == Some(o))).collect(),
+        (None, None) => (0..idx.len()).rev().collect(),
+        (None, Some((_, m))) => m.iter().rev().copied().collect(),
     };
     if let Some(id) = st.event {
         rows.retain(|&i| idx.entries[i].name == id);
     }
     let kind = st.event.map(|id| idx.name(id));
     // How much the journals hold is a fact that stays when the explanation is closed.
+    let files = match mine {
+        Some((o, _)) => (0..idx.files.len()).filter(|&f| idx.owner(f as u32) == Some(o)).count(),
+        None => idx.files.len(),
+    };
     let fact = match (hits, kind) {
         (None, None) => format!(
             "{} from {} journal files, {} to {}.",
-            plural(idx.len(), "event", "events"),
-            group_digits(idx.files.len() as i64),
-            date(Timestamp(idx.entries[0].ts)),
-            date(Timestamp(idx.entries[idx.len() - 1].ts))
+            plural(total, "event", "events"),
+            group_digits(files as i64),
+            date(Timestamp(idx.entries[first].ts)),
+            date(Timestamp(idx.entries[last].ts))
         ),
         _ => String::new(),
     };
@@ -376,23 +429,23 @@ fn journal(ui: &mut Ui, st: &mut LogbookUi, index: &Arc<RwLock<JournalIndex>>) {
             ui.spacing_mut().item_spacing.x = GAP;
             ui.allocate_ui_with_layout(Vec2::new(list_w, height), Layout::top_down(Align::Min), |ui| {
                 ui.set_width(list_w);
-                list_card(ui, |ui| events_table(ui, st, &idx, &rows));
+                list_card(ui, |ui| events_table(ui, st, idx, &rows));
             });
             ui.allocate_ui_with_layout(Vec2::new(detail_w, height), Layout::top_down(Align::Min), |ui| {
                 ui.set_width(detail_w);
-                event_detail(ui, st, &idx, open);
+                event_detail(ui, st, idx, open);
             });
         });
     } else if open.is_some() {
         // The list takes a little under half the height, the event open the rest; Close gives the list it all back.
         let list_h = (ui.available_height() * 0.42).max(180.0);
         ui.allocate_ui_with_layout(Vec2::new(avail, list_h), Layout::top_down(Align::Min), |ui| {
-            list_card(ui, |ui| events_table(ui, st, &idx, &rows));
+            list_card(ui, |ui| events_table(ui, st, idx, &rows));
         });
         widgets::page_gap(ui);
-        event_detail(ui, st, &idx, open);
+        event_detail(ui, st, idx, open);
     } else {
-        list_card(ui, |ui| events_table(ui, st, &idx, &rows));
+        list_card(ui, |ui| events_table(ui, st, idx, &rows));
     }
 }
 

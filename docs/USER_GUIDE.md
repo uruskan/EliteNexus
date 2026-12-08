@@ -36,6 +36,20 @@ you're on keeps its highlight, hovering the app's tile shows the version, a newe
 under the tile, and the commander is a circle with your initials (hover for name, ship and system). Your fuel is on
 the Dashboard's ship card.
 
+**Two commanders or more.** When your journals hold more than one commander, the name at the sidebar's foot shows an
+up-and-down arrow (on the icon rail, the number of commanders on the circle's corner), and a click opens a short list:
+each commander with when they last played and their ship, the one in the game marked **In game**. Click one and every
+page shows that commander: credits, ships, materials, exploration, missions, statistics, the Logbook (Every event lists
+only their journal files) and Navigation's planned route (each commander keeps their own). While you look at someone
+other than the commander in the game, a band at the top of the page says whose pages these are, with **Back to CMDR
+…**, and a ring marks the circle at the sidebar's foot. What follows the game stays with the commander in the game: alerts,
+voice, the overlay, Ask, uploads (each commander's go only to their own EDSM and Inara accounts), Follow my flight, the
+next system copied after a jump, and HUD & cockpit's "the game is running". The pages go back to the commander in the
+game by themselves when a game starts or changes commander, and each start of Elite Nexus shows the commander in the
+game, or the one who played last. With two copies of the game running at once, the pages stay on the commander you
+picked until you pick another. The first time a second commander is found, a band says where to switch; close it
+for good with its X. With one commander nothing changes: a click on the name opens the Dashboard.
+
 Each page starts with its **header bar**, one panel level with the top of the sidebar: the page's title, beside it a
 line with your own figures where the page has one ("Docked at … in …", "5 engineers unlocked", where your route goes;
 hover it when it ends in "…" for the whole line), and the page's tabs as pills, the one you're on highlighted as the

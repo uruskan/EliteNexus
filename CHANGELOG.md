@@ -8,6 +8,14 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ### Added
 
+- **Switch between commanders** (asked for by Tuomasi on the Frontier Forums). With two or more commanders in your
+  journals, click the name at the foot of the sidebar: a short list shows each one with when they last played and
+  their ship, the one in the game marked, and a click shows that commander on every page, from credits and ships to
+  the Logbook (Every event lists only their journal files) and Navigation's planned route (each keeps their own). A
+  band at the top of the page says whose pages these are, with a Back button. Alerts, voice, the overlay, Ask and
+  uploads stay with the commander in the game, and the pages go back to them by themselves when a game starts or
+  changes commander; with two copies of the game running at once, they stay on your pick. The first time a second
+  commander is found, a band says where to switch. With one commander nothing changes.
 - **BGS & Powerplay: follow your faction.** A new **Faction** tab reads one minor faction across every system it is
   in as a briefing: one sentence on what changed since you last looked, every system as a dot by its lead and its
   change, a card for each faction pushing on you in several systems at once, your wars and elections with the days

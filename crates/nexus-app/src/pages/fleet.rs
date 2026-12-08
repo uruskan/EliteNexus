@@ -38,6 +38,15 @@ pub struct FleetUi {
 }
 
 impl FleetUi {
+    /// Another commander is shown: the ship picked, a plan made from the one before's ship and a shopping list worked out
+    /// against their fleet go; the settings and saved builds stay.
+    pub fn forget_commander(&mut self) {
+        self.selected = None;
+        self.plan.forget_ship();
+        let old = std::mem::take(&mut self.buy);
+        self.buy = BuyUi { mode: old.mode, near: old.near, carriers: old.carriers, max_age: old.max_age, item_text: old.item_text, item: old.item, item_error: old.item_error, ..BuyUi::default() };
+    }
+
     /// `--tab buy` opens Where to buy; in a screenshot run it starts from the current ship's build
     /// and searches on the first frame. `--tab buy-one` searches for one module (a 6A frame shift
     /// drive) on the first frame. `--tab buy-build` opens A whole build, with nothing loaded.

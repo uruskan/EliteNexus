@@ -22,6 +22,9 @@ pub struct JournalIndex {
     names: Vec<String>,
     name_ids: FxHashMap<String, u16>,
     counts: Vec<u32>,
+    /// Whose each file is (by `files`' place): the key the model gives the commander its lines went to, set by whoever
+    /// fills the index; None until known.
+    owners: Vec<Option<String>>,
 }
 
 impl JournalIndex {
@@ -31,6 +34,27 @@ impl JournalIndex {
         }
         self.files.push(path);
         (self.files.len() - 1) as u32
+    }
+
+    /// Says whose `file` is (the commander its lines went to).
+    pub fn set_owner(&mut self, file: u32, owner: Option<&str>) {
+        let i = file as usize;
+        if self.owners.len() <= i {
+            self.owners.resize(i + 1, None);
+        }
+        if self.owners[i].as_deref() != owner {
+            self.owners[i] = owner.map(str::to_string);
+        }
+    }
+
+    /// Whose `file` is, if known.
+    pub fn owner(&self, file: u32) -> Option<&str> {
+        self.owners.get(file as usize).and_then(|o| o.as_deref())
+    }
+
+    /// The entries (their places, oldest first) in the files of `owner`.
+    pub fn entries_of(&self, owner: &str) -> Vec<usize> {
+        self.entries.iter().enumerate().filter(|(_, e)| self.owner(e.file) == Some(owner)).map(|(i, _)| i).collect()
     }
 
     fn intern(&mut self, name: &str) -> u16 {
@@ -83,5 +107,26 @@ impl JournalIndex {
 
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn entries_go_with_their_files_owner() {
+        let mut idx = JournalIndex::default();
+        let a = idx.add_file("a.log".into());
+        let b = idx.add_file("b.log".into());
+        for (f, n) in [(a, "Fileheader"), (a, "LoadGame"), (b, "Fileheader"), (b, "FSDJump"), (a, "Shutdown")] {
+            idx.push(Timestamp(1), f, 0, 1, n);
+        }
+        assert!(idx.entries_of("F1").is_empty(), "nobody's until told");
+        idx.set_owner(a, Some("F1"));
+        idx.set_owner(b, Some("F2"));
+        assert_eq!(idx.entries_of("F1"), [0, 1, 4]);
+        assert_eq!(idx.entries_of("F2"), [2, 3]);
+        assert_eq!(idx.owner(7), None);
     }
 }

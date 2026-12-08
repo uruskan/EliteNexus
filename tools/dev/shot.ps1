@@ -68,6 +68,9 @@
 #        voice scrolls to Voice's Speak these with its first group (Exploration) open.
 #        With -Page Accounts: sync shows every service switched on with sample states (an upload
 #        accepted, one paused, an error, Inara's key confirmed), from a copy never saved or applied.
+#        On any page, with -JournalDir holding two commanders or more: cmdr-open opens the commander switcher's list,
+#        cmdr-other shows a commander who isn't the one in the game (the band and Back); combine them with a page's own
+#        tab, e.g. sidebar-icons,cmdr-open or journal,cmdr-other.
 #        On any page: welcome shows the first-run welcome sheet (a fresh data folder hasn't seen it).
 #        On any page: support shows the support card of each start with its countdown running,
 #        support-close with the countdown over and Close showing (other shots never show it).

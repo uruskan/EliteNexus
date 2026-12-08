@@ -1471,7 +1471,8 @@ fn ships_tab(ui: &mut Ui, gs: &GameState) {
     });
     widgets::page_gap(ui);
     // The ship picked in the table, or the one with the most time.
-    let sel_id = egui::Id::new("stats-ship");
+    // Each commander's own pick: ship ids are counted per commander, so another's would name another ship.
+    let sel_id = egui::Id::new(("stats-ship", &gs.cmdr.fid, &gs.cmdr.name));
     let picked: Option<Option<u64>> = ui.data(|d| d.get_temp::<Option<u64>>(sel_id));
     let selected = picked.filter(|p| rows.iter().any(|r| r.s.ship == *p)).unwrap_or(rows[0].s.ship);
     let mut clicked = None;

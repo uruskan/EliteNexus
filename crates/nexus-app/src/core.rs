@@ -238,6 +238,8 @@ fn run(
                 sink(fe.name(e), fe.line(e));
             }
         }
+        // The file is the commander's its lines went to (its Fileheader comes before the Commander line).
+        idx.set_owner(file_id, local.active.as_deref());
         resume = Some((f.path.clone(), fe.consumed));
         done += 1;
         if last_progress.elapsed() > Duration::from_millis(100) {
@@ -314,6 +316,7 @@ fn run(
                         if !guarded(|| m.apply(&ctx, &le.event, &mut alerts)) {
                             failed.push(format!("A {} event couldn't be handled and was skipped (crash.log in the data folder has the details).", le.raw.name));
                         }
+                        index.write().set_owner(live_file_id, m.active.as_deref());
                         let ectx = EventContext::capture(&m);
                         forward.push(LiveMsg::Event(le, ectx));
                     }
@@ -360,5 +363,53 @@ fn run(
             subs.retain(|s| forward.iter().all(|msg| s.send(msg.clone()).is_ok()));
         }
         repaint();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    /// The Logbook's index knows whose each journal file is, from the history and live: Every event lists the shown
+    /// commander's lines only.
+    #[test]
+    fn the_index_knows_whose_each_file_is() {
+        let journals = std::env::temp_dir().join(format!("nexus-index-owners-{}-{}", std::process::id(), nexus_journal::Timestamp::now().0));
+        std::fs::create_dir_all(&journals).unwrap();
+        let line = |ts: &str, body: &str| format!("{{ \"timestamp\":\"{ts}\", {body} }}\n");
+        let session = |ts: &str, fid: &str, name: &str| {
+            [
+                line(ts, r#""event":"Fileheader", "part":1, "gameversion":"4.2.3.0", "build":"r1""#),
+                line(ts, &format!(r#""event":"Commander", "FID":"{fid}", "Name":"{name}""#)),
+                line(ts, &format!(r#""event":"LoadGame", "FID":"{fid}", "Commander":"{name}", "Ship":"Krait_MkII", "ShipID":1, "Credits":1, "Loan":0"#)),
+            ]
+            .concat()
+        };
+        std::fs::write(journals.join("Journal.2026-12-03T180000.01.log"), session("2026-12-03T18:00:00Z", "F1", "Orion Vale")).unwrap();
+        std::fs::write(journals.join("Journal.2026-12-05T160000.01.log"), session("2026-12-05T16:00:00Z", "F2", "Vega Thorne")).unwrap();
+        let core = Core::start(Some(journals.clone()), || {}, None, Default::default(), Default::default());
+        let until = |what: &str, ok: &dyn Fn() -> bool| {
+            let end = Instant::now() + Duration::from_secs(30);
+            while !ok() {
+                assert!(Instant::now() < end, "timed out waiting for {what}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+        until("the journals to be read", &|| matches!(core.status.read().phase, Phase::Live));
+        {
+            let idx = core.index.read();
+            assert_eq!(idx.entries_of("F1").len(), 3, "the Fileheader before the Commander line is Orion's too");
+            assert_eq!(idx.entries_of("F2").len(), 3);
+        }
+        // Orion starts the game again: a new journal, read live.
+        std::thread::sleep(Duration::from_millis(1200));
+        let mut f = std::fs::File::create(journals.join("Journal.2026-12-08T100000.01.log")).unwrap();
+        f.write_all(session(&nexus_journal::Timestamp::now().to_iso(), "F1", "Orion Vale").as_bytes()).unwrap();
+        drop(f);
+        until("Orion's new lines", &|| core.index.read().entries_of("F1").len() == 6);
+        assert_eq!(core.index.read().entries_of("F2").len(), 3, "nothing of Orion's is Vega's");
+        drop(core);
+        let _ = std::fs::remove_dir_all(&journals);
     }
 }

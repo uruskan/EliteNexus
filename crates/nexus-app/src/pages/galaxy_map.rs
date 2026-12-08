@@ -159,6 +159,13 @@ impl MapUi {
     pub fn new(start_wide: bool) -> Self {
         MapUi { start_wide, ..Default::default() }
     }
+
+    /// Another commander is shown: the place picked was the one before's, and the map frames the new one's travels.
+    pub fn forget_commander(&mut self) {
+        self.selected = None;
+        self.framed = false;
+        self.flight = None;
+    }
 }
 
 impl Default for MapUi {
