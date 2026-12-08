@@ -128,7 +128,7 @@ pub(crate) fn conflicts_near(conn: &Connection, q: &ConflictQuery) -> Result<Con
 }
 
 /// The conflicts a faction's active and pending states put it in.
-fn states_in_conflict(active: &[String], pending: &[String]) -> Vec<(ConflictKind, ConflictStatus)> {
+pub(crate) fn states_in_conflict(active: &[String], pending: &[String]) -> Vec<(ConflictKind, ConflictStatus)> {
     let mut out: Vec<(ConflictKind, ConflictStatus)> = Vec::new();
     let found = active
         .iter()

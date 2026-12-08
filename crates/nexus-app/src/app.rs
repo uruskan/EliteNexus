@@ -112,6 +112,8 @@ pub struct NexusApp {
     /// Local galaxy/market database + live EDDN feed.
     market: crate::market::MarketService,
     market_ui: pages::market::MarketUi,
+    /// The minor faction followed on BGS & Powerplay › Faction: its history kept from every start, its overview loaded.
+    faction_watch: crate::faction_watch::FactionWatch,
     colo: pages::colonisation::ColonisationUi,
     /// The "Ask" assistant and its page state.
     assistant: crate::assistant::AssistantService,
@@ -195,6 +197,9 @@ impl NexusApp {
         let mut market = crate::market::MarketService::open(&data_dir, &cc.egui_ctx);
         market.set_watches(&settings.price_watches);
         let own_journals = ov.journal_dir.is_none() && settings.journal_dir.is_none();
+        // Followed before the journals are read, so the commander's own reports among them are kept by tick day too.
+        let mut faction_watch = crate::faction_watch::FactionWatch::new(market.db.clone());
+        faction_watch.follow(settings.bgs.faction.as_deref(), &settings.bgs.rivals, settings.bgs.tick_hour_utc);
         let core = start_core(&cc.egui_ctx, ov.journal_dir.as_ref().or(settings.journal_dir.as_ref()), market.history_sink(), &settings);
         market.attach(&core);
         market.set_listen(settings.accounts.eddn_listen, rt.handle());
@@ -222,7 +227,7 @@ impl NexusApp {
         }
         let map = pages::galaxy_map::MapUi::new(ov.tab.as_deref() == Some("galaxy"));
         pages::stats::open_tab(&cc.egui_ctx, ov.tab.as_deref());
-        pages::bgs::open_tab(&cc.egui_ctx, ov.tab.as_deref());
+        pages::bgs::open_tab(&cc.egui_ctx, ov.tab.as_deref(), &mut settings.bgs);
         pages::carrier::open_tab(&cc.egui_ctx, ov.tab.as_deref());
         // `--tab more`: the page's tabs, compact, with their More menu open.
         if shot.is_some() && ov.tab.as_deref() == Some("more") {
@@ -320,6 +325,7 @@ impl NexusApp {
             shots,
             market,
             market_ui,
+            faction_watch,
             colo: Default::default(),
             assistant: if ov.demo && shot.is_some() { crate::assistant::AssistantService::demo() } else { Default::default() },
             ask_ui: pages::ask::AskUi::new(ov.demo && shot.is_some(), shot.is_some() && ov.tab.as_deref() == Some("tools")),
@@ -964,6 +970,7 @@ impl NexusApp {
             Page::Fleet => of(&pages::fleet::TABS, self.fleet.tab),
             Page::Mining => of(&pages::mining::TABS, self.mining_ui.tab),
             Page::Combat => of(&pages::combat::TABS, self.combat.tab),
+            Page::Bgs => of(&pages::bgs::TABS, self.settings.bgs.tab),
             Page::Logbook => of(&pages::logbook::TABS, self.log.tab),
             Page::Hud => pages::hud::bar_tabs(&self.hud),
             Page::Kit => pages::kit::bar_tabs(&self.kit),
@@ -1156,7 +1163,13 @@ impl NexusApp {
                     map_action = Some(pages::galaxy_map::MapAction::PlotTo(s));
                 }
             }
-            Page::Bgs => settings_changed |= pages::bgs::show(ui, gs, &mut self.settings.bgs),
+            Page::Bgs => {
+                let (changed, action) = pages::bgs::show(ui, gs, &mut self.settings.bgs, &mut self.faction_watch);
+                settings_changed |= changed;
+                if let Some(pages::bgs_faction::Action::PlotTo(s)) = action {
+                    map_action = Some(pages::galaxy_map::MapAction::PlotTo(s));
+                }
+            }
             Page::Logbook => pages::logbook::show(ui, gs, &mut self.log, &self.core.index),
             Page::Statistics => pages::stats::show(ui, gs),
             Page::Settings => {
@@ -1951,7 +1964,7 @@ fn page_about(page: Page) -> &'static str {
         Page::Mining => "Your mining sessions, and where to mine next",
         Page::Colonisation => "Construction depots, what they need and where to buy it",
         Page::Carrier => "Your fleet carrier and your squadron's",
-        Page::Bgs => "What you did for which faction, from your journals",
+        Page::Bgs => "Your faction across its systems, and what you did for which faction",
         Page::Logbook => "Every event in your journals, searchable",
         Page::Statistics => "From your journals and the game's own statistics",
         Page::Bindings => "Your controls, from the game's bindings files",
@@ -1992,6 +2005,8 @@ impl eframe::App for NexusApp {
         self.follow_flight();
         let here = self.core.model.read().active().and_then(|g| g.location.star_pos);
         self.market.set_origin(here);
+        // The followed faction's history is kept from every start, whether the BGS page is opened or not.
+        self.faction_watch.follow(self.settings.bgs.faction.as_deref(), &self.settings.bgs.rivals, self.settings.bgs.tick_hour_utc);
         self.overlay_logic(ctx);
         // egui's Ctrl +/−/0 zoom changes the factor directly; keep the setting in step with it.
         let zoom = ctx.zoom_factor();

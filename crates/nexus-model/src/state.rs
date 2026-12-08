@@ -4,7 +4,7 @@ use crate::alerts::{Alert, AlertKind, Alerts, Priority, Topic};
 use crate::bgs::{Bgs, BgsKind, Here};
 use crate::carrier::{Carrier, CarrierKind};
 use crate::colonisation::Colonisation;
-use crate::commander::{Commander, PowerplayStatus, Squadron};
+use crate::commander::{Commander, PowerplayStatus, Squadron, SquadronFaction};
 use crate::exobio::{ExoBio, ScanOutcome};
 use crate::exploration::{is_high_value, notable_kinds, BodyKind, Exploration, Interest};
 use crate::fleet::{Fleet, Ship, ShipLocation, ShipPlace};
@@ -153,6 +153,18 @@ impl GameState {
     /// lights' calibration) waits for this.
     pub fn game_stopped(&self) -> bool {
         self.game_closed || self.game_gone == Some(GameGone::Process)
+    }
+
+    /// The faction the commander's squadron supports, as last seen on an arrival ([`SquadronFaction`]).
+    pub fn squadron_faction(&self) -> Option<&SquadronFaction> {
+        self.cmdr.squadron_faction.as_ref()
+    }
+
+    /// An arrival marks the squadron's faction among the system's factions when it's there.
+    fn note_squadron_faction(&mut self, a: &ev::SystemArrival, ts: Timestamp) {
+        if let Some(f) = a.factions.iter().find(|f| f.squadron_faction == Some(true) && !f.name.trim().is_empty()) {
+            self.cmdr.squadron_faction = Some(SquadronFaction { name: f.name.trim().to_string(), system: a.star_system.clone(), seen: ts });
+        }
     }
 
     pub fn carrier_of(&self, kind: CarrierKind) -> &Carrier {
@@ -332,9 +344,12 @@ impl GameState {
             Event::JoinedSquadron(s) | Event::SquadronCreated(s) => {
                 self.cmdr.squadron = Some(Squadron { name: s.squadron_name.clone(), id: s.squadron_id, ..Default::default() });
                 self.cmdr.squadron_applications.clear();
+                // A new squadron's faction isn't known until it's seen.
+                self.cmdr.squadron_faction = None;
             }
             Event::LeftSquadron(_) | Event::KickedFromSquadron(_) | Event::DisbandedSquadron(_) => {
                 self.cmdr.squadron = None;
+                self.cmdr.squadron_faction = None;
                 // Its carrier isn't the commander's any more.
                 self.squadron_carrier = Carrier::default();
             }
@@ -354,6 +369,7 @@ impl GameState {
             // ---------------------------------------------------------------- travel
             Event::Location(a) => {
                 self.location.on_arrival(a, ts, ArrivalKind::Location);
+                self.note_squadron_faction(a, ts);
                 self.ship_follows(a, false);
                 self.history.visit(a.system_address, &a.star_system, a.star_pos, ts);
                 self.exobio.on_system(a.system_address);
@@ -364,6 +380,7 @@ impl GameState {
             }
             Event::FSDJump(a) => {
                 self.location.on_arrival(a, ts, ArrivalKind::Jump);
+                self.note_squadron_faction(a, ts);
                 self.ship_follows(a, false);
                 let dist = a.jump_dist.unwrap_or(0.0);
                 self.history.jump(JumpRecord {
@@ -405,6 +422,7 @@ impl GameState {
             }
             Event::CarrierJump(a) => {
                 self.location.on_arrival(a, ts, ArrivalKind::CarrierJump);
+                self.note_squadron_faction(a, ts);
                 self.ship_follows(a, true);
                 self.history.jump(JumpRecord {
                     ts,

@@ -1,0 +1,218 @@
+//! The minor faction the commander follows (BGS & Powerplay › Faction), without its UI: tells the galaxy database which
+//! factions to keep the history of, from the start of every run whether the page is opened or not, and loads the
+//! faction's overview and the picker's search on worker threads (`jobs`). Nothing here goes online.
+
+use crate::jobs::Job;
+use nexus_galaxy::GalaxyDb;
+use nexus_galaxy::faction::{FactionHit, FactionOverview, FactionQuery, tick_day};
+use nexus_journal::Timestamp;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// How often the overview is loaded again while the tab shows: the live feed keeps adding reports.
+const REFRESH: Duration = Duration::from_secs(60);
+/// How long the search text stands still before it's searched.
+const DEBOUNCE: Duration = Duration::from_millis(250);
+/// Tick days of history in an overview, today included.
+const DAYS: usize = 30;
+/// Factions the picker lists.
+const HITS: usize = 20;
+
+const NO_DATABASE: &str = "The galaxy database isn't open: Market › Database says why.";
+
+/// What an overview answers.
+#[derive(Debug, Clone, PartialEq)]
+struct Asked {
+    faction: String,
+    origin: Option<[f64; 3]>,
+    today: i64,
+}
+
+/// What the database was told to follow: the faction, its rivals, the tick hour.
+type Followed = (Option<String>, Vec<String>, u32);
+/// A finished load: what it answers, and the overview or why there's none.
+type Loaded = (Asked, Result<Arc<FactionOverview>, String>);
+/// A finished search: its text, and the factions found or why there are none.
+type Found = (String, Result<Vec<FactionHit>, String>);
+
+pub struct FactionWatch {
+    db: Option<GalaxyDb>,
+    followed: Option<Followed>,
+    load: Option<Job<Loaded>>,
+    /// The last overview asked for, and when.
+    asked: Option<(Asked, Instant)>,
+    overview: Option<Arc<FactionOverview>>,
+    error: Option<String>,
+    search_job: Option<Job<Found>>,
+    /// The search text last typed, and since when.
+    typed: Option<(String, Instant)>,
+    /// The text `hits` answer.
+    searched: String,
+    hits: Vec<FactionHit>,
+    /// A screenshot run's sample: shown as it is, nothing is asked of the database.
+    sample: bool,
+}
+
+impl FactionWatch {
+    /// `db`: the app's galaxy database (`MarketService::db`), `None` when it couldn't be opened.
+    pub fn new(db: Option<GalaxyDb>) -> Self {
+        FactionWatch {
+            db,
+            followed: None,
+            load: None,
+            asked: None,
+            overview: None,
+            error: None,
+            search_job: None,
+            typed: None,
+            searched: String::new(),
+            hits: Vec::new(),
+            sample: false,
+        }
+    }
+
+    /// Follows `faction` and its `rivals` (the database keeps their systems' history from now on). Cheap enough for
+    /// every frame: acts only when something changed. Another faction drops the overview shown.
+    pub fn follow(&mut self, faction: Option<&str>, rivals: &[String], tick_hour_utc: u32) {
+        let faction = faction.map(str::trim).filter(|f| !f.is_empty()).map(str::to_string);
+        let mut others: Vec<String> = Vec::new();
+        for r in rivals.iter().map(|r| r.trim()).filter(|r| !r.is_empty()) {
+            let same = |x: &str| x.eq_ignore_ascii_case(r);
+            if !faction.as_deref().is_some_and(same) && !others.iter().any(|o| same(o)) {
+                others.push(r.to_string());
+            }
+        }
+        let next: Followed = (faction, others, tick_hour_utc.min(23));
+        if self.followed.as_ref() == Some(&next) {
+            return;
+        }
+        let another = self.followed.as_ref().is_none_or(|f| f.0 != next.0);
+        if another && !self.sample {
+            self.overview = None;
+            self.error = None;
+            self.asked = None;
+            self.load = None;
+        }
+        if !self.sample
+            && let Some(db) = &self.db
+        {
+            db.follow_factions(next.0.iter().chain(&next.1).cloned().collect(), next.2);
+        }
+        self.followed = Some(next);
+    }
+
+    /// Call every frame while the tab shows: loads the overview when none is loaded yet, every minute, when the origin
+    /// (the ship's system) or the tick day changes; takes a finished load.
+    pub fn poll(&mut self, ctx: &egui::Context, origin: Option<[f64; 3]>) {
+        if self.sample {
+            return;
+        }
+        let Some((Some(faction), _, tick_hour)) = self.followed.clone() else { return };
+        if let Some(job) = self.load.as_mut()
+            && let Some((asked, result)) = job.poll()
+        {
+            self.load = None;
+            if asked.faction == faction {
+                match result {
+                    Ok(o) => {
+                        self.overview = Some(o);
+                        self.error = None;
+                    }
+                    Err(e) => self.error = Some(format!("Couldn't load {faction}: {e}")),
+                }
+            }
+        }
+        let Some(db) = self.db.clone() else {
+            self.error = Some(NO_DATABASE.to_string());
+            return;
+        };
+        let asked = Asked { faction, origin, today: tick_day(Timestamp::now().0, tick_hour) };
+        let stale = self.asked.as_ref().is_none_or(|(a, at)| *a != asked || at.elapsed() >= REFRESH);
+        if stale && self.load.is_none() {
+            let q = FactionQuery { faction: asked.faction.clone(), origin, today: asked.today, days: DAYS };
+            let answers = asked.clone();
+            self.load = Some(Job::spawn(ctx, move || (answers, db.faction_overview(&q).map(Arc::new).map_err(|e| e.to_string()))));
+            self.asked = Some((asked, Instant::now()));
+        }
+        ctx.request_repaint_after(REFRESH);
+    }
+
+    /// The followed faction's overview, the last one loaded.
+    pub fn overview(&self) -> Option<&Arc<FactionOverview>> {
+        self.overview.as_ref()
+    }
+
+    /// An overview is being loaded.
+    pub fn loading(&self) -> bool {
+        self.load.is_some()
+    }
+
+    /// Why the last load failed (or that the database isn't open), until one succeeds.
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    /// Call every frame while the picker shows, with its text: searches once the text has stood still a moment, one
+    /// search at a time, the latest text last. An empty text clears the list.
+    pub fn search(&mut self, ctx: &egui::Context, text: &str) {
+        if let Some(job) = self.search_job.as_mut()
+            && let Some((searched, result)) = job.poll()
+        {
+            self.search_job = None;
+            self.hits = result.unwrap_or_else(|e| {
+                tracing::warn!(error = %e, "faction search failed");
+                Vec::new()
+            });
+            self.searched = searched;
+        }
+        let text = text.trim();
+        if text.is_empty() || self.sample {
+            self.typed = None;
+            self.searched.clear();
+            self.hits.clear();
+            return;
+        }
+        if self.typed.as_ref().is_none_or(|(t, _)| t != text) {
+            self.typed = Some((text.to_string(), Instant::now()));
+        }
+        let Some((typed, since)) = &self.typed else { return };
+        if *typed == self.searched || self.search_job.is_some() {
+            return;
+        }
+        let wait = DEBOUNCE.saturating_sub(since.elapsed());
+        if !wait.is_zero() {
+            ctx.request_repaint_after(wait);
+            return;
+        }
+        let typed = typed.clone();
+        let Some(db) = self.db.clone() else {
+            // Nothing to search: answered, with nothing found.
+            self.searched = typed;
+            self.hits.clear();
+            return;
+        };
+        self.search_job = Some(Job::spawn(ctx, move || {
+            let hits = db.faction_search(&typed, HITS).map_err(|e| e.to_string());
+            (typed, hits)
+        }));
+    }
+
+    /// The factions found for the last text searched (most systems first).
+    pub fn hits(&self) -> &[FactionHit] {
+        &self.hits
+    }
+
+    /// A search is waiting or running for the text typed: `hits` may still answer an earlier one.
+    pub fn searching(&self) -> bool {
+        self.search_job.is_some() || self.typed.as_ref().is_some_and(|(t, _)| *t != self.searched)
+    }
+
+    /// Screenshot runs: show `overview` and never ask the database anything.
+    pub fn set_sample(&mut self, overview: Arc<FactionOverview>) {
+        self.sample = true;
+        self.overview = Some(overview);
+        self.error = None;
+        self.load = None;
+        self.search_job = None;
+    }
+}

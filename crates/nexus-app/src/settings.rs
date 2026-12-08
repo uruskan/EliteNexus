@@ -1066,7 +1066,7 @@ mod tests {
     #[test]
     fn bgs_tick_hour_is_kept() {
         let d = Dir::new("bgs");
-        let s = Settings { bgs: crate::pages::bgs::BgsPrefs { period: crate::pages::bgs::Period::Week, tick_hour_utc: 16 }, ..Default::default() };
+        let s = Settings { bgs: crate::pages::bgs::BgsPrefs { period: crate::pages::bgs::Period::Week, tick_hour_utc: 16, faction: Some("CHIMERA".into()), ..Default::default() }, ..Default::default() };
         s.save(&d.0);
         let (back, problem) = Settings::load(&d.0);
         assert!(problem.is_none());

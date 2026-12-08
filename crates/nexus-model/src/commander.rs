@@ -90,6 +90,16 @@ pub struct Squadron {
     pub rank_name: Option<String>,
 }
 
+/// The minor faction the commander's squadron supports, as last seen: the game marks it `SquadronFaction` among a
+/// system's factions on arrival, so it's known only once they've been where it is.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SquadronFaction {
+    pub name: String,
+    /// The system it was last seen in, and when.
+    pub system: String,
+    pub seen: Timestamp,
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SuperpowerReputation {
     pub empire: f64,
@@ -122,6 +132,8 @@ pub struct Commander {
     pub reputation: SuperpowerReputation,
     pub powerplay: Option<PowerplayStatus>,
     pub squadron: Option<Squadron>,
+    /// The faction their squadron supports, kept after leaving the system where it was seen; gone with the squadron.
+    pub squadron_faction: Option<SquadronFaction>,
     pub squadron_applications: Vec<String>,
     pub engineers: BTreeMap<u32, EngineerStatus>,
     pub statistics: Option<Arc<ev::Statistics>>,

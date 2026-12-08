@@ -165,6 +165,7 @@ fn generate(db: &GalaxyDb, n_stations: usize) -> Gen {
                 ),
                 ..Default::default()
             }),
+            source: Source::Eddn,
         }));
         if batch.len() >= 4000 {
             db.ingest_many(std::mem::take(&mut batch));

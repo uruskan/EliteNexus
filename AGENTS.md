@@ -125,7 +125,7 @@ a layout changes.
   `activity-7`, `activity-all`, `ships-all`: that period; `activity-table`: Activity's charts as tables), `journal`,
   `journal-open`, `journal-search:Sol`, `travel`, `docking`, `ledger` (Logbook: that tab; `journal-open`: Every event
   with the newest event's JSON open; `journal-search:Sol`: with a search of every line for those words, run on the
-  first frame), `sync` (Accounts & sync with every service on and sample states, from a copy never saved or
+  first frame), `faction` (BGS & Powerplay > Faction with a sample faction in 316 systems, one tick after the last visit; `faction-more`, `faction-table`: scrolled to the cards under the first or to the table of all systems; `faction-since`: three ticks after the visit; `faction-7d`: over 7 ticks; `faction-war`: a system at war selected; `faction-day1`: the day it was followed, nothing kept; `faction-small`: a faction in 3 systems; `faction-first`: nothing followed, the squadron's faction offered; none of it saved; give each `-Delay 6`: a run keeps the last run's scroll, and the page scrolls to its place over a few seconds), `sync` (Accounts & sync with every service on and sample states, from a copy never saved or
   applied), `welcome` (any page: the first-run welcome sheet), `sidebar-full`, `sidebar-icons` (any page: the sidebar with page
 names or as the icon rail whatever the window's size, never saved; add `-hover` for its edge's arrow drawn hovered), `support`, `support-close` (any page: the support card shown at
   each start, which screenshot runs otherwise never show; its countdown running, or over with Close showing), `update`,

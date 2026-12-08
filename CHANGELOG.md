@@ -8,6 +8,15 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ### Added
 
+- **BGS & Powerplay: follow your faction.** A new **Faction** tab reads one minor faction across every system it is
+  in as a briefing: one sentence on what changed since you last looked, every system as a dot by its lead and its
+  change, a card for each faction pushing on you in several systems at once, your wars and elections with the days
+  won and what is at stake, what rose and fell, where to go first (with **Plot route**), what the next tick can
+  change (rules, never a forecast) and a sortable table of all systems. **Copy as orders** puts the briefing on the
+  clipboard for your squadron. Pick the faction by name or take your squadron's, and track rivals. The figures are
+  the game's own, from your journal and from EDDN while Elite Nexus listens to it; history is kept from the day you
+  follow a faction, and a system nobody reported shows as unknown, never as unchanged. What you did yourself, and
+  your Powerplay merits, are on the **Your work** tab.
 - **Linux: the overlay knows which window is in front on Wayland** (GitHub pull request #36 by fernandofig): with
   Elite Nexus running natively on Wayland, the overlay hides when you switch to another window and comes back when
   the game or Elite Nexus is in front again. It asks XWayland, where the game runs under Proton or Wine; a game
