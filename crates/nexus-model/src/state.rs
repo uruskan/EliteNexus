@@ -239,8 +239,8 @@ impl GameState {
         alerts.push_with(|| {
             Alert::new(ts, AlertKind::Combat, Priority::High, format!("{held_words} Cr aboard"))
                 .about(Topic::CgVouchers)
-                .detail(format!("Twice your rebuy of {rebuy_words} Cr{}", hand_in.as_ref().map(|s| format!(" · hand in at {s}")).unwrap_or_default()))
-                .speak(format!("You are carrying {} in bounties and bonds, twice your rebuy.", spoken_credits(held)))
+                .detail(format!("More than twice your rebuy of {rebuy_words} Cr{}", hand_in.as_ref().map(|s| format!(" · hand in at {s}")).unwrap_or_default()))
+                .speak(format!("You are carrying {} in bounties and bonds, more than twice your rebuy.", spoken_credits(held)))
         });
     }
 

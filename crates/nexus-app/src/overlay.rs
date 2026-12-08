@@ -1976,7 +1976,7 @@ pub fn demo(name: &str) -> Option<(IslandView, IslandView)> {
         "alert" => alert_card(&Alert::new(Timestamp(now), AlertKind::Exploration, Priority::High, "Earth-like world").about(nexus_model::Topic::NotableWorld).detail("A 1 · first discovery · worth mapping")),
         // Community goals: the three alerts their page raises (vouchers at risk, a goal ending with cargo aboard, a reward
         // a jump away).
-        "cg-vouchers" => alert_card(&Alert::new(Timestamp(now), AlertKind::Combat, Priority::High, "8.7 M Cr aboard").about(nexus_model::Topic::CgVouchers).detail("Twice your rebuy of 4.3 M Cr · hand in at Tarn's Port")),
+        "cg-vouchers" => alert_card(&Alert::new(Timestamp(now), AlertKind::Combat, Priority::High, "8.7 M Cr aboard").about(nexus_model::Topic::CgVouchers).detail("More than twice your rebuy of 4.3 M Cr · hand in at Tarn's Port")),
         "cg-ending" => alert_card(&Alert::new(Timestamp(now), AlertKind::Missions, Priority::High, "Goal ends in 38 min").about(nexus_model::Topic::CgEnding).detail("752 t aboard · hand in at Marlowe Dock, 11.8 ly")),
         "cg-reward" => alert_card(&Alert::new(Timestamp(now), AlertKind::Missions, Priority::Normal, "6.2 M Cr waiting").about(nexus_model::Topic::CgReward).detail("Orlov Port, one jump from here: Defence of the Orlov Convoys")),
         "quiet" => {

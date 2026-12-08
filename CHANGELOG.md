@@ -21,7 +21,7 @@ the summary it opens with (the lines before its first group), with a link to the
   to, read from your journal. Each goal shows four stops: what's still out there to fetch (sellers near the goal from
   the market database, with stock, price and the report's age; pin one or plan a route there), what you carry that
   doesn't count yet, what you've handed in with your band and tier as the goal's board last showed them, and the
-  reward that's yours. A Pit wall beside it times your round trips from your journal and watches the price and stock.
+  reward that's yours. A Pit wall beside it times your round trips from your journal and watches the goal's price and the sellers' stock.
   The journal never says what a goal asks for, so the page learns it from your hand-ins or asks you to confirm its
   guess. Rewards still waiting and your earlier goals show when you've joined none. Voice and the overlay warn when
   you carry bounties and bonds worth twice your rebuy, when a goal ends within the hour with what it counts still aboard,

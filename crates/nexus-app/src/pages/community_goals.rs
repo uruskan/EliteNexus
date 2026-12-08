@@ -325,7 +325,8 @@ fn ending_alert(gs: &GameState, g: &Goal, asks: Option<&Asks>, held: i64, now: T
         Some(Asks::ExplorationData) => "your exploration data aboard".to_string(),
         None => "it aboard".to_string(),
     };
-    let speech = format!("The community goal ends in {mins} minutes, with {carry}. Hand in at {station}{}.", said_away.map(|a| format!(", {a}")).unwrap_or_default());
+    let in_words = if mins == 1 { "a minute".to_string() } else { format!("{mins} minutes") };
+    let speech = format!("The community goal ends in {in_words}, with {carry}. Hand in at {station}{}.", said_away.map(|a| format!(", {a}")).unwrap_or_default());
     nexus_model::Alert::new(now, nexus_model::AlertKind::Missions, nexus_model::Priority::High, format!("Goal ends in {mins} min"))
         .about(nexus_model::Topic::CgEnding)
         .detail(detail)
@@ -1245,11 +1246,27 @@ fn none_joined(ui: &mut Ui, gs: &GameState, waiting: &[&Goal], now: Timestamp, a
         });
     });
     widgets::page_gap(ui);
+    // "When you join one" only explains: its X closes it for good, and Settings › Display › Hide explanations too.
+    const JOIN_HELP: &str = "cg-when-you-join";
+    if widgets::closable(ui, JOIN_HELP) <= 0.0 {
+        earlier_panel(ui, gs, now);
+        return;
+    }
     widgets::cards_weighted(ui, &[2.0, 1.0], &[520.0, 300.0], |c| {
         c.add(|ui| earlier_panel(ui, gs, now));
         c.add(|ui| {
             widgets::card(ui, "", |ui| {
-                ui.label(role::PANEL_TITLE.text("When you join one"));
+                ui.horizontal(|ui| {
+                    ui.label(role::PANEL_TITLE.text("When you join one"));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let w = widgets::close_mark_width(ui);
+                        let (rect, _) = ui.allocate_exact_size(egui::vec2(w, role::PANEL_TITLE.line), egui::Sense::hover());
+                        let tip = "Hide this explanation. Settings › Display › Show closed texts again brings it back.";
+                        if widgets::close_mark(ui, ui.painter(), rect, egui::Id::new("cg-when-you-join-close"), 1.0, "Hide this text", tip) {
+                            crate::texts::set_closed(ui.ctx(), JOIN_HELP, true);
+                        }
+                    });
+                });
                 ui.add_space(space::S12);
                 widgets::call(ui, icon::FLAG, pal::TEXT, "Out there", "What it asks for and where to get it, from the market database.");
                 ui.add_space(space::S8);
