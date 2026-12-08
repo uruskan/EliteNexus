@@ -12,6 +12,8 @@ the summary it opens with (the lines before its first group), with a link to the
   its goods fill: no empty Buy and Stock under Sell here or at a carrier that only buys, no empty Avg where no good
   has a galactic average. As a market narrows, long commodity names end in "…" before a column goes, and Demand,
   then Stock, stay longer than Avg.
+- **Market › Station** no longer sorts and filters every open market again on each frame: it does so when the
+  prices, the filters or the sort change, which keeps scrolling smooth with several markets open.
 
 ## [0.9.0-beta.5] - 2026-12-09
 

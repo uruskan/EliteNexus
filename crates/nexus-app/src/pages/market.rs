@@ -467,9 +467,9 @@ pub struct MarketUi {
     tiles_fresh: Vec<u64>,
     /// Station tab: the goods filter above the tiles.
     tile_filter: String,
-    /// Station tab: what the goods tables' columns need, measured once each time the markets are read again or the
-    /// filters or the markets change (not every frame), with what it was measured for.
-    tile_widths: Option<(TileWidthsKey, TileWidths)>,
+    /// Station tab: the best prices, what the goods tables' columns need and each tile's goods in order, worked out once
+    /// each time the markets are read again or the filters, the sort or the markets change (not every frame).
+    tile_cache: Option<TileCache>,
     /// Station tab: a station or carrier being looked for, and what the database found.
     station_find: String,
     station_found: Slot<Res<StationInfo>>,
@@ -583,7 +583,7 @@ impl MarketUi {
             tile_flash: None,
             tiles_fresh: Vec::new(),
             tile_filter: String::new(),
-            tile_widths: None,
+            tile_cache: None,
             station_find: String::new(),
             station_found: Slot::default(),
             station_found_for: String::new(),
@@ -1558,8 +1558,8 @@ pub fn show(ui: &mut Ui, gs: &GameState, svc: &mut MarketService, st: &mut Marke
     st.page.tick();
     st.detail.tick();
     if st.tiles_live.tick() {
-        // New prices: the goods tables' columns are measured again.
-        st.tile_widths = None;
+        // New prices: the best prices, the goods tables' columns and their order are worked out again.
+        st.tile_cache = None;
     }
     st.station_found.tick();
     st.routes.tick();
@@ -5558,16 +5558,59 @@ fn best_prices(live: Option<&FxHashMap<u64, Option<StationMarket>>>, tiles: &[u6
 struct TileCtx<'a> {
     origin: Option<[f64; 3]>,
     prefs: &'a MarketPrefs,
-    /// The goods filter, lower case.
-    filter: &'a str,
-    best: &'a FxHashMap<String, Best>,
+    /// The best prices, the columns' widths and each tile's goods in order.
+    cache: &'a TileCache,
     docked: Option<u64>,
     /// The market just opened and how lit it still is (1 to 0).
     flash: Option<(u64, f32)>,
     /// The compact state ([`station_compact`]): dense goods rows.
     dense: bool,
-    /// What the goods tables' columns need, over every open market: tiles of one width show the same columns.
+}
+
+/// What [`TileCache`] was worked out for: the markets open, which side they show, the goods filter (lower case),
+/// whether they had loaded, and the sort.
+#[derive(Debug, Clone, PartialEq)]
+struct TileCacheKey {
+    tiles: Vec<u64>,
+    show: TileShow,
+    filter: String,
+    loaded: bool,
+    sort: TableSort,
+}
+
+/// One tile's goods as it lists them: indexes into its market's items, in the order shown, and the columns they fill
+/// ([`tile_sides`]).
+#[derive(Debug, Clone, PartialEq)]
+struct TileGoods {
+    order: Vec<usize>,
+    sides: (bool, bool, bool),
+}
+
+/// The Station tab's tiles worked out once for a [`TileCacheKey`] (and dropped when the markets are read again), so a
+/// frame only draws: the best prices among the open markets, what the goods tables' columns need over every one of
+/// them (tiles of one width show the same columns), and each market's goods filtered and sorted.
+struct TileCache {
+    key: TileCacheKey,
+    best: FxHashMap<String, Best>,
     widths: TileWidths,
+    goods: FxHashMap<u64, TileGoods>,
+}
+
+impl TileCache {
+    fn new(ui: &Ui, live: Option<&FxHashMap<u64, Option<StationMarket>>>, key: TileCacheKey) -> TileCache {
+        let best = best_prices(live, &key.tiles);
+        let mut widths = TileWidths::default();
+        let mut goods = FxHashMap::default();
+        for (id, m) in live.into_iter().flat_map(|l| key.tiles.iter().filter_map(|id| Some((*id, l.get(id)?.as_ref()?)))) {
+            let g = tile_goods(m, key.show, &key.filter, key.sort);
+            if !g.order.is_empty() {
+                let rows: Vec<&nexus_galaxy::MarketRow> = g.order.iter().map(|&k| &m.items[k]).collect();
+                widths = widths.max(goods_widths(ui, &rows, &best, key.show));
+            }
+            goods.insert(id, g);
+        }
+        TileCache { key, best, widths, goods }
+    }
 }
 
 const GOODS_TIP: &str = "Shows only the goods whose name or category holds this, in every market";
@@ -5744,7 +5787,6 @@ fn market_tiles(ui: &mut Ui, gs: &GameState, st: &mut MarketUi) -> Option<Nav> {
         });
     }
     let tiles = st.prefs.tiles.clone();
-    let best = best_prices(live, &tiles);
     let filter = st.tile_filter.trim().to_lowercase();
     let flash = st.tile_flash.and_then(|(id, t)| {
         let left = 1.0 - t.elapsed().as_secs_f32() / FLASH;
@@ -5753,23 +5795,14 @@ fn market_tiles(ui: &mut Ui, gs: &GameState, st: &mut MarketUi) -> Option<Nav> {
     if flash.is_some() {
         ui.ctx().request_repaint();
     }
-    let key = TileWidthsKey { tiles: tiles.clone(), show: st.prefs.tiles_show, filter: filter.clone(), loaded: live.is_some() };
-    let widths = match &st.tile_widths {
-        Some((k, w)) if *k == key => *w,
-        _ => {
-            let show = st.prefs.tiles_show;
-            let mut w = TileWidths::default();
-            for m in live.into_iter().flat_map(|l| tiles.iter().filter_map(|id| l.get(id)?.as_ref())) {
-                let rows = tile_goods(m, show, &filter);
-                if !rows.is_empty() {
-                    w = w.max(goods_widths(ui, &rows, &best, show));
-                }
-            }
-            st.tile_widths = Some((key, w));
-            w
-        }
-    };
-    let cx = TileCtx { origin: gs.location.star_pos, prefs: &st.prefs, filter: &filter, best: &best, docked: st.docked_market, flash, dense: compact, widths };
+    let mut sort = TableSort::load(ui, "db-market");
+    let key = TileCacheKey { tiles: tiles.clone(), show: st.prefs.tiles_show, filter, loaded: live.is_some(), sort };
+    if st.tile_cache.as_ref().is_none_or(|c| c.key != key) {
+        st.tile_cache = Some(TileCache::new(ui, live, key));
+    }
+    let cache = st.tile_cache.as_ref()?;
+    let cx = TileCtx { origin: gs.location.star_pos, prefs: &st.prefs, cache, docked: st.docked_market, flash, dense: compact };
+    let widths = cache.widths;
     let area = ui.available_rect_before_wrap();
     let gap = widgets::GAP;
     // The tiles' width inside the scroll area's gutter; a goods table loses the tile's padding and its scroll bar.
@@ -5784,7 +5817,6 @@ fn market_tiles(ui: &mut Ui, gs: &GameState, st: &mut MarketUi) -> Option<Nav> {
     let least = tile_with_rows(compact, two_line, row_gap, TILE_LEAST_ROWS);
     let tile_h = tile_height(area.height(), rows, gap, tile_floor(compact, two_line, row_gap), least);
     let content_h = tile_h * rows as f32 + gap * (rows as f32 - 1.0);
-    let mut sort = TableSort::load(ui, "db-market");
     let mut acted: Option<(u64, TileAction)> = None;
     // Too many rows of tiles for the height: the tiles keep a usable height and the area scrolls.
     widgets::page_scroll(ui, "station-tiles-scroll", |ui| {
@@ -6033,11 +6065,16 @@ fn trades(i: &nexus_galaxy::MarketRow) -> (bool, bool) {
 }
 
 /// A market's goods as its tile lists them: those it trades on the side `show` picks whose name or category holds
-/// `filter` (lower case).
-fn tile_goods<'a>(m: &'a StationMarket, show: TileShow, filter: &str) -> Vec<&'a nexus_galaxy::MarketRow> {
-    m.items
-        .iter()
-        .filter(|i| {
+/// `filter` (lower case), in `sort`'s order ([`tile_order`]), as indexes into its items; with the columns they fill.
+fn tile_goods(m: &StationMarket, show: TileShow, filter: &str, sort: TableSort) -> TileGoods {
+    pick_goods(&m.items, show, filter, sort)
+}
+
+/// [`tile_goods`] for a market's `items`.
+fn pick_goods(items: &[nexus_galaxy::MarketRow], show: TileShow, filter: &str, sort: TableSort) -> TileGoods {
+    let picked: Vec<usize> = (0..items.len())
+        .filter(|&k| {
+            let i = &items[k];
             let (sells, buys) = trades(i);
             let side = match show {
                 TileShow::All => sells || buys,
@@ -6046,7 +6083,11 @@ fn tile_goods<'a>(m: &'a StationMarket, show: TileShow, filter: &str) -> Vec<&'a
             };
             side && (filter.is_empty() || i.name.to_lowercase().contains(filter) || i.category.to_lowercase().contains(filter))
         })
-        .collect()
+        .collect();
+    let rows: Vec<&nexus_galaxy::MarketRow> = picked.iter().map(|&k| &items[k]).collect();
+    let sides = tile_sides(&rows, show);
+    let order = tile_order(&rows, sort, sides).into_iter().map(|p| picked[p]).collect();
+    TileGoods { order, sides }
 }
 
 /// Which of a tile's columns its goods fill (`rows`, shown as `show` picks): Buy and Stock where some row sells,
@@ -6101,16 +6142,6 @@ fn goods_widths(ui: &Ui, rows: &[&nexus_galaxy::MarketRow], best: &FxHashMap<Str
         has_sell,
         has_avg,
     }
-}
-
-/// What [`TileWidths`] were measured for: the markets open, which side they show, the goods filter, and whether they
-/// had loaded.
-#[derive(Debug, Clone, PartialEq)]
-struct TileWidthsKey {
-    tiles: Vec<u64>,
-    show: TileShow,
-    filter: String,
-    loaded: bool,
 }
 
 impl TileWidths {
@@ -6170,8 +6201,18 @@ fn tile_order(rows: &[&nexus_galaxy::MarketRow], sort: TableSort, (has_buy, has_
 
 fn tile_table(ui: &mut Ui, m: &StationMarket, cx: &TileCtx, sort: &mut TableSort, action: &mut Option<TileAction>) {
     let s = &m.station;
-    let rows = tile_goods(m, cx.prefs.tiles_show, cx.filter);
-    if rows.is_empty() {
+    // Its goods as worked out once for these markets, filters and sort ([`TileCache`]); worked out here only when the
+    // cache hasn't got this market.
+    let key = &cx.cache.key;
+    let fresh;
+    let goods = match cx.cache.goods.get(&s.market_id) {
+        Some(g) => g,
+        None => {
+            fresh = tile_goods(m, key.show, &key.filter, *sort);
+            &fresh
+        }
+    };
+    if goods.order.is_empty() {
         let any = m.items.iter().any(|i| {
             let (a, b) = trades(i);
             a || b
@@ -6194,8 +6235,8 @@ fn tile_table(ui: &mut Ui, m: &StationMarket, cx: &TileCtx, sort: &mut TableSort
     if cx.dense {
         ui.spacing_mut().item_spacing.y = DENSE_GAP;
     }
-    let (has_buy, has_sell, has_avg) = tile_sides(&rows, cx.prefs.tiles_show);
-    let widths = TileWidths { gap: ui.spacing().item_spacing.x, has_buy, has_sell, has_avg, ..cx.widths };
+    let (has_buy, has_sell, has_avg) = goods.sides;
+    let widths = TileWidths { gap: ui.spacing().item_spacing.x, has_buy, has_sell, has_avg, ..cx.cache.widths };
     let c = tile_cols(w, widths, cx.dense);
     ui.spacing_mut().item_spacing.x = c.gap;
     let (buy_w, sell_w, stock_w, demand_w, avg_w) = (c.buy_w, c.sell_w, widths.stock, widths.demand, widths.avg);
@@ -6221,14 +6262,17 @@ fn tile_table(ui: &mut Ui, m: &StationMarket, cx: &TileCtx, sort: &mut TableSort
                 }
             }
         });
-        let order = tile_order(&rows, *sort, (has_buy, has_sell, has_avg));
+        // A heading clicked this frame (here or in a tile before this one): the new order now, the cache from the next
+        // frame on.
+        let resorted = (*sort != key.sort).then(|| tile_goods(m, key.show, &key.filter, *sort).order);
+        let order = resorted.as_ref().unwrap_or(&goods.order);
         t.body(|body| {
-            body.rows(row_h, rows.len(), |mut row| {
-                let i = rows[order[row.index()]];
+            body.rows(row_h, order.len(), |mut row| {
+                let i = &m.items[order[row.index()]];
                 // Only the sides drawn: Buy here and Sell here leave the other out.
                 let (sells, buys) = trades(i);
                 let (sells, buys) = (sells && c.buy, buys && c.sell);
-                let best = cx.best.get(&i.symbol).copied().unwrap_or_default();
+                let best = cx.cache.best.get(&i.symbol).copied().unwrap_or_default();
                 row.col(|ui| {
                     // Pins the side it trades (where it buys, when it does both).
                     if pin_button(ui, cx.prefs.is_pinned(s.market_id, &i.symbol, buys)) {
@@ -7833,6 +7877,16 @@ mod tests {
         assert_eq!(tile_order(&rows, by(5, true), (true, true, true)), vec![1, 0, 2]);
         // The rows as the database has them when nothing is sorted.
         assert_eq!(tile_order(&rows, TableSort::default(), (true, true, true)), vec![0, 1, 2]);
+
+        // A tile's goods as the cache keeps them: indexes into the market's items, filtered, in the order shown, with
+        // the columns they fill.
+        let items = vec![gold.clone(), silver.clone(), tin.clone(), row("Lead", 0, 0, 0, 0, 0)];
+        let all = pick_goods(&items, TileShow::All, "", by(4, true));
+        assert_eq!(all, TileGoods { order: vec![0, 1, 2], sides: (true, true, true) }, "Lead isn't traded; Tin pays nothing, last");
+        let sell = pick_goods(&items, TileShow::Buys, "", by(2, false));
+        assert_eq!(sell, TileGoods { order: vec![0, 1], sides: (false, true, true) }, "Sell here: no Buy to sort by");
+        assert_eq!(pick_goods(&items, TileShow::Sells, "ti", TableSort::default()).order, vec![2], "the filter, lower case");
+        assert_eq!(pick_goods(&items, TileShow::All, "metal", TableSort::default()).order.len(), 3, "by category too");
     }
 
     #[test]
