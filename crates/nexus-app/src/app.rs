@@ -167,6 +167,8 @@ pub struct NexusApp {
     update: crate::update::Updater,
     /// The changes to the closed texts seen so far (`texts::changed`).
     texts_seen: u64,
+    /// The surface compass: its places, fixes and call (compass.rs).
+    compass: crate::compass::CompassRun,
 }
 
 /// How often the toolbar's EDDN trend line takes the feed's rate, and how many it keeps: the last ten minutes.
@@ -277,6 +279,7 @@ impl NexusApp {
         });
         // `--tab header-roomy`: the Roomy header for a screenshot, never saved.
         let header_shot = shot.as_ref().and(ov.tab.as_deref()).filter(|t| *t == "header-roomy").map(|_| crate::settings::HeaderSize::Roomy);
+        let data_dir_for_compass = data_dir.clone();
         NexusApp {
             core,
             settings,
@@ -359,6 +362,8 @@ impl NexusApp {
             eddn_quiet: Default::default(),
             update,
             texts_seen: 0,
+            // Test runs read the places kept, and never write them.
+            compass: crate::compass::CompassRun::load(&data_dir_for_compass, live_run),
         }
     }
 
@@ -1251,6 +1256,10 @@ impl NexusApp {
             body(ui);
         }
         drop(model);
+        // A "Guide" button on any page: the compass guides there now.
+        for r in crate::compass::take_requests(ui.ctx()) {
+            self.compass.apply(r);
+        }
         // Clear list: the list empties at once, and settings.json keeps how far, for the next time the journals are read.
         if let (Some(upto), Some(cmdr)) = (clear_exobio, cmdr_key) {
             self.core.model.write().clear_exobio_unsold(&cmdr, upto);
@@ -2042,6 +2051,7 @@ impl eframe::App for NexusApp {
         self.follow_flight();
         let here = self.core.model.read().active().and_then(|g| g.location.star_pos);
         self.market.set_origin(here);
+        self.compass_logic();
         self.overlay_logic(ctx);
         // egui's Ctrl +/−/0 zoom changes the factor directly; keep the setting in step with it.
         let zoom = ctx.zoom_factor();
@@ -2127,6 +2137,20 @@ impl eframe::App for NexusApp {
 }
 
 impl NexusApp {
+    /// The surface compass: its call from the latest Status.json.
+    fn compass_logic(&mut self) {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
+        let say = {
+            let model = self.core.model.read();
+            match model.active() {
+                Some(gs) => self.compass.tick(gs, now),
+                None => None,
+            }
+        };
+        let _ = say;
+        self.compass.save_if_dirty();
+    }
+
     /// The overlay: its view from the model (read-locked for this call only; the overlay's window never locks it),
     /// and what it asks of the main window.
     fn overlay_logic(&mut self, ctx: &egui::Context) {

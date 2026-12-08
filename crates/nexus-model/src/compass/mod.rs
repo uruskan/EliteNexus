@@ -9,6 +9,8 @@
 //! recording made with `--record-status` (Settings' data folder, `status-recording.jsonl`) is what measures them.
 
 pub mod call;
+pub mod parse;
+pub mod plan;
 
 use crate::location::{surface_bearing, surface_distance};
 use nexus_journal::companion::{flags, flags2, Status};

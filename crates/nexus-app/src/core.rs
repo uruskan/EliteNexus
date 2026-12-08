@@ -316,6 +316,12 @@ fn run(
                         if !guarded(|| m.apply_companion(&c, true, &mut alerts)) {
                             failed.push(format!("{} couldn't be handled and was skipped (crash.log in the data folder has the details).", c.kind().file_name()));
                         }
+                        // When it was read, to the millisecond: the surface compass's speeds come from it.
+                        if matches!(c, nexus_journal::Companion::Status(_))
+                            && let Some(gs) = m.active_mut()
+                        {
+                            gs.status_read_ms = Some(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64));
+                        }
                         let ectx = EventContext::capture(&m);
                         forward.push(LiveMsg::Companion(c, ectx));
                     }
