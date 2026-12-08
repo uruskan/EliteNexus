@@ -70,9 +70,10 @@ impl DbSlot {
         state.as_ref().and_then(|s| s.as_ref().ok()).cloned()
     }
 
-    /// The database or why it couldn't be opened, once that's known; never waits.
+    /// The database or why it couldn't be opened, once that's known; never waits for the open (the lock is only ever held
+    /// for a moment: the threads that wait for the open take it as they wake).
     fn get(&self) -> Option<Result<GalaxyDb, String>> {
-        self.state.try_lock().and_then(|s| s.clone())
+        self.state.lock().clone()
     }
 }
 
@@ -662,6 +663,52 @@ mod tests {
         assert!(w.step(Some(FeedState::Quiet { since_unix_ms: T + 700_000, heard: true }), T + 700_000, T + 830_000).is_some());
         assert!(w.step(None, 0, T + 840_000).is_none());
         assert!(w.step(live, T + 900_000, T + 900_000).is_none(), "switched off and on: no \"back\"");
+    }
+
+    /// The database opens on a thread of its own: `first` runs there with it, a journal line read meanwhile waits and
+    /// lands once it's open (its thread waits for the open, which ends after `first`); a database that can't be opened
+    /// takes no lines and says why.
+    #[test]
+    fn journal_read_while_the_database_opens_waits_for_it() {
+        let dir = std::env::temp_dir().join(format!("nexus-app-test-opening-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let (gate, held) = crossbeam_channel::bounded::<()>(1);
+        let ran = Arc::new(AtomicBool::new(false));
+        let first_ran = ran.clone();
+        let mut svc = MarketService::open(&dir, &egui::Context::default(), move |_| {
+            // Held until the line below is read, so it's read while the database is still opening.
+            let _ = held.recv_timeout(Duration::from_secs(10));
+            first_ran.store(true, Ordering::SeqCst);
+        });
+        let mut sink = svc.history_sink().expect("lines are taken while it opens");
+        sink("FSDJump", r#"{ "timestamp":"2026-12-01T10:00:00Z", "event":"FSDJump", "StarSystem":"Waiting Star", "SystemAddress":424242, "StarPos":[1.0,2.0,3.0], "Population":0 }"#);
+        assert!(db_opening() && svc.poll(rt.handle()).is_none() && svc.db.is_none(), "still opening");
+        gate.send(()).unwrap();
+        let db = svc.wait_open(rt.handle()).unwrap_or_else(|| panic!("it opens: {:?}", svc.db_error));
+        assert!(ran.load(Ordering::SeqCst) && !db_opening());
+        assert!(svc.poll(rt.handle()).is_none(), "the database is handed over once");
+        let mut found = None;
+        for _ in 0..100 {
+            db.flush().unwrap();
+            found = db.system_by_id(424242).unwrap();
+            if found.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(found.map(|s| s.name).as_deref(), Some("Waiting Star"));
+        drop((sink, svc, db));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // A file where the data folder should be: the database can't be opened.
+        let file = std::env::temp_dir().join(format!("nexus-app-test-not-a-folder-{}", std::process::id()));
+        std::fs::write(&file, "not a folder").unwrap();
+        let mut svc = MarketService::open(&file, &egui::Context::default(), |_| panic!("never opened"));
+        assert!(svc.wait_open(rt.handle()).is_none());
+        assert!(svc.db.is_none() && svc.db_error.as_deref().is_some_and(|e| e.starts_with("Cannot open the market database")));
+        assert!(svc.history_sink().is_none());
+        let _ = std::fs::remove_file(&file);
     }
 
     #[test]

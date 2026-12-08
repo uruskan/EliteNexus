@@ -18,9 +18,9 @@ the summary it opens with (the lines before its first group), with a link to the
   Exobiology's unsold samples lay out only the rows in view, as Activity did before 0.9.0: every frame laid out all of
   them, up to 300 lines in the Activity and a thousand samples after a long expedition.
 - **The window opens at once, however big the market database** (reported by Winblows on the Frontier Forums). The
-  database opens in the background: with a 6.4 GB one on a cold disk the window drew nothing for 27 seconds in our test
-  (two minutes on the start that also brought its tables up to date), and now draws in about a second. Until the
-  database is open, the pages that need it say it's still starting.
+  database opens in the background: with a 6.4 GB one on a cold disk the window drew nothing for 27 seconds in one
+  test (122 seconds in another), and now draws in about a second. Until the database is open, the pages that need it
+  say it's still starting.
 
 ## [0.9.0-beta.5] - 2026-12-09
 

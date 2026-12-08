@@ -105,8 +105,9 @@ struct Planets {
 pub struct WhereToGet {
     /// The symbol whose panel is open.
     open: Option<String>,
-    /// What the answers were found for: the symbol and the system you were in (a jump looks again).
-    key: Option<(String, u64)>,
+    /// What the answers were found for: the symbol, the system you were in (a jump looks again) and whether the market
+    /// database was open (it opens in the background at start: once it is, it's asked too).
+    key: Option<(String, u64, bool)>,
     local: Slot<Result<Local, String>>,
     planets: Slot<Result<Planets, String>>,
 }
@@ -155,7 +156,7 @@ impl WhereToGet {
             }
             // Stations with a pad your ship fits.
             let pad = crate::finder::ship_pad(gs);
-            let key = (symbol.to_string(), gs.location.system_address);
+            let key = (symbol.to_string(), gs.location.system_address, src.db.is_some());
             if self.key.as_ref() != Some(&key) {
                 self.key = Some(key);
                 self.search(ui.ctx(), src, &wanted, origin, pad);

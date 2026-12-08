@@ -140,8 +140,11 @@ impl FactionWatch {
             }
         }
         let Some(db) = self.db.clone() else {
-            self.error = Some(if crate::market::db_opening() { OPENING } else { NO_DATABASE }.to_string());
-            ctx.request_repaint_after(Duration::from_millis(250));
+            let opening = crate::market::db_opening();
+            self.error = Some(if opening { OPENING } else { NO_DATABASE }.to_string());
+            if opening {
+                ctx.request_repaint_after(Duration::from_millis(250));
+            }
             return;
         };
         if self.error.as_deref() == Some(OPENING) {
