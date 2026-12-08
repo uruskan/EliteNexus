@@ -1227,7 +1227,7 @@ impl NexusApp {
                     pages::navigation::Tab::Routes => {
                         settings_changed |= pages::navigation::show(ui, gs, &mut self.nav, &mut self.settings.auto_copy_next_system, &mut self.settings.carrier, &self.spansh, self.market.db.as_ref(), self.rt.handle())
                     }
-                    pages::navigation::Tab::Surface => pages::surface::show(ui, gs, &mut self.compass, &mut self.surface, &self.settings.mining.deposits),
+                    pages::navigation::Tab::Surface => settings_changed |= pages::surface::show(ui, gs, &mut self.compass, &mut self.surface, &mut self.settings),
                 }
             }
             Page::Bindings => settings_changed |= pages::bindings::show(ui, &mut self.binds, &self.data_dir, &mut self.settings.game_dir),
@@ -2163,7 +2163,17 @@ impl NexusApp {
                 None => None,
             }
         };
-        let _ = say;
+        // Spoken only with voice on and Settings › Voice › Surface compass calls switched on (off at first); never in a
+        // test run. The calls stay out of the alert history: there are too many, and the island shows them.
+        if let Some(words) = say
+            && self.shot.is_none()
+            && !self.overrides.mute
+        {
+            let a = Alert::new(nexus_journal::Timestamp::now(), nexus_model::AlertKind::Navigation, nexus_model::Priority::Normal, "Surface compass").about(nexus_model::Topic::CompassCall).speak(words.clone());
+            if self.settings.speaks(&a) {
+                self.speaker.say(words);
+            }
+        }
         self.compass.save_if_dirty();
     }
 

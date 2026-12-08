@@ -5,6 +5,7 @@
 
 use crate::compass::{body_here, short_body, CompassRun};
 use crate::pages::mining::Deposit;
+use crate::settings::Settings;
 use crate::theme::{pal, role, space};
 use crate::widgets;
 use egui::{Align, Label, Layout, Ui, Vec2};
@@ -13,7 +14,7 @@ use nexus_journal::Timestamp;
 use nexus_model::compass::parse::{parse_lines, Parsed};
 use nexus_model::compass::plan::{body_key, Place, Plan, Rule, Stop};
 use nexus_model::compass::{distance_words, Fix, Motion, Numbers, THERE_AIR_M, THERE_GROUND_M};
-use nexus_model::GameState;
+use nexus_model::{GameState, Topic};
 use std::cell::RefCell;
 
 /// The body whose plan `--tab surface` shows, with three sample stops (screenshot runs only, never saved).
@@ -51,8 +52,11 @@ enum Action {
     Pick(Option<String>),
 }
 
-/// Draws the page. `deposits`: Mining's kept deposits, for the body you're on.
-pub fn show(ui: &mut Ui, gs: &GameState, run: &mut CompassRun, st: &mut SurfaceUi, deposits: &[Deposit]) {
+/// Draws the page; true when a setting changed (Say the calls aloud). Mining's kept deposits come from `settings`.
+pub fn show(ui: &mut Ui, gs: &GameState, run: &mut CompassRun, st: &mut SurfaceUi, settings: &mut Settings) -> bool {
+    let mut speak = settings.topic_on(Topic::CompassCall);
+    let voice_off = !settings.tts_enabled;
+    let deposits = &settings.mining.deposits;
     let here = body_here(gs);
     let body = st.picked.clone().or_else(|| here.clone()).or_else(|| latest_plan(run));
     let on_it = here.as_deref().zip(body.as_deref()).is_some_and(|(h, b)| body_key(h) == body_key(b));
@@ -73,7 +77,14 @@ pub fn show(ui: &mut Ui, gs: &GameState, run: &mut CompassRun, st: &mut SurfaceU
             420.0,
             |ui| {
                 let title = short.as_deref().map_or_else(|| "Your plan".to_string(), |s| format!("Your plan on {s}"));
-                widgets::card(ui, &title, |ui| {
+                widgets::card_with(ui, &title, |ui| {
+                    let r = widgets::toggle(ui, &mut speak, "Say the calls aloud");
+                    if voice_off {
+                        r.on_hover_text("Voice is off: switch it on in Settings › Voice. This is its Surface compass calls row.");
+                    } else {
+                        r.on_hover_text("Each new call, spoken (Settings › Voice › Surface compass calls)");
+                    }
+                }, |ui| {
                     match (&body, &plan) {
                         (None, _) => widgets::empty(ui, icon::MAP_PIN, "No body yet", "Approach a body in orbital cruise or land on one, and its plan shows here. Guide buttons on Mining and Exobiology add places too."),
                         (Some(_), None) => widgets::empty(ui, icon::MAP_PIN, "No places on this body yet", "Paste coordinates below, mark where you are, or use a Guide button on Mining or Exobiology."),
@@ -154,6 +165,11 @@ pub fn show(ui: &mut Ui, gs: &GameState, run: &mut CompassRun, st: &mut SurfaceU
     for a in actions.into_inner() {
         apply(run, st, gs, body.as_deref(), on_it, a);
     }
+    if speak != settings.topic_on(Topic::CompassCall) {
+        settings.set_topic(Topic::CompassCall, speak);
+        return true;
+    }
+    false
 }
 
 fn widgets_count(n: usize, what: &str) -> String {

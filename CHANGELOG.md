@@ -17,8 +17,9 @@ the summary it opens with (the lines before its first group), with a link to the
   are kept per body on **Navigation › Surface**, a new tab: the plan in order, pasted coordinates (most forms, or a
   line somebody shared), the deposits, landings and settlements known there, and the plan as text to share. The calls come only from fresh Status.json positions: when the game stops writing while you're
   moving, they stop, the island turns yellow and says for how long and how far off you may be. In a taxi or as crew
-  there are no calls, only distance and arrival. The glide's height and speed are estimates until a descent has been
-  recorded.
+  there are no calls, only distance and arrival. The calls can be spoken: **Say the calls aloud** on the Surface tab,
+  or Settings › Voice › Navigation › Surface compass calls, off until you switch it on. The glide's height and speed
+  are estimates until a descent has been recorded.
 - **Linux: the overlay knows which window is in front on Wayland** (GitHub pull request #36 by fernandofig): with
   Elite Nexus running natively on Wayland, the overlay hides when you switch to another window and comes back when
   the game or Elite Nexus is in front again. It asks XWayland, where the game runs under Proton or Wine; a game

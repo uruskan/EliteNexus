@@ -287,7 +287,9 @@ spoken. **Speak these**, under it, lists the alerts that speak by what they're a
 (Exploration, Exobiology, Navigation, Combat, Mining, Missions, Trade, Commander, System), each row with a switch, what it
 announces and an example of what is said, and its priority. An alert is spoken when its row is on **and** it is at
 least as important as Speak from priority; a row below that priority says it's silent. Every row starts on, so
-nothing changes until you switch one off. Exploration has three rows for scans: **Earth-like, water and ammonia
+nothing changes until you switch one off, but one: Navigation's **Surface compass calls** (each new call while the
+compass guides you, at Normal priority) starts off, as it talks a lot; **Say the calls aloud** on Navigation › Surface
+is the same switch. The calls are spoken but not kept in the alert history. Exploration has three rows for scans: **Earth-like, water and ammonia
 worlds, terraformables** (announced for their kind, whatever they're worth), **Gas giants with life** (most are worth
 little), and **Bodies over High-value body** (any body worth at least Settings › Exploration › High-value body when
 mapped, a high metal content world too when the setting is low enough). A world that is both, an Earth-like world
