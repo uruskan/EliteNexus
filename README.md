@@ -58,8 +58,10 @@ Elite Nexus is made by one commander, with no company behind it, no ads and no s
 evening of alt-tabbing, found you a payday or kept hostile contacts red in your favourite HUD, you can sponsor it.
 Nothing in the app depends on it. o7
 
-Already a supporter? [Send your commander name](https://uruskan.github.io/EliteNexus/thanks.html#supporters) and the
-support card at start closes without its 10-second wait, from the next release.
+Already a supporter? [Send your commander name](https://github.com/uruskan/EliteNexus/issues/new?template=supporter.yml)
+and the support card at start closes without its 10-second wait, from the next release. That issue is public; to stay
+private, write your commander name in a private coffee message instead
+([more on the Thanks page](https://uruskan.github.io/EliteNexus/thanks.html#supporters)).
 
 <p>
   <a href="https://github.com/sponsors/uruskan"><img src="https://img.shields.io/badge/Sponsor-%E2%9D%A4-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="Sponsor on GitHub"></a>

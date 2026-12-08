@@ -9,9 +9,10 @@ the summary it opens with (the lines before its first group), with a link to the
 ### Added
 
 - **Supporters skip the support card's wait.** If you sponsor on GitHub or bought a coffee, send your commander name
-  with the form on the website's Thanks page (the card links it). Names go into `data/supporters.txt`, a public list
-  built into the app: a commander on it gets Close on the card at once, from the next release after the name was
-  added. Elite Nexus asks no server who you are.
+  with the card's **Send your commander name** link (or the website's Thanks page): it opens a short issue form on
+  GitHub. That issue is public; to stay private, write your commander name in a private coffee message instead. Names
+  go into `data/supporters.txt`, a public list built into the app: a commander on it gets Close on the card at once,
+  from the next release after the name was added. Elite Nexus asks no server who you are.
 
 ## [0.9.0-beta.5] - 2026-12-09
 

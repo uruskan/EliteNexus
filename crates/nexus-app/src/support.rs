@@ -12,8 +12,9 @@ use std::time::{Duration, Instant};
 pub const SPONSOR_URL: &str = "https://github.com/sponsors/uruskan";
 pub const COFFEE_URL: &str = "https://buymeacoffee.com/uruskan";
 
-/// Where a supporter sends their commander name (the form on the website's Thanks page).
-pub const SUPPORTERS_URL: &str = "https://uruskan.github.io/EliteNexus/thanks.html#supporters";
+/// Where a supporter sends their commander name: the repository's issue form (`.github/ISSUE_TEMPLATE/supporter.yml`),
+/// which says the issue is public and how to send the name privately instead.
+pub const SUPPORTERS_URL: &str = "https://github.com/uruskan/EliteNexus/issues/new?template=supporter.yml";
 
 /// How long the card stays before it can be closed.
 pub const WAIT: Duration = Duration::from_secs(10);

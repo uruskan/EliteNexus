@@ -1,0 +1,39 @@
+name: Supporter's commander name
+description: You sponsor on GitHub or bought a coffee? Send your commander name and the support card closes without its wait.
+title: "Supporter: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for supporting Elite Nexus. The commander name you send here goes into
+        [data/supporters.txt](https://github.com/uruskan/EliteNexus/blob/main/data/supporters.txt), a public list
+        built into the app: from the next release after it is added, that commander closes the support card at once.
+
+        **This issue is public**: anyone can read it, with your GitHub account beside it. To keep your support
+        private, don't send this form: write your commander name in the message of a coffee on
+        [Buy Me a Coffee](https://buymeacoffee.com/uruskan) instead, where a message can be made private. (GitHub
+        Sponsors has no message field.) The commander name itself ends up in the public list either way.
+  - type: input
+    id: commander
+    attributes:
+      label: Commander name
+      description: As the game shows it, with or without "CMDR". Several commanders? One issue for each.
+      placeholder: Jameson
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where you supported
+      options:
+        - GitHub Sponsors
+        - Buy Me a Coffee
+    validations:
+      required: true
+  - type: input
+    id: supported_as
+    attributes:
+      label: The name you supported under
+      description: Your GitHub user name, or the name on your coffee, so the support can be found.
+    validations:
+      required: true
