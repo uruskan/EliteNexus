@@ -264,7 +264,7 @@ impl WhereToGet {
                         notes.push(no_trader(&m.kind.label().to_lowercase(), pad));
                     }
                 } else if no_db {
-                    notes.push("The market database isn't open.".into());
+                    notes.push(no_database().into());
                 }
                 if m.kind == MaterialKind::Raw {
                     match &self.planets.last {
@@ -289,7 +289,7 @@ impl WhereToGet {
                     }
                     rows.extend(l.hotspots.iter().map(ring_row));
                 } else if no_db {
-                    notes.push("The market database isn't open.".into());
+                    notes.push(no_database().into());
                 }
             }
             Wanted::Other(_) => {}
@@ -663,6 +663,11 @@ fn place_cell(ui: &mut Ui, p: &Place) {
         name.on_hover_text(tip.as_str());
     }
 }
+/// Why nothing came from the market database: it's still opening, or it couldn't be opened.
+fn no_database() -> &'static str {
+    if crate::market::db_opening() { "The market database is still opening: look again in a moment." } else { "The market database isn't open." }
+}
+
 /// A cell's two lines: the value, and a detail under it in `DIM`; centred in its row, as the place's cell is (a plain
 /// `vertical` would sit at the top).
 fn two_lines(ui: &mut Ui, first: RichText, second: &str) {

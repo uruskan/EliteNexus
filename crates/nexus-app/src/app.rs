@@ -217,12 +217,18 @@ impl NexusApp {
         // Until a frame shows it: the window as it was saved, so a close before then (minimised at once) keeps it.
         let window_seen = cc.storage.and_then(|s| crate::window_state::Saved::from_storage(s, settings.ui_scale));
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("nexus-net").enable_all().build().expect("tokio runtime");
-        let mut market = crate::market::MarketService::open(&data_dir, &cc.egui_ctx);
+        // The database opens on a thread of its own (a big one on a cold disk takes a minute), so the window draws at once.
+        // Followed before the journals are read, so the commander's own reports among them are kept by tick day too.
+        let mut faction_watch = crate::faction_watch::FactionWatch::new(None);
+        faction_watch.follow(settings.bgs.faction.as_deref(), &settings.bgs.rivals, settings.bgs.tick_hour_utc);
+        let follow = faction_watch.followed();
+        let mut market = crate::market::MarketService::open(&data_dir, &cc.egui_ctx, move |db| {
+            if let Some((names, tick_hour)) = follow {
+                db.follow_factions(names, tick_hour);
+            }
+        });
         market.set_watches(&settings.price_watches);
         let own_journals = ov.journal_dir.is_none() && settings.journal_dir.is_none();
-        // Followed before the journals are read, so the commander's own reports among them are kept by tick day too.
-        let mut faction_watch = crate::faction_watch::FactionWatch::new(market.db.clone());
-        faction_watch.follow(settings.bgs.faction.as_deref(), &settings.bgs.rivals, settings.bgs.tick_hour_utc);
         let core = start_core(&cc.egui_ctx, ov.journal_dir.as_ref().or(settings.journal_dir.as_ref()), market.history_sink(), &settings);
         market.attach(&core);
         market.set_listen(settings.accounts.eddn_listen, rt.handle());
@@ -2213,6 +2219,13 @@ fn page_about(page: Page) -> &'static str {
 impl eframe::App for NexusApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.frame_started = Some(Instant::now());
+        // The galaxy database once it's open (MarketService::open); a screenshot run waits for it, so its page shows as
+        // it is with the database.
+        let opened = if self.shot.is_some() { self.market.wait_open(self.rt.handle()) } else { self.market.poll(self.rt.handle()) };
+        if let Some(db) = opened {
+            self.faction_watch.set_db(db.clone());
+            self.mcp.attach(agent_tools(&self.core, Some(db), self.rt.handle(), &self.agents_spansh));
+        }
         self.screenshot_tick(ctx);
         self.drain_alerts();
         self.assistant.poll();

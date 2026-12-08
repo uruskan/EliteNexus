@@ -161,7 +161,11 @@ fn fights(ui: &mut Ui, gs: &GameState, db: Option<&GalaxyDb>, feed: bool, st: &m
     }
 
     let Some(db) = db else {
-        empty(ui, icon::DATABASE, "The galaxy database isn't open", "Wars are looked up in Elite Nexus's galaxy database, which couldn't be opened. Market › Database says why.");
+        if crate::market::db_opening() {
+            empty(ui, icon::DATABASE, "Opening the galaxy database", "Wars are looked up in Elite Nexus's galaxy database. They show here once it's open: a big database on a slow disk can take a minute after the PC starts.");
+        } else {
+            empty(ui, icon::DATABASE, "The galaxy database isn't open", "Wars are looked up in Elite Nexus's galaxy database, which couldn't be opened. Market › Database says why.");
+        }
         return action;
     };
     let asked = Asked { system: gs.location.system.clone(), prefs };

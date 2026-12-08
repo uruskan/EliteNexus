@@ -188,7 +188,7 @@ const NEAR: &str = "Default: the commander's system.";
 
 impl NexusTools {
     fn db(&self) -> Result<&GalaxyDb, String> {
-        self.db.as_ref().ok_or_else(|| "The market database is unavailable.".to_string())
+        self.db.as_ref().ok_or_else(|| if crate::market::db_opening() { "The market database is still opening; ask again in a minute." } else { "The market database is unavailable." }.to_string())
     }
 
     fn me(&self) -> Result<Me, String> {

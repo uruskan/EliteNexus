@@ -372,7 +372,9 @@ Elite Nexus can't handle is skipped (and listed under Settings › Journal) inst
 game. When Windows or the graphics driver resets the graphics card (after sleep, a driver update, or the card stopping
 under load), the window can't draw any more: Elite Nexus starts again by itself and says why, at most once a minute;
 a newer graphics driver usually makes it rarer. On Windows it draws with DirectX 12 when the computer has it (setting
-the `WGPU_BACKEND` environment variable to `vulkan` chooses Vulkan instead). Start it from a folder you unzipped it into: run from inside the zip, Windows unpacks it to a new temporary
+the `WGPU_BACKEND` environment variable to `vulkan` chooses Vulkan instead). The market database opens in the
+background, so the window draws at once: the pages that need it say it's still starting until it's open, which with a
+big database on a slow disk can take a minute or two the first time after the computer starts. Start it from a folder you unzipped it into: run from inside the zip, Windows unpacks it to a new temporary
 folder each time, settings and database included, and Elite Nexus says so.
 
 ## Updates

@@ -19,6 +19,7 @@ const DAYS: usize = 30;
 const HITS: usize = 20;
 
 const NO_DATABASE: &str = "The galaxy database isn't open: Market › Database says why.";
+const OPENING: &str = "The galaxy database is still opening: the faction shows once it's open.";
 
 /// What an overview answers.
 #[derive(Debug, Clone, PartialEq)]
@@ -54,7 +55,23 @@ pub struct FactionWatch {
 }
 
 impl FactionWatch {
-    /// `db`: the app's galaxy database (`MarketService::db`), `None` when it couldn't be opened.
+    /// The database once it's open ([`crate::market::MarketService::poll`]): told again what to follow, in case it
+    /// changed while the database opened.
+    pub fn set_db(&mut self, db: GalaxyDb) {
+        if !self.sample
+            && let Some(f) = &self.followed
+        {
+            db.follow_factions(f.0.iter().chain(&f.1).cloned().collect(), f.2);
+        }
+        self.db = Some(db);
+    }
+
+    /// The factions [`Self::follow`] was last given and the tick hour, as the database is told them.
+    pub fn followed(&self) -> Option<(Vec<String>, u32)> {
+        self.followed.as_ref().map(|f| (f.0.iter().chain(&f.1).cloned().collect(), f.2))
+    }
+
+    /// `db`: the app's galaxy database (`MarketService::db`), `None` while it opens or when it couldn't be opened.
     pub fn new(db: Option<GalaxyDb>) -> Self {
         FactionWatch {
             db,
@@ -123,9 +140,13 @@ impl FactionWatch {
             }
         }
         let Some(db) = self.db.clone() else {
-            self.error = Some(NO_DATABASE.to_string());
+            self.error = Some(if crate::market::db_opening() { OPENING } else { NO_DATABASE }.to_string());
+            ctx.request_repaint_after(Duration::from_millis(250));
             return;
         };
+        if self.error.as_deref() == Some(OPENING) {
+            self.error = None;
+        }
         let asked = Asked { faction, origin, today: tick_day(Timestamp::now().0, tick_hour) };
         let stale = self.asked.as_ref().is_none_or(|(a, at)| *a != asked || at.elapsed() >= REFRESH);
         if stale && self.load.is_none() {
@@ -186,6 +207,11 @@ impl FactionWatch {
         }
         let typed = typed.clone();
         let Some(db) = self.db.clone() else {
+            if crate::market::db_opening() {
+                // Searched once it's open.
+                ctx.request_repaint_after(Duration::from_millis(250));
+                return;
+            }
             // Nothing to search: answered, with nothing found.
             self.searched = typed;
             self.hits.clear();

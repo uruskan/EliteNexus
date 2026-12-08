@@ -37,9 +37,53 @@ pub(crate) fn relevant(event: &str, line: &str) -> bool {
     RELEVANT.contains(&event) && nexus_galaxy::journal_line_useful(event, line)
 }
 
+/// Whether the galaxy database is still opening ([`MarketService::open`]), for the pages to say so rather than that it
+/// couldn't be opened.
+static OPENING: AtomicBool = AtomicBool::new(false);
+
+/// True while the galaxy database is opening: a page that needs it says it's opening, not that it's unavailable.
+pub fn db_opening() -> bool {
+    OPENING.load(Ordering::Relaxed)
+}
+
+/// The galaxy database as it opens on a thread of its own: a big one on a cold disk took 80 s, all of it before the
+/// window's first frame while it opened on the window's thread. The threads that feed it wait here for it.
+#[derive(Default)]
+struct DbSlot {
+    state: Mutex<Option<Result<GalaxyDb, String>>>,
+    ready: parking_lot::Condvar,
+}
+
+impl DbSlot {
+    fn set(&self, opened: Result<GalaxyDb, String>) {
+        *self.state.lock() = Some(opened);
+        OPENING.store(false, Ordering::Relaxed);
+        self.ready.notify_all();
+    }
+
+    /// The database once it's open, or None if it couldn't be; waits until then.
+    fn wait(&self) -> Option<GalaxyDb> {
+        let mut state = self.state.lock();
+        while state.is_none() {
+            self.ready.wait(&mut state);
+        }
+        state.as_ref().and_then(|s| s.as_ref().ok()).cloned()
+    }
+
+    /// The database or why it couldn't be opened, once that's known; never waits.
+    fn get(&self) -> Option<Result<GalaxyDb, String>> {
+        self.state.try_lock().and_then(|s| s.clone())
+    }
+}
+
 pub struct MarketService {
+    /// None while it opens ([`db_opening`]) and when it couldn't be opened (`db_error` says why).
     pub db: Option<GalaxyDb>,
     pub db_error: Option<String>,
+    slot: Arc<DbSlot>,
+    /// What the commander last asked for, applied once the database is open: the live feed, the price alerts.
+    listen: bool,
+    watches: Vec<PriceWatch>,
     eddn: Option<EddnHandle>,
     /// The last database counters, counted on a worker thread: the counts scan big tables, which froze the window
     /// for a second or more while the live feed was filling them.
@@ -54,24 +98,71 @@ pub struct MarketService {
 }
 
 impl MarketService {
-    pub fn open(data_dir: &Path, ctx: &egui::Context) -> MarketService {
+    /// Starts opening the galaxy database on a thread of its own and returns at once: `db` is None until
+    /// [`Self::poll`] finds it open. `first` runs on that thread with the open database before anything else is sent to
+    /// it (the factions to follow, so the commander's own reports in the journals are kept by them too).
+    pub fn open(data_dir: &Path, ctx: &egui::Context, first: impl FnOnce(&GalaxyDb) + Send + 'static) -> MarketService {
         let watch = Arc::new(RwLock::new(WatchState::default()));
         let (tx, alerts) = crossbeam_channel::unbounded();
-        let (db, db_error) = match GalaxyDb::open(data_dir.join("galaxy.db")) {
+        let slot = Arc::new(DbSlot::default());
+        OPENING.store(true, Ordering::Relaxed);
+        let (path, opened, ready) = (data_dir.join("galaxy.db"), slot.clone(), ctx.clone());
+        let watcher = watch.clone();
+        let spawned = std::thread::Builder::new().name("galaxy-open".into()).spawn(move || {
+            let started = Instant::now();
+            let result = match GalaxyDb::open(&path) {
+                Ok(db) => {
+                    tracing::info!(ms = started.elapsed().as_millis() as u64, "galaxy database ready");
+                    first(&db);
+                    start_watcher(db.clone(), watcher, tx, ready.clone());
+                    Ok(db)
+                }
+                Err(e) => {
+                    tracing::error!("galaxy database: {e}");
+                    Err(format!("Cannot open the market database: {e}"))
+                }
+            };
+            opened.set(result);
+            ready.request_repaint();
+        });
+        if let Err(e) = spawned {
+            tracing::error!("galaxy: cannot start the thread that opens the database: {e}");
+            slot.set(Err(format!("Cannot open the market database: {e}")));
+        }
+        MarketService { db: None, db_error: None, slot, listen: false, watches: Vec::new(), eddn: None, stats: None, stats_job: None, stats_at: None, import: None, watch, alerts, ctx: ctx.clone() }
+    }
+
+    /// Call every frame: takes the database once it's open (or why it couldn't be), then applies what was asked for
+    /// meanwhile (the live feed, the price alerts). Returns the database on the frame it arrives, for the rest of the app.
+    pub fn poll(&mut self, rt: &tokio::runtime::Handle) -> Option<GalaxyDb> {
+        if self.db.is_some() || self.db_error.is_some() {
+            return None;
+        }
+        match self.slot.get()? {
             Ok(db) => {
-                start_watcher(db.clone(), watch.clone(), tx, ctx.clone());
-                (Some(db), None)
+                self.db = Some(db.clone());
+                self.set_watches(&self.watches.clone());
+                self.set_listen(self.listen, rt);
+                Some(db)
             }
             Err(e) => {
-                tracing::error!("galaxy database: {e}");
-                (None, Some(format!("Cannot open the market database: {e}")))
+                self.db_error = Some(e);
+                None
             }
-        };
-        MarketService { db, db_error, eddn: None, stats: None, stats_job: None, stats_at: None, import: None, watch, alerts, ctx: ctx.clone() }
+        }
+    }
+
+    /// Waits until the database is open, then [`Self::poll`]s: screenshot runs show a page as it is with the database.
+    pub fn wait_open(&mut self, rt: &tokio::runtime::Handle) -> Option<GalaxyDb> {
+        if self.db.is_none() && self.db_error.is_none() {
+            self.slot.wait();
+        }
+        self.poll(rt)
     }
 
     /// Replaces the price-alert rules (call when they change).
-    pub fn set_watches(&self, watches: &[PriceWatch]) {
+    pub fn set_watches(&mut self, watches: &[PriceWatch]) {
+        self.watches = watches.to_vec();
         let rules = watches
             .iter()
             .map(|w| (w.clone(), self.db.as_ref().and_then(|db| db.commodity_symbol(&w.commodity))))
@@ -92,10 +183,13 @@ impl MarketService {
     }
 
     /// For [`Core::start`]: the commander's own history seeds stations, systems and hotspots.
-    /// Parsing happens on a separate thread so the history load is not slowed down.
+    /// Parsing happens on a separate thread so the history load is not slowed down; lines read before the database
+    /// is open wait for it.
     pub fn history_sink(&self) -> Option<HistorySink> {
-        let db = self.db.clone()?;
-        let tx = ingest_thread(db, "galaxy-history");
+        if self.db_error.is_some() {
+            return None;
+        }
+        let tx = ingest_thread(self.slot.clone(), "galaxy-history");
         Some(Box::new(move |name: &str, line: &str| {
             if relevant(name, line) {
                 let _ = tx.send((name.to_string(), line.to_string()));
@@ -103,11 +197,16 @@ impl MarketService {
         }))
     }
 
-    /// Follows live journal events and Market.json updates of a (re)started core.
+    /// Follows live journal events and Market.json updates of a (re)started core; those that come before the database
+    /// is open wait for it.
     pub fn attach(&self, core: &Core) {
-        let Some(db) = self.db.clone() else { return };
+        if self.db_error.is_some() {
+            return;
+        }
+        let slot = self.slot.clone();
         let rx: Receiver<LiveMsg> = core.subscribe();
         let spawned = std::thread::Builder::new().name("galaxy-live".into()).spawn(move || {
+            let Some(db) = slot.wait() else { return };
             // Ends when the core stops (its senders drop).
             for msg in rx {
                 let (event, text) = match &msg {
@@ -125,8 +224,9 @@ impl MarketService {
         }
     }
 
-    /// Starts or stops the EDDN subscriber.
+    /// Starts or stops the EDDN subscriber (once the database is open, when it's still opening).
     pub fn set_listen(&mut self, on: bool, rt: &tokio::runtime::Handle) {
+        self.listen = on;
         match (on, self.eddn.is_some(), &self.db) {
             (true, false, Some(db)) => self.eddn = Some(EddnSubscriber::spawn(rt, db.clone())),
             (false, true, _) => self.eddn = None, // dropping the handle stops it
@@ -189,10 +289,11 @@ impl MarketService {
     }
 }
 
-/// A thread that parses (event, json) pairs and hands them to the database writer.
-fn ingest_thread(db: GalaxyDb, name: &str) -> Sender<(String, String)> {
+/// A thread that parses (event, json) pairs and hands them to the database writer, once it's open.
+fn ingest_thread(slot: Arc<DbSlot>, name: &str) -> Sender<(String, String)> {
     let (tx, rx) = crossbeam_channel::unbounded::<(String, String)>();
     let spawned = std::thread::Builder::new().name(name.into()).spawn(move || {
+        let Some(db) = slot.wait() else { return };
         for (event, line) in rx {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) {
                 db.ingest_journal(&event, &v);
