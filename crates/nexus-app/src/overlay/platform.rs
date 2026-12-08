@@ -40,7 +40,20 @@ impl Desktop {
             if native_wayland && own_focused {
                 return Some(true);
             }
-            self.x11.get_or_insert_with(x11::Conn::open).as_ref()?.game_in_front(wayland_session(), game_running, own_focused)
+            // Natively on Wayland the connection is to XWayland, which can exit while Elite Nexus runs: `open` then
+            // needs a libX11 that can survive that (see `x11::Conn::open`).
+            let answer = self.x11.get_or_insert_with(|| x11::Conn::open(native_wayland)).as_ref()?.game_in_front(wayland_session(), game_running, own_focused);
+            if x11::lost() {
+                // XWayland went away: the connection is let go without XCloseDisplay (nothing more goes to a dead
+                // server) and never reopened, since opening one can start XWayland again on demand. From here on the
+                // overlay can't tell which window is in front, and stays visible.
+                if let Some(Some(conn)) = self.x11.take() {
+                    std::mem::forget(conn);
+                }
+                self.x11 = Some(None);
+                return None;
+            }
+            answer
         }
         #[cfg(not(any(windows, target_os = "linux")))]
         {
@@ -139,7 +152,7 @@ pub fn wayland_session() -> bool {
 /// see-through out.
 #[cfg(target_os = "linux")]
 pub fn composited() -> bool {
-    wayland_session() || x11::Conn::open().is_none_or(|c| c.composited())
+    wayland_session() || x11::Conn::open(false).is_none_or(|c| c.composited())
 }
 
 /// Windows: cuts `window` (from [`Desktop::window`]) to `parts`, rounded rectangles in its client area's physical
@@ -426,11 +439,51 @@ mod win {
 
 #[cfg(target_os = "linux")]
 mod x11 {
-    use std::ffi::{c_char, c_int, c_ulong, CStr};
+    use std::ffi::{c_char, c_int, c_ulong, c_void, CStr};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use x11_dl::xlib;
 
     unsafe extern "C" fn ignore_error(_: *mut xlib::Display, _: *mut xlib::XErrorEvent) -> c_int {
         0
+    }
+
+    /// Set when the X server went away under a connection opened with `survive_exit`.
+    static LOST: AtomicBool = AtomicBool::new(false);
+
+    /// The X server (XWayland) closed the connection: make no more calls on it.
+    pub fn lost() -> bool {
+        LOST.load(Ordering::Relaxed)
+    }
+
+    unsafe extern "C" fn ignore_io_error(_: *mut xlib::Display) -> c_int {
+        0
+    }
+
+    /// Called by Xlib in place of `exit()` when the connection breaks.
+    unsafe extern "C" fn connection_lost(_: *mut xlib::Display, _: *mut c_void) {
+        LOST.store(true, Ordering::Relaxed);
+    }
+
+    /// `void XSetIOErrorExitHandler(Display*, XIOErrorExitHandler, void*)`, libX11 1.7 (2020) and later.
+    type SetIoErrorExitHandler = unsafe extern "C" fn(*mut xlib::Display, Option<unsafe extern "C" fn(*mut xlib::Display, *mut c_void)>, *mut c_void);
+
+    /// `XSetIOErrorExitHandler` from the libX11 x11-dl loaded (it asks for the same names), or None on an older one.
+    fn io_error_exit_setter() -> Option<SetIoErrorExitHandler> {
+        for name in [c"libX11.so.6", c"libX11.so"] {
+            // SAFETY: NUL-terminated literals; RTLD_NOLOAD only finds a library already loaded and never runs new
+            // code. The handle is kept open, like x11-dl's own, so the function stays valid.
+            unsafe {
+                let handle = libc::dlopen(name.as_ptr(), libc::RTLD_LAZY | libc::RTLD_NOLOAD);
+                if handle.is_null() {
+                    continue;
+                }
+                let sym = libc::dlsym(handle, c"XSetIOErrorExitHandler".as_ptr());
+                if !sym.is_null() {
+                    return Some(std::mem::transmute::<*mut c_void, SetIoErrorExitHandler>(sym));
+                }
+            }
+        }
+        None
     }
 
     /// A connection to the X server (libX11 loaded at run time).
@@ -443,13 +496,24 @@ mod x11 {
     }
 
     impl Conn {
-        pub fn open() -> Option<Conn> {
+        /// Opens `$DISPLAY`. With `survive_exit` (Elite Nexus itself on Wayland, the display XWayland's), a broken
+        /// connection must not end the program: Xlib's default on a lost server is `exit()`, which libX11 1.7 and later
+        /// let a program replace. Without that function, None: the overlay then can't tell, as before XWayland was asked.
+        pub fn open(survive_exit: bool) -> Option<Conn> {
             let lib = xlib::Xlib::open().ok()?;
-            // SAFETY: a NULL name opens $DISPLAY; the atom names are NUL-terminated literals.
+            let set_exit = if survive_exit { Some(io_error_exit_setter()?) } else { None };
+            // SAFETY: a NULL name opens $DISPLAY; the atom names are NUL-terminated literals; the exit handler matches
+            // XIOErrorExitHandler and only stores a flag.
             unsafe {
                 let display = (lib.XOpenDisplay)(std::ptr::null());
                 if display.is_null() {
                     return None;
+                }
+                if let Some(set_exit) = set_exit {
+                    set_exit(display, Some(connection_lost), std::ptr::null_mut());
+                    // Xlib calls the I/O error handler, then the exit handler: one that returns leaves the choice to
+                    // the exit handler. Only this connection has one; any other still exits, as by default.
+                    (lib.XSetIOErrorHandler)(Some(ignore_io_error));
                 }
                 let active = (lib.XInternAtom)(display, c"_NET_ACTIVE_WINDOW".as_ptr(), xlib::False);
                 let pid = (lib.XInternAtom)(display, c"_NET_WM_PID".as_ptr(), xlib::False);
