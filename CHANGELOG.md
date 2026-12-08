@@ -6,6 +6,18 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+### Added
+
+- **Linux: the overlay knows which window is in front on Wayland** (GitHub pull request #36 by fernandofig): with
+  Elite Nexus running natively on Wayland, the overlay hides when you switch to another window and comes back when
+  the game or Elite Nexus is in front again. It asks XWayland, where the game runs under Proton or Wine; a game
+  running natively on Wayland (Proton's Wayland driver) with another Wayland window in front still can't be told
+  apart, so there the overlay stays visible. It needs XWayland running and libX11 1.7 or later; if XWayland stops
+  while Elite Nexus runs, the overlay is meant to stay visible until the next start (not tried on a real desktop yet).
+- **Linux: "copy next system" on Wayland** (GitHub pull request #36 by fernandofig): after a jump the next system now
+  reaches the clipboard on desktops that offer Wayland's data-control protocol (KDE Plasma, and wlroots desktops such
+  as Sway and Hyprland), even with the game in front. Elsewhere it goes through XWayland as before.
+
 ### Fixed
 
 - **EDSM and Inara: with two commanders, one could upload into the other's account.** An EDSM account or Inara key
@@ -23,6 +35,7 @@ the summary it opens with (the lines before its first group), with a link to the
   such as the name you had before a rename) doesn't count as a second commander. If your EDSM name isn't your
   in-game name and you have two commanders, uploads to EDSM wait for that one click, even where they went to the
   right account before.
+
 ## [0.9.0-beta.4] - 2026-12-06
 
 **Two things that missed beta 3.** Fleet › Plan a loadout is now a map of the ship, and Find commodity's summary and

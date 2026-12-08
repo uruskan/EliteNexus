@@ -3,8 +3,9 @@
 //! game, has the island's shape, or (see-through) shows nothing of its own.
 //!
 //! Windows reads the foreground window's class; X11 reads `_NET_ACTIVE_WINDOW` through libX11, loaded at run time
-//! (winit loads the same library), so the binary links nothing new. Wayland and macOS can't tell, so the overlay
-//! stays visible there.
+//! (winit loads the same library), so the binary links nothing new. Inside a Wayland session, Elite Nexus checks
+//! its own window focus and XWayland's active window (plus `_NET_CLIENT_LIST` to tell a native-Wayland game apart
+//! from a native-Wayland browser); macOS can't tell, so the overlay stays visible there.
 
 /// The game's window class on Windows.
 #[cfg(windows)]
@@ -25,22 +26,38 @@ pub struct Desktop {
 }
 
 impl Desktop {
-    /// Is the game, or a window of Elite Nexus, the one in front? None when the desktop can't say (Wayland, macOS,
-    /// or between two windows).
-    pub fn game_in_front(&mut self) -> Option<bool> {
+    /// Is the game, or a window of Elite Nexus, the one in front? None when the desktop can't say (macOS,
+    /// between two X11 windows, or a native Wayland window while the game runs natively on Wayland).
+    pub fn game_in_front(&mut self, own_focused: bool, game_running: bool) -> Option<bool> {
         #[cfg(windows)]
         {
+            let _ = (own_focused, game_running);
             win::game_in_front()
         }
         #[cfg(target_os = "linux")]
         {
-            if std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()) {
+            let native_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+            if native_wayland && own_focused {
+                return Some(true);
+            }
+            // Natively on Wayland the connection is to XWayland, which can exit while Elite Nexus runs: `open` then
+            // needs a libX11 that can survive that (see `x11::Conn::open`).
+            let answer = self.x11.get_or_insert_with(|| x11::Conn::open(native_wayland)).as_ref()?.game_in_front(wayland_session(), game_running, own_focused);
+            if x11::lost() {
+                // XWayland went away: the connection is let go without XCloseDisplay (nothing more goes to a dead
+                // server) and never reopened, since opening one can start XWayland again on demand. From here on the
+                // overlay can't tell which window is in front, and stays visible.
+                if let Some(Some(conn)) = self.x11.take() {
+                    std::mem::forget(conn);
+                }
+                self.x11 = Some(None);
                 return None;
             }
-            self.x11.get_or_insert_with(x11::Conn::open).as_ref()?.game_in_front()
+            answer
         }
         #[cfg(not(any(windows, target_os = "linux")))]
         {
+            let _ = (own_focused, game_running);
             None
         }
     }
@@ -117,14 +134,25 @@ impl Desktop {
     }
 }
 
+/// Whether Elite Nexus runs inside a Wayland desktop session (natively or through XWayland).
+pub fn wayland_session() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()) || std::env::var("XDG_SESSION_TYPE").is_ok_and(|s| s.eq_ignore_ascii_case("wayland"))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 /// Linux: whether something composes windows, so one can be see-through. A Wayland session always does, also for
 /// Elite Nexus run through XWayland; X11 only while a compositing manager runs (it owns the `_NET_WM_CM_S<screen>`
 /// selection). True when it can't be told (no X display, no libX11): only a desktop known not to compose rules
 /// see-through out.
 #[cfg(target_os = "linux")]
 pub fn composited() -> bool {
-    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()) || std::env::var("XDG_SESSION_TYPE").is_ok_and(|s| s.eq_ignore_ascii_case("wayland"));
-    wayland || x11::Conn::open().is_none_or(|c| c.composited())
+    wayland_session() || x11::Conn::open(false).is_none_or(|c| c.composited())
 }
 
 /// Windows: cuts `window` (from [`Desktop::window`]) to `parts`, rounded rectangles in its client area's physical
@@ -411,8 +439,52 @@ mod win {
 
 #[cfg(target_os = "linux")]
 mod x11 {
-    use std::ffi::{c_char, c_ulong, CStr};
+    use std::ffi::{c_char, c_int, c_ulong, c_void, CStr};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use x11_dl::xlib;
+
+    unsafe extern "C" fn ignore_error(_: *mut xlib::Display, _: *mut xlib::XErrorEvent) -> c_int {
+        0
+    }
+
+    /// Set when the X server went away under a connection opened with `survive_exit`.
+    static LOST: AtomicBool = AtomicBool::new(false);
+
+    /// The X server (XWayland) closed the connection: make no more calls on it.
+    pub fn lost() -> bool {
+        LOST.load(Ordering::Relaxed)
+    }
+
+    unsafe extern "C" fn ignore_io_error(_: *mut xlib::Display) -> c_int {
+        0
+    }
+
+    /// Called by Xlib in place of `exit()` when the connection breaks.
+    unsafe extern "C" fn connection_lost(_: *mut xlib::Display, _: *mut c_void) {
+        LOST.store(true, Ordering::Relaxed);
+    }
+
+    /// `void XSetIOErrorExitHandler(Display*, XIOErrorExitHandler, void*)`, libX11 1.7 (2020) and later.
+    type SetIoErrorExitHandler = unsafe extern "C" fn(*mut xlib::Display, Option<unsafe extern "C" fn(*mut xlib::Display, *mut c_void)>, *mut c_void);
+
+    /// `XSetIOErrorExitHandler` from the libX11 x11-dl loaded (it asks for the same names), or None on an older one.
+    fn io_error_exit_setter() -> Option<SetIoErrorExitHandler> {
+        for name in [c"libX11.so.6", c"libX11.so"] {
+            // SAFETY: NUL-terminated literals; RTLD_NOLOAD only finds a library already loaded and never runs new
+            // code. The handle is kept open, like x11-dl's own, so the function stays valid.
+            unsafe {
+                let handle = libc::dlopen(name.as_ptr(), libc::RTLD_LAZY | libc::RTLD_NOLOAD);
+                if handle.is_null() {
+                    continue;
+                }
+                let sym = libc::dlsym(handle, c"XSetIOErrorExitHandler".as_ptr());
+                if !sym.is_null() {
+                    return Some(std::mem::transmute::<*mut c_void, SetIoErrorExitHandler>(sym));
+                }
+            }
+        }
+        None
+    }
 
     /// A connection to the X server (libX11 loaded at run time).
     pub struct Conn {
@@ -420,40 +492,75 @@ mod x11 {
         display: *mut xlib::Display,
         active: xlib::Atom,
         pid: xlib::Atom,
+        clients: xlib::Atom,
     }
 
     impl Conn {
-        pub fn open() -> Option<Conn> {
+        /// Opens `$DISPLAY`. With `survive_exit` (Elite Nexus itself on Wayland, the display XWayland's), a broken
+        /// connection must not end the program: Xlib's default on a lost server is `exit()`, which libX11 1.7 and later
+        /// let a program replace. Without that function, None: the overlay then can't tell, as before XWayland was asked.
+        pub fn open(survive_exit: bool) -> Option<Conn> {
             let lib = xlib::Xlib::open().ok()?;
-            // SAFETY: a NULL name opens $DISPLAY; the atom names are NUL-terminated literals.
+            let set_exit = if survive_exit { Some(io_error_exit_setter()?) } else { None };
+            // SAFETY: a NULL name opens $DISPLAY; the atom names are NUL-terminated literals; the exit handler matches
+            // XIOErrorExitHandler and only stores a flag.
             unsafe {
                 let display = (lib.XOpenDisplay)(std::ptr::null());
                 if display.is_null() {
                     return None;
                 }
+                if let Some(set_exit) = set_exit {
+                    set_exit(display, Some(connection_lost), std::ptr::null_mut());
+                    // Xlib calls the I/O error handler, then the exit handler: one that returns leaves the choice to
+                    // the exit handler. Only this connection has one; any other still exits, as by default.
+                    (lib.XSetIOErrorHandler)(Some(ignore_io_error));
+                }
                 let active = (lib.XInternAtom)(display, c"_NET_ACTIVE_WINDOW".as_ptr(), xlib::False);
                 let pid = (lib.XInternAtom)(display, c"_NET_WM_PID".as_ptr(), xlib::False);
-                Some(Conn { lib, display, active, pid })
+                let clients = (lib.XInternAtom)(display, c"_NET_CLIENT_LIST".as_ptr(), xlib::False);
+                Some(Conn { lib, display, active, pid, clients })
             }
         }
 
-        /// The window in front is the game's (by WM_CLASS) or Elite Nexus's (by its process). None when the window
-        /// manager doesn't publish the active window.
-        pub fn game_in_front(&self) -> Option<bool> {
-            // SAFETY: the display is open while `self` lives; what Xlib returns is freed with XFree. An error (a
-            // window closing meanwhile) goes to winit's error handler, which only logs it.
+        /// Runs `f` with a no-op X error handler so a window closing mid-query never triggers Xlib's fatal default
+        /// handler when Elite Nexus runs natively on Wayland (where winit's X11 backend isn't active).
+        unsafe fn catch<T>(&self, f: impl FnOnce() -> T) -> T {
+            // SAFETY: swaps the Xlib error handler on the UI thread around `f`, flushes errors with XSync, and
+            // restores the previous handler before returning.
             unsafe {
-                let root = (self.lib.XDefaultRootWindow)(self.display);
-                let win = self.property(root, self.active, xlib::XA_WINDOW)?;
-                if win == 0 {
-                    return None;
-                }
-                if self.property(win, self.pid, xlib::XA_CARDINAL) == Some(std::process::id() as c_ulong) {
-                    return Some(true);
-                }
-                let mut hint = xlib::XClassHint { res_name: std::ptr::null_mut(), res_class: std::ptr::null_mut() };
+                let prev = (self.lib.XSetErrorHandler)(Some(ignore_error));
+                let out = f();
+                (self.lib.XSync)(self.display, xlib::False);
+                (self.lib.XSetErrorHandler)(prev);
+                out
+            }
+        }
+
+        /// The window in front is the game's (by WM_CLASS) or Elite Nexus's (by its process or Wayland focus).
+        pub fn game_in_front(&self, wayland: bool, game_running: bool, own_focused: bool) -> Option<bool> {
+            // SAFETY: the display is open while `self` lives; `catch` absorbs errors from windows closing mid-query.
+            unsafe {
+                self.catch(|| {
+                    let root = (self.lib.XDefaultRootWindow)(self.display);
+                    let win = self.property(root, self.active, xlib::XA_WINDOW)?;
+                    if win == 0 {
+                        let game_on_x11 = wayland && game_running && self.has_game_window(root);
+                        return active_verdict(true, false, wayland, game_running, game_on_x11, own_focused);
+                    }
+                    let is_us = self.property(win, self.pid, xlib::XA_CARDINAL) == Some(std::process::id() as c_ulong);
+                    let is_them = is_us || self.is_game_window(win);
+                    active_verdict(false, is_them, wayland, game_running, false, own_focused)
+                })
+            }
+        }
+
+        /// Whether `win`'s `WM_CLASS` identifies Elite Dangerous.
+        unsafe fn is_game_window(&self, win: c_ulong) -> bool {
+            let mut hint = xlib::XClassHint { res_name: std::ptr::null_mut(), res_class: std::ptr::null_mut() };
+            // SAFETY: `win` is an X11 window ID and `hint` is a local; returned strings are freed with XFree.
+            unsafe {
                 if (self.lib.XGetClassHint)(self.display, win, &mut hint) == 0 {
-                    return Some(false);
+                    return false;
                 }
                 let text = |p: *mut c_char| if p.is_null() { String::new() } else { CStr::from_ptr(p).to_string_lossy().to_ascii_lowercase() };
                 let (name, class) = (text(hint.res_name), text(hint.res_class));
@@ -462,7 +569,27 @@ mod x11 {
                         (self.lib.XFree)(p.cast());
                     }
                 }
-                Some(is_game(&name) || is_game(&class))
+                is_game(&name) || is_game(&class)
+            }
+        }
+
+        /// Whether any top-level X11/XWayland window belongs to the game.
+        unsafe fn has_game_window(&self, root: c_ulong) -> bool {
+            let (mut actual, mut format, mut items, mut after, mut data) = (0, 0, 0, 0, std::ptr::null_mut());
+            // SAFETY: every out-pointer points at a local; `data` holds `items` `c_ulong` window IDs when `format == 32`
+            // and is freed with XFree.
+            unsafe {
+                let status = (self.lib.XGetWindowProperty)(self.display, root, self.clients, 0, 1024, xlib::False, xlib::XA_WINDOW, &mut actual, &mut format, &mut items, &mut after, &mut data);
+                let found = if status == 0 && !data.is_null() && items > 0 && format == 32 {
+                    let list = std::slice::from_raw_parts(data as *const c_ulong, items as usize);
+                    list.iter().copied().any(|w| w != 0 && self.is_game_window(w))
+                } else {
+                    false
+                };
+                if !data.is_null() {
+                    (self.lib.XFree)(data.cast());
+                }
+                found
             }
         }
 
@@ -501,6 +628,28 @@ mod x11 {
         }
     }
 
+    /// Decides whether Elite Nexus or the game is in front from X11's `_NET_ACTIVE_WINDOW` plus Wayland context.
+    fn active_verdict(active_is_zero: bool, active_is_us_or_game: bool, wayland: bool, game_running: bool, game_on_x11: bool, own_focused: bool) -> Option<bool> {
+        if !active_is_zero {
+            return Some(active_is_us_or_game);
+        }
+        if !wayland {
+            // Pure X11: transient gap between two windows during Alt+Tab.
+            return None;
+        }
+        if own_focused {
+            return Some(true);
+        }
+        if !game_running || game_on_x11 {
+            // A native Wayland window other than Elite Nexus has focus, and the game isn't running or lives in XWayland.
+            Some(false)
+        } else {
+            // The game is running without an XWayland window (e.g. Proton's native Wayland driver), so the focused
+            // native Wayland window may be the game.
+            None
+        }
+    }
+
     /// Elite Dangerous under Proton (`steam_app_359320`) or Wine (`elitedangerous64.exe`).
     fn is_game(s: &str) -> bool {
         s.contains("elitedangerous") || s == "steam_app_359320"
@@ -508,11 +657,30 @@ mod x11 {
 
     #[cfg(test)]
     mod tests {
+        use super::{active_verdict, is_game};
+
         #[test]
         fn the_game_by_its_window_class() {
-            assert!(super::is_game("steam_app_359320"));
-            assert!(super::is_game("elitedangerous64.exe"));
-            assert!(!super::is_game("steam"));
+            assert!(is_game("steam_app_359320"));
+            assert!(is_game("elitedangerous64.exe"));
+            assert!(!is_game("steam"));
+        }
+
+        #[test]
+        fn active_window_verdict_handles_wayland_and_xwayland() {
+            // Pure X11: zero active window is a transient Alt+Tab gap.
+            assert_eq!(active_verdict(true, false, false, true, false, false), None);
+            // Non-zero active window settles the answer directly.
+            assert_eq!(active_verdict(false, true, true, true, true, false), Some(true));
+            assert_eq!(active_verdict(false, false, true, true, false, false), Some(false));
+            // Wayland with XWayland game while user switches to a native Wayland browser.
+            assert_eq!(active_verdict(true, false, true, true, true, false), Some(false));
+            // Wayland with game not running and a native Wayland window focused.
+            assert_eq!(active_verdict(true, false, true, false, false, false), Some(false));
+            // Wayland with native Wayland Proton game and a native Wayland window focused.
+            assert_eq!(active_verdict(true, false, true, true, false, false), None);
+            // Elite Nexus itself is focused natively on Wayland.
+            assert_eq!(active_verdict(true, false, true, true, true, true), Some(true));
         }
     }
 }
