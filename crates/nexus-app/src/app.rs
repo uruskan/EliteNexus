@@ -169,6 +169,8 @@ pub struct NexusApp {
     texts_seen: u64,
     /// The surface compass: its places, fixes and call (compass.rs).
     compass: crate::compass::CompassRun,
+    /// Navigation › Surface.
+    surface: pages::surface::SurfaceUi,
 }
 
 /// How often the toolbar's EDDN trend line takes the feed's rate, and how many it keeps: the last ten minutes.
@@ -280,6 +282,7 @@ impl NexusApp {
         // `--tab header-roomy`: the Roomy header for a screenshot, never saved.
         let header_shot = shot.as_ref().and(ov.tab.as_deref()).filter(|t| *t == "header-roomy").map(|_| crate::settings::HeaderSize::Roomy);
         let data_dir_for_compass = data_dir.clone();
+        let surface_tab = ov.tab.clone();
         NexusApp {
             core,
             settings,
@@ -363,7 +366,12 @@ impl NexusApp {
             update,
             texts_seen: 0,
             // Test runs read the places kept, and never write them.
-            compass: crate::compass::CompassRun::load(&data_dir_for_compass, live_run),
+            compass: {
+                let mut run = crate::compass::CompassRun::load(&data_dir_for_compass, live_run);
+                pages::surface::seed(&mut run, surface_tab.as_deref());
+                run
+            },
+            surface: pages::surface::SurfaceUi::new(surface_tab.as_deref()),
         }
     }
 
@@ -992,6 +1000,7 @@ impl NexusApp {
             Page::Mining => of(&pages::mining::TABS, self.mining_ui.tab),
             Page::Combat => of(&pages::combat::TABS, self.combat.tab),
             Page::Logbook => of(&pages::logbook::TABS, self.log.tab),
+            Page::Navigation => of(&pages::navigation::TABS, self.nav.tab),
             Page::Hud => pages::hud::bar_tabs(&self.hud),
             Page::Kit => pages::kit::bar_tabs(&self.kit),
             Page::Statistics => pages::stats::bar_tabs(ctx),
@@ -1211,8 +1220,15 @@ impl NexusApp {
                 refresh_voices = cx.refresh_voices;
             }
             Page::Navigation => {
-                settings_changed |=
-                    pages::navigation::show(ui, gs, &mut self.nav, &mut self.settings.auto_copy_next_system, &mut self.settings.carrier, &self.spansh, self.market.db.as_ref(), self.rt.handle())
+                if let Some(t) = widgets::page_tabs(ui, self.nav.tab, &pages::navigation::TABS) {
+                    self.nav.tab = t;
+                }
+                match self.nav.tab {
+                    pages::navigation::Tab::Routes => {
+                        settings_changed |= pages::navigation::show(ui, gs, &mut self.nav, &mut self.settings.auto_copy_next_system, &mut self.settings.carrier, &self.spansh, self.market.db.as_ref(), self.rt.handle())
+                    }
+                    pages::navigation::Tab::Surface => pages::surface::show(ui, gs, &mut self.compass, &mut self.surface, &self.settings.mining.deposits),
+                }
             }
             Page::Bindings => settings_changed |= pages::bindings::show(ui, &mut self.binds, &self.data_dir, &mut self.settings.game_dir),
             Page::Hud => {

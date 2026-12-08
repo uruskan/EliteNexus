@@ -302,6 +302,13 @@ pub fn demo(name: &str) -> Option<CompassView> {
     Some(CompassView { call, phase, target: goal.name.to_string(), body })
 }
 
+/// The body you're on, or flying over with a position: Status.json's BodyName, else the journal's body.
+pub fn body_here(gs: &GameState) -> Option<String> {
+    let st = gs.status.as_deref()?;
+    let fixed = st.lat_lon().is_some();
+    st.body_name.clone().filter(|n| !n.is_empty() && fixed).or_else(|| gs.location.body.clone().filter(|_| fixed || gs.location.landed))
+}
+
 /// The body's name without its system's: "4 a".
 pub fn short_body(body: &str, system: &str) -> String {
     body.strip_prefix(system).map(str::trim).filter(|s| !s.is_empty()).unwrap_or(body).to_string()

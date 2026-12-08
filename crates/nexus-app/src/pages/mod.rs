@@ -24,6 +24,7 @@ pub mod missions;
 pub mod navigation;
 pub mod settings;
 pub mod stats;
+pub mod surface;
 pub mod welcome;
 pub mod where_to_get;
 pub mod where_to_mine;

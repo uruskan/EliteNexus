@@ -14,7 +14,8 @@ the summary it opens with (the lines before its first group), with a link to the
   directions in the SRV and on foot to within 25 m. Open, the island says why and what comes next, with a row of the
   steps down; VR's panel shows the same. **Guide** buttons on Mining's radar (a deposit) and on Exobiology (the next
   sample, using the species' colony range) start it; after the third sample it turns to your ship by itself. Places
-  are kept per body. The calls come only from fresh Status.json positions: when the game stops writing while you're
+  are kept per body on **Navigation › Surface**, a new tab: the plan in order, pasted coordinates (most forms, or a
+  line somebody shared), the deposits, landings and settlements known there, and the plan as text to share. The calls come only from fresh Status.json positions: when the game stops writing while you're
   moving, they stop, the island turns yellow and says for how long and how far off you may be. In a taxi or as crew
   there are no calls, only distance and arrival. The glide's height and speed are estimates until a descent has been
   recorded.

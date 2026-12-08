@@ -172,7 +172,18 @@ struct AdminSearch {
     picked: Option<(String, String)>,
 }
 
+/// Navigation's tabs: the routes between systems, and the places on a body (the surface compass's plans).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tab {
+    #[default]
+    Routes,
+    Surface,
+}
+
+pub const TABS: [(Tab, &str); 2] = [(Tab::Routes, "Routes"), (Tab::Surface, "Surface")];
+
 pub struct NavUi {
+    pub tab: Tab,
     pub planner: Planner,
     /// Where a ship route starts: the current system, until something else is typed.
     pub from: String,
@@ -263,7 +274,7 @@ impl NavUi {
             Some("neutron" | "route-neutron") => Planner::Neutron,
             _ => Planner::InGame,
         };
-        let mut st = NavUi { planner, route_to_carrier: tab == Some("route-carrier"), ..Default::default() };
+        let mut st = NavUi { planner, route_to_carrier: tab == Some("route-carrier"), tab: if tab == Some("surface") { Tab::Surface } else { Tab::Routes }, ..Default::default() };
         match tab {
             Some("route-neutron") => {
                 st.to = SHOT_DESTINATION.to_string();
@@ -320,6 +331,7 @@ impl NavUi {
 impl Default for NavUi {
     fn default() -> Self {
         NavUi {
+            tab: Tab::Routes,
             planner: Planner::InGame,
             from: String::new(),
             to: String::new(),
