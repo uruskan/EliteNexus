@@ -338,9 +338,13 @@ impl Overlay {
         }
         if self.asked.is_none_or(|a| t - a >= 0.5) {
             self.asked = Some(t);
-            // No answer (Alt+Tab in progress) keeps the last one.
-            if let Some(front) = self.desktop.game_in_front() {
-                self.in_front = Some(front);
+            let own_focused = ctx.input(|i| i.raw.viewports.values().any(|v| v.focused == Some(true) && v.minimized != Some(true)));
+            match self.desktop.game_in_front(own_focused, live) {
+                Some(front) => self.in_front = Some(front),
+                // On Wayland without an XWayland game window, None means a native Wayland window (possibly the game)
+                // has the focus, rather than a brief Alt+Tab gap: clear a Some(false) left by an XWayland window.
+                None if platform::wayland_session() => self.in_front = None,
+                None => {}
             }
         }
         if self.monitor_asked.is_none_or(|a| t - a >= 5.0) {

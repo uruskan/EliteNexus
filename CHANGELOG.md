@@ -6,6 +6,17 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+### Added
+
+- **Linux: the overlay knows which window is in front on Wayland** (GitHub pull request #36 by fernandofig): with
+  Elite Nexus running natively on Wayland, the overlay hides when you switch to another window and comes back when
+  the game or Elite Nexus is in front again. It asks XWayland, where the game runs under Proton or Wine; a game
+  running natively on Wayland (Proton's Wayland driver) with another Wayland window in front still can't be told
+  apart, so there the overlay stays visible.
+- **Linux: "copy next system" on Wayland** (GitHub pull request #36 by fernandofig): after a jump the next system now
+  reaches the clipboard on desktops that offer Wayland's data-control protocol (KDE Plasma, and wlroots desktops such
+  as Sway and Hyprland), even with the game in front. Elsewhere it goes through XWayland as before.
+
 ## [0.9.0-beta.4] - 2026-12-06
 
 **Two things that missed beta 3.** Fleet › Plan a loadout is now a map of the ship, and Find commodity's summary and
