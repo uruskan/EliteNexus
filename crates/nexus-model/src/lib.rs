@@ -9,6 +9,7 @@ pub mod career;
 pub mod carrier;
 pub mod colonisation;
 pub mod commander;
+pub mod community_goals;
 pub mod context;
 pub mod exobio;
 pub mod exploration;

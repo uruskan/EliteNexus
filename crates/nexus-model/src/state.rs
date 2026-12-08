@@ -4,6 +4,7 @@ use crate::alerts::{Alert, AlertKind, Alerts, Priority, Topic};
 use crate::bgs::{Bgs, BgsKind, Here};
 use crate::carrier::{Carrier, CarrierKind};
 use crate::colonisation::Colonisation;
+use crate::community_goals::{At, CommunityGoals};
 use crate::commander::{Commander, PowerplayStatus, Squadron, SquadronFaction};
 use crate::exobio::{ExoBio, ScanOutcome};
 use crate::exploration::{is_high_value, notable_kinds, BodyKind, Exploration, Interest};
@@ -86,6 +87,8 @@ pub struct GameState {
     /// Their squadron's carrier, tracked apart from their own.
     pub squadron_carrier: Carrier,
     pub colonisation: Colonisation,
+    /// Community goals signed up to, and the vouchers held.
+    pub community_goals: CommunityGoals,
     pub history: History,
     pub bgs: Bgs,
     pub session: Session,
@@ -216,6 +219,51 @@ impl GameState {
         self.push_feed(FeedItem { ts, event: event.to_string(), text, system_at: if system.is_some() { before.len() } else { 0 }, system });
     }
 
+    /// The station docked at and its system, for community-goal hand-ins.
+    fn docked_names(&self) -> Option<(String, String)> {
+        self.location.station.as_ref().filter(|_| self.location.docked).map(|s| (s.name.clone(), if s.system.is_empty() { self.location.system.clone() } else { s.system.clone() }))
+    }
+
+    /// Bounties and bonds aboard reach twice the ship's rebuy while a community goal runs: said once, until they're
+    /// handed in or lost.
+    fn vouchers_at_risk(&mut self, ts: Timestamp, alerts: &mut Alerts) {
+        let cg = &mut self.community_goals;
+        let rebuy = self.fleet.current().map_or(0, |s| s.rebuy);
+        let held = cg.vouchers.total();
+        if cg.vouchers_announced || rebuy <= 0 || held < 2 * rebuy || cg.running(ts).is_empty() {
+            return;
+        }
+        cg.vouchers_announced = true;
+        let hand_in = cg.running(ts).into_iter().find(|g| g.asks.as_ref().is_some_and(|(a, _)| matches!(a, crate::community_goals::Asks::Bounties | crate::community_goals::Asks::CombatBonds))).map(|g| g.station.clone()).filter(|s| !s.is_empty());
+        let (held_words, rebuy_words) = (compact_credits(held), compact_credits(rebuy));
+        alerts.push_with(|| {
+            Alert::new(ts, AlertKind::Combat, Priority::High, format!("{held_words} Cr aboard"))
+                .about(Topic::CgVouchers)
+                .detail(format!("More than twice your rebuy of {rebuy_words} Cr{}", hand_in.as_ref().map(|s| format!(" · hand in at {s}")).unwrap_or_default()))
+                .speak(format!("You are carrying {} in bounties and bonds, more than twice your rebuy.", spoken_credits(held)))
+        });
+    }
+
+    /// Arriving within a jump of a community goal's reward still to collect: said once a session per goal.
+    fn reward_near(&mut self, pos: [f64; 3], ts: Timestamp, alerts: &mut Alerts) {
+        let range = self.fleet.current().map_or(0.0, |s| s.max_jump_range).max(1.0);
+        let visited = &self.history.visited;
+        let where_is = |name: &str| visited.values().find(|v| v.name.eq_ignore_ascii_case(name)).and_then(|v| v.pos);
+        let Some((id, ly)) = self.community_goals.reward_near(pos, range, ts, where_is) else { return };
+        let Some(g) = self.community_goals.goals.get(&id) else { return };
+        let amount = g.last().and_then(|r| r.bonus).unwrap_or(0);
+        let station = if g.station.is_empty() { g.system.clone() } else { g.station.clone() };
+        let at = if ly < 0.01 { "in this system".to_string() } else { "one jump from here".to_string() };
+        let title = if amount > 0 { format!("{} Cr waiting", compact_credits(amount)) } else { "Reward waiting".to_string() };
+        let detail = format!("{station}, {at}: {}", g.title);
+        let speech = if amount > 0 {
+            format!("Your community goal reward, {}, is waiting at {station}, {at}.", spoken_credits(amount))
+        } else {
+            format!("Your community goal reward is waiting at {station}, {at}.")
+        };
+        alerts.push_with(|| Alert::new(ts, AlertKind::Missions, Priority::Normal, title).about(Topic::CgReward).detail(detail).speak(speech));
+    }
+
     fn push_feed(&mut self, item: FeedItem) {
         if self.feed.len() >= FEED_LEN {
             self.feed.pop_front();
@@ -254,6 +302,7 @@ impl GameState {
                 self.session = Session::start(ts, l.credits);
                 self.history.credit_sample(ts, l.credits);
                 self.history.login(ts);
+                self.community_goals.on_login();
                 // Logged in as: a suit means on foot, a taxi (adder_taxi, vulture_taxi…, which dropships are too) a ride,
                 // anything else aboard that ship; never crewing for another commander. (The Location that follows says
                 // OnFoot only when it's true, and older journals say nothing of taxis or crews, so the last session's
@@ -419,6 +468,9 @@ impl GameState {
                         })
                 });
                 self.pending_star_class = None;
+                if let Some(p) = a.star_pos {
+                    self.reward_near(p, ts, alerts);
+                }
             }
             Event::CarrierJump(a) => {
                 self.location.on_arrival(a, ts, ArrivalKind::CarrierJump);
@@ -637,6 +689,9 @@ impl GameState {
                 self.history.deaths.push(DeathRecord { ts, system: self.location.system.clone(), killers: killers.clone() });
                 self.exploration.on_death();
                 self.exobio.on_death();
+                if self.location.ride_words().is_none() {
+                    self.community_goals.on_death();
+                }
                 // Killed aboard a taxi or another commander's ship, their own ship and its hold are where they left them,
                 // and it wasn't their ship that was destroyed.
                 let ride = self.location.ride_words();
@@ -830,6 +885,8 @@ impl GameState {
             Event::MultiSellExplorationData(s) => {
                 let names: Vec<String> = s.discovered.iter().map(|d| d.system_name.clone()).collect();
                 self.exploration.on_sell(&names, s.total_earnings, ts);
+                let at = self.docked_names();
+                self.community_goals.on_exploration_sale(s.total_earnings, ts, at.as_ref().map(|(st, sy)| At { station: st, system: sy }).as_ref());
                 {
                     let here = Here { system: &self.location.system, system_address: self.location.system_address, station_faction: self.location.station.as_ref().and_then(|s| s.faction.as_deref()) };
                     self.bgs.on_data_sale(BgsKind::Exploration, s.total_earnings, ts, &here);
@@ -840,6 +897,8 @@ impl GameState {
             // A sale in the older form (journals from older versions of the game): counted as MultiSellExplorationData is.
             Event::SellExplorationData(s) => {
                 self.exploration.on_sell(&s.systems, s.total_earnings, ts);
+                let at = self.docked_names();
+                self.community_goals.on_exploration_sale(s.total_earnings, ts, at.as_ref().map(|(st, sy)| At { station: st, system: sy }).as_ref());
                 {
                     let here = Here { system: &self.location.system, system_address: self.location.system_address, station_faction: self.location.station.as_ref().and_then(|s| s.faction.as_deref()) };
                     self.bgs.on_data_sale(BgsKind::Exploration, s.total_earnings, ts, &here);
@@ -854,6 +913,8 @@ impl GameState {
                     c.on_market_trade(&b.kind, b.kind_localised.as_deref(), -b.count, ts);
                 }
                 self.inventory.cargo.adjust(&b.kind, b.kind_localised.as_deref(), b.count, None);
+                let station = self.docked_names().map(|(st, _)| st).unwrap_or_default();
+                self.community_goals.on_buy(b, ts, &station);
                 let name = b.kind_localised.clone().unwrap_or_else(|| b.kind.clone());
                 self.money(ts, LedgerCategory::Trade, -b.total_cost, format!("Bought {} {}", b.count, name));
             }
@@ -862,6 +923,9 @@ impl GameState {
                     c.on_market_trade(&s.kind, s.kind_localised.as_deref(), s.count, ts);
                 }
                 self.inventory.cargo.adjust(&s.kind, s.kind_localised.as_deref(), -s.count, None);
+                if let Some((st, sy)) = self.docked_names() {
+                    self.community_goals.on_sell(s, ts, &At { station: &st, system: &sy });
+                }
                 {
                     let here = Here { system: &self.location.system, system_address: self.location.system_address, station_faction: self.location.station.as_ref().and_then(|s| s.faction.as_deref()) };
                     self.bgs.on_market_sell(s, ts, &here);
@@ -1076,6 +1140,8 @@ impl GameState {
             Event::Bounty(b) => {
                 self.session.kills += 1;
                 self.history.deed(ts, Deed::Kill { reward: b.total_reward.or(b.reward).unwrap_or(0), bond: false });
+                self.community_goals.on_bounty(b, ts);
+                self.vouchers_at_risk(ts, alerts);
                 let done = self.missions.on_bounty(b);
                 for id in done {
                     if let Some(m) = self.missions.active.get(&id) {
@@ -1091,12 +1157,16 @@ impl GameState {
             Event::FactionKillBond(k) | Event::CapShipBond(k) => {
                 self.session.kills += 1;
                 self.history.deed(ts, Deed::Kill { reward: k.reward, bond: true });
+                self.community_goals.on_bond(k, ts);
+                self.vouchers_at_risk(ts, alerts);
             }
             Event::RedeemVoucher(r) => {
                 {
                     let here = Here { system: &self.location.system, system_address: self.location.system_address, station_faction: None };
                     self.bgs.on_redeem_voucher(r, ts, &here);
                 }
+                let at = self.docked_names();
+                self.community_goals.on_redeem(r, ts, at.as_ref().map(|(st, sy)| At { station: st, system: sy }).as_ref());
                 let cat = match r.kind.to_ascii_lowercase().as_str() {
                     "bounty" => LedgerCategory::Bounties,
                     "combatbond" => LedgerCategory::CombatBonds,
@@ -1214,6 +1284,21 @@ impl GameState {
             Event::ColonisationSystemClaim(c) => self.colonisation.on_claim(c, ts),
             Event::ColonisationSystemClaimRelease(c) => self.colonisation.on_claim_release(c),
             Event::ColonisationBeaconDeployed(c) => self.colonisation.on_beacon(c, ts),
+
+            // ---------------------------------------------------------------- community goals
+            Event::CommunityGoal(c) => self.community_goals.on_reading(c, ts),
+            Event::CommunityGoalJoin(e) => {
+                let at = self.docked_names();
+                self.community_goals.on_join(e, ts, at.as_ref().map(|(st, sy)| At { station: st, system: sy }));
+                self.feed_in(ts, "CommunityGoalJoin", &format!("Signed up to {} in ", e.name), &e.system, "");
+            }
+            Event::CommunityGoalDiscard(e) => self.community_goals.on_discard(e, ts),
+            Event::CommunityGoalReward(e) => {
+                self.community_goals.on_reward(e, ts);
+                let reward = e.reward.unwrap_or(0);
+                self.money(ts, LedgerCategory::Missions, reward, format!("Community goal: {}", e.name));
+                self.feed(ts, "CommunityGoalReward", format!("Community goal reward: {} Cr, {}", group_digits(reward), e.name));
+            }
 
             Event::CommitCrime(c) => {
                 let here = Here { system: &self.location.system, system_address: self.location.system_address, station_faction: None };

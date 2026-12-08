@@ -17,6 +17,16 @@ the summary it opens with (the lines before its first group), with a link to the
   the game's own, from your journal and from EDDN while Elite Nexus listens to it; history is kept from the day you
   follow a faction, and a system nobody reported shows as unknown, never as unchanged. What you did yourself, and
   your Powerplay merits, are on the **Your work** tab.
+- **Community goals** (asked for by Alvarrune on the Frontier Forums): a page for the community goals you signed up
+  to, read from your journal. Each goal shows four stops: what's still out there to fetch (sellers near the goal from
+  the market database, with stock, price and the report's age; pin one or plan a route there), what you carry that
+  doesn't count yet, what you've handed in with your band and tier as the goal's board last showed them, and the
+  reward that's yours. A Pit wall beside it times your round trips from your journal and watches the goal's price and the sellers' stock.
+  The journal never says what a goal asks for, so the page learns it from your hand-ins or asks you to confirm its
+  guess. Rewards still waiting and your earlier goals show when you've joined none. Voice and the overlay warn when
+  you carry bounties and bonds worth twice your rebuy, when a goal ends within the hour with what it counts still aboard,
+  and when you arrive a jump from a reward still to collect (each with its own switch under Settings › Voice). Ask
+  answers "how is my community goal going?" from the same figures.
 - **Linux: the overlay knows which window is in front on Wayland** (GitHub pull request #36 by fernandofig): with
   Elite Nexus running natively on Wayland, the overlay hides when you switch to another window and comes back when
   the game or Elite Nexus is in front again. It asks XWayland, where the game runs under Proton or Wine; a game

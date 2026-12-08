@@ -12,6 +12,7 @@ pub mod carrier;
 pub mod cockpit;
 pub mod colonisation;
 pub mod combat;
+pub mod community_goals;
 pub mod dashboard;
 pub mod engineering;
 pub mod exobio;
@@ -50,6 +51,7 @@ pub enum Page {
     Engineering,
     Fleet,
     Missions,
+    CommunityGoals,
     Combat,
     Bgs,
     Logbook,
@@ -67,7 +69,7 @@ impl Page {
         ("Cockpit", &[Page::Ask, Page::Dashboard, Page::Navigation]),
         ("Exploration", &[Page::Exploration, Page::Exobiology, Page::GalaxyMap]),
         ("Economy", &[Page::Market, Page::Mining, Page::Colonisation, Page::Carrier]),
-        ("Commander", &[Page::Engineering, Page::Fleet, Page::Missions, Page::Combat, Page::Bgs]),
+        ("Commander", &[Page::Engineering, Page::Fleet, Page::Missions, Page::CommunityGoals, Page::Combat, Page::Bgs]),
         ("Records", &[Page::Logbook, Page::Statistics]),
         ("System", &[Page::Bindings, Page::Hud, Page::Accounts, Page::Settings]),
     ];
@@ -89,6 +91,7 @@ impl Page {
             Page::Engineering => "Engineering",
             Page::Fleet => "Fleet",
             Page::Missions => "Missions",
+            Page::CommunityGoals => "Community goals",
             Page::Combat => "Combat",
             Page::Bgs => "BGS & Powerplay",
             Page::Logbook => "Logbook",
@@ -116,6 +119,7 @@ impl Page {
             Page::Engineering => icon::WRENCH,
             Page::Fleet => icon::ROCKET,
             Page::Missions => icon::TARGET,
+            Page::CommunityGoals => icon::FLAG_BANNER,
             Page::Combat => icon::CROSSHAIR,
             Page::Bgs => icon::SCALES,
             Page::Logbook => icon::BOOK_OPEN,
