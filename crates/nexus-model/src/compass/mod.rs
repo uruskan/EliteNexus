@@ -1,0 +1,720 @@
+//! The surface compass: guidance to a point on a body, from orbital cruise to the spot on foot. Pure functions over
+//! what Status.json gives (latitude, longitude, altitude, heading, the body's radius) and the time each write was read;
+//! [`call`] turns the numbers into one thing to do now.
+//!
+//! The figures follow the design's maths (`playtest/compass-design/_src/kit.js`): R is the body's radius, h the
+//! altitude, d the distance along the surface and θ = d / R.
+//!
+//! Several figures are not measured yet: no recording of a real descent exists. Each such constant says so; a
+//! recording made with `--record-status` (Settings' data folder, `status-recording.jsonl`) is what measures them.
+
+pub mod call;
+
+use crate::location::{surface_bearing, surface_distance};
+use nexus_journal::companion::{flags, flags2, Status};
+use std::collections::VecDeque;
+
+// ---------------------------------------------------------------------------------------------
+// Constants
+
+/// How far latitude and longitude move in one step while flying (`docs/research/journal.md`, Status.json fields): about
+/// 490 m on a body of 1,412 km. From the research notes, not from a recording on this PC.
+pub const STEP_SHIP_DEG: f64 = 0.02;
+/// The same in an SRV: about 12 m on a body of 1,412 km. From the research notes.
+pub const STEP_SRV_DEG: f64 = 0.0005;
+/// The same on foot. UNMEASURED: not documented anywhere; assumed as fine as the SRV's until a recording says.
+pub const STEP_FOOT_DEG: f64 = 0.0005;
+/// A track counts once the position has moved at least this many steps: one step alone is the rounding.
+pub const TRACK_STEPS: f64 = 2.0;
+/// Fixes older than this aren't used for the track and speed, seconds.
+pub const TRACK_WINDOW_S: f64 = 20.0;
+/// How often the game writes Status.json while you move, seconds. UNMEASURED: the research says "every few seconds"
+/// and "continuously"; the stale thresholds below should come from this once a recording measures it.
+pub const WRITE_INTERVAL_S: f64 = 1.0;
+/// No write for this long while the last fixes showed movement: the data is stale and calls stop. UNMEASURED
+/// placeholder (three write intervals).
+pub const STALE_AFTER_S: f64 = 3.0;
+/// No write for this long while moving: only the last distance is kept. UNMEASURED placeholder.
+pub const LOST_AFTER_S: f64 = 15.0;
+/// Where the glide begins, metres above the surface. UNMEASURED: game knowledge, about 25 km.
+pub const GLIDE_ALT_M: f64 = 25_000.0;
+/// How fast the glide goes, m/s. UNMEASURED: game knowledge, about 2.5 km/s.
+pub const GLIDE_SPEED_MPS: f64 = 2_500.0;
+/// The slopes the glide holds, degrees below the horizon. UNMEASURED: game knowledge, about 5° to 60°.
+pub const GLIDE_SLOPE_DEG: (f64, f64) = (5.0, 60.0);
+/// When to start down from orbital cruise: the moment the place is this far below the horizon. A choice inside the
+/// glide's 30° to 45° band, not measured; to be tried in flight.
+pub const DESCENT_DEG: f64 = 35.0;
+/// Within this on the ground (landed, SRV, on foot) you are there: the SRV's position steps make any closer promise
+/// false.
+pub const THERE_GROUND_M: f64 = 25.0;
+/// Within this from the air the call is to land: about one position step while flying.
+pub const THERE_AIR_M: f64 = 500.0;
+
+// ---------------------------------------------------------------------------------------------
+// Words for figures
+
+/// "640 m", "13.8 km", "2,950 km".
+pub fn distance_words(m: f64) -> String {
+    let m = m.abs();
+    if m < 1000.0 {
+        format!("{} m", m.round() as i64)
+    } else if m < 100_000.0 {
+        format!("{:.1} km", m / 1000.0)
+    } else {
+        format!("{} km", nexus_data::names::group_digits((m / 1000.0).round() as i64))
+    }
+}
+
+/// "0:10", "3:28".
+pub fn clock_words(secs: f64) -> String {
+    let s = secs.max(0.0).round() as i64;
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
+/// "032°".
+pub fn bearing_words(deg: f64) -> String {
+    format!("{:03}°", (deg.round() as i64).rem_euclid(360))
+}
+
+/// An angle as -180 to 180.
+pub fn wrap180(a: f64) -> f64 {
+    let a = a.rem_euclid(360.0);
+    if a > 180.0 { a - 360.0 } else { a }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Geometry
+
+/// Where you end up going `dist_m` from `from` (degrees) on a bearing of `bearing` degrees, on a body of `radius_m`.
+pub fn destination(from: (f64, f64), bearing: f64, dist_m: f64, radius_m: f64) -> (f64, f64) {
+    let (f, l, t, a) = (from.0.to_radians(), from.1.to_radians(), bearing.to_radians(), dist_m / radius_m);
+    let f2 = (f.sin() * a.cos() + f.cos() * a.sin() * t.cos()).asin();
+    let l2 = l + (t.sin() * a.sin() * f.cos()).atan2(a.cos() - f.sin() * f2.sin());
+    (f2.to_degrees(), wrap180(l2.to_degrees()))
+}
+
+/// How far along the surface you can see from `alt_m` up: the horizon, `R · acos(R / (R + h))`.
+pub fn horizon_m(radius_m: f64, alt_m: f64) -> f64 {
+    radius_m * (radius_m / (radius_m + alt_m.max(0.0))).clamp(-1.0, 1.0).acos()
+}
+
+/// How far below your horizon a place `dist_m` away is, degrees: `atan2((R + h) − R·cos θ, R·sin θ)`.
+pub fn depression_deg(radius_m: f64, alt_m: f64, dist_m: f64) -> f64 {
+    let th = dist_m / radius_m;
+    ((radius_m + alt_m) - radius_m * th.cos()).atan2(radius_m * th.sin()).to_degrees()
+}
+
+/// Seconds until the place is [`DESCENT_DEG`] below the horizon when flying level at `ground_mps`: `(d − h / tan 35°)
+/// / speed`. Negative: it already is.
+pub fn descend_in_s(alt_m: f64, dist_m: f64, ground_mps: f64) -> f64 {
+    (dist_m - alt_m / DESCENT_DEG.to_radians().tan()) / ground_mps
+}
+
+/// The slope flown, degrees down (positive while descending), from the ground and vertical speeds.
+pub fn slope_deg(ground_mps: f64, vertical_mps: f64) -> f64 {
+    (-vertical_mps).atan2(ground_mps).to_degrees()
+}
+
+/// Where a slope of `slope` degrees down from `alt_m` meets the ground, against a place `dist_m` ahead: positive, that
+/// many metres past it (long); negative, short of it.
+pub fn glide_long_m(alt_m: f64, slope: f64, dist_m: f64) -> f64 {
+    alt_m / slope.to_radians().tan() - dist_m
+}
+
+/// How far from the place the course passes (positive: it is on your right), the course being `off` degrees left of
+/// the bearing to it. Spherical when far.
+pub fn closest_pass_m(dist_m: f64, off: f64, radius_m: f64) -> f64 {
+    let th = dist_m / radius_m;
+    if th > 0.2 { (th.sin() * off.to_radians().sin()).asin() * radius_m } else { dist_m * off.to_radians().sin() }
+}
+
+/// Seconds to arrive at `ground_mps` with the course `off` degrees from the bearing; None while not closing in.
+pub fn arrive_in_s(dist_m: f64, ground_mps: f64, off: f64) -> Option<f64> {
+    let closing = ground_mps * off.to_radians().cos();
+    (closing > 0.5).then(|| dist_m / closing)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Fixes, the track and staleness
+
+/// One Status.json write with a position, and when it was read (seconds on any steady clock).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Fix {
+    pub t: f64,
+    pub lat: f64,
+    pub lon: f64,
+    /// Above the ground, or above the body's average radius in orbital cruise; None on foot.
+    pub alt: Option<f64>,
+    /// Where the nose (or you) points, degrees.
+    pub heading: f64,
+    pub radius: f64,
+}
+
+impl Fix {
+    /// The position Status.json gives, read at `t`. None without one.
+    pub fn of(st: &Status, t: f64) -> Option<Fix> {
+        let (lat, lon) = st.lat_lon()?;
+        let radius = st.planet_radius.filter(|r| r.is_finite() && *r > 0.0)?;
+        let alt = st.altitude.filter(|a| a.is_finite() && !st.on_foot());
+        Some(Fix { t, lat, lon, alt, heading: st.heading.filter(|h| h.is_finite()).unwrap_or(0.0), radius })
+    }
+
+    pub fn pos(&self) -> (f64, f64) {
+        (self.lat, self.lon)
+    }
+}
+
+/// What the last fixes say about how you move.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Motion {
+    /// Which way you are going over the ground, degrees; None while the position hasn't moved [`TRACK_STEPS`] steps.
+    pub track: Option<f64>,
+    /// Over the ground, m/s, from the same fixes.
+    pub ground_mps: Option<f64>,
+    /// Up (positive) or down, m/s, from the altitude.
+    pub vertical_mps: Option<f64>,
+    /// The last fixes showed movement: silence now means stale data, not standing still.
+    pub moving: bool,
+}
+
+/// The last fixes. Positions come in steps ([`STEP_SHIP_DEG`]), so the track and speed are worked out between the
+/// moments a new position first appeared ("edges"), not between consecutive writes: those would give 0, 0, a spike.
+#[derive(Debug, Clone, Default)]
+pub struct Track {
+    fixes: VecDeque<Fix>,
+    edges: VecDeque<Fix>,
+    /// The step of the position in metres, for the vehicle the last fix came from.
+    step_m: f64,
+}
+
+impl Track {
+    /// A write read at `fix.t`, its position steps `step_deg` apart. A write for another body starts afresh.
+    pub fn push(&mut self, fix: Fix, step_deg: f64) {
+        if self.fixes.back().is_some_and(|l| (l.radius - fix.radius).abs() > 1.0 || fix.t < l.t) {
+            self.clear();
+        }
+        self.step_m = step_deg.to_radians() * fix.radius;
+        if self.edges.back().is_none_or(|e| e.lat != fix.lat || e.lon != fix.lon) {
+            self.edges.push_back(fix);
+        }
+        self.fixes.push_back(fix);
+        while self.fixes.front().is_some_and(|f| fix.t - f.t > TRACK_WINDOW_S) && self.fixes.len() > 1 {
+            self.fixes.pop_front();
+        }
+        while self.edges.len() > 2 && self.edges.front().is_some_and(|f| fix.t - f.t > TRACK_WINDOW_S * 3.0) {
+            self.edges.pop_front();
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.fixes.clear();
+        self.edges.clear();
+    }
+
+    pub fn last(&self) -> Option<&Fix> {
+        self.fixes.back()
+    }
+
+    /// How you move at `now`: the most recent pair of edges at least [`TRACK_STEPS`] steps apart. Sitting on the last
+    /// edge for longer than the pair took means you have slowed: the speed is what the time since allows.
+    pub fn motion(&self, now: f64) -> Motion {
+        let mut m = Motion::default();
+        let Some(newest) = self.fixes.back() else { return m };
+        if let Some(last) = self.edges.back() {
+            let far = self.edges.iter().rev().skip(1).filter(|e| last.t - e.t <= TRACK_WINDOW_S).find(|e| surface_distance(e.pos(), last.pos(), last.radius) >= TRACK_STEPS * self.step_m.max(0.01));
+            if let Some(from) = far {
+                let d = surface_distance(from.pos(), last.pos(), last.radius);
+                let span = (last.t - from.t).max(0.2);
+                let since = (now - from.t).max(span);
+                m.track = Some(surface_bearing(from.pos(), last.pos()));
+                m.ground_mps = Some(if now - last.t > span { d / since } else { d / span });
+            }
+        }
+        // The altitude isn't stepped: the newest write against one at least half a second older, within three.
+        if let Some(h) = newest.alt
+            && let Some(old) = self.fixes.iter().rev().find(|f| newest.t - f.t >= 0.5 && f.alt.is_some())
+            && newest.t - old.t <= 3.0
+            && let Some(h0) = old.alt
+        {
+            m.vertical_mps = Some((h - h0) / (newest.t - old.t));
+        }
+        m.moving = m.ground_mps.is_some_and(|v| v > 0.5) || m.vertical_mps.is_some_and(|v| v.abs() > 1.0);
+        m
+    }
+}
+
+/// How old the data is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Freshness {
+    /// Fresh, or quiet while standing still (the game writes nothing then, and that is normal).
+    Live,
+    /// No write for `secs` while the last fixes showed movement: calls stop. `drift_m`: how far you may have gone since
+    /// at the last speed.
+    Stale { secs: f64, drift_m: Option<f64> },
+    /// Stale for [`LOST_AFTER_S`] or more: only the last distance is kept.
+    Lost { secs: f64 },
+}
+
+impl Freshness {
+    /// From the time of the last write (any write counts, with or without a new position) and how you moved then.
+    pub fn of(now: f64, last_write: f64, motion: &Motion) -> Freshness {
+        let secs = (now - last_write).max(0.0);
+        if !motion.moving || secs < STALE_AFTER_S {
+            Freshness::Live
+        } else if secs < LOST_AFTER_S {
+            let speed = motion.ground_mps.unwrap_or(0.0).hypot(motion.vertical_mps.unwrap_or(0.0));
+            Freshness::Stale { secs, drift_m: (speed > 0.0).then_some(speed * secs) }
+        } else {
+            Freshness::Lost { secs }
+        }
+    }
+
+    pub fn live(&self) -> bool {
+        matches!(self, Freshness::Live)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The numbers for one target
+
+/// Everything worked out from where you are, how you move and where the place is.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Numbers {
+    /// Along the surface, m.
+    pub dist_m: f64,
+    /// Compass bearing to the place.
+    pub bearing: f64,
+    /// Degrees to turn from the nose: −180 to 180, right positive.
+    pub turn: f64,
+    /// The course: the track while the fixes resolve it, else the nose.
+    pub course: f64,
+    pub track_known: bool,
+    /// The bearing against the course, −180 to 180.
+    pub off: f64,
+    /// How far from the place the course passes (positive: on your right).
+    pub miss_m: f64,
+    pub alt_m: Option<f64>,
+    /// The place below your horizon, degrees.
+    pub depression: Option<f64>,
+    /// Your horizon along the surface, m.
+    pub horizon_m: Option<f64>,
+    /// The place is beyond your horizon: behind the planet.
+    pub behind: bool,
+    pub ground_mps: Option<f64>,
+    pub vertical_mps: Option<f64>,
+    /// The slope flown, degrees down, while descending.
+    pub slope: Option<f64>,
+    /// Where that slope meets the ground against the place: positive long, negative short.
+    pub long_m: Option<f64>,
+    /// Seconds to arrive, while closing in.
+    pub arrive_s: Option<f64>,
+}
+
+impl Numbers {
+    /// From your fix, how you move, and the place.
+    pub fn of(here: &Fix, motion: &Motion, place: (f64, f64)) -> Numbers {
+        let d = surface_distance(here.pos(), place, here.radius);
+        let b = surface_bearing(here.pos(), place);
+        Numbers::from_parts(d, b, here.heading, motion.track, motion.ground_mps, motion.vertical_mps, here.alt, here.radius)
+    }
+
+    /// From the figures themselves (the design's sample flight gives these).
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_parts(dist_m: f64, bearing: f64, heading: f64, track: Option<f64>, ground_mps: Option<f64>, vertical_mps: Option<f64>, alt_m: Option<f64>, radius_m: f64) -> Numbers {
+        let course = track.unwrap_or(heading);
+        let off = wrap180(bearing - course);
+        let mut n = Numbers {
+            dist_m,
+            bearing: bearing.rem_euclid(360.0),
+            turn: wrap180(bearing - heading),
+            course,
+            track_known: track.is_some(),
+            off,
+            miss_m: closest_pass_m(dist_m, off, radius_m),
+            alt_m,
+            ground_mps,
+            vertical_mps,
+            ..Numbers::default()
+        };
+        if let Some(h) = alt_m {
+            n.depression = Some(depression_deg(radius_m, h, dist_m));
+            let hor = horizon_m(radius_m, h);
+            n.horizon_m = Some(hor);
+            n.behind = dist_m > hor;
+        }
+        if let (Some(gs), Some(vs), Some(h)) = (ground_mps, vertical_mps, alt_m)
+            && vs < 0.0
+            && gs > 0.0
+        {
+            let s = slope_deg(gs, vs);
+            n.slope = Some(s);
+            n.long_m = Some(glide_long_m(h, s, dist_m));
+        }
+        n.arrive_s = arrive_in_s(dist_m, ground_mps.unwrap_or(0.0), off);
+        n
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The sample rule: far enough from the samples taken
+
+/// Where the next sample of a species counts: outside every earlier sample's colony range.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RuleView {
+    /// The colony range, m.
+    pub range: f64,
+    /// How many samples the rule keeps away from.
+    pub samples: usize,
+    /// You are already outside every range.
+    pub clear: bool,
+    /// From the nearest earlier sample, m.
+    pub nearest_sample_m: f64,
+    /// How far along the way you face until you are outside every range, m (0 when clear).
+    pub along_m: f64,
+    /// The nearest point outside every range: how far, and its bearing.
+    pub nearest_m: f64,
+    pub nearest_bearing: f64,
+}
+
+/// The rule on a flat patch around you (x east, y north, metres; you at the origin), facing `heading`.
+pub fn sample_rule_local(heading: f64, centres: &[(f64, f64)], range: f64) -> RuleView {
+    let inside = |p: (f64, f64)| centres.iter().any(|c| (p.0 - c.0).hypot(p.1 - c.1) < range - 1e-6);
+    let nearest_sample_m = centres.iter().map(|c| c.0.hypot(c.1)).fold(f64::INFINITY, f64::min);
+    let (sin, cos) = heading.to_radians().sin_cos();
+    // Along the way you face: the first point not inside any circle (circles you've left behind don't count).
+    let mut spans: Vec<(f64, f64)> = centres
+        .iter()
+        .filter_map(|c| {
+            let uc = c.0 * sin + c.1 * cos;
+            let disc = uc * uc - (c.0 * c.0 + c.1 * c.1 - range * range);
+            (disc > 0.0).then(|| (uc - disc.sqrt(), uc + disc.sqrt()))
+        })
+        .collect();
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut along = 0.0_f64;
+    loop {
+        let before = along;
+        for (a, b) in &spans {
+            if *a <= along + 1e-9 && along < *b {
+                along = *b;
+            }
+        }
+        if along == before {
+            break;
+        }
+    }
+    // The nearest point outside them all: on a circle's edge straight out from its centre, or where two edges cross.
+    let mut cands: Vec<(f64, f64)> = Vec::new();
+    for c in centres {
+        let (ux, uy) = (-c.0, -c.1);
+        let l = ux.hypot(uy);
+        let (dx, dy) = if l < 1e-6 { (sin, cos) } else { (ux / l, uy / l) };
+        cands.push((c.0 + dx * range, c.1 + dy * range));
+    }
+    for (i, a) in centres.iter().enumerate() {
+        for b in &centres[i + 1..] {
+            let d = (b.0 - a.0).hypot(b.1 - a.1);
+            if d < 1e-6 || d > 2.0 * range {
+                continue;
+            }
+            let h = (range * range - d * d / 4.0).max(0.0).sqrt();
+            let (mx, my) = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+            let (px, py) = (-(b.1 - a.1) / d, (b.0 - a.0) / d);
+            cands.push((mx + px * h, my + py * h));
+            cands.push((mx - px * h, my - py * h));
+        }
+    }
+    let clear = !inside((0.0, 0.0));
+    let best = if clear { Some((0.0, 0.0)) } else { cands.into_iter().filter(|p| !inside(*p)).min_by(|a, b| a.0.hypot(a.1).total_cmp(&b.0.hypot(b.1))) };
+    let (nearest_m, nearest_bearing) = match best {
+        Some(p) if p.0.hypot(p.1) > 1e-6 => (p.0.hypot(p.1), p.0.atan2(p.1).to_degrees().rem_euclid(360.0)),
+        _ => (0.0, heading.rem_euclid(360.0)),
+    };
+    RuleView { range, samples: centres.len(), clear, nearest_sample_m, along_m: if clear { 0.0 } else { along }, nearest_m, nearest_bearing }
+}
+
+/// The rule from where you are (degrees) facing `heading`, the samples' positions and the colony range, on a body of
+/// `radius_m`. None without a sample.
+pub fn sample_rule(here: (f64, f64), heading: f64, samples: &[(f64, f64)], range: f64, radius_m: f64) -> Option<RuleView> {
+    if samples.is_empty() || range <= 0.0 {
+        return None;
+    }
+    let centres: Vec<(f64, f64)> = samples
+        .iter()
+        .map(|s| {
+            let d = surface_distance(here, *s, radius_m);
+            let b = surface_bearing(here, *s).to_radians();
+            (d * b.sin(), d * b.cos())
+        })
+        .collect();
+    Some(sample_rule_local(heading, &centres, range))
+}
+
+// ---------------------------------------------------------------------------------------------
+// The phase of the trip
+
+/// Where you are in the trip, from Status.json's flags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Phase {
+    /// In supercruise or space without a position on the body yet.
+    Away,
+    /// Orbital cruise: supercruise with a latitude and longitude, altitude from the average radius.
+    Orbit,
+    /// Gliding down after orbital cruise.
+    Glide,
+    /// Flying low in normal space.
+    Flight,
+    Landed,
+    Srv,
+    Foot,
+    /// In a taxi or another commander's ship: you aren't flying.
+    Passenger,
+}
+
+impl Phase {
+    /// From Status.json. None when not in the game, docked, or in a station.
+    pub fn of(st: &Status) -> Option<Phase> {
+        if !st.is_in_game() || st.has(flags::DOCKED) || st.has2(flags2::ON_FOOT_IN_STATION | flags2::ON_FOOT_IN_HANGAR | flags2::ON_FOOT_SOCIAL_SPACE) {
+            return None;
+        }
+        let has = st.has(flags::HAS_LAT_LONG);
+        Some(if st.on_foot() {
+            if !has {
+                return None;
+            }
+            Phase::Foot
+        } else if st.has2(flags2::IN_TAXI | flags2::IN_MULTICREW) {
+            Phase::Passenger
+        } else if st.has(flags::IN_SRV) {
+            Phase::Srv
+        } else if st.has(flags::LANDED) {
+            Phase::Landed
+        } else if st.has2(flags2::GLIDE_MODE) {
+            Phase::Glide
+        } else if has && (st.has(flags::SUPERCRUISE) || st.has(flags::ALTITUDE_FROM_AVERAGE_RADIUS)) {
+            Phase::Orbit
+        } else if has {
+            Phase::Flight
+        } else {
+            Phase::Away
+        })
+    }
+
+    /// The position step for this phase, degrees.
+    pub fn step_deg(self) -> f64 {
+        match self {
+            Phase::Srv => STEP_SRV_DEG,
+            Phase::Foot => STEP_FOOT_DEG,
+            _ => STEP_SHIP_DEG,
+        }
+    }
+
+    /// On the ground: landed, driving or walking.
+    pub fn on_ground(self) -> bool {
+        matches!(self, Phase::Landed | Phase::Srv | Phase::Foot)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The design's sample body.
+    pub(crate) const R: f64 = 1_412_000.0;
+
+    fn near(a: f64, b: f64, tol: f64) -> bool {
+        (a - b).abs() <= tol
+    }
+
+    /// The sample flight's figures (kit.js `S`), as the design worked them out.
+    pub(crate) fn kit(d: f64, brg: f64, hdg: f64, trk: Option<f64>, gs: f64, vs: Option<f64>, alt: Option<f64>) -> Numbers {
+        Numbers::from_parts(d, brg, hdg, trk, Some(gs), vs, alt, R)
+    }
+
+    #[test]
+    fn words_for_figures() {
+        assert_eq!(distance_words(640.4), "640 m");
+        assert_eq!(distance_words(13_804.0), "13.8 km");
+        assert_eq!(distance_words(2_950_000.0), "2,950 km");
+        assert_eq!(clock_words(9.78), "0:10");
+        assert_eq!(clock_words(208.0), "3:28");
+        assert_eq!(bearing_words(32.4), "032°");
+        assert_eq!(bearing_words(-10.0), "350°");
+        assert_eq!(wrap180(194.0), -166.0);
+    }
+
+    /// 1 · Orbital cruise on the wrong side: turn 52°, and the place is behind the planet.
+    #[test]
+    fn far_the_place_is_behind_the_planet() {
+        let n = kit(2_950e3, 132.0, 80.0, Some(80.0), 14_200.0, Some(0.0), Some(310e3));
+        assert_eq!(n.turn.round(), 52.0);
+        let hor = n.horizon_m.expect("horizon");
+        assert!(near(hor, 860_400.0, 1_000.0), "{hor}");
+        assert!(n.behind);
+        // About 3:28 at this speed.
+        assert_eq!(clock_words(n.dist_m / 14_200.0), "3:28");
+    }
+
+    /// 2 · When to start down: about ten seconds of level flight left.
+    #[test]
+    fn drop_nose_down_in_ten_seconds() {
+        let n = kit(96e3, 131.0, 134.0, Some(133.0), 3_100.0, Some(-40.0), Some(46e3));
+        assert!(!n.behind);
+        let w = descend_in_s(46e3, 96e3, 3_100.0);
+        assert!(near(w, 9.78, 0.02), "{w}");
+        assert_eq!(clock_words(w), "0:10");
+        assert_eq!(n.turn.round(), -3.0);
+    }
+
+    /// 3 · Glide: aim 30° down; at 21° you pass it by 13.8 km, in 0:13.
+    #[test]
+    fn glide_is_long_by_thirteen_point_eight() {
+        let n = kit(31_000.0, 136.0, 135.0, Some(135.0), 2_334.0, Some(-896.0), Some(17_200.0));
+        assert_eq!(n.depression.map(f64::round), Some(30.0));
+        assert_eq!(n.slope.map(f64::round), Some(21.0));
+        assert_eq!(n.long_m.map(distance_words).as_deref(), Some("13.8 km"));
+        assert_eq!(n.arrive_s.map(clock_words).as_deref(), Some("0:13"));
+        assert_eq!(n.turn.round(), 1.0);
+    }
+
+    /// 4 · Flying low: 8° right of the nose, 12.6 km, 0:41 at this speed.
+    #[test]
+    fn low_flight_turn_and_time() {
+        let n = kit(12_600.0, 139.0, 131.0, Some(133.0), 310.0, Some(-12.0), Some(2_400.0));
+        assert_eq!(n.turn, 8.0);
+        assert_eq!(n.off, 6.0);
+        assert_eq!(n.arrive_s.map(clock_words).as_deref(), Some("0:41"));
+        assert!(near(n.miss_m, 12_600.0 * 6f64.to_radians().sin(), 0.01));
+    }
+
+    /// 5 · Landed 1.8 km short, the place behind on the left.
+    #[test]
+    fn landed_turn_from_the_nose() {
+        let n = kit(1_800.0, 214.0, 20.0, None, 0.0, None, Some(0.0));
+        assert_eq!(n.turn, -166.0);
+        assert!(!n.track_known);
+        assert_eq!(n.arrive_s, None, "not moving: no time to arrive");
+    }
+
+    /// 7 · On foot, third sample: 207 m along the way you face; the second sample is behind and doesn't count.
+    #[test]
+    fn foot_sample_rule_keep_going_207_m() {
+        let at = |d: f64, b: f64| (d * b.to_radians().sin(), d * b.to_radians().cos());
+        let r = sample_rule_local(40.0, &[at(310.0, 250.0), at(620.0, 170.0)], 500.0);
+        assert!(!r.clear);
+        assert_eq!(r.along_m.round(), 207.0);
+        assert_eq!(r.nearest_sample_m.round(), 310.0);
+    }
+
+    /// The nearest valid point is outside every range, even where the way out of one circle lands in another.
+    #[test]
+    fn the_nearest_valid_point_is_outside_every_range() {
+        let cases: &[&[(f64, f64)]] = &[
+            &[(0.0, 100.0)],
+            &[(-60.0, 0.0), (60.0, 0.0)],
+            &[(0.0, -150.0), (0.0, 150.0)],
+            &[(10.0, 0.0), (0.0, 50.0), (-80.0, -40.0)],
+            &[(0.0, 0.0)],
+        ];
+        for centres in cases {
+            let r = sample_rule_local(0.0, centres, 200.0);
+            assert!(!r.clear);
+            let p = (r.nearest_m * r.nearest_bearing.to_radians().sin(), r.nearest_m * r.nearest_bearing.to_radians().cos());
+            for c in *centres {
+                assert!((p.0 - c.0).hypot(p.1 - c.1) >= 200.0 - 1e-3, "{centres:?}: {p:?} inside {c:?}");
+            }
+            // And along the way you face, the point reached is outside them all too.
+            let q = (0.0, r.along_m);
+            for c in *centres {
+                assert!((q.0 - c.0).hypot(q.1 - c.1) >= 200.0 - 1e-3, "{centres:?}: along {q:?}");
+            }
+        }
+        // Two overlapping circles side by side: straight out of the first lands in the second, so the answer is further.
+        let r = sample_rule_local(0.0, &[(-50.0, 0.0), (50.0, 0.0)], 200.0);
+        assert!(r.nearest_m > 150.0, "{r:?}");
+        // Already outside: you're there.
+        let r = sample_rule_local(0.0, &[(0.0, 400.0)], 200.0);
+        assert!(r.clear && r.nearest_m == 0.0 && r.along_m == 0.0);
+    }
+
+    #[test]
+    fn the_rule_from_positions_matches_the_flat_patch() {
+        let here = (-12.43, 44.13);
+        let s1 = destination(here, 250.0, 310.0, R);
+        let s2 = destination(here, 170.0, 620.0, R);
+        let r = sample_rule(here, 40.0, &[s1, s2], 500.0, R).expect("samples");
+        assert_eq!(r.along_m.round(), 207.0);
+        assert!(sample_rule(here, 40.0, &[], 500.0, R).is_none());
+    }
+
+    /// The track comes from position edges at least two steps apart, not from consecutive writes.
+    #[test]
+    fn track_and_speed_from_stepped_fixes() {
+        let mut t = Track::default();
+        let step = STEP_SHIP_DEG.to_radians() * R;
+        let start = (-12.0, 44.0);
+        // Flying at 310 m/s on 133°, written every 0.5 s, the position rounded to the 0.02° step.
+        let q = |v: f64| (v / STEP_SHIP_DEG).round() * STEP_SHIP_DEG;
+        for i in 0..40 {
+            let ts = f64::from(i) * 0.5;
+            let p = destination(start, 133.0, 310.0 * ts, R);
+            t.push(Fix { t: ts, lat: q(p.0), lon: q(p.1), alt: Some(2_400.0 - 12.0 * ts), heading: 131.0, radius: R }, STEP_SHIP_DEG);
+        }
+        let m = t.motion(19.5);
+        let gs = m.ground_mps.expect("speed");
+        assert!((200.0..450.0).contains(&gs), "{gs} (one step is {step} m)");
+        let trk = m.track.expect("track");
+        assert!(wrap180(trk - 133.0).abs() < 25.0, "{trk}");
+        assert!(near(m.vertical_mps.expect("vs"), -12.0, 0.01));
+        assert!(m.moving);
+        // Two writes alone, one step apart: not enough for a track; the nose is used instead.
+        let mut short = Track::default();
+        short.push(Fix { t: 0.0, lat: 0.0, lon: 0.0, alt: Some(100.0), heading: 90.0, radius: R }, STEP_SHIP_DEG);
+        short.push(Fix { t: 1.0, lat: 0.0, lon: STEP_SHIP_DEG, alt: Some(100.0), heading: 90.0, radius: R }, STEP_SHIP_DEG);
+        assert_eq!(short.motion(1.0).track, None);
+        let n = Numbers::of(short.last().expect("fix"), &short.motion(1.0), (0.0, 1.0));
+        assert!(!n.track_known && n.course == 90.0);
+    }
+
+    /// Silence alone isn't stale: standing still, the game writes nothing.
+    #[test]
+    fn stale_only_after_movement() {
+        let moving = Motion { ground_mps: Some(310.0), vertical_mps: Some(-12.0), moving: true, track: Some(133.0) };
+        assert_eq!(Freshness::of(12.0, 10.0, &moving), Freshness::Live);
+        match Freshness::of(17.0, 10.0, &moving) {
+            Freshness::Stale { secs, drift_m } => {
+                assert_eq!(secs, 7.0);
+                // About 2.2 km at the last speed (the design's 9 · The data stops).
+                assert_eq!(drift_m.map(distance_words).as_deref(), Some("2.2 km"));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(Freshness::of(30.0, 10.0, &moving), Freshness::Lost { .. }));
+        assert_eq!(Freshness::of(300.0, 10.0, &Motion::default()), Freshness::Live, "still: silence is normal");
+    }
+
+    #[test]
+    fn phases_from_flags() {
+        let st = |f: u32, f2: u32| Status { flags: f, flags2: f2, ..Status::default() };
+        let ship = flags::IN_MAIN_SHIP;
+        assert_eq!(Phase::of(&st(ship | flags::SUPERCRUISE, 0)), Some(Phase::Away));
+        assert_eq!(Phase::of(&st(ship | flags::SUPERCRUISE | flags::HAS_LAT_LONG | flags::ALTITUDE_FROM_AVERAGE_RADIUS, 0)), Some(Phase::Orbit));
+        assert_eq!(Phase::of(&st(ship | flags::HAS_LAT_LONG, flags2::GLIDE_MODE)), Some(Phase::Glide));
+        assert_eq!(Phase::of(&st(ship | flags::HAS_LAT_LONG, 0)), Some(Phase::Flight));
+        assert_eq!(Phase::of(&st(ship | flags::HAS_LAT_LONG | flags::LANDED, 0)), Some(Phase::Landed));
+        assert_eq!(Phase::of(&st(flags::IN_SRV | flags::HAS_LAT_LONG, 0)), Some(Phase::Srv));
+        assert_eq!(Phase::of(&st(flags::HAS_LAT_LONG, flags2::ON_FOOT | flags2::ON_FOOT_ON_PLANET)), Some(Phase::Foot));
+        assert_eq!(Phase::of(&st(flags::HAS_LAT_LONG | ship, flags2::IN_TAXI)), Some(Phase::Passenger));
+        assert_eq!(Phase::of(&st(ship | flags::DOCKED, 0)), None);
+        assert_eq!(Phase::of(&st(0, 0)), None);
+    }
+
+    #[test]
+    fn destination_and_distance_agree() {
+        let a = (-12.431, 44.1265);
+        let b = destination(a, 212.0, 1_100.0, R);
+        assert!(near(surface_distance(a, b, R), 1_100.0, 0.01));
+        assert!(near(surface_bearing(a, b), 212.0, 0.01));
+    }
+}
