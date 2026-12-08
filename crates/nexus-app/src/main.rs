@@ -20,6 +20,7 @@ mod folders;
 mod follow;
 mod game_process;
 mod gpu;
+mod hang_watch;
 mod icon;
 mod jobs;
 mod layout_dump;
@@ -170,6 +171,8 @@ fn main() -> eframe::Result {
         None => tracing_subscriber::fmt().with_env_filter(filter).init(),
     }
     tracing::info!(version = env!("CARGO_PKG_VERSION"), data = %data_dir.display(), "Elite Nexus starting");
+    // A line in the log when the window's thread stops finishing frames, so a freeze can be told from it.
+    hang_watch::start();
     // A panic is written straight to crash.log (nexus.log may not be open, and a release build has no console), with
     // where it happened: the next start says so, and the commander can send the file. Nothing is uploaded.
     let crash_log = data_dir.join("crash.log");

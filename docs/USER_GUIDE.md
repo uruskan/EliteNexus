@@ -366,7 +366,8 @@ file it can't open at all, say one another program is holding, isn't saved over 
 Journal › **Browse…** sets folders without editing the file.
 
 If Elite Nexus closes unexpectedly, it writes where to `crash.log` in the data folder (Settings › About › Data folder
-› **Open**), and the next start says it didn't close normally. `nexus.log` there shows what it was doing. Neither file
+› **Open**), and the next start says it didn't close normally. `nexus.log` there shows what it was doing; when the window
+stops responding for five seconds or more, it says that too, with the page it was on. Neither file
 is sent anywhere: attaching them to a GitHub issue or a Frontier Forums post helps fix the problem. A journal entry
 Elite Nexus can't handle is skipped (and listed under Settings › Journal) instead of stopping it from following the
 game. When Windows or the graphics driver resets the graphics card (after sleep, a driver update, or the card stopping

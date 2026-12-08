@@ -2219,6 +2219,7 @@ fn page_about(page: Page) -> &'static str {
 impl eframe::App for NexusApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.frame_started = Some(Instant::now());
+        crate::hang_watch::frame_begun(self.page.label());
         // The galaxy database once it's open (MarketService::open); a screenshot run waits for it, so its page shows as
         // it is with the database.
         let opened = if self.shot.is_some() { self.market.wait_open(self.rt.handle()) } else { self.market.poll(self.rt.handle()) };
@@ -2317,6 +2318,7 @@ impl eframe::App for NexusApp {
             self.slow_frame_logged = Some(Instant::now());
             tracing::warn!(page = ?self.page, ms = took.as_millis() as u64, "slow frame");
         }
+        crate::hang_watch::frame_done();
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {

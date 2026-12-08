@@ -6,6 +6,12 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+### Added
+
+- **A freeze leaves a line in nexus.log** (reported by Winblows on the Frontier Forums). When the window hasn't
+  finished drawing for five seconds, nexus.log says so, with the page it was on, once per freeze, so a report of a
+  freeze can be traced. How long the start took to the first frame is there too.
+
 ### Fixed
 
 - **Long lists scroll smoothly again** (reported by NetworX on the Frontier Forums). Logbook › Activity and
