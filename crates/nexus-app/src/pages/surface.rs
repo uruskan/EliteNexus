@@ -56,6 +56,8 @@ enum Action {
 pub fn show(ui: &mut Ui, gs: &GameState, run: &mut CompassRun, st: &mut SurfaceUi, settings: &mut Settings) -> bool {
     let mut speak = settings.topic_on(Topic::CompassCall);
     let voice_off = !settings.tts_enabled;
+    // The calls are Normal priority: Speak from priority set higher silences them.
+    let too_low = settings.tts_min_priority > 1;
     let deposits = &settings.mining.deposits;
     let here = body_here(gs);
     let body = st.picked.clone().or_else(|| here.clone()).or_else(|| latest_plan(run));
@@ -81,6 +83,8 @@ pub fn show(ui: &mut Ui, gs: &GameState, run: &mut CompassRun, st: &mut SurfaceU
                     let r = widgets::toggle(ui, &mut speak, "Say the calls aloud");
                     if voice_off {
                         r.on_hover_text("Voice is off: switch it on in Settings › Voice. This is its Surface compass calls row.");
+                    } else if too_low {
+                        r.on_hover_text("Settings › Voice › Speak from priority is above Normal, the calls' priority: lower it to hear them.");
                     } else {
                         r.on_hover_text("Each new call, spoken (Settings › Voice › Surface compass calls)");
                     }

@@ -1853,9 +1853,13 @@ fn compass_card(v: &CompassView) -> Card {
         Lead::Check => icon(glyph::CHECK_CIRCLE, Tint::Green, size),
     };
     let trail = c.short.iter().map(|b| if b.value { text(b.text.clone(), Style::Value, ink) } else { text(b.text.clone(), Style::Caption, Tint::Dim) }).collect();
-    let compact = Compact { lead: vec![Piece::Glyph(glyph(18)), text(c.short_verb.clone(), Style::Value, ink)], trail };
+    // Small, a place on the body is its pin; open, the body itself. Open and old, the call's yellow words carry the
+    // warning and its sign steps back.
+    let small = if c.lead == Lead::Body { icon(glyph::MAP_PIN, Tint::White, 18) } else { glyph(18) };
+    let compact = Compact { lead: vec![Piece::Glyph(small), text(c.short_verb.clone(), Style::Value, ink)], trail };
     let lead = match c.lead {
         Lead::Countdown { secs, of } => CallLead::Countdown { secs, of },
+        Lead::Warn => CallLead::Glyph(icon(glyph::WARNING, Tint::Dim, 24)),
         _ => CallLead::Glyph(glyph(24)),
     };
     let mut rows = vec![

@@ -282,4 +282,5 @@ never touches `nexus-data`.
   give it a `system: Option<String>`. Plan: one shared `widgets::system_name` (name plus a copy icon, "Copied"
   flash), used on every page that shows a system; then say so in `docs/USER_GUIDE.md` and `CHANGELOG.md`. Check
   Stats, Missions, BGS, Carrier and Mining too.
-* Surface compass, on-foot farming guide, installer.
+* On-foot farming guide, installer. The surface compass's first version is in; its glide and write-rate figures wait
+  for a recorded descent (`--record-status`, CONTRIBUTING.md).

@@ -377,4 +377,30 @@ mod tests {
         assert!(run.view.is_none());
         assert_eq!(run.plans.get("Alpha 1").map(|p| p.stops.len()), Some(1), "its places are kept");
     }
+
+    /// After the third sample of the species guided to, the way back to the ship is added by itself and guided to.
+    /// The ship's position is the last Touchdown's, which every landing sets, by a mining location or not.
+    #[test]
+    fn after_the_third_sample_it_turns_to_the_ship() {
+        use nexus_model::exobio::{BioRecord, SampleInProgress};
+        let mut run = CompassRun::default();
+        let mut gs = GameState::default();
+        gs.location.body = Some("Alpha 1".into());
+        gs.location.system_address = 7;
+        gs.location.body_id = Some(3);
+        gs.mining.here = Some(nexus_model::mining::Here { key: nexus_model::mining::SiteKey { system_address: 7, body_id: 3, location: None }, ship: Some((10.0, 20.01)), dropped: false });
+        let sampling = |stage| SampleInProgress { genus: "Bacterium".into(), species: "Bacterium Aurasus".into(), species_symbol: String::new(), variant: None, system_address: 7, body_id: 3, body_name: "Alpha 1".into(), points: Vec::new(), stage, started: nexus_journal::Timestamp(0), colony_range_m: Some(500), value: None };
+        gs.exobio.current = Some(sampling(2));
+        run.apply(GuideRequest { body: "Alpha 1".into(), system_address: Some(7), stop: Stop { rule: Some(Rule::Samples { species: "Bacterium Aurasus".into() }), ..Stop::at(Place { name: "Bacterium Aurasus, next sample".into(), ..Place::default() }) } });
+        feed(&mut run, &mut gs, status(10.0, 20.0, 0.0, 0), 1.0);
+        // The third sample: analysed, off the current sample and onto the unsold list.
+        gs.exobio.current = None;
+        gs.exobio.unsold.push(BioRecord { ts: nexus_journal::Timestamp(0), genus: "Bacterium".into(), species: "Bacterium Aurasus".into(), species_symbol: String::new(), variant: None, system_address: 7, system: "Alpha".into(), body_id: 3, body_name: "Alpha 1".into(), value: 1, bonus_expected: false });
+        feed(&mut run, &mut gs, status(10.0, 20.0, 0.0, 0), 2.0);
+        let plan = run.plans.get("Alpha 1").expect("plan");
+        assert_eq!(plan.stops.last().map(|s| (s.ship, s.place.name.as_str())), Some((true, "Your ship")));
+        let v = run.view.clone().expect("guiding to the ship");
+        assert_eq!(v.target, "Your ship");
+        assert_eq!(v.call.why, "Your ship · bearing 090°");
+    }
 }

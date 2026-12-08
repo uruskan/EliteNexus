@@ -382,7 +382,8 @@ impl Lay {
                     let g = self.galley(f, f32::INFINITY);
                     self.p.galley(Pos2::new(rect.right() - g.size().x, cy - g.size().y / 2.0), g, paint::tint(f.tint));
                 }
-                let room = (rect.right() - x - if fig_w > 0.0 { fig_w + 12.0 * k } else { 0.0 }).max(0.0);
+                // The gap before the figure gives up half its 12 before the words drop a size.
+                let room = (rect.right() - x - if fig_w > 0.0 { fig_w + 6.0 * k } else { 0.0 }).max(0.0);
                 // Too long for the big words: the figure's size, then cut short.
                 let big = self.galley(verb, f32::INFINITY);
                 let span = if big.size().x > room { Span { style: Style::Figure, ..verb.clone() } } else { verb.clone() };

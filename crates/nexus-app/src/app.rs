@@ -282,7 +282,8 @@ impl NexusApp {
         // `--tab header-roomy`: the Roomy header for a screenshot, never saved.
         let header_shot = shot.as_ref().and(ov.tab.as_deref()).filter(|t| *t == "header-roomy").map(|_| crate::settings::HeaderSize::Roomy);
         let data_dir_for_compass = data_dir.clone();
-        let surface_tab = ov.tab.clone();
+        // `--tab surface`'s sample plan only in a screenshot run, which never saves it.
+        let surface_tab = ov.tab.clone().filter(|_| shot.is_some());
         NexusApp {
             core,
             settings,
