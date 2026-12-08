@@ -599,6 +599,20 @@ pub struct MarketRow {
     pub updated_unix: i64,
 }
 
+/// A rare good with its home market as the database knows it ([`crate::GalaxyDb::rare_homes`]).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RareHome {
+    pub symbol: String,
+    pub name: String,
+    pub category: String,
+    /// Its home market's id, from FDevIDs' list of rare goods (`None`: the list names none).
+    pub market_id: Option<u64>,
+    /// The home station (`None`: the database has never heard of it).
+    pub station: Option<StationInfo>,
+    /// The good's last reported row there, however old (`None`: never reported).
+    pub row: Option<MarketRow>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct StationMarket {
     pub station: StationInfo,

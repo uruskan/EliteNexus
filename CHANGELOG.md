@@ -6,6 +6,13 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+### Added
+
+- **Market › Find commodity › Rare Goods › Every rare good** (asked for by NetworX on the Frontier Forums): every
+  rare good one by one at its home station, with its system, how far it is from you, and the last price and stock
+  reported there however old, or "No report" where the database has none. Rare Goods now sits at the top of the
+  search field's list, where it's seen.
+
 ### Fixed
 
 - **Market › Station: Demand no longer hides** (NetworX on the Frontier Forums). A market now shows only the columns

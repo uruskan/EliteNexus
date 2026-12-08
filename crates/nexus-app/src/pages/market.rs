@@ -42,11 +42,12 @@ pub enum Tab {
 impl Tab {
     /// For `--tab` (screenshots): `commodity` (or `browse`: its search field's whole list open; `pick`: its first row
     /// picked, with the market's card), `trip`, `abnormal`, `sell`, `routes`, `services`, `alerts`, `station` (or
-    /// `docked`; `station-5`, `station-sell`: see [`MarketUi::shot_station`]), `database`. (`hotspots` is Mining's now.)
+    /// `docked`; `station-5`, `station-sell`: see [`MarketUi::shot_station`]), `database`, `rares` (Find commodity's
+    /// Every rare good). (`hotspots` is Mining's now.)
     pub fn from_name(name: &str) -> Option<Tab> {
         Some(match name.to_ascii_lowercase().as_str() {
             "station-5" | "station-sell" => Tab::Docked,
-            "commodity" | "browse" | "pick" => Tab::Commodity,
+            "commodity" | "browse" | "pick" | "rares" => Tab::Commodity,
             "trip" => Tab::Trip,
             "abnormal" => Tab::Abnormal,
             "plan" => Tab::Plan,
@@ -95,6 +96,8 @@ pub struct MarketPrefs {
     /// `Some("")`; a file saved before Find commodity lost its Category field may hold a category's name, and opens
     /// on all of them too. (That file's `category` is ignored.)
     pub rare_goods: Option<String>,
+    /// The Rare Goods page shows Every rare good (each at its home station) in place of `side`'s list.
+    pub rare_homes: bool,
     /// Trade routes: area and longest hop.
     pub radius: f64,
     pub hop: f64,
@@ -158,6 +161,7 @@ impl Default for MarketPrefs {
             carriers: true,
             planetary: true,
             rare_goods: None,
+            rare_homes: false,
             radius: 40.0,
             hop: 25.0,
             routes_here: false,
@@ -452,6 +456,10 @@ pub struct MarketUi {
     /// Text that matched no commodity.
     not_found: Option<String>,
     pick: Option<PickKey>,
+    /// The Rare Goods page's Every rare good: each at its home market, and when it was read (read again after
+    /// [`HOMES_EVERY`], or when the page is opened again).
+    homes: Slot<Result<Vec<nexus_galaxy::RareHome>, String>>,
+    homes_at: Option<std::time::Instant>,
     detail: Slot<Result<PickDetail, String>>,
     detail_key: Option<(u64, String)>,
     /// Station tab: the open markets as the database has them, by market id; reloaded when the tiles change, a little
@@ -551,11 +559,16 @@ impl Default for MarketUi {
 impl MarketUi {
     /// A screenshot run's Station tab as the forum report had it: `station-5` opens the five nearest orbital stations'
     /// markets with the list of markets hidden (three tiles across at 1920 with the one you're docked at),
-    /// `station-sell` shows Sell here (only what each market buys).
+    /// `station-sell` shows Sell here (only what each market buys); `rares` opens Find commodity's Rare Goods page on
+    /// Every rare good.
     pub fn shot_station(&mut self, tab: &str) {
         match tab {
             "station-5" => self.shot_markets = 5,
             "station-sell" => self.prefs.tiles_show = TileShow::Buys,
+            "rares" => {
+                self.open_rare_goods();
+                self.prefs.rare_homes = true;
+            }
             _ => {}
         }
     }
@@ -574,6 +587,8 @@ impl MarketUi {
             fresh: true,
             not_found: None,
             pick: None,
+            homes: Slot::default(),
+            homes_at: None,
             detail: Slot::default(),
             detail_key: None,
             tiles_live: Slot::default(),
@@ -671,6 +686,8 @@ impl MarketUi {
         self.input = RARE_GOODS.to_string();
         self.not_found = None;
         self.page_key = None;
+        // Every rare good is read again too.
+        self.homes_at = None;
     }
 
     /// Opens what the search field holds: the Rare Goods page, or a commodity.
@@ -927,21 +944,26 @@ fn rare_goods_item(count: usize) -> Suggestion {
     Suggestion { text: RARE_GOODS.into(), detail: format!("all {count} {goods}"), starred: true }
 }
 
-/// The search field's list. Typed: the best matches among every commodity (a rare good among them behind its ★), and
-/// the Rare Goods page when the words fit. Nothing typed, or the ▾: the commodities opened lately, then every
-/// commodity under its category's heading, then the Rare Goods page as one entry (rare goods aren't listed one by
-/// one there: typing finds them). Headings can't be picked.
+/// The search field's list. Typed: the Rare Goods page first when the words fit, then the best matches among every
+/// commodity (a rare good among them behind its ★). Nothing typed, or the ▾: the Rare Goods page as one entry at the
+/// top (rare goods aren't listed one by one there: typing finds them), the commodities opened lately, then every
+/// commodity under its category's heading. Headings can't be picked.
 fn commodity_rows(all: &[CommodityInfo], recent: &[String], typed: &str) -> Vec<ListRow> {
     let rares = all.iter().filter(|c| listed(c) && c.is_rare).count();
     let q = typed.trim().to_lowercase();
     if !q.is_empty() {
-        let mut out: Vec<ListRow> = rank_commodities(all.iter().filter(|c| listed(c)), typed, 40).into_iter().map(|c| ListRow::Item(commodity_suggestion(c))).collect();
+        let mut out: Vec<ListRow> = Vec::new();
         if rares > 0 && RARE_GOODS.to_lowercase().contains(&q) {
             out.push(ListRow::Item(rare_goods_item(rares)));
         }
+        out.extend(rank_commodities(all.iter().filter(|c| listed(c)), typed, 40).into_iter().map(|c| ListRow::Item(commodity_suggestion(c))));
         return out;
     }
     let mut out = Vec::new();
+    if rares > 0 {
+        out.push(ListRow::Heading("Rare goods".into()));
+        out.push(ListRow::Item(rare_goods_item(rares)));
+    }
     // The ones opened lately, each with its category on the right.
     if !recent.is_empty() {
         out.push(ListRow::Heading("Recent".into()));
@@ -962,10 +984,6 @@ fn commodity_rows(all: &[CommodityInfo], recent: &[String], typed: &str) -> Vec<
         }
         // The heading says the category.
         out.push(ListRow::Item(Suggestion { text: c.name.clone(), detail: String::new(), starred: false }));
-    }
-    if rares > 0 {
-        out.push(ListRow::Heading("Rare goods".into()));
-        out.push(ListRow::Item(rare_goods_item(rares)));
     }
     out
 }
@@ -1556,6 +1574,7 @@ pub const TABS: [(Tab, &str); 10] = [
 /// Returns true when the price-alert rules changed (settings to save).
 pub fn show(ui: &mut Ui, gs: &GameState, svc: &mut MarketService, st: &mut MarketUi, rt: &tokio::runtime::Handle, watches: &mut Vec<PriceWatch>) -> bool {
     st.page.tick();
+    st.homes.tick();
     st.detail.tick();
     if st.tiles_live.tick() {
         // New prices: the best prices, the goods tables' columns and their order are worked out again.
@@ -1721,12 +1740,23 @@ fn commodity_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, 
             f.field("Show", &show_tip, |ui| {
                 let count = |i: usize| counts.map_or_else(String::new, |(c, limit)| format!("  {}", list_count(c[i], limit)));
                 let labels = [format!("Where to buy{}", count(0)), format!("Where to sell{}", count(1)), format!("Latest prices{}", count(2))];
-                let r = ui.scope(|ui| widgets::segmented(ui, side, &[(Side::Buy, labels[0].as_str()), (Side::Sell, labels[1].as_str()), (Side::Latest, labels[2].as_str())]));
+                // The Rare Goods page has a fourth: every rare good at its home station (`None`).
+                let rare = p.rare_goods.is_some();
+                let mut view = if rare && p.rare_homes { None } else { Some(*side) };
+                let mut options = vec![(Some(Side::Buy), labels[0].as_str()), (Some(Side::Sell), labels[1].as_str()), (Some(Side::Latest), labels[2].as_str())];
+                if rare {
+                    options.push((None, "Every rare good"));
+                }
+                let r = ui.scope(|ui| widgets::segmented(ui, &mut view, &options));
                 if counts.is_some() {
                     r.response.on_hover_text(&show_tip);
                 }
                 if r.inner {
-                    p.side = *side;
+                    p.rare_homes = view.is_none();
+                    if let Some(s) = view {
+                        *side = s;
+                        p.side = s;
+                    }
                 }
             });
             commodity_filters(f, p);
@@ -1769,6 +1799,10 @@ fn commodity_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, 
         limit: st.page_limit,
         sort: p.sort,
     };
+    // The Rare Goods page's Every rare good: a list of its own, which neither the filters nor the search above change.
+    if p.rare_goods.is_some() && p.rare_homes {
+        return homes_view(ui, gs, db, st, height, top);
+    }
     let key = (p.rare_goods.is_some(), q);
     if st.page_key.as_ref() != Some(&key) && !st.page.busy() {
         st.page_key = Some(key.clone());
@@ -2555,6 +2589,223 @@ fn latest_table(ui: &mut Ui, quotes: &[CommodityQuote], average: Option<i64>, se
                 if row.response().clicked() && action.is_none() {
                     action = Some(RowAction::Select((q.market_id, symbol.to_string())));
                 }
+            });
+        });
+    });
+    action
+}
+
+/// The Rare Goods page's Every rare good table, for its sort.
+const HOMES_TABLE: &str = "rare-homes";
+/// How often Every rare good is read again while it shows.
+const HOMES_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// A rare good Find commodity lists (see [`listed`]): traded on markets, and still sold.
+fn home_listed(h: &nexus_galaxy::RareHome) -> bool {
+    h.category != "NonMarketable" && !RETIRED_RARES.iter().any(|r| h.symbol.eq_ignore_ascii_case(r))
+}
+
+/// How far a rare good's home station is from `origin`, ly (`None`: either unknown).
+fn home_away(h: &nexus_galaxy::RareHome, origin: Option<[f64; 3]>) -> Option<f64> {
+    let (o, p) = (origin?, h.station.as_ref()?.pos?);
+    Some(((o[0] - p[0]).powi(2) + (o[1] - p[1]).powi(2) + (o[2] - p[2]).powi(2)).sqrt())
+}
+
+/// The order Every rare good shows `homes` in, `away` each one's distance ([`home_away`]): nearest first (stations of
+/// unknown place after them, by name), or by name without a position; a heading sorts by 0 rare good, 1 station,
+/// 2 distance, 3 price, 4 stock, 5 how old the report is. A good without a report (or without its column's figure)
+/// comes last whichever way.
+fn homes_order(homes: &[nexus_galaxy::RareHome], away: &[Option<f64>], sort: TableSort) -> Vec<usize> {
+    let mut base: Vec<usize> = (0..homes.len()).collect();
+    base.sort_by(|&a, &b| cmp_opt(away[a], away[b]).then_with(|| cmp_text(&homes[a].name, &homes[b].name)));
+    if sort.column.is_none() {
+        return base;
+    }
+    let desc = sort.descending;
+    // Missing: last whichever way the column is sorted.
+    let some = move |v: Option<f64>| v.or(if desc { Some(f64::NEG_INFINITY) } else { None });
+    let price = |h: &nexus_galaxy::RareHome| some(h.row.as_ref().filter(|r| r.buy > 0).map(|r| r.buy as f64));
+    let stock = |h: &nexus_galaxy::RareHome| some(h.row.as_ref().map(|r| r.stock as f64));
+    let updated = |h: &nexus_galaxy::RareHome| some(h.row.as_ref().map(|r| r.updated_unix as f64));
+    let station = |h: &nexus_galaxy::RareHome| h.station.as_ref().map_or("", |s| s.name.as_str()).to_owned();
+    let rows: Vec<usize> = base;
+    let ordered = sort.order(&rows, |&a, &b, c| {
+        let (x, y) = (&homes[a], &homes[b]);
+        match c {
+            0 => cmp_text(&x.name, &y.name),
+            1 => cmp_text(&station(x), &station(y)),
+            2 => cmp_opt(some(away[a]), some(away[b])),
+            3 => cmp_opt(price(x), price(y)),
+            4 => cmp_opt(stock(x), stock(y)),
+            5 => cmp_opt(updated(x), updated(y)),
+            _ => std::cmp::Ordering::Equal,
+        }
+    });
+    ordered.into_iter().map(|k| rows[k]).collect()
+}
+
+/// The Rare Goods page's Every rare good, under Find commodity's filter card: what it is and how many, then the table
+/// ([`homes_table`]). Read when opened and every [`HOMES_EVERY`] while it shows (the feed adds reports); it doesn't wait
+/// for the page's own search, which the filters drive and this list ignores.
+fn homes_view(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, height: f32, top: f32) -> Option<Nav> {
+    if st.homes_at.is_none_or(|t| t.elapsed() > HOMES_EVERY) && !st.homes.busy() {
+        st.homes_at = Some(std::time::Instant::now());
+        let db = db.clone();
+        st.homes.run(ui.ctx(), move || db.rare_homes().map(|h| h.into_iter().filter(home_listed).collect()).map_err(|e| e.to_string()));
+    }
+    ui.ctx().request_repaint_after(HOMES_EVERY);
+    let origin = gs.location.star_pos;
+    let busy = st.homes.busy();
+    let homes = match &st.homes.last {
+        Some(Ok(h)) => Some(h.as_slice()),
+        _ => None,
+    };
+    let sorted = TableSort::load(ui, HOMES_TABLE).column.is_some();
+    let order = if sorted { "" } else if origin.is_some() { ", nearest first" } else { ", by name" };
+    let what = format!(
+        "Every rare good at its home station{order}, with the last price and stock reported there however old (the filters above don't apply here). Rare goods are worth more the farther you carry them. The game doesn't say how many it allocates you: Stock is what the last report saw."
+    );
+    let count = homes.map_or_else(String::new, |h| {
+        let reported = h.iter().filter(|x| x.row.is_some()).count();
+        format!("{} rare goods · {} with a report", h.len(), reported)
+    });
+    widgets::results_note(ui, "market.rare-homes", &what, "", &count);
+    let notes: Vec<String> = (origin.is_some() && !gs.location.system.is_empty()).then(|| format!("Distances are from {}.", gs.location.system)).into_iter().collect();
+    let action = ui
+        .scope(|ui| {
+            ui.spacing_mut().item_spacing.y = widgets::GAP;
+            with_notes(ui, height, top, "rare-homes", &notes, |ui, room| {
+                table_card(ui, room, true, |ui, rows| match (homes, &st.homes.last) {
+                    (Some(h), _) => homes_table(ui, h, origin, rows),
+                    (None, Some(Err(e))) => {
+                        widgets::banner(ui, widgets::Tone::Danger, "The rare goods couldn't be read", e);
+                        None
+                    }
+                    _ => {
+                        widgets::loading(ui, busy, "Reading every rare good", "", |_| {});
+                        None
+                    }
+                })
+            })
+        })
+        .inner;
+    match action {
+        Some(RowAction::Open(name)) => {
+            st.open_commodity(db, &name);
+            None
+        }
+        Some(RowAction::Station(id)) => Some(Nav::Station(id)),
+        _ => None,
+    }
+}
+
+/// Every rare good at its home station (the Rare Goods page's fourth view): the good (a click opens its own page),
+/// the station's name cell (or why there is none; a click opens its whole market), how far, the last price and stock
+/// reported there and how old that report is, or that there's none.
+fn homes_table(ui: &mut Ui, homes: &[nexus_galaxy::RareHome], origin: Option<[f64; 3]>, rows: Option<f32>) -> Option<RowAction> {
+    const TABLE: &str = HOMES_TABLE;
+    let w = columns_width(ui, rows);
+    // Distance, price, stock, reported: fixed; the good and the station share the rest. Narrow (a 1000-pt window),
+    // Stock goes into the price's tooltip and the figures take narrower columns.
+    let wide = w >= 760.0;
+    let (price_w, reported_w) = if wide { (104.0, 120.0) } else { (88.0, 104.0) };
+    let fixed = 84.0 + price_w + reported_w + if wide { 80.0 + COL_GAP * 5.0 } else { COL_GAP * 4.0 };
+    let flex = (w - fixed).max(0.0);
+    let good_w = (flex * 0.42).max(110.0);
+    let station_w = (flex - good_w).max(120.0);
+    let mut sort = TableSort::load(ui, TABLE);
+    let mut action = None;
+    widgets::table(ui, &format!("{TABLE}/{}", if wide { "wide" } else { "narrow" }), |t| {
+        let mut t = rows_scroll(t, rows).column(Column::exact(good_w)).column(Column::exact(station_w)).column(Column::exact(84.0)).column(Column::exact(price_w));
+        if wide {
+            t = t.column(Column::exact(80.0));
+        }
+        let t = t.column(Column::exact(reported_w));
+        let t = t.header(HEAD_H, |mut h| {
+            h.col(|ui| widgets::th_sort(ui, "Rare good", 0, &mut sort, TABLE, false));
+            h.col(|ui| widgets::th_sort(ui, "Home station", 1, &mut sort, TABLE, false));
+            h.col(|ui| widgets::right(ui, |ui| widgets::th_sort(ui, "Distance", 2, &mut sort, TABLE, false)));
+            h.col(|ui| widgets::right(ui, |ui| widgets::th_sort(ui, "Buy for, Cr", 3, &mut sort, TABLE, false)));
+            if wide {
+                h.col(|ui| widgets::right(ui, |ui| widgets::th_sort(ui, "Stock", 4, &mut sort, TABLE, true)));
+            }
+            h.col(|ui| widgets::th_sort(ui, "Reported", 5, &mut sort, TABLE, true));
+        });
+        let away: Vec<Option<f64>> = homes.iter().map(|h| home_away(h, origin)).collect();
+        let order = homes_order(homes, &away, sort);
+        t.body(|body| {
+            body.rows(ROW_H, order.len(), |mut row| {
+                let h = &homes[order[row.index()]];
+                row.col(|ui| {
+                    if let Some(open) = commodity_cell(ui, &h.name, true) {
+                        action = Some(open);
+                    }
+                });
+                row.col(|ui| match &h.station {
+                    Some(s) => {
+                        let place = Place {
+                            name: &s.name,
+                            system: &s.system,
+                            carrier: s.is_carrier,
+                            planetary: s.is_planetary,
+                            settlement: s.is_odyssey_settlement,
+                            dist_ls: s.dist_ls,
+                            pad: s.max_pad,
+                            ..Default::default()
+                        };
+                        if place.show(ui) {
+                            action = Some(RowAction::Station(s.market_id));
+                        }
+                    }
+                    None => {
+                        let tip = match h.market_id {
+                            Some(id) => format!("FDevIDs' list of rare goods names its home market ({id}), but this database has no station by that id yet: it arrives when a commander who shares data docks there, or with the Spansh import (Database & feed)."),
+                            None => "FDevIDs' list of rare goods names no home market for it.".to_string(),
+                        };
+                        ui.label(role::SECONDARY.with_color(pal::DIM).text("Station not in the database")).on_hover_text(tip);
+                    }
+                });
+                row.col(|ui| distance_cell(ui, home_away(h, origin), h.station.as_ref().and_then(|s| s.dist_ls)));
+                let stock_tip = |r: &nexus_galaxy::MarketRow| {
+                    if r.stock > 0 {
+                        format!("{} in stock at the last report: the game doesn't say how many it allocates you", group(r.stock))
+                    } else {
+                        "Sold out at the last report".to_string()
+                    }
+                };
+                row.col(|ui| {
+                    widgets::right(ui, |ui| match &h.row {
+                        Some(r) if r.buy > 0 => {
+                            let avg = if r.mean > 0 { format!("Galactic average {}", cr(r.mean)) } else { "No galactic average reported".to_string() };
+                            let tip = if wide { avg } else { format!("{}\n{avg}", stock_tip(r)) };
+                            ui.label(FIGURE.text(group(r.buy))).on_hover_text(tip);
+                        }
+                        Some(_) => {
+                            ui.label(NUM_DIM.text("—")).on_hover_text("Not on sale at the last report");
+                        }
+                        None => {}
+                    });
+                });
+                if wide {
+                    row.col(|ui| {
+                        if let Some(r) = &h.row {
+                            widgets::right(ui, |ui| ui.label(NUM_DIM.text(group(r.stock)))).on_hover_text(stock_tip(r));
+                        }
+                    });
+                }
+                row.col(|ui| match &h.row {
+                    Some(r) => {
+                        widgets::freshness(ui, age_secs(r.updated_unix));
+                    }
+                    None => {
+                        let tip = if h.station.is_some() {
+                            "No price for it at this station has reached the database: it arrives when a commander who shares data opens the market, or when you do."
+                        } else {
+                            "Nothing is known of its home station yet."
+                        };
+                        ui.label(role::SECONDARY.with_color(pal::DIM).text("No report")).on_hover_text(tip);
+                    }
+                });
             });
         });
     });
@@ -7339,9 +7590,9 @@ mod tests {
         rank_commodities(all, typed, 10).into_iter().map(|c| c.name.clone()).collect()
     }
 
-    /// The search field's list. Nothing typed: the recent ones first, then every commodity under its category's
-    /// heading, then the Rare Goods page as one entry (rare goods aren't listed one by one there); nothing untradeable or
-    /// retired. Typed: the best matches among every commodity, rare goods too, and the Rare Goods page when the words fit.
+    /// The search field's list. Nothing typed: the Rare Goods page as one entry (rare goods aren't listed one by one
+    /// there), the recent ones, then every commodity under its category's heading; nothing untradeable or retired.
+    /// Typed: the Rare Goods page first when the words fit, then the best matches among every commodity, rare goods too.
     #[test]
     fn one_list_by_category_with_rare_goods_as_one() {
         let all = vec![
@@ -7369,12 +7620,13 @@ mod tests {
         };
 
         let browse = commodity_rows(&all, &[], "");
-        assert_eq!(lines(&browse), vec!["# Legal Drugs", "Tobacco", "# Metals", "Gold", "Silver", "# Minerals", "Bauxite", "# Rare goods", "Rare Goods"], "no Salvage: its only good is retired");
+        // Rare Goods on top, where it's seen (NetworX on the Frontier Forums didn't find it at the end).
+        assert_eq!(lines(&browse), vec!["# Rare goods", "Rare Goods", "# Legal Drugs", "Tobacco", "# Metals", "Gold", "Silver", "# Minerals", "Bauxite"], "no Salvage: its only good is retired");
         assert_eq!(entry(&browse, "Gold"), (String::new(), false), "the heading says the category");
         assert_eq!(entry(&browse, "Rare Goods"), ("all 2 rare goods".to_string(), true));
 
         let recent = commodity_rows(&all, &["Gold".into(), "Rusani Old Smokey".into()], "");
-        assert_eq!(lines(&recent)[..4], ["# Recent", "Gold", "Rusani Old Smokey", "# Legal Drugs"].map(String::from), "the recent ones first");
+        assert_eq!(lines(&recent)[..6], ["# Rare goods", "Rare Goods", "# Recent", "Gold", "Rusani Old Smokey", "# Legal Drugs"].map(String::from), "the recent ones after it");
         assert_eq!(entry(&recent, "Rusani Old Smokey"), ("Legal Drugs · rare".to_string(), true), "a rare good opened lately, with its category");
         assert_eq!(lines(&recent).iter().filter(|l| *l == "Gold").count(), 2, "and again under its category");
 
@@ -7387,6 +7639,32 @@ mod tests {
         assert_eq!(entry(&rare, "Rare Goods").0, "all 2 rare goods");
         assert!(commodity_rows(&all, &[], "unknown").is_empty(), "nothing untradeable");
         assert!(commodity_rows(&all, &[], "travel").is_empty(), "nothing retired");
+    }
+
+    /// Every rare good: nearest first, a station of unknown place and an unknown station after them by name; a heading
+    /// puts the goods without a report last either way; retired goods aren't listed.
+    #[test]
+    fn every_rare_good_nearest_first() {
+        let home = |name: &str, category: &str, buy: Option<i64>| nexus_galaxy::RareHome {
+            symbol: name.to_lowercase().replace(' ', ""),
+            name: name.into(),
+            category: category.into(),
+            market_id: Some(1),
+            station: None,
+            row: buy.map(|b| nexus_galaxy::MarketRow { symbol: String::new(), name: String::new(), category: String::new(), buy: b, sell: 0, mean: 0, stock: 3, stock_bracket: None, demand: 0, demand_bracket: None, updated_unix: 0 }),
+        };
+        let homes = vec![home("Azure Milk", "Foods", Some(6_000)), home("Lavian Brandy", "Legal Drugs", None), home("Bast Snake Gin", "Legal Drugs", Some(5_000)), home("Eden Apples", "Foods", Some(0))];
+        // Brandy 40 ly away, Milk 10; Gin and Apples of unknown place, by name.
+        let away = [Some(10.0), Some(40.0), None, None];
+        assert_eq!(homes_order(&homes, &away, TableSort::default()), vec![0, 1, 2, 3]);
+        let by = |column: u8, descending: bool| TableSort { column: Some(column), descending };
+        // The price, cheapest first: no report (Brandy) and not on sale (Apples) last, either way.
+        assert_eq!(homes_order(&homes, &away, by(3, false)), vec![2, 0, 1, 3]);
+        assert_eq!(homes_order(&homes, &away, by(3, true)), vec![0, 2, 1, 3]);
+        assert_eq!(homes_order(&homes, &away, by(0, false)), vec![0, 2, 3, 1]);
+        // Retired goods aren't listed, as in the search field's count.
+        assert!(home_listed(&homes[0]));
+        assert!(!home_listed(&home("Galactic Travel Guide", "Salvage", None)));
     }
 
     /// The Shopping trip's field lists what Find commodity's does, less the Rare Goods page and the goods on the list

@@ -372,6 +372,32 @@ impl GalaxyDb {
         query::commodity_summary(&conn, &self.inner.shared.stations, None, query::Goods::Rare(category), max_age_hours)
     }
 
+    /// Every rare good FDevIDs' list knows (it names each one's home market), with its home station as the database
+    /// has it and the good's last reported row there, however old: rare goods one by one, whether or not they're on
+    /// sale now. In the list's order.
+    pub fn rare_homes(&self) -> Result<Vec<RareHome>> {
+        // The commodity ids first, under the commodity list's lock for that moment only: never across SQL.
+        let goods: Vec<(&'static nexus_data::commodities::Commodity, Option<i64>)> = {
+            let cache = self.inner.shared.commodities.read();
+            nexus_data::commodities::all().iter().filter(|c| c.rare).map(|c| (c, cache.id_by_symbol(&c.symbol))).collect()
+        };
+        let conn = self.inner.pool.get()?;
+        let mut out = Vec::with_capacity(goods.len());
+        for (c, cid) in goods {
+            let station = match c.market_id {
+                Some(id) => query::station(&conn, id)?,
+                None => None,
+            };
+            let row = match (c.market_id, cid) {
+                (Some(id), Some(cid)) => query::market_row(&conn, id, cid)?,
+                _ => None,
+            };
+            let row = row.map(|r| MarketRow { symbol: c.symbol.clone(), name: c.name.clone(), category: c.category.clone(), ..r });
+            out.push(RareHome { symbol: c.symbol.clone(), name: c.name.clone(), category: c.category.clone(), market_id: c.market_id, station, row });
+        }
+        Ok(out)
+    }
+
     /// Every market trading one commodity, newest update first, with both its prices (the query's
     /// `mode` and `sort` are ignored).
     pub fn latest_prices(&self, q: &CommodityQuery) -> Result<Vec<CommodityQuote>> {
