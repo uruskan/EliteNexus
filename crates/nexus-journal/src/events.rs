@@ -2855,6 +2855,81 @@ pub struct ColonisationSystem {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Community goals (docs/research/community-goals.md)
+// ---------------------------------------------------------------------------------------------
+
+/// `CommunityGoal`: every goal the commander is signed up to, written when the game fetches them and something changed.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct CommunityGoal {
+    #[serde(rename = "CurrentGoals")]
+    pub current_goals: Vec<CurrentGoal>,
+}
+
+/// One goal in `CommunityGoal.CurrentGoals[]`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct CurrentGoal {
+    #[serde(rename = "CGID")]
+    pub cgid: u64,
+    #[serde(rename = "Title")]
+    pub title: String,
+    #[serde(rename = "SystemName")]
+    pub system_name: String,
+    #[serde(rename = "MarketName")]
+    pub market_name: String,
+    /// ISO-8601.
+    #[serde(rename = "Expiry")]
+    pub expiry: String,
+    #[serde(rename = "IsComplete")]
+    pub is_complete: bool,
+    #[serde(rename = "CurrentTotal")]
+    pub current_total: i64,
+    #[serde(rename = "PlayerContribution")]
+    pub player_contribution: i64,
+    #[serde(rename = "NumContributors")]
+    pub num_contributors: i64,
+    #[serde(rename = "TopTier")]
+    pub top_tier: Option<GoalTier>,
+    #[serde(rename = "TopRankSize")]
+    pub top_rank_size: Option<i64>,
+    #[serde(rename = "PlayerInTopRank")]
+    pub player_in_top_rank: Option<bool>,
+    /// "Tier 3", once the first tier is reached.
+    #[serde(rename = "TierReached")]
+    pub tier_reached: Option<String>,
+    /// 0: in the top rank; 100: no contribution (or the last band).
+    #[serde(rename = "PlayerPercentileBand")]
+    pub player_percentile_band: Option<i64>,
+    /// The reward at this band and tier, once the first tier is reached.
+    #[serde(rename = "Bonus")]
+    pub bonus: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct GoalTier {
+    #[serde(rename = "Name")]
+    pub name: String,
+    #[serde(rename = "Bonus")]
+    pub bonus: serde_json::Value,
+}
+
+/// `CommunityGoalJoin` / `CommunityGoalDiscard` / `CommunityGoalReward` (`Reward` only on the last).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct CommunityGoalEvent {
+    #[serde(rename = "CGID")]
+    pub cgid: u64,
+    #[serde(rename = "Name")]
+    pub name: String,
+    #[serde(rename = "System")]
+    pub system: String,
+    #[serde(rename = "Reward")]
+    pub reward: Option<i64>,
+}
+
+// ---------------------------------------------------------------------------------------------
 // Comms
 // ---------------------------------------------------------------------------------------------
 
@@ -3171,6 +3246,11 @@ journal_events! {
     ColonisationSystemClaim => ColonisationSystem,
     ColonisationSystemClaimRelease => ColonisationSystem,
     ColonisationBeaconDeployed => ColonisationSystem,
+    // community goals
+    CommunityGoal => CommunityGoal,
+    CommunityGoalJoin => CommunityGoalEvent,
+    CommunityGoalDiscard => CommunityGoalEvent,
+    CommunityGoalReward => CommunityGoalEvent,
     // comms & stats
     ReceiveText => ReceiveText,
     Friends => Friends,

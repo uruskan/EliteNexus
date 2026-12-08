@@ -452,6 +452,28 @@ mod tests {
     }
 
     #[test]
+    fn community_goals_show_the_shown_one_and_alert_for_the_game() {
+        use crate::pages::community_goals::{ending_alerts, sample_model, CgPrefs, CgUi};
+        // A commander whose goal ends within the hour with cargo aboard; then another commander plays.
+        let now = Timestamp::now();
+        let (mut m, _) = sample_model("last", now);
+        let goaler = m.active.clone().expect("the sample's commander");
+        let said = |gs: &GameState| ending_alerts(gs, &CgPrefs::default(), now, &mut Default::default()).len();
+        assert_eq!(said(m.active().unwrap()), 1, "the sample's goal is ending");
+        session(&mut m, false, "F2", "Vega Thorne", "Type9", "Beta");
+        let mut s = Switcher::default();
+        s.tick(&m, false);
+        s.pick(&m, goaler.clone());
+        s.tick(&m, false);
+        // The page reads the shown commander: their goal is there.
+        let shown = s.shown(&m).expect("the goaler");
+        assert!(!shown.community_goals.goals.is_empty(), "the page shows the shown commander's goals");
+        // The alerts (and so voice and the overlay's alert) read the commander in the game, who has none.
+        assert_eq!(said(in_game(&m, shown)), 0);
+        assert!(CgUi::default().ending(&m, &CgPrefs::default()).is_empty(), "no alert for the commander only looked at");
+    }
+
+    #[test]
     fn each_commander_keeps_their_own_route() {
         use crate::pages::navigation::{NavUi, PlannedRoute};
         let route = |what: &str| PlannedRoute::new("Neutron", what.into(), String::new(), Vec::new());
