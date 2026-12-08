@@ -8,7 +8,7 @@ use crate::core::{Core, HistorySink, LiveMsg};
 use crate::jobs::Job;
 use crate::settings::PriceWatch;
 use crossbeam_channel::{Receiver, Sender};
-use nexus_eddn::{EddnHandle, EddnStatsSnapshot, EddnSubscriber};
+use nexus_eddn::{EddnHandle, EddnStatsSnapshot, EddnSubscriber, FeedState};
 use nexus_galaxy::{DbStats, GalaxyDb, ImportProgress, ImportSummary, MarketUpdate, StationMarket};
 use nexus_journal::{Companion, Timestamp};
 use nexus_model::{Alert, AlertKind, Priority};
@@ -134,10 +134,10 @@ impl MarketService {
         }
     }
 
-    /// (connected, messages per minute) while the feed is on; cheap enough for every frame.
-    pub fn feed_state(&self) -> Option<(bool, u64)> {
+    /// (connecting, live or quiet; messages per minute) while the feed is on; cheap enough for every frame.
+    pub fn feed_state(&self) -> Option<(FeedState, u64)> {
         let s = self.eddn.as_ref()?.stats();
-        Some((s.is_connected(), s.messages_per_minute()))
+        Some((s.feed(), s.messages_per_minute()))
     }
 
     /// (connected, "N msgs/min · …") while the feed is on. "Updates stored" are those that changed the database:
@@ -267,6 +267,63 @@ fn pad_rank(p: char) -> u8 {
         'L' => 3,
         _ => 0,
     }
+}
+
+/// One alert when the EDDN stream goes quiet and one when it comes back, per silence. A silence outlasts the
+/// subscriber's watchdog reconnecting (connecting again between quiet spells is the same silence); it ends when something
+/// arrives again, or quietly when the feed is switched off.
+#[derive(Debug, Default)]
+pub struct QuietWatch {
+    /// The open silence: since when (unix ms).
+    since: Option<i64>,
+}
+
+impl QuietWatch {
+    /// `feed`: the feed's state, `None` while it's switched off. `now_ms`: unix ms.
+    pub fn step(&mut self, feed: Option<FeedState>, now_ms: i64) -> Option<Alert> {
+        match feed {
+            None => {
+                self.since = None;
+                None
+            }
+            Some(FeedState::Quiet { since_unix_ms, heard }) => {
+                if self.since == Some(since_unix_ms) {
+                    return None;
+                }
+                self.since = Some(since_unix_ms);
+                Some(quiet_alert(since_unix_ms, heard, now_ms))
+            }
+            // Only a frame turns a quiet feed live again (see `nexus_eddn::feed_state`).
+            Some(FeedState::Live) => self.since.take().map(|since| back_alert(since, now_ms)),
+            Some(FeedState::Connecting { .. }) => None,
+        }
+    }
+}
+
+/// "14:02" in local time, for a unix ms.
+pub fn local_clock(unix_ms: i64) -> String {
+    Timestamp(unix_ms / 1000).to_local_string("%H:%M")
+}
+
+/// "2 min", "1 h 05 min": how long, in plain words.
+pub fn span(ms: i64) -> String {
+    let m = (ms.max(0) / 60_000).max(1);
+    if m < 60 { format!("{m} min") } else { format!("{} h {:02} min", m / 60, m % 60) }
+}
+
+fn quiet_alert(since: i64, heard: bool, now: i64) -> Alert {
+    let from = if heard { format!("Nothing at all since {} ({})", local_clock(since), span(now - since)) } else { format!("Nothing at all since Elite Nexus started listening at {}", local_clock(since)) };
+    Alert::new(Timestamp(now / 1000), AlertKind::System, Priority::Low, "EDDN quiet")
+        .about(nexus_model::Topic::EddnQuiet)
+        .detail(format!("{from}. The game's servers may be down for maintenance, or EDDN itself stopped: Elite Nexus can't tell which."))
+        .speak("EDDN has gone quiet.")
+}
+
+fn back_alert(since: i64, now: i64) -> Alert {
+    Alert::new(Timestamp(now / 1000), AlertKind::System, Priority::Low, "EDDN is back")
+        .about(nexus_model::Topic::EddnQuiet)
+        .detail(format!("Messages arrive again, after {} of silence since {}.", span(now - since), local_clock(since)))
+        .speak("EDDN is back.")
 }
 
 /// The alert a rule raises for a freshly updated market, if it matches.
@@ -467,6 +524,31 @@ mod tests {
     use super::*;
     use crate::testutil::{TempDb, good, station};
     use serde_json::json;
+
+    /// One alert per silence, however often the watchdog reconnects in it; "back" on the next message; nothing when the
+    /// feed is switched off meanwhile.
+    #[test]
+    fn eddn_quiet_alerts_once_per_silence() {
+        const T: i64 = 1_800_000_000_000;
+        let quiet = Some(FeedState::Quiet { since_unix_ms: T, heard: true });
+        let mut w = QuietWatch::default();
+        assert!(w.step(Some(FeedState::Live), T).is_none(), "live and never quiet: nothing to say");
+        let first = w.step(quiet, T + 130_000).expect("goes quiet");
+        assert_eq!(first.title, "EDDN quiet");
+        assert!(first.detail.contains("maintenance") && first.detail.contains("can't tell"), "{}", first.detail);
+        assert!(w.step(quiet, T + 131_000).is_none());
+        // The watchdog drops the silent socket and connects again: the same silence.
+        assert!(w.step(Some(FeedState::Connecting { again: true }), T + 250_000).is_none());
+        assert!(w.step(quiet, T + 260_000).is_none());
+        let back = w.step(Some(FeedState::Live), T + 600_000).expect("comes back");
+        assert_eq!(back.title, "EDDN is back");
+        assert!(back.detail.contains("10 min"), "{}", back.detail);
+        assert!(w.step(Some(FeedState::Live), T + 601_000).is_none());
+        // A new silence alerts again; switching the feed off ends it without a word.
+        assert!(w.step(Some(FeedState::Quiet { since_unix_ms: T + 700_000, heard: true }), T + 830_000).is_some());
+        assert!(w.step(None, T + 840_000).is_none());
+        assert!(w.step(Some(FeedState::Live), T + 900_000).is_none(), "switched off and on: no \"back\"");
+    }
 
     #[test]
     fn price_alert_fires_for_the_matching_market_only() {

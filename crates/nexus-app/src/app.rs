@@ -9,6 +9,7 @@ use crate::widgets;
 use egui::text::LayoutJob;
 use egui::{Align, Align2, Color32, CornerRadius, Frame, Layout, Margin, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use egui_phosphor::regular as icon;
+use nexus_eddn::FeedState;
 use nexus_model::{Alert, Priority};
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -160,6 +161,8 @@ pub struct NexusApp {
     /// when the last was taken.
     eddn_trend: VecDeque<f64>,
     eddn_sampled: Option<Instant>,
+    /// The EDDN stream's silences, for their one alert each ("EDDN quiet", then "EDDN is back").
+    eddn_quiet: crate::market::QuietWatch,
     /// Newer versions: the checks, the banner, the download (update.rs).
     update: crate::update::Updater,
     /// The changes to the closed texts seen so far (`texts::changed`).
@@ -346,8 +349,14 @@ impl NexusApp {
             support: crate::support::at_start(live_run, restarted, shot_tab.as_deref()),
             kit,
             // `--demo` screenshots show the trend line as after ten minutes; a run starts it afresh.
-            eddn_trend: if demo { [61.0, 66.0, 63.0, 72.0, 69.0, 70.0, 66.0, 78.0, 74.0, 81.0, 77.0, 84.0].into() } else { VecDeque::new() },
+            // With `--tab eddn-quiet`, as a stream that fell silent a few minutes ago.
+            eddn_trend: match (demo, shot_tab.as_deref() == Some("eddn-quiet")) {
+                (true, false) => [61.0, 66.0, 63.0, 72.0, 69.0, 70.0, 66.0, 78.0, 74.0, 81.0, 77.0, 84.0].into(),
+                (true, true) => [61.0, 66.0, 63.0, 72.0, 69.0, 70.0, 66.0, 31.0, 0.0, 0.0, 0.0, 0.0].into(),
+                _ => VecDeque::new(),
+            },
             eddn_sampled: demo.then(Instant::now),
+            eddn_quiet: Default::default(),
             update,
             texts_seen: 0,
         }
@@ -532,6 +541,11 @@ impl NexusApp {
         // Journal alerts first, then price alerts from the market watcher.
         let mut incoming: Vec<Alert> = self.core.alerts.try_iter().collect();
         incoming.extend(self.market.alerts.try_iter());
+        // The EDDN stream going silent and coming back: once each per silence. Never in a screenshot run.
+        if self.shot.is_none() {
+            let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+            incoming.extend(self.eddn_quiet.step(self.market.feed_state().map(|f| f.0), now_ms));
+        }
         for a in incoming {
             if !self.overrides.mute && self.settings.speaks(&a)
                 && let Some(s) = &a.speech {
@@ -617,10 +631,18 @@ impl NexusApp {
             let figure = if short > 0 { nexus_data::names::compact_credits(cr) } else { nexus_data::names::group_digits(cr) };
             items.push(CapItem::new(&[(&figure, CAP_FIGURE), (" Cr", CAP_UNIT)]).tip("Credit balance"));
         }
-        if let Some((connected, per_min)) = self.market.feed_state() {
+        // `--tab eddn-quiet` screenshots: the stream silent for 14 minutes, whatever the run's own feed is doing.
+        let quiet_shot = self.shot.is_some() && self.overrides.tab.as_deref() == Some("eddn-quiet");
+        let feed = if quiet_shot {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+            Some((FeedState::Quiet { since_unix_ms: now - 14 * 60_000, heard: true }, 0))
+        } else {
+            self.market.feed_state()
+        };
+        if let Some((state, per_min)) = feed {
             // `--demo` screenshots: the rate where the sample line ends, not the few seconds the run has been connected.
-            let per_min = if self.overrides.demo && self.shot.is_some() { self.eddn_trend.back().map_or(per_min, |v| *v as u64) } else { per_min };
-            let item = if widest { widest_feed_item() } else { feed_item(connected, per_min, &self.eddn_trend, short) };
+            let per_min = if self.overrides.demo && self.shot.is_some() && !quiet_shot { self.eddn_trend.back().map_or(per_min, |v| *v as u64) } else { per_min };
+            let item = if widest { widest_feed_item() } else { feed_item(state, per_min, &self.eddn_trend, short) };
             items.push(item);
         }
         if self.sync.any_enabled() {
@@ -1625,28 +1647,56 @@ fn widest_count(n: i64, floor: i64) -> i64 {
     n.max(0).saturating_mul(10).saturating_add(9).max(floor)
 }
 
-/// The EDDN feed's item in the capsule: `connected` with its rate per minute (`short` 0 adds the `trend` line, 2 drops
-/// the feed's name), or still connecting.
-fn feed_item(connected: bool, per_min: u64, trend: &VecDeque<f64>, short: u8) -> CapItem {
-    let mut tip = "Live market feed from EDDN: messages received in the last minute.".to_string();
-    let item = if connected {
-        let rate = format!("{per_min}/min");
-        let mut item = if short > 1 { CapItem::new(&[(&rate, CAP_FIGURE)]) } else { CapItem::new(&[("EDDN ", CAP_DIM), (&rate, CAP_FIGURE)]) };
-        if short == 0 && trend.len() >= 2 {
-            item.trend = trend.iter().copied().collect();
-            tip += " The line shows how that went over the last ten minutes (since Elite Nexus started, if that's less).";
+/// The EDDN feed's item in the capsule: live with its rate per minute (`short` 0 adds the `trend` line, 2 drops the
+/// feed's name), quiet (connected, nothing at all arriving), or connecting.
+fn feed_item(state: FeedState, per_min: u64, trend: &VecDeque<f64>, short: u8) -> CapItem {
+    let line = " The line shows how that went over the last ten minutes (since Elite Nexus started, if that's less).";
+    let (item, tip) = match state {
+        FeedState::Live => {
+            let rate = format!("{per_min}/min");
+            let mut item = if short > 1 { CapItem::new(&[(&rate, CAP_FIGURE)]) } else { CapItem::new(&[("EDDN ", CAP_DIM), (&rate, CAP_FIGURE)]) };
+            let mut tip = "Live market feed from EDDN: messages received in the last minute.".to_string();
+            if short == 0 && trend.len() >= 2 {
+                item.trend = trend.iter().copied().collect();
+                tip += line;
+            }
+            (item.dot(pal::GOOD), tip)
         }
-        item.dot(pal::GOOD)
-    } else {
-        tip = "Connecting to EDDN's live market feed.".to_string();
-        CapItem::new(&[("EDDN…", CAP_DIM)]).dot(pal::WARN)
+        FeedState::Quiet { since_unix_ms, heard } => {
+            let mut item = if short > 1 { CapItem::new(&[("Quiet", CAP_TEXT)]) } else { CapItem::new(&[("EDDN ", CAP_DIM), ("quiet", CAP_TEXT)]) };
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+            let since = if heard {
+                format!("since {} ({})", crate::market::local_clock(since_unix_ms), crate::market::span(now - since_unix_ms))
+            } else {
+                format!("since Elite Nexus started listening at {}", crate::market::local_clock(since_unix_ms))
+            };
+            let mut tip = format!(
+                "EDDN quiet: connected, but nothing at all has arrived {since}. The whole stream going silent usually means the \
+                 game's servers are down (the weekly maintenance, say) or EDDN itself has stopped. Elite Nexus can't tell \
+                 which: it asks nobody, it only sees that the stream is silent. It turns back to the rate as soon as \
+                 anything arrives."
+            );
+            if short == 0 && trend.len() >= 2 {
+                item.trend = trend.iter().copied().collect();
+                tip += " The line shows the messages a minute over the last ten minutes.";
+            }
+            (item.dot(pal::WARN), tip)
+        }
+        FeedState::Connecting { again } => {
+            let tip = if again {
+                "The connection to EDDN's live market feed dropped (or carried nothing for two minutes): connecting again."
+            } else {
+                "Connecting to EDDN's live market feed."
+            };
+            (CapItem::new(&[("EDDN…", CAP_DIM)]).dot(pal::WARN), tip.to_string())
+        }
     };
     item.action(CapAction::MarketDb).tip(tip + " Click for the market database.")
 }
 
 /// The feed's item at its widest: connected, five figures a minute and the trend line.
 fn widest_feed_item() -> CapItem {
-    feed_item(true, 99_999, &VecDeque::from([0.0, 0.0]), 0)
+    feed_item(FeedState::Live, 99_999, &VecDeque::from([0.0, 0.0]), 0)
 }
 
 /// The toolbar capsule as docs/DESIGN.md draws it: its items in a row with hairlines between them, those that do
@@ -2218,7 +2268,7 @@ mod tests {
     /// whose bar fits on one row while the feed connects and wouldn't once the rate shows.
     #[test]
     fn the_header_bar_keeps_its_rows_whatever_the_feed_is_doing() {
-        use super::{capsule_room, capsule_width, feed_item, widest_count, widest_feed_item, CapItem, CAP_FIGURE, CAP_TEXT, CAP_UNIT};
+        use super::{capsule_room, capsule_width, feed_item, widest_count, widest_feed_item, CapItem, FeedState, CAP_FIGURE, CAP_TEXT, CAP_UNIT};
         use std::collections::VecDeque;
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
@@ -2227,12 +2277,14 @@ mod tests {
         let trend: VecDeque<f64> = (0..20).map(|i| f64::from(i % 7) * 10.0).collect();
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             let now = |feed: CapItem| capsule_width(ui, &[item("27,625,680,057"), feed, state()]);
-            let connecting = now(feed_item(false, 0, &trend, 0));
-            let busy = now(feed_item(true, 4_821, &trend, 0));
-            let quiet = now(feed_item(true, 7, &VecDeque::new(), 0));
+            let connecting = now(feed_item(FeedState::Connecting { again: false }, 0, &trend, 0));
+            let busy = now(feed_item(FeedState::Live, 4_821, &trend, 0));
+            let quiet = now(feed_item(FeedState::Live, 7, &VecDeque::new(), 0));
+            // The stream silent: "EDDN quiet" with the line falling to zero.
+            let silent = now(feed_item(FeedState::Quiet { since_unix_ms: 1_800_000_000_000, heard: true }, 0, &trend, 0));
             let room = capsule_room(ui, vec![item(&nexus_data::names::group_digits(widest_count(27_625_680_057, 99_999_999_999))), widest_feed_item(), state()]);
             assert!(busy > connecting + 40.0, "the edge case: connecting {connecting}, busy {busy}");
-            for w in [connecting, busy, quiet] {
+            for w in [connecting, busy, quiet, silent] {
                 assert!(w <= room, "{w} > room {room}");
             }
             // Room for everything else plus the capsule, in a window where the capsule as it is now flips the answer.
@@ -2252,7 +2304,7 @@ mod tests {
             assert_eq!(widest_count(27_625_680_057, 99_999_999_999), 276_256_800_579);
             assert_eq!(widest_count(1_000, 99_999_999_999), 99_999_999_999);
             assert_eq!(widest_count(-5, 99_999), 99_999);
-            let richer = capsule_width(ui, &[item("276,256,800,570"), feed_item(true, 4_821, &trend, 0), state()]);
+            let richer = capsule_width(ui, &[item("276,256,800,570"), feed_item(FeedState::Live, 4_821, &trend, 0), state()]);
             assert!(richer <= room, "{richer} > room {room}");
         });
         out.textures_delta.clear();

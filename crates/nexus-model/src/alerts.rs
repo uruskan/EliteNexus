@@ -80,6 +80,8 @@ pub enum Topic {
     CarrierJump,
     PriceAlert,
     Promotion,
+    /// The whole EDDN stream fell silent, or came back (raised by the app, not the journal).
+    EddnQuiet,
     /// Not raised from the journal (a sample in a screenshot run): follows Speak from priority alone.
     Other,
 }
@@ -144,6 +146,7 @@ pub const TOPICS: &[TopicInfo] = &[
     t(Topic::PriceAlert, "trade.price_alert", K::Trade, "Price alerts", "A market matches one of your price alerts (Market › Price alerts): \u{201c}Tritium sells for 52 thousand credits at Hub, 12 light years away.\u{201d}", (High, High), true),
     t(Topic::CarrierJump, "carrier.jump", K::Carrier, "Carrier jump scheduled", "", (Normal, Normal), false),
     t(Topic::Promotion, "commander.promotion", K::Commander, "Promotion", "A new rank: \u{201c}Congratulations commander. Exploration rank: Pioneer.\u{201d}", (Normal, Normal), true),
+    t(Topic::EddnQuiet, "system.eddn_quiet", K::System, "EDDN goes quiet or comes back", "Nothing at all has come from the live market feed for two minutes (the game's servers or EDDN may be down), and when it starts again: \u{201c}EDDN has gone quiet.\u{201d} \u{201c}EDDN is back.\u{201d}", (Low, Low), true),
 ];
 
 impl Topic {

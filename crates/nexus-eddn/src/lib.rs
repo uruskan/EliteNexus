@@ -8,6 +8,8 @@
 //!   [`EddnStats`] and hands [`nexus_galaxy::Ingest`] items to the database writer (never blocking on I/O).
 //! * Watchdog: no message for 2 minutes (normal traffic is several per second) -> drop the socket and
 //!   reconnect with exponential backoff (5 s -> 60 s).
+//! * A fresh connection that still carries nothing for [`QUIET_AFTER_MS`] is [`FeedState::Quiet`]: the whole stream
+//!   is silent (the game's servers or EDDN itself down; the subscriber can't tell which).
 //!
 //! ```no_run
 //! let rt = tokio::runtime::Runtime::new().unwrap();
@@ -21,7 +23,7 @@ mod decode;
 mod dedupe;
 mod stats;
 
-pub use stats::{EddnStats, EddnStatsSnapshot, Headline};
+pub use stats::{EddnStats, EddnStatsSnapshot, FRESH_SILENT_MS, FeedState, Headline, QUIET_AFTER_MS, feed_state};
 
 use crossbeam_channel::TrySendError;
 use nexus_galaxy::GalaxyDb;
@@ -215,6 +217,7 @@ async fn socket_loop(
             match next {
                 Ok(Ok(msg)) => {
                     received = true;
+                    stats.frame(stats::now_ms());
                     for frame in msg.iter() {
                         match frames.try_send(frame.to_vec()) {
                             Ok(()) => {}
