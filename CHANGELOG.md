@@ -25,7 +25,8 @@ the summary it opens with (the lines before its first group), with a link to the
   The journal never says what a goal asks for, so the page learns it from your hand-ins or asks you to confirm its
   guess. Rewards still waiting and your earlier goals show when you've joined none. Voice and the overlay warn when
   you carry bounties and bonds worth twice your rebuy, when a goal ends within the hour with what it counts still aboard,
-  and when you arrive a jump from a reward still to collect (each with its own switch under Settings › Voice).
+  and when you arrive a jump from a reward still to collect (each with its own switch under Settings › Voice). Ask
+  answers "how is my community goal going?" from the same figures.
 - **Linux: the overlay knows which window is in front on Wayland** (GitHub pull request #36 by fernandofig): with
   Elite Nexus running natively on Wayland, the overlay hides when you switch to another window and comes back when
   the game or Elite Nexus is in front again. It asks XWayland, where the game runs under Proton or Wine; a game
