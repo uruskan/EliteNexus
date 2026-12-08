@@ -61,7 +61,9 @@
 #        With -Page Combat: guide opens How to fight legally, elections Fights near you with Elections
 #        switched on (give Fights near you -Delay 5: a journal's systems reach the galaxy database
 #        after the first query, so a fresh data folder needs a second run).
-#        With -Page Bgs: merits-table shows Merits by day as its table.
+#        With -Page Bgs: merits-table shows Merits by day as its table; faction shows the Faction tab with a
+#        sample faction (faction-more, faction-table, faction-since, faction-7d, faction-war, faction-day1,
+#        faction-small, faction-first: see AGENTS.md; give them -Delay 6 for the scroll).
 #        With -Page Settings: display scrolls to the Display card (Hide explanations, Show closed texts again);
 #        voice scrolls to Voice's Speak these with its first group (Exploration) open.
 #        With -Page Accounts: sync shows every service switched on with sample states (an upload

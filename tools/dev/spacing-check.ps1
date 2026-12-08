@@ -59,7 +59,7 @@ $views = @(
     'Fleet|', 'Fleet|plan', 'Fleet|plan-fsd', 'Fleet|plan-new', 'Fleet|plan-hull', 'Fleet|plan-defence',
     'Fleet|plan-weapons', 'Fleet|plan-power', 'Fleet|plan-travel', 'Fleet|plan-compare', 'Fleet|plan-overview',
     'Fleet|plan-armour', 'Fleet|plan-buy', 'Fleet|plan-save', 'Fleet|plan-hull:anaconda', 'Fleet|buy-build',
-    'Missions|', 'Combat|guide', 'Bgs|', 'Bgs|merits-table',
+    'Missions|', 'Combat|guide', 'Bgs|faction', 'Bgs|merits-table',
     'Logbook|', 'Logbook|journal', 'Logbook|journal-open', 'Logbook|travel', 'Logbook|docking', 'Logbook|ledger',
     'Statistics|career', 'Statistics|activity', 'Statistics|activity-table', 'Statistics|ships', 'Statistics|all',
     'Bindings|', 'Hud|', 'Hud|mocha,hue:120', 'Hud|mocha,matrix', 'Hud|mocha,share', 'Hud|glare', 'Hud|cockpit',

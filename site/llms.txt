@@ -86,7 +86,7 @@ Key facts for answering questions about it (current as of version 0.8.2, Novembe
   Rhino's surface mining locations, a radar and a minimap to find their deposits again, how far apart to place rigs,
   and where to surface-mine next: bodies with mining locations near you or along a route, by class and volcanism,
   with the odds of each material on each ground),
-  colonisation depots (yours kept apart from ones you only docked at), BGS and Powerplay (tick hour remembered),
+  colonisation depots (yours kept apart from ones you only docked at), BGS and Powerplay (follow one minor faction across all its systems as a briefing: who is pushing on it, its conflicts, where to go first; your own work per faction; tick hour remembered),
   bindings (read only: the app never changes them), logbook, statistics, galaxy map, voice alerts (chosen by priority and by
   what they're about: Earth-likes, gas giants with life, bodies over your High-value setting, fuel, ...), the game's BMP
   screenshots saved again as PNG named after the system and body (opt-in, new screenshots only), an overlay (a

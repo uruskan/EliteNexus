@@ -65,6 +65,7 @@ fn system(id: u64, name: &str, pos: [f64; 3]) -> Ingest {
             security: Some("High".into()),
             ..Default::default()
         }),
+        source: Source::Eddn,
     })
 }
 
@@ -1023,6 +1024,7 @@ fn factions_replace_on_newer_info() {
                 ),
                 ..Default::default()
             }),
+            source: Source::Eddn,
         })
     };
     db.ingest(mk(1000, &["One", "Two"]));
@@ -1042,6 +1044,74 @@ fn factions_replace_on_newer_info() {
             .as_deref(),
         Some("Three")
     );
+}
+
+/// A report of system `id`'s factions (name, influence 0..=1) at `ts`, from `source`; it is `id * 10 - 10` ly above
+/// 3, 4, 0 (system 1 is 5 ly from the origin).
+fn factions_report(id: u64, name: &str, ts: i64, source: Source, factions: &[(&str, f64)]) -> Ingest {
+    Ingest::System(SystemUpdate {
+        id64: 100 + id,
+        name: name.into(),
+        pos: Some([3.0, 4.0, id as f64 * 10.0 - 10.0]),
+        timestamp: ts,
+        details: Some(SystemDetails {
+            population: Some(1_000_000),
+            controlling_faction: factions.first().map(|f| f.0.to_string()),
+            factions: Some(factions.iter().map(|&(n, i)| FactionUpdate { name: n.into(), influence: Some(i), ..Default::default() }).collect()),
+            conflicts: Some(Vec::new()),
+            ..Default::default()
+        }),
+        source,
+    })
+}
+
+#[test]
+fn a_followed_faction_keeps_each_tick_days_last_report() {
+    let t = TempDb::new("following");
+    let db = t.db();
+    let now = now();
+    let day = 86_400;
+    // A tick hour half a day from now: a report an hour either side of `now - k days` is in that tick day.
+    let hour = ((now / 3600 + 12) % 24) as u32;
+    let today = tick_day(now, hour);
+    db.follow_factions(vec!["mother gaia".into()], hour);
+    db.ingest_many(vec![
+        factions_report(1, "Near", now - 3 * day, Source::Eddn, &[("Mother Gaia", 0.30), ("Rival", 0.70)]),
+        // Older, the same day: doesn't overwrite it.
+        factions_report(1, "Near", now - 3 * day - 3600, Source::Eddn, &[("Mother Gaia", 0.20), ("Rival", 0.80)]),
+        factions_report(1, "Near", now - 60, Source::Journal, &[("Mother Gaia", 0.35), ("Rival", 0.65)]),
+        // EDDN's copy of the commander's own report.
+        factions_report(1, "Near", now - 60, Source::Eddn, &[("Mother Gaia", 0.35), ("Rival", 0.65)]),
+        // Late, and older than the stored report: still yesterday's.
+        factions_report(1, "Near", now - day, Source::Eddn, &[("Mother Gaia", 0.33), ("Rival", 0.67)]),
+        // A system without a followed faction keeps nothing.
+        factions_report(2, "Other", now - 2 * day, Source::Eddn, &[("Somebody", 1.0)]),
+        factions_report(2, "Other", now - 60, Source::Eddn, &[("Somebody", 1.0)]),
+    ]);
+    db.flush().expect("flush");
+
+    let q = FactionQuery { faction: "Mother Gaia".into(), origin: Some([0.0; 3]), today, days: 7 };
+    let o = db.faction_overview(&q).expect("overview");
+    assert_eq!(o.systems.len(), 1);
+    let near = &o.systems[0];
+    assert_eq!((near.updated_unix, near.own_report, near.distance_ly), (now - 60, true, 5.0), "the commander's own report, though EDDN's copy came after it");
+    let pct = |v: &[Option<f64>]| v.iter().map(|x| x.map(|p| p.round() as i64)).collect::<Vec<_>>();
+    let gaia = near.mine("Mother Gaia").expect("there");
+    assert_eq!(pct(&gaia.history), [Some(35), Some(33), None, Some(30), None, None, None], "today, yesterday, a gap, three days ago");
+    assert_eq!(pct(&near.factions[0].history)[..4], [Some(65), Some(67), None, Some(70)], "every faction of its systems");
+    assert_eq!(o.history_since, Some(today - 3));
+
+    let other = db.faction_overview(&FactionQuery { faction: "Somebody".into(), ..q.clone() }).expect("other");
+    assert_eq!(other.systems.len(), 1, "where it stands is known");
+    assert!(other.systems[0].factions[0].history.iter().all(Option::is_none) && other.history_since.is_none(), "but nothing was kept");
+
+    // Followed from now on: what's stored is kept at once, today's report.
+    db.follow_factions(vec!["Mother Gaia".into(), "Somebody".into()], hour);
+    db.flush().expect("flush");
+    let other = db.faction_overview(&FactionQuery { faction: "Somebody".into(), ..q }).expect("other");
+    assert_eq!(pct(&other.systems[0].factions[0].history)[..3], [Some(100), None, None]);
+    assert_eq!(other.history_since, Some(today));
+    assert_eq!(db.faction_search("some", 5).expect("search"), vec![FactionHit { name: "Somebody".into(), systems: 1, leads: 1 }]);
 }
 
 #[test]

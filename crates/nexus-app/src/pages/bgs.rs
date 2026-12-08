@@ -1,6 +1,8 @@
 //! BGS contributions per system/faction and Powerplay merits (OD Elite Tracker style).
 
 use crate::charts;
+use crate::faction_watch::FactionWatch;
+use crate::pages::bgs_faction;
 use crate::theme::{pal, role, space};
 use crate::widgets::{self, Figure, empty, short_credits};
 use egui::{Color32, Label, Ui};
@@ -22,18 +24,49 @@ pub enum Period {
     All,
 }
 
+/// The page's tabs: the faction you follow across its systems, and what you did yourself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Tab {
+    #[default]
+    Faction,
+    Work,
+}
+
+pub const TABS: [(Tab, &str); 2] = [(Tab::Faction, "Faction"), (Tab::Work, "Your work")];
+
+/// The period the Faction tab compares over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Span {
+    /// From the tick before your last visit to this tab.
+    #[default]
+    Look,
+    One,
+    Three,
+    Seven,
+}
+
 /// The BGS page's choices, kept in settings.json.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BgsPrefs {
     pub period: Period,
-    /// The hour (UTC) of the commander's BGS tick, for "Since last tick".
+    /// The hour (UTC) of the commander's BGS tick, for "Since last tick" and the Faction tab's tick days.
     pub tick_hour_utc: u32,
+    pub tab: Tab,
+    /// The minor faction the Faction tab follows; its history is kept from the day it is set.
+    pub faction: Option<String>,
+    /// Factions whose rise shows on the Faction tab even in a single system.
+    pub rivals: Vec<String>,
+    pub span: Span,
+    /// When the visit before this one began, and when this one did (Unix seconds; 0 = never): "Since you looked"
+    /// compares with the first.
+    pub looked: i64,
+    pub looking: i64,
 }
 
 impl Default for BgsPrefs {
     fn default() -> Self {
-        BgsPrefs { period: Period::SinceTick, tick_hour_utc: 13 }
+        BgsPrefs { period: Period::SinceTick, tick_hour_utc: 13, tab: Tab::Faction, faction: None, rivals: Vec::new(), span: Span::Look, looked: 0, looking: 0 }
     }
 }
 
@@ -49,16 +82,36 @@ const COLUMNS: [BgsKind; 9] = [
     BgsKind::Murder,
 ];
 
-/// `--tab merits-table` (a screenshot run): Merits by day as its table.
-pub fn open_tab(ctx: &egui::Context, name: Option<&str>) {
+/// `--tab merits-table` (a screenshot run): Merits by day as its table. `--tab faction` and its kin: the Faction tab
+/// with a sample faction (see [`bgs_faction::open_tab`]).
+pub fn open_tab(ctx: &egui::Context, name: Option<&str>, st: &mut BgsPrefs) {
     if name == Some("merits-table") {
         charts::set_table_view(ctx, "bgs-merits", true);
+        st.tab = Tab::Work;
+    }
+    if name.is_some_and(|name| bgs_faction::open_tab(ctx, name)) {
+        st.tab = Tab::Faction;
     }
 }
 
-/// Returns true when `st` changed (to be saved).
-pub fn show(ui: &mut Ui, gs: &GameState, st: &mut BgsPrefs) -> bool {
-    let before = *st;
+/// Returns true when `st` changed (to be saved), and what the page asks the app to do.
+pub fn show(ui: &mut Ui, gs: &GameState, st: &mut BgsPrefs, watch: &mut FactionWatch) -> (bool, Option<bgs_faction::Action>) {
+    let before = st.clone();
+    if let Some(tab) = widgets::page_tabs(ui, st.tab, &TABS) {
+        st.tab = tab;
+    }
+    let action = match st.tab {
+        Tab::Faction => bgs_faction::show(ui, gs, st, watch),
+        Tab::Work => {
+            work(ui, gs, st);
+            None
+        }
+    };
+    (*st != before, action)
+}
+
+/// Your work: what you did for which faction, and your Powerplay merits.
+fn work(ui: &mut Ui, gs: &GameState, st: &mut BgsPrefs) {
     let now = Timestamp::now();
     widgets::filter_card(ui, |f| {
         f.field("Period", "", |ui| {
@@ -70,7 +123,6 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut BgsPrefs) -> bool {
             });
         }
     });
-    let changed = *st != before;
     let since = match st.period {
         Period::SinceTick => last_tick(now, st.tick_hour_utc),
         Period::Day => Timestamp(now.0 - 86_400),
@@ -93,13 +145,12 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut BgsPrefs) -> bool {
 
     if summary.is_empty() {
         empty(ui, icon::SCALES, "No BGS activity in this period", "Missions, bounties, bonds, trade and data sales are attributed to the factions they affect, and Powerplay merits to the system you were in.");
-        return changed;
+        return;
     }
     for sys in &summary {
         system_card(ui, sys);
         widgets::page_gap(ui);
     }
-    changed
 }
 
 /// One system: its name with its copy button, the merits you earned there, and what you did for its factions.

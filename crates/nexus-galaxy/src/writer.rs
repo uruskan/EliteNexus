@@ -5,6 +5,7 @@ use crate::GalaxyOptions;
 use crate::bodies;
 use crate::commodities::{CommodityCache, CommodityMeta, fallback_name, normalize_symbol};
 use crate::error::Result;
+use crate::following::{self, Following};
 use crate::index::StationIndex;
 use crate::model::*;
 use crate::names::clean_station_name;
@@ -31,6 +32,9 @@ pub(crate) enum WriterMsg {
     Flush(Sender<()>),
     /// Commit, then `PRAGMA wal_checkpoint(TRUNCATE)`.
     Checkpoint(Sender<()>),
+    /// The minor factions to keep the history of, and the tick hour (UTC) their days start at
+    /// ([`crate::GalaxyDb::follow_factions`]).
+    Follow(Vec<String>, u32),
 }
 
 impl WriterMsg {
@@ -38,7 +42,7 @@ impl WriterMsg {
         match self {
             WriterMsg::Ingest(v, _) => v.len(),
             WriterMsg::Import(b) => b.ops.len(),
-            WriterMsg::Flush(_) | WriterMsg::Checkpoint(_) => 0,
+            WriterMsg::Flush(_) | WriterMsg::Checkpoint(_) | WriterMsg::Follow(..) => 0,
         }
     }
 
@@ -184,6 +188,8 @@ struct Ctx {
     dirty: RefCell<Vec<i64>>,
     /// Price history rows written in the current transaction (added to the shared count after commit).
     history_added: Cell<i64>,
+    /// The followed factions, whose systems' reports are kept by tick day (`following`).
+    following: Following,
 }
 
 #[derive(Default)]
@@ -209,6 +215,7 @@ impl Writer {
                 last_prune: None,
                 dirty: RefCell::new(Vec::new()),
                 history_added: Cell::new(0),
+                following: Following::default(),
             },
         }
     }
@@ -367,6 +374,19 @@ impl Writer {
                         }
                         WriterMsg::Flush(s) => flushers.push(s),
                         WriterMsg::Checkpoint(s) => checkpoints.push(s),
+                        WriterMsg::Follow(names, tick_hour) => {
+                            // A faction not followed before gets what's stored now; the set lives as long as the writer,
+                            // so each start does it again, which changes nothing that's kept already.
+                            for name in self.ctx.following.set(&names, tick_hour) {
+                                match self.ctx.savepoint(&tx, |c| following::backfill(&tx, &c.following, &name)) {
+                                    Ok(n) => tracing::debug!(faction = name, systems = n, "following a faction"),
+                                    Err(e) => {
+                                        outcome.errors += 1;
+                                        tracing::warn!(error = %e, faction = name, "couldn't keep a followed faction's past");
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 match tx.commit() {
@@ -1221,12 +1241,18 @@ impl Ctx {
                 s.timestamp
             ])?;
             if let Some(factions) = &d.factions {
+                // The commander's own report, or EDDN's copy of it (the same time) arriving after it, which mustn't make
+                // it someone else's.
+                let own = s.source == Source::Journal
+                    || tx
+                        .prepare_cached("SELECT 1 FROM system_factions WHERE system_id64 = ?1 AND updated = ?2 AND own = 1")?
+                        .exists(params![id, s.timestamp])?;
                 tx.prepare_cached("DELETE FROM system_factions WHERE system_id64 = ?1")?
                     .execute([id])?;
                 let mut ins = tx.prepare_cached(
                     "INSERT OR REPLACE INTO system_factions (system_id64, faction, influence, state, government, allegiance, \
-                     happiness, active_states, pending_states, recovering_states, updated) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                     happiness, active_states, pending_states, recovering_states, updated, own) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 )?;
                 for f in factions {
                     if f.name.trim().is_empty() {
@@ -1243,13 +1269,21 @@ impl Ctx {
                         json_list(&f.active_states),
                         json_list(&f.pending_states),
                         json_list(&f.recovering_states),
-                        s.timestamp
+                        s.timestamp,
+                        i64::from(own)
                     ])?;
                 }
             }
             if d.factions.is_some() || d.conflicts.is_some() {
                 replace_conflicts(tx, id, d.conflicts.as_deref(), s.timestamp)?;
             }
+        }
+        // A followed faction's systems keep each tick day's last report, an older one than the stored too when its day
+        // has none; any other system keeps nothing (`following`).
+        if let Some(d) = &s.details
+            && let Some(factions) = &d.factions
+        {
+            following::keep_report(tx, &self.following, id, s.timestamp, s.source == Source::Journal, factions, d.conflicts.as_deref())?;
         }
         Ok(changed)
     }
@@ -1398,6 +1432,7 @@ impl Ctx {
                 pos: f.pos,
                 timestamp: f.timestamp,
                 details: None,
+                source: Source::Spansh,
             },
         )?;
         let id = f.system_id64 as i64;
@@ -1457,6 +1492,12 @@ impl Ctx {
         }
         if pruned > 0 {
             tracing::info!(rows = pruned, "pruned old price history");
+        }
+        // The followed factions' past: a few thousand rows a month, so in one go.
+        match following::prune(conn, &self.following) {
+            Ok(0) => {}
+            Ok(n) => tracing::info!(rows = n, "pruned old faction history"),
+            Err(e) => tracing::warn!(error = %e, "faction history pruning failed"),
         }
     }
 }

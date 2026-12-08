@@ -476,6 +476,7 @@ fn system_record(rec: DumpRecord, known: &FxHashSet<String>, out: &mut Parsed) {
         pos: rec.coords.as_ref().and_then(Coords::pos),
         timestamp: ts,
         details,
+        source: Source::Spansh,
     })));
 
     let mut seen_hint: FxHashSet<String> = FxHashSet::default();

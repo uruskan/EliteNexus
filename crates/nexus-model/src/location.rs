@@ -17,6 +17,8 @@ pub struct FactionSummary {
     pub active_states: Vec<String>,
     pub pending_states: Vec<String>,
     pub recovering_states: Vec<String>,
+    /// The commander's squadron supports this faction (the journal's `SquadronFaction`).
+    pub squadron: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -62,6 +64,7 @@ impl SystemInfo {
                     active_states: f.active_states.iter().map(|s| s.state.clone()).collect(),
                     pending_states: f.pending_states.iter().map(|s| s.state.clone()).collect(),
                     recovering_states: f.recovering_states.iter().map(|s| s.state.clone()).collect(),
+                    squadron: f.squadron_faction.unwrap_or(false),
                 })
                 .collect(),
             powers: a.powers.clone(),

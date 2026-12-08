@@ -119,6 +119,9 @@ pub struct SystemUpdate {
     pub timestamp: i64,
     /// `None` = position/name only (e.g. from `Docked`), existing state is left alone.
     pub details: Option<SystemDetails>,
+    /// Where the report came from: the commander's own journal marks the stored factions as theirs
+    /// ([`crate::faction::FactionSystem::own_report`]).
+    pub source: Source,
 }
 
 /// State of a system (from `FSDJump` / `Location` / `CarrierJump` or a dump).
