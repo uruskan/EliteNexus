@@ -855,18 +855,18 @@ fn unsold(ui: &mut Ui, bio: &ExoBio, confirm: &mut bool) -> Option<Timestamp> {
             widgets::callout(ui, Tone::Warn, &lead, detail, "");
         }
         widgets::block_gap(ui);
-        // The payouts in a column as wide as the widest, so the "×5" before them line up too.
-        let value_w = bio.unsold.iter().map(|r| ui.painter().layout_no_wrap(short_credits(r.expected_payout()), VALUE.font(), pal::TEXT).size().x).fold(0.0, f32::max);
+        let value_w = payout_width(ui, &bio.unsold);
         // A long list scrolls inside the card, so the card beside it keeps its height and the biological signals below
-        // stay in reach (GitHub discussion #21).
-        widgets::capped_list(ui, "exobio-unsold", UNSOLD_LIST_HEIGHT, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            for (i, r) in bio.unsold.iter().rev().enumerate() {
-                if i > 0 {
-                    widgets::hairline(ui);
-                }
-                unsold_row(ui, r, value_w);
+        // stay in reach (GitHub discussion #21); only the samples in view are laid out (a list can hold a thousand).
+        let newest_first: Vec<&BioRecord> = bio.unsold.iter().rev().collect();
+        let key = |r: &&BioRecord| egui::Id::new((r.ts.0, &r.species_symbol, &r.species, r.system_address, r.body_id)).value();
+        let line = |r: Role| ui.ctx().fonts_mut(|f| f.row_height(&r.font()));
+        let guess = 2.0 * UNSOLD_PAD + line(NAME) + line(role::SECONDARY);
+        widgets::capped_virtual_list(ui, "exobio-unsold", UNSOLD_LIST_HEIGHT, &newest_first, key, |_| guess, |ui, i, r| {
+            if i > 0 {
+                widgets::hairline(ui);
             }
+            unsold_row(ui, r, value_w);
         });
         widgets::block_gap(ui);
         widgets::card_bottom(ui, |ui| {
@@ -907,6 +907,20 @@ fn unsold(ui: &mut Ui, bio: &ExoBio, confirm: &mut bool) -> Option<Timestamp> {
 
 /// Space above and below a sample on the unsold list.
 const UNSOLD_PAD: f32 = 8.0;
+
+/// How wide the unsold list's payout column is: as wide as the widest payout, so the "×5" before them line up too.
+/// Measured again only when the payouts change, not every frame (a list can hold a thousand).
+fn payout_width(ui: &Ui, unsold: &[BioRecord]) -> f32 {
+    let payouts: Vec<i64> = unsold.iter().map(BioRecord::expected_payout).collect();
+    let store = egui::Id::new("exobio-payout-width");
+    let these = egui::Id::new((&payouts, ui.ctx().pixels_per_point().to_bits()));
+    if let Some((_, w)) = ui.data(|d| d.get_temp::<(egui::Id, f32)>(store)).filter(|(of, _)| *of == these) {
+        return w;
+    }
+    let w = payouts.iter().map(|p| ui.painter().layout_no_wrap(short_credits(*p), VALUE.font(), pal::TEXT).size().x).fold(0.0, f32::max);
+    ui.data_mut(|d| d.insert_temp(store, (these, w)));
+    w
+}
 
 /// A sample on the unsold list: its species over the body it came from, and what it should pay at the right (in a
 /// column `value_w` wide), after "×5" when the first-logged bonus is expected.
