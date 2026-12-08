@@ -35,6 +35,9 @@ pub struct EddnStats {
     last_frame_unix_ms: AtomicI64,
     /// When the current (or last) connection was made; 0 = never.
     connected_unix_ms: AtomicI64,
+    /// Connections in a row the watchdog ended for silence, each made at once: cleared by a frame, a connection that
+    /// failed or a receive error. At 1 or more the silence has outlasted a fresh connection already.
+    silent_drops: AtomicU64,
     headline_capacity: usize,
     inner: Mutex<Inner>,
 }
@@ -84,13 +87,14 @@ pub struct EddnStatsSnapshot {
 /// been. What it rests on: normal traffic is about 8.5 messages a second (docs/research/eddn.md, "Volume"), so even a
 /// quiet night hour sends hundreds a minute and two minutes without a single frame doesn't happen while the game and
 /// EDDN are up; a merely slow minute is never this. The subscriber's watchdog drops a socket silent for 120 s and
-/// connects again (`EddnConfig::watchdog`); quiet needs a connection made after the last frame and silent for
-/// [`FRESH_SILENT_MS`], so in practice it shows about 135 s into a silence (watchdog, 5 s first backoff, 10 s).
+/// connects again (`EddnConfig::watchdog`); quiet needs a connection made after the last frame (see [`feed_state`]),
+/// so in practice it shows about 125 s into a silence (the watchdog, then its 5 s first backoff).
 pub const QUIET_AFTER_MS: i64 = 120_000;
 
-/// How long a fresh connection must carry nothing before a silence counts as quiet. Without it, the moment a dropped
-/// connection comes back after a long outage of this PC's own network would read as quiet before the relay's first
-/// message arrived. At about 8.5 messages a second, 10 s of nothing on a connection the relay accepted is no accident.
+/// How long a fresh connection must carry nothing before a silence counts as quiet, unless the watchdog already ended
+/// one for silence. Without it, the moment a dropped connection comes back after a long outage of this PC's own
+/// network would read as quiet before the relay's first message arrived. At about 8.5 messages a second, 10 s of
+/// nothing on a connection the relay accepted is no accident.
 pub const FRESH_SILENT_MS: i64 = 10_000;
 
 /// What the feed is doing, for the toolbar: connecting, live, or connected and silent.
@@ -106,18 +110,35 @@ pub enum FeedState {
     Quiet { since_unix_ms: i64, heard: bool },
 }
 
-/// [`FeedState`] from the counters, at `now_ms` (0 stands for "never" in the times).
+/// What [`feed_state`] decides from (times in unix ms, 0 = never).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Counters {
+    pub connected: bool,
+    /// Successful connections so far.
+    pub connects: u64,
+    /// When the current (or last) connection was made.
+    pub connected_ms: i64,
+    /// Connections in a row the watchdog ended for silence, each reconnected at once (none failed in between).
+    pub silent_drops: u64,
+    pub last_frame_ms: i64,
+    /// When the subscriber started listening.
+    pub started_ms: i64,
+}
+
+/// [`FeedState`] from the counters, at `now_ms`.
 ///
-/// Quiet only on a connection made after the last frame and silent for [`FRESH_SILENT_MS`] itself: a socket that went
-/// silent while open could be stale (this PC's network dropped, it woke from sleep), and that isn't the stream going
-/// silent. A fresh connection that the relay accepted and that still carries nothing is.
-pub fn feed_state(connected: bool, connects: u64, connected_ms: i64, last_frame_ms: i64, started_ms: i64, now_ms: i64) -> FeedState {
-    if !connected {
-        return FeedState::Connecting { again: connects > 0 };
+/// Quiet only on a connection made after the last frame: a socket that went silent while open could be stale (this
+/// PC's network dropped, it woke from sleep), and that isn't the stream going silent. A fresh connection that the relay
+/// accepted and that still carries nothing is, once it has had [`FRESH_SILENT_MS`] to carry something, or at once when
+/// the silence already outlasted a fresh connection (the watchdog ended one for silence and connecting again worked).
+pub fn feed_state(c: Counters, now_ms: i64) -> FeedState {
+    if !c.connected {
+        return FeedState::Connecting { again: c.connects > 0 };
     }
-    let heard = last_frame_ms > 0;
-    let since = if heard { last_frame_ms } else { started_ms };
-    if connected_ms > last_frame_ms && now_ms - connected_ms >= FRESH_SILENT_MS && now_ms - since >= QUIET_AFTER_MS {
+    let heard = c.last_frame_ms > 0;
+    let since = if heard { c.last_frame_ms } else { c.started_ms };
+    let proven = c.silent_drops > 0 || now_ms - c.connected_ms >= FRESH_SILENT_MS;
+    if c.connected_ms > c.last_frame_ms && proven && now_ms - since >= QUIET_AFTER_MS {
         FeedState::Quiet { since_unix_ms: since, heard }
     } else {
         FeedState::Live
@@ -147,6 +168,7 @@ impl EddnStats {
             last_message_unix_ms: AtomicI64::new(0),
             last_frame_unix_ms: AtomicI64::new(0),
             connected_unix_ms: AtomicI64::new(0),
+            silent_drops: AtomicU64::new(0),
             headline_capacity: headline_capacity.max(1),
             inner: Mutex::new(Inner::default()),
         }
@@ -163,13 +185,21 @@ impl EddnStats {
 
     pub fn feed_at(&self, now_ms: i64) -> FeedState {
         feed_state(
-            self.is_connected(),
-            self.connects.load(Ordering::Relaxed),
-            self.connected_unix_ms.load(Ordering::Relaxed),
-            self.last_frame_unix_ms.load(Ordering::Relaxed),
-            self.started_unix_ms,
+            Counters {
+                connected: self.is_connected(),
+                connects: self.connects.load(Ordering::Relaxed),
+                connected_ms: self.connected_unix_ms.load(Ordering::Relaxed),
+                silent_drops: self.silent_drops.load(Ordering::Relaxed),
+                last_frame_ms: self.last_frame_unix_ms.load(Ordering::Relaxed),
+                started_ms: self.started_unix_ms,
+            },
             now_ms,
         )
+    }
+
+    /// When the socket last received anything (unix ms; 0 = never).
+    pub fn last_frame_unix_ms(&self) -> i64 {
+        self.last_frame_unix_ms.load(Ordering::Relaxed)
     }
 
     pub fn total_messages(&self) -> u64 {
@@ -276,6 +306,17 @@ impl EddnStats {
     /// The socket received a frame, whatever it holds: what the watchdog and [`FeedState::Quiet`] go by.
     pub(crate) fn frame(&self, at_ms: i64) {
         self.last_frame_unix_ms.store(at_ms, Ordering::Relaxed);
+        self.silent_drops.store(0, Ordering::Relaxed);
+    }
+
+    /// The watchdog ended a connection that had carried nothing for its whole timeout.
+    pub(crate) fn silent_drop(&self) {
+        self.silent_drops.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// A connection failed or broke: what comes next proves nothing about the stream until it has had its moment.
+    pub(crate) fn broken(&self) {
+        self.silent_drops.store(0, Ordering::Relaxed);
     }
 
     /// One accepted message of `schema`.
@@ -337,37 +378,65 @@ mod tests {
 
     const T0: i64 = 1_800_000_000_000;
 
+    /// Connected at `connected_ms`, the last frame at `last_frame_ms`, listening since T0.
+    fn up(connected_ms: i64, last_frame_ms: i64, silent_drops: u64) -> Counters {
+        Counters { connected: true, connects: 1 + silent_drops, connected_ms, silent_drops, last_frame_ms, started_ms: T0 }
+    }
+
     #[test]
     fn quiet_only_after_the_threshold() {
         // Connected at T0 + 1 s, nothing ever arrived: silence counts from when listening started.
-        let at = |now| feed_state(true, 1, T0 + 1_000, 0, T0, now);
+        let at = |now| feed_state(up(T0 + 1_000, 0, 0), now);
         assert_eq!(at(T0 + 60_000), FeedState::Live, "a slow or empty minute isn't quiet");
         assert_eq!(at(T0 + QUIET_AFTER_MS - 1), FeedState::Live);
         assert_eq!(at(T0 + QUIET_AFTER_MS), FeedState::Quiet { since_unix_ms: T0, heard: false });
-        // Heard at T0 + 10 s, then the watchdog's reconnection at + 135 s and still silent.
-        let at = |now| feed_state(true, 2, T0 + 135_000, T0 + 10_000, T0, now);
-        assert_eq!(at(T0 + 10_000 + QUIET_AFTER_MS - 1), FeedState::Live);
-        assert_eq!(at(T0 + 135_000 + FRESH_SILENT_MS - 1), FeedState::Live, "the fresh connection gets its moment first");
-        assert_eq!(at(T0 + 135_000 + FRESH_SILENT_MS), FeedState::Quiet { since_unix_ms: T0 + 10_000, heard: true });
+        // Heard at T0 + 10 s; the watchdog ended that connection at + 130 s and connected again at + 135 s.
+        let at = |now| feed_state(up(T0 + 135_000, T0 + 10_000, 1), now);
+        assert_eq!(at(T0 + 135_000), FeedState::Quiet { since_unix_ms: T0 + 10_000, heard: true });
+    }
+
+    /// A silence that lasts: the watchdog ends a connection every two minutes and connects again at once. From the
+    /// first quiet on, it never reads as live, before or after each reconnection.
+    #[test]
+    fn a_long_silence_stays_quiet_through_the_watchdog() {
+        let last = T0 + 10_000;
+        let mut drops = 0;
+        let mut connected = T0;
+        for _ in 0..3 {
+            // The watchdog: 120 s after the last frame or connection, then 5 s of backoff.
+            let dropped = connected.max(last) + 120_000;
+            drops += 1;
+            let between = Counters { connected: false, ..up(connected, last, drops) };
+            assert!(matches!(feed_state(between, dropped + 1_000), FeedState::Connecting { again: true }));
+            connected = dropped + 5_000;
+            for now in [connected, connected + 1, connected + FRESH_SILENT_MS / 2, connected + 119_000] {
+                assert_eq!(feed_state(up(connected, last, drops), now), FeedState::Quiet { since_unix_ms: last, heard: true }, "at {}", now - T0);
+            }
+        }
     }
 
     #[test]
     fn coming_back_after_an_outage_is_not_quiet_at_once() {
-        // This PC was offline ten minutes; the connection is back a second ago and nothing has arrived yet.
-        assert_eq!(feed_state(true, 2, T0 + 600_000, T0, T0, T0 + 601_000), FeedState::Live);
+        // This PC was offline ten minutes (connections failed, which clears the watchdog's count); the connection is
+        // back a second ago and nothing has arrived yet.
+        let c = up(T0 + 600_000, T0, 0);
+        assert_eq!(feed_state(c, T0 + 601_000), FeedState::Live);
+        assert_eq!(feed_state(c, T0 + 600_000 + FRESH_SILENT_MS - 1), FeedState::Live, "the fresh connection gets its moment");
+        assert_eq!(feed_state(c, T0 + 600_000 + FRESH_SILENT_MS), FeedState::Quiet { since_unix_ms: T0, heard: true });
     }
 
     #[test]
     fn a_connection_older_than_the_last_frame_is_never_quiet() {
         // The socket that last carried something: silent for 3 minutes, but it may be stale (the watchdog decides).
-        assert_eq!(feed_state(true, 1, T0, T0 + 5_000, T0, T0 + 185_000), FeedState::Live);
+        assert_eq!(feed_state(up(T0, T0 + 5_000, 0), T0 + 185_000), FeedState::Live);
     }
 
     #[test]
     fn never_quiet_while_disconnected() {
         // Silent for ten minutes, but between connections: connecting, again or for the first time.
-        assert_eq!(feed_state(false, 3, T0 + 1_000, 0, T0, T0 + 600_000), FeedState::Connecting { again: true });
-        assert_eq!(feed_state(false, 0, 0, 0, T0, T0 + 600_000), FeedState::Connecting { again: false });
+        let gone = Counters { connected: false, connects: 3, connected_ms: T0 + 1_000, silent_drops: 2, last_frame_ms: 0, started_ms: T0 };
+        assert_eq!(feed_state(gone, T0 + 600_000), FeedState::Connecting { again: true });
+        assert_eq!(feed_state(Counters { started_ms: T0, ..Default::default() }, T0 + 600_000), FeedState::Connecting { again: false });
     }
 
     #[test]
@@ -376,8 +445,10 @@ mod tests {
         let start = s.started_unix_ms;
         s.set_connected_at(true, start + 1_000);
         assert!(matches!(s.feed_at(start + QUIET_AFTER_MS + 1_000), FeedState::Quiet { heard: false, .. }));
+        s.silent_drop();
         s.frame(start + QUIET_AFTER_MS + 2_000);
         assert_eq!(s.feed_at(start + QUIET_AFTER_MS + 3_000), FeedState::Live);
+        assert_eq!(s.silent_drops.load(Ordering::Relaxed), 0, "a frame clears the watchdog's count");
         // The subscriber stopped (the feed switched off): never quiet, however long since.
         s.set_connected(false);
         assert!(matches!(s.feed_at(start + 10 * QUIET_AFTER_MS), FeedState::Connecting { .. }));

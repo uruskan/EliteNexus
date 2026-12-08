@@ -544,7 +544,7 @@ impl NexusApp {
         // The EDDN stream going silent and coming back: once each per silence. Never in a screenshot run.
         if self.shot.is_none() {
             let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
-            incoming.extend(self.eddn_quiet.step(self.market.feed_state().map(|f| f.0), now_ms));
+            incoming.extend(self.eddn_quiet.step(self.market.feed_state().map(|f| f.0), self.market.feed_last_frame(), now_ms));
         }
         for a in incoming {
             if !self.overrides.mute && self.settings.speaks(&a)

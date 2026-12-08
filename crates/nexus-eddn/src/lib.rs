@@ -23,7 +23,7 @@ mod decode;
 mod dedupe;
 mod stats;
 
-pub use stats::{EddnStats, EddnStatsSnapshot, FRESH_SILENT_MS, FeedState, Headline, QUIET_AFTER_MS, feed_state};
+pub use stats::{Counters, EddnStats, EddnStatsSnapshot, FRESH_SILENT_MS, FeedState, Headline, QUIET_AFTER_MS, feed_state};
 
 use crossbeam_channel::TrySendError;
 use nexus_galaxy::GalaxyDb;
@@ -187,6 +187,7 @@ async fn socket_loop(
             Ok(Err(e)) => {
                 tracing::warn!(error = %e, retry_in = ?backoff, "EDDN connect failed");
                 stats.set_error(format!("connect: {e}"));
+                stats.broken();
                 if sleep_or_stop(backoff, &mut stop).await {
                     break;
                 }
@@ -196,6 +197,7 @@ async fn socket_loop(
             Err(_) => {
                 tracing::warn!(retry_in = ?backoff, "EDDN connect timed out");
                 stats.set_error("connect: timed out");
+                stats.broken();
                 if sleep_or_stop(backoff, &mut stop).await {
                     break;
                 }
@@ -232,11 +234,13 @@ async fn socket_loop(
                 Ok(Err(e)) => {
                     tracing::warn!(error = %e, "EDDN receive failed; reconnecting");
                     stats.set_error(format!("receive: {e}"));
+                    stats.broken();
                     break;
                 }
                 Err(_) => {
                     tracing::warn!(after = ?cfg.watchdog, "no EDDN traffic; reconnecting");
                     stats.set_error("watchdog: no traffic");
+                    stats.silent_drop();
                     break;
                 }
             }

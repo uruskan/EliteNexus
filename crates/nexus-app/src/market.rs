@@ -140,6 +140,11 @@ impl MarketService {
         Some((s.feed(), s.messages_per_minute()))
     }
 
+    /// When the feed's socket last received anything (unix ms; 0 = never or the feed is off).
+    pub fn feed_last_frame(&self) -> i64 {
+        self.eddn.as_ref().map_or(0, |e| e.stats().last_frame_unix_ms())
+    }
+
     /// (connected, "N msgs/min · …") while the feed is on. "Updates stored" are those that changed the database:
     /// most scanned bodies aren't kept, and a market report older than the stored one isn't either.
     pub fn feed_summary(&self) -> Option<(bool, String)> {
@@ -279,23 +284,28 @@ pub struct QuietWatch {
 }
 
 impl QuietWatch {
-    /// `feed`: the feed's state, `None` while it's switched off. `now_ms`: unix ms.
-    pub fn step(&mut self, feed: Option<FeedState>, now_ms: i64) -> Option<Alert> {
-        match feed {
-            None => {
+    /// `feed`: the feed's state, `None` while it's switched off. `last_frame_ms`: when the socket last received anything
+    /// (0 = never). Times in unix ms.
+    pub fn step(&mut self, feed: Option<FeedState>, last_frame_ms: i64, now_ms: i64) -> Option<Alert> {
+        let Some(feed) = feed else {
+            self.since = None;
+            return None;
+        };
+        if let FeedState::Quiet { since_unix_ms, heard } = feed {
+            if self.since == Some(since_unix_ms) {
+                return None;
+            }
+            self.since = Some(since_unix_ms);
+            return Some(quiet_alert(since_unix_ms, heard, now_ms));
+        }
+        // Back only when something arrived after the silence began: never on a state that merely isn't quiet for a
+        // moment (connecting between the watchdog's tries, say).
+        match self.since {
+            Some(since) if last_frame_ms > since => {
                 self.since = None;
-                None
+                Some(back_alert(since, now_ms))
             }
-            Some(FeedState::Quiet { since_unix_ms, heard }) => {
-                if self.since == Some(since_unix_ms) {
-                    return None;
-                }
-                self.since = Some(since_unix_ms);
-                Some(quiet_alert(since_unix_ms, heard, now_ms))
-            }
-            // Only a frame turns a quiet feed live again (see `nexus_eddn::feed_state`).
-            Some(FeedState::Live) => self.since.take().map(|since| back_alert(since, now_ms)),
-            Some(FeedState::Connecting { .. }) => None,
+            _ => None,
         }
     }
 }
@@ -531,23 +541,26 @@ mod tests {
     fn eddn_quiet_alerts_once_per_silence() {
         const T: i64 = 1_800_000_000_000;
         let quiet = Some(FeedState::Quiet { since_unix_ms: T, heard: true });
+        let live = Some(FeedState::Live);
         let mut w = QuietWatch::default();
-        assert!(w.step(Some(FeedState::Live), T).is_none(), "live and never quiet: nothing to say");
-        let first = w.step(quiet, T + 130_000).expect("goes quiet");
+        assert!(w.step(live, T, T).is_none(), "live and never quiet: nothing to say");
+        let first = w.step(quiet, T, T + 130_000).expect("goes quiet");
         assert_eq!(first.title, "EDDN quiet");
         assert!(first.detail.contains("maintenance") && first.detail.contains("can't tell"), "{}", first.detail);
-        assert!(w.step(quiet, T + 131_000).is_none());
-        // The watchdog drops the silent socket and connects again: the same silence.
-        assert!(w.step(Some(FeedState::Connecting { again: true }), T + 250_000).is_none());
-        assert!(w.step(quiet, T + 260_000).is_none());
-        let back = w.step(Some(FeedState::Live), T + 600_000).expect("comes back");
+        assert!(w.step(quiet, T, T + 131_000).is_none());
+        // The watchdog drops the silent socket and connects again, and the state isn't quiet for a moment (connecting,
+        // or live on a connection still having its moment): the same silence, nothing arrived.
+        assert!(w.step(Some(FeedState::Connecting { again: true }), T, T + 250_000).is_none());
+        assert!(w.step(live, T, T + 255_000).is_none());
+        assert!(w.step(quiet, T, T + 265_000).is_none());
+        let back = w.step(live, T + 600_000, T + 600_000).expect("comes back with a frame");
         assert_eq!(back.title, "EDDN is back");
         assert!(back.detail.contains("10 min"), "{}", back.detail);
-        assert!(w.step(Some(FeedState::Live), T + 601_000).is_none());
+        assert!(w.step(live, T + 601_000, T + 601_000).is_none());
         // A new silence alerts again; switching the feed off ends it without a word.
-        assert!(w.step(Some(FeedState::Quiet { since_unix_ms: T + 700_000, heard: true }), T + 830_000).is_some());
-        assert!(w.step(None, T + 840_000).is_none());
-        assert!(w.step(Some(FeedState::Live), T + 900_000).is_none(), "switched off and on: no \"back\"");
+        assert!(w.step(Some(FeedState::Quiet { since_unix_ms: T + 700_000, heard: true }), T + 700_000, T + 830_000).is_some());
+        assert!(w.step(None, 0, T + 840_000).is_none());
+        assert!(w.step(live, T + 900_000, T + 900_000).is_none(), "switched off and on: no \"back\"");
     }
 
     #[test]
