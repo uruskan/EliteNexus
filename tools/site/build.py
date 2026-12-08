@@ -13,7 +13,20 @@ BASE = 'https://uruskan.github.io/EliteNexus/'
 REPO = 'https://github.com/uruskan/EliteNexus'
 DOWNLOAD = REPO + '/releases/latest'
 SPONSOR = 'https://github.com/sponsors/uruskan'
-VERSION = re.search(r'^version = "([^"]+)"', (ROOT / 'Cargo.toml').read_text(encoding='utf-8'), re.M).group(1)
+def stable_version():
+    """The last stable release, which the site always names: Cargo.toml's version, or, while main holds a pre-release
+    such as 0.9.0-beta.4, the newest `## [x.y.z]` heading in CHANGELOG.md without a pre-release part."""
+    version = re.search(r'^version = "([^"]+)"', (ROOT / 'Cargo.toml').read_text(encoding='utf-8'), re.M).group(1)
+    if '-' not in version:
+        return version
+    changelog = (ROOT / 'CHANGELOG.md').read_text(encoding='utf-8')
+    found = re.search(r'^## \[(\d+\.\d+\.\d+)\]', changelog, re.M)
+    if found is None:
+        raise SystemExit(f'Cargo.toml holds the pre-release {version} and CHANGELOG.md names no stable release')
+    return found.group(1)
+
+
+VERSION = stable_version()
 # What the app does, for the SoftwareApplication schema that search engines and AI assistants read.
 FEATURES = [
     'Live market data from EDDN: commodity search, up to eight stations side by side, sell-my-cargo, trade routes for any cargo space, a shopping trip for several goods, pinned orders, a run planner and price alerts',

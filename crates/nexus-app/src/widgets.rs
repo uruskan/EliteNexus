@@ -1251,7 +1251,6 @@ fn closable_banner(ui: &mut Ui, key: &str, title: &str, detail: &str, gap: f32, 
 /// the caller keeps showing it (the work runs) a small sign stays in its place, its words in full in a tooltip and a
 /// click bringing the banner back; once the caller stops showing it, nothing is left. Closed stays closed across starts,
 /// as [`info_banner`].
-#[allow(dead_code)] // No work on main needs it yet; the price index's banner will (the kit shows it).
 pub fn progress_banner(ui: &mut Ui, key: &str, title: &str, detail: &str) {
     progress_impl(ui, key, title, detail, None, Sign::Working);
 }
