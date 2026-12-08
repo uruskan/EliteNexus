@@ -6,6 +6,12 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+### Changed
+
+- **Find commodity says what "100+" means, and lists more on request.** Each list holds the first 100 markets in its
+  order, a cap that keeps the page quick; the Show choice's tooltip now says so, and **Show 100 more** under a full
+  list adds the next 100, as often as you like. The counts and the line under the filters name the number listed.
+
 ## [0.9.0-beta.4] - 2026-12-06
 
 **Two things that missed beta 3.** Fleet › Plan a loadout is now a map of the ship, and Find commodity's summary and
