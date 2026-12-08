@@ -240,36 +240,62 @@ fn activity(ui: &mut Ui, gs: &GameState, st: &mut LogbookUi) {
         nothing_matches(ui, &format!("No line of the Activity has {}. Every event searches the whole of your journals.", quoted(&st.filter)));
         return;
     }
+    let lines = activity_lines(&rows);
     list_card(ui, |ui| {
         let height = ui.available_height();
-        widgets::capped_list(ui, "logbook-activity", height, |ui| {
-            // Each row is at least 52 high with its hairline on top: no space between them.
-            ui.spacing_mut().item_spacing.y = 0.0;
-            let now = Timestamp::now();
-            let mut days = LocalDays::default();
-            let today = days.day(now);
-            let year = now.to_local_string("%Y");
-            let mut last = None;
-            for f in rows {
-                let day = days.day(f.ts);
-                if last != Some(day) {
-                    if last.is_some() {
-                        ui.add_space(space::S12);
-                    }
-                    let name = match today - day {
-                        0 => "Today".to_string(),
-                        1 => "Yesterday".to_string(),
-                        _ if LocalDays::label(day, "%Y") == year => LocalDays::label(day, "%A %-d %B"),
-                        _ => LocalDays::label(day, "%A %-d %B %Y"),
-                    };
-                    ui.label(role::LABEL.text(name));
-                    ui.add_space(space::S8);
+        // Only the lines in view are laid out: the feed keeps hundreds. Each row is at least 52 high with its hairline on
+        // top: no space between them.
+        let key = |l: &ActivityLine| match l {
+            ActivityLine::Day { name, first } => egui::Id::new(("day", name, first)).value(),
+            ActivityLine::Feed(f) => egui::Id::new((f.ts.0, &f.event, &f.text)).value(),
+        };
+        let guess = |l: &ActivityLine| match l {
+            ActivityLine::Day { first, .. } => (if *first { 0.0 } else { space::S12 }) + role::LABEL.line + space::S8,
+            ActivityLine::Feed(_) => 52.0,
+        };
+        widgets::capped_virtual_list(ui, "logbook-activity", height, &lines, key, guess, |ui, _, line| match line {
+            ActivityLine::Day { name, first } => {
+                if !first {
+                    ui.add_space(space::S12);
                 }
-                last = Some(day);
-                feed_row(ui, f);
+                ui.label(role::LABEL.text(name.as_str()));
+                ui.add_space(space::S8);
             }
+            ActivityLine::Feed(f) => feed_row(ui, f),
         });
     });
+}
+
+/// A line of Logbook › Activity: the name of a day over its rows, or a row.
+enum ActivityLine<'a> {
+    /// "Today", "Monday 3 March"; the first is at the list's top, with no space over it.
+    Day { name: String, first: bool },
+    Feed(&'a FeedItem),
+}
+
+/// `rows`, newest first, with the name of each day over its rows.
+fn activity_lines<'a>(rows: &[&'a FeedItem]) -> Vec<ActivityLine<'a>> {
+    let now = Timestamp::now();
+    let mut days = LocalDays::default();
+    let today = days.day(now);
+    let year = now.to_local_string("%Y");
+    let mut lines = Vec::with_capacity(rows.len() + 16);
+    let mut last = None;
+    for f in rows {
+        let day = days.day(f.ts);
+        if last != Some(day) {
+            let name = match today - day {
+                0 => "Today".to_string(),
+                1 => "Yesterday".to_string(),
+                _ if LocalDays::label(day, "%Y") == year => LocalDays::label(day, "%A %-d %B"),
+                _ => LocalDays::label(day, "%A %-d %B %Y"),
+            };
+            lines.push(ActivityLine::Day { name, first: last.is_none() });
+            last = Some(day);
+        }
+        lines.push(ActivityLine::Feed(f));
+    }
+    lines
 }
 
 /// One line of the feed as the Dashboard draws it; a hover over the time gives the whole date and the journal event.

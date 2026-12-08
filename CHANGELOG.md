@@ -6,6 +6,11 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+### Fixed
+
+- **Long lists scroll smoothly again** (reported by NetworX on the Frontier Forums). Logbook › Activity lays out only
+  the lines in view, as it did before 0.9.0: every frame laid out all of them, up to 300.
+
 ## [0.9.0-beta.5] - 2026-12-09
 
 **Four new things to try, and uploads that keep two commanders apart.** All of it is new since beta 4 and little of
