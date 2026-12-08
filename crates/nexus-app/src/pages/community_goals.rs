@@ -71,6 +71,9 @@ pub struct CgUi {
     /// A screenshot's sample state: its model and the "now" it was made for.
     sample: Option<(Model, Timestamp)>,
     lk: LookSlot,
+    /// Goals the ending alert was raised for, and when the clock was last looked at.
+    ending_said: std::collections::BTreeSet<u64>,
+    ending_checked: Option<std::time::Instant>,
 }
 
 /// The market database's look at the goal shown.
@@ -86,6 +89,15 @@ impl CgUi {
     pub fn new(tab: Option<&str>, shot: bool) -> Self {
         let sample = tab.filter(|t| shot && sample::STATES.contains(t)).map(|t| sample_model(t, Timestamp::now()));
         CgUi { sample, ..Default::default() }
+    }
+
+    /// The ending alerts due now (see [`ending_alerts`]), looked for every 15 seconds.
+    pub fn ending(&mut self, model: &Model, prefs: &CgPrefs) -> Vec<nexus_model::Alert> {
+        if self.ending_checked.is_some_and(|t| t.elapsed().as_secs() < 15) {
+            return Vec::new();
+        }
+        self.ending_checked = Some(std::time::Instant::now());
+        model.active().map(|gs| ending_alerts(gs, prefs, Timestamp::now(), &mut self.ending_said)).unwrap_or_default()
     }
 }
 
@@ -104,7 +116,7 @@ pub fn sample_model(name: &str, now: Timestamp) -> (Model, Timestamp) {
 
 /// The page: true in `.0` when `prefs` changed.
 pub fn show(ui: &mut Ui, real: &GameState, db: Option<&GalaxyDb>, st: &mut CgUi, prefs: &mut CgPrefs, pins: &[Pin]) -> (bool, Option<CgAction>) {
-    let CgUi { sample: sampled, lk } = st;
+    let CgUi { sample: sampled, lk, .. } = st;
     lk.look.tick();
     let before = prefs.clone();
     let (gs, now) = match &*sampled {
@@ -279,6 +291,46 @@ fn ly_from_here(gs: &GameState, system: &str) -> Option<f64> {
     Some(nexus_model::location::distance(here, there))
 }
 
+/// Goals running out within the hour while what they count is still aboard: an alert each, once a goal (`said` keeps
+/// which). The app calls it in live runs only, every few seconds; the clock moves the goal, not a journal line.
+pub fn ending_alerts(gs: &GameState, prefs: &CgPrefs, now: Timestamp, said: &mut std::collections::BTreeSet<u64>) -> Vec<nexus_model::Alert> {
+    let mut out = Vec::new();
+    for g in gs.community_goals.running(now) {
+        let Some(left) = g.secs_left(now) else { continue };
+        if said.contains(&g.id) || !(1..=3600).contains(&left) {
+            continue;
+        }
+        let (asks, _) = asks_of(g, prefs, None);
+        let held = aboard_of(gs, asks.as_ref());
+        if held <= 0 {
+            continue;
+        }
+        said.insert(g.id);
+        out.push(ending_alert(gs, g, asks.as_ref(), held, now));
+    }
+    out
+}
+
+fn ending_alert(gs: &GameState, g: &Goal, asks: Option<&Asks>, held: i64, now: Timestamp) -> nexus_model::Alert {
+    let station = if g.station.is_empty() { g.system.clone() } else { g.station.clone() };
+    let mins = (g.secs_left(now).unwrap_or(0) / 60).max(1);
+    let what = amount(asks, held);
+    let ly = ly_from_here(gs, &g.system);
+    let away = ly.map(|ly| jumps_words(Some(ly)));
+    let said_away = ly.map(|ly| if ly < 0.05 { "in this system".to_string() } else { format!("{ly:.0} light years away") });
+    let detail = format!("{what} aboard · hand in at {station}{}", away.as_ref().map(|a| format!(", {a}")).unwrap_or_default());
+    let carry = match asks {
+        Some(Asks::Commodity { .. }) => format!("{} tonnes aboard", group_digits(held)),
+        Some(Asks::Bounties | Asks::CombatBonds) => "your vouchers aboard".to_string(),
+        Some(Asks::ExplorationData) => "your exploration data aboard".to_string(),
+        None => "it aboard".to_string(),
+    };
+    let speech = format!("The community goal ends in {mins} minutes, with {carry}. Hand in at {station}{}.", said_away.map(|a| format!(", {a}")).unwrap_or_default());
+    nexus_model::Alert::new(now, nexus_model::AlertKind::Missions, nexus_model::Priority::High, format!("Goal ends in {mins} min"))
+        .about(nexus_model::Topic::CgEnding)
+        .detail(detail)
+        .speak(speech)
+}
 fn jump_range(gs: &GameState) -> f64 {
     gs.fleet.current().map(|s| s.max_jump_range).filter(|r| *r > 1.0).unwrap_or(15.0)
 }
@@ -1356,5 +1408,26 @@ fn sample_look(now: Timestamp) -> Look {
         prices: vec![PricePoint { ts_unix: now.0 - 4 * day, buy: 0, sell: 4_100 }, PricePoint { ts_unix: now.0 - day, buy: 0, sell: 3_950 }],
         goal_price: Some((3_950, now.0 - 12 * 60)),
         buyer: Some(hit("Vey Orbital", "Vey", 14.2, 1_900.0, 'L', 2_610, 250_000, 120)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ending_alert_once_with_cargo_aboard() {
+        let now = Timestamp(1_800_000_000);
+        let (m, now) = sample_model("last", now);
+        let gs = m.active().expect("a commander");
+        let mut said = std::collections::BTreeSet::new();
+        let first = ending_alerts(gs, &CgPrefs::default(), now, &mut said);
+        assert_eq!(first.len(), 1, "one goal ends within the hour with its goods aboard");
+        assert_eq!(first[0].topic, nexus_model::Topic::CgEnding);
+        assert!(first[0].title.starts_with("Goal ends in"), "{}", first[0].title);
+        assert!(ending_alerts(gs, &CgPrefs::default(), now, &mut said).is_empty(), "said once");
+        // Two days out, nothing yet.
+        let (m, now) = sample_model("trade", now);
+        assert!(ending_alerts(m.active().expect("a commander"), &CgPrefs::default(), now, &mut std::collections::BTreeSet::new()).is_empty());
     }
 }

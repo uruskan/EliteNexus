@@ -554,6 +554,10 @@ impl NexusApp {
             let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
             incoming.extend(self.eddn_quiet.step(self.market.feed_state().map(|f| f.0), self.market.feed_last_frame(), now_ms));
         }
+        // A community goal ending within the hour with what it counts aboard: once a goal, live runs only.
+        if self.live_run() {
+            incoming.extend(self.cg.ending(&self.core.model.read(), &self.settings.community_goals));
+        }
         for a in incoming {
             if !self.overrides.mute && self.settings.speaks(&a)
                 && let Some(s) = &a.speech {
