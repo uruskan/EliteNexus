@@ -1,7 +1,8 @@
 //! A watchdog for the window's thread: one line in nexus.log when it hasn't finished a frame for a few seconds, so a
 //! report of a freeze can be told from the log. The slow-frame line (app.rs) is written only once the frame is over,
-//! and never if Elite Nexus is ended during it. Only frames count: a minimised or hidden window draws none, and its
-//! quiet isn't a hang. Nothing else changes: no priorities, no settings.
+//! and never if Elite Nexus is ended during it. Only the app's own work counts (`App::logic` and `App::ui`, each on its
+//! own, as a minimised or covered window gets the first without the second): between frames the window may rightly be
+//! quiet. Nothing else changes: no priorities, no settings.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::OnceLock;
@@ -52,7 +53,7 @@ pub fn start() {
     }
 }
 
-/// A frame begins (`App::logic`), drawing `page`. The first one is logged with how long the start took.
+/// `App::logic` or `App::ui` begins, for `page`. The first is logged with how long the start took.
 pub fn frame_begun(page: &'static str) {
     let now = now_ms();
     BUSY.store(now + 1, Ordering::Relaxed);
@@ -62,7 +63,7 @@ pub fn frame_begun(page: &'static str) {
     }
 }
 
-/// The frame is drawn (the end of `App::ui`).
+/// `App::logic` or `App::ui` is over.
 pub fn frame_done() {
     BUSY.store(0, Ordering::Relaxed);
 }

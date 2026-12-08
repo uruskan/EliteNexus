@@ -5790,7 +5790,7 @@ mod tests {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
         let items: Vec<usize> = (0..1000).collect();
-        let tall = |i: usize| if i % 3 == 0 { 70.0 } else { 40.0 };
+        let tall = |i: usize| if i.is_multiple_of(3) { 70.0 } else { 40.0 };
         let mut drawn = Vec::new();
         for _ in 0..3 {
             drawn.clear();

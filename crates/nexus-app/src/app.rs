@@ -2219,11 +2219,17 @@ fn page_about(page: Page) -> &'static str {
 impl eframe::App for NexusApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.frame_started = Some(Instant::now());
+        // A screenshot run waits for the galaxy database (MarketService::open), so its page shows as it is with the
+        // database; the window's watchdog doesn't count the wait.
+        let waited = if self.shot.is_some() {
+            crate::hang_watch::frame_done();
+            self.market.wait_open(self.rt.handle())
+        } else {
+            None
+        };
         crate::hang_watch::frame_begun(self.page.label());
-        // The galaxy database once it's open (MarketService::open); a screenshot run waits for it, so its page shows as
-        // it is with the database.
-        let opened = if self.shot.is_some() { self.market.wait_open(self.rt.handle()) } else { self.market.poll(self.rt.handle()) };
-        if let Some(db) = opened {
+        // The galaxy database once it's open.
+        if let Some(db) = waited.or_else(|| self.market.poll(self.rt.handle())) {
             self.faction_watch.set_db(db.clone());
             self.mcp.attach(agent_tools(&self.core, Some(db), self.rt.handle(), &self.agents_spansh));
         }
@@ -2289,6 +2295,8 @@ impl eframe::App for NexusApp {
             }
         // Keep clocks/countdowns ticking even without journal activity.
         ctx.request_repaint_after(Duration::from_secs(1));
+        // A minimised or covered window gets this without `ui`: the watchdog counts each of the two on its own.
+        crate::hang_watch::frame_done();
     }
 
     /// Transparent: a see-through overlay is see-through wherever the island isn't. The main window paints all of its
@@ -2298,6 +2306,7 @@ impl eframe::App for NexusApp {
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        crate::hang_watch::frame_begun(self.page.label());
         self.draw(ui);
         // What this frame put on the clipboard, from any page: the route's Next says "copied" only while it's that.
         let copied = ui.ctx().output(|o| {
