@@ -2179,7 +2179,9 @@ impl NexusApp {
         // The support card, after the welcome sheet on a first start: the sheet waits for the journals, so the card
         // does too, unless they can't be read (then no sheet comes).
         let welcome_ahead = !self.settings.welcomed && self.shot.is_none() && !matches!(self.core.status.read().phase, Phase::Error(_));
-        if !welcome_ahead &&self.support.as_mut().is_some_and(|card| card.show(&ctx)) {
+        // A commander in the supporters list closes it without the wait (asked only while the card is open).
+        let supporter = self.support.is_some() && self.core.model.read().active().is_some_and(|g| crate::support::is_supporter(&g.cmdr.name));
+        if !welcome_ahead && self.support.as_mut().is_some_and(|card| card.show(&ctx, supporter)) {
             self.support = None;
         }
         // "What's new" for an update, when the commander opened it.

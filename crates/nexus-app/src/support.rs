@@ -1,7 +1,7 @@
 //! The support card: at each start, a small sheet over the main window with the GitHub Sponsors and Buy Me a Coffee
 //! buttons. It can be closed after a 10-second countdown, and nothing closes it before then (not Esc, not a click
-//! outside). Only in the main window: never on the overlay, in VR or in a test run, and it never takes focus from
-//! the game.
+//! outside); a commander named in `data/supporters.txt` closes it at once. Only in the main window: never on the
+//! overlay, in VR or in a test run, and it never takes focus from the game.
 
 use crate::theme::{bold, display, icon_fill, pal, size};
 use crate::widgets;
@@ -12,8 +12,38 @@ use std::time::{Duration, Instant};
 pub const SPONSOR_URL: &str = "https://github.com/sponsors/uruskan";
 pub const COFFEE_URL: &str = "https://buymeacoffee.com/uruskan";
 
+/// Where a supporter sends their commander name (the form on the website's Thanks page).
+pub const SUPPORTERS_URL: &str = "https://uruskan.github.io/EliteNexus/thanks.html#supporters";
+
 /// How long the card stays before it can be closed.
 pub const WAIT: Duration = Duration::from_secs(10);
+
+/// The supporters' commander names, one per line (`#` starts a comment). Compiled in: nothing is asked of any
+/// server, and a new name counts from the next release.
+const SUPPORTERS: &str = include_str!("../../../data/supporters.txt");
+
+static SUPPORTER_NAMES: std::sync::LazyLock<std::collections::HashSet<String>> = std::sync::LazyLock::new(|| supporter_names(SUPPORTERS));
+
+/// A commander name as the list compares it: without a leading "CMDR", spaces at the ends or upper case.
+fn plain_name(name: &str) -> String {
+    let name = name.trim();
+    let rest = match name.get(..4) {
+        Some(p) if p.eq_ignore_ascii_case("cmdr") && name[4..].starts_with(char::is_whitespace) => &name[4..],
+        _ => name,
+    };
+    rest.trim().to_lowercase()
+}
+
+/// The names of a supporters list: every line that isn't empty or a comment.
+fn supporter_names(list: &str) -> std::collections::HashSet<String> {
+    list.lines().map(|l| l.split('#').next().unwrap_or("")).map(plain_name).filter(|n| !n.is_empty()).collect()
+}
+
+/// Whether this commander is in the supporters list: the card then closes without the wait.
+pub fn is_supporter(commander: &str) -> bool {
+    let name = plain_name(commander);
+    !name.is_empty() && SUPPORTER_NAMES.contains(&name)
+}
 
 /// The colours of the README's support badges.
 const SPONSOR_PINK: Color32 = Color32::from_rgb(0xea, 0x4a, 0xaa);
@@ -21,18 +51,18 @@ const COFFEE_YELLOW: Color32 = Color32::from_rgb(0xff, 0xdd, 0x00);
 
 /// Whether the card opens at this start: at every start of a run that follows the game, never in a test run
 /// (`--screenshot`, `--journal-dir`), and not when an update's Restart now started this run (`restarted`: the same
-/// sitting, seconds later). The one place that decides it: stable releases will later skip it for supporters, and
-/// that check goes here.
+/// sitting, seconds later). A supporter gets it too, without the wait (`Card::show`).
 pub fn wanted(live_run: bool, restarted: bool) -> bool {
     live_run && !restarted
 }
 
-/// The card for this start, if it opens: `wanted`, or in a screenshot run `--tab support` (the countdown running) or
-/// `--tab support-close` (the countdown over, Close showing).
+/// The card for this start, if it opens: `wanted`, or in a screenshot run `--tab support` (the countdown running),
+/// `--tab support-close` (the countdown over, Close showing) or `--tab support-thanks` (as a supporter sees it).
 pub fn at_start(live_run: bool, restarted: bool, shot_tab: Option<&str>) -> Option<Card> {
     match shot_tab {
         Some(t) if t.eq_ignore_ascii_case("support") => Some(Card::default()),
         Some(t) if t.eq_ignore_ascii_case("support-close") => Some(Card::finished()),
+        Some(t) if t.eq_ignore_ascii_case("support-thanks") => Some(Card { as_supporter: true, ..Card::default() }),
         _ if wanted(live_run, restarted) => Some(Card::default()),
         _ => None,
     }
@@ -86,21 +116,25 @@ impl Countdown {
 #[derive(Default)]
 pub struct Card {
     countdown: Countdown,
+    /// Drawn as a supporter sees it whoever the commander is (the `support-thanks` screenshot).
+    as_supporter: bool,
 }
 
 impl Card {
     /// A card whose countdown is already over (screenshots of the Close button).
     fn finished() -> Self {
-        Card { countdown: Countdown { seen: WAIT, last: None } }
+        Card { countdown: Countdown { seen: WAIT, last: None }, as_supporter: false }
     }
 
-    /// Draws the card; true once Close was clicked.
-    pub fn show(&mut self, ctx: &egui::Context) -> bool {
+    /// Draws the card; true once Close was clicked. `supporter`: the commander is in the supporters list, so Close
+    /// is there from the first frame (the name is known once the journals are read; until then the countdown runs).
+    pub fn show(&mut self, ctx: &egui::Context, supporter: bool) -> bool {
+        let supporter = supporter || self.as_supporter;
         // Drawn means not minimised (the window draws nothing then); in front means focused (unknown counts as yes).
         let in_front = ctx.input(|i| i.viewport().focused.unwrap_or(true) && i.viewport().minimized != Some(true));
         self.countdown.tick(Instant::now(), in_front);
         let countdown = self.countdown;
-        let done = countdown.done();
+        let done = supporter || countdown.done();
         if !done && in_front {
             // The ring empties smoothly; once Close shows nothing moves, and behind the game it waits without
             // drawing (coming to the front repaints by itself).
@@ -140,10 +174,20 @@ impl Card {
                     // Room on the right for the countdown or Close, whichever is wider.
                     let note = (ui.available_width() - 190.0).max(120.0);
                     ui.allocate_ui(Vec2::new(note, 30.0), |ui| {
-                        ui.add(
-                            egui::Label::new(RichText::new("Shown at every start. A later version will skip it for supporters and everyone who bought a coffee.").size(size::FOOTNOTE).color(pal::FAINT))
-                                .wrap(),
-                        );
+                        if supporter {
+                            ui.add(egui::Label::new(RichText::new("You're on the supporters list: no wait for you. Thank you, commander.").size(size::FOOTNOTE).color(pal::DIM)).wrap());
+                        } else {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing.x = 0.0;
+                                ui.visuals_mut().hyperlink_color = pal::ACCENT;
+                                ui.label(RichText::new("Shown at every start. A supporter? ").size(size::FOOTNOTE).color(pal::FAINT));
+                                let link = ui.add(egui::Link::new(RichText::new("Send your commander name").size(size::FOOTNOTE)));
+                                if link.on_hover_text(SUPPORTERS_URL).clicked() {
+                                    ui.ctx().open_url(egui::OpenUrl::new_tab(SUPPORTERS_URL));
+                                }
+                                ui.label(RichText::new(" to skip the wait.").size(size::FOOTNOTE).color(pal::FAINT));
+                            });
+                        }
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if done {
@@ -392,5 +436,24 @@ mod tests {
         assert_eq!(running.countdown.seconds(), 10, "its countdown starts when it's seen");
         let over = at_start(false, false, Some("support-close")).expect("--tab support-close");
         assert!(over.countdown.done(), "Close showing");
+        let thanks = at_start(false, false, Some("support-thanks")).expect("--tab support-thanks");
+        assert!(thanks.as_supporter && !thanks.countdown.done(), "Close without the countdown");
+    }
+
+    #[test]
+    fn supporters_are_matched_by_commander_name() {
+        let names = supporter_names("# a comment\n\nJameson\n  CMDR Élodie Vance  # bought a coffee\ncmdr\n");
+        assert_eq!(names.len(), 3);
+        for written in ["Jameson", "jameson", " CMDR JAMESON ", "Cmdr Jameson", "élodie vance", "CMDR ÉLODIE VANCE"] {
+            assert!(names.contains(&plain_name(written)), "{written}");
+        }
+        // "CMDR" alone is a name, and one that only starts with those letters keeps them.
+        assert!(names.contains(&plain_name("CMDR")));
+        assert_eq!(plain_name("Cmdrake"), "cmdrake");
+        assert!(!names.contains(&plain_name("James")));
+        // No commander yet (the journals aren't read): nobody's a supporter.
+        assert!(!is_supporter("") && !is_supporter("  ") && !is_supporter("CMDR "));
+        // The shipped list reads without a name that's only a comment or "CMDR".
+        assert!(SUPPORTER_NAMES.iter().all(|n| !n.is_empty() && !n.starts_with('#')));
     }
 }

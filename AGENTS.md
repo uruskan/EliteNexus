@@ -128,7 +128,7 @@ a layout changes.
   first frame), `sync` (Accounts & sync with every service on and sample states, from a copy never saved or
   applied), `welcome` (any page: the first-run welcome sheet), `sidebar-full`, `sidebar-icons` (any page: the sidebar with page
 names or as the icon rail whatever the window's size, never saved; add `-hover` for its edge's arrow drawn hovered), `support`, `support-close` (any page: the support card shown at
-  each start, which screenshot runs otherwise never show; its countdown running, or over with Close showing), `update`,
+  each start, which screenshot runs otherwise never show; its countdown running, or over with Close showing; `support-thanks`: as a commander in `data/supporters.txt` sees it), `update`,
   `update-blocked`, `update-download`, `update-ready`, `update-failed`, `update-notes`, `updated` (any page: the update
   banner's states, a next version made up, the notes from CHANGELOG.md; with `-Page Settings`, About's Updates row too), `display` (Settings scrolled to its Display card: Hide explanations, Show closed texts again), `voice` (Settings scrolled to Voice's Speak these, Exploration open), `glare`, `cockpit` or a preset name such as `mocha` (Hud: that tab, or HUD colours starting from that
   theme; add `,options` to open the protection's options, `,hue:120` to set the Colour slider to 120° on top of

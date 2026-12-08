@@ -1,0 +1,4 @@
+# Supporters' commander names, one per line, as the game writes them (with or without "CMDR").
+# A commander named here closes the support card at start without the 10-second wait.
+# Names come from the form on the website's Thanks page; upper and lower case don't matter.
+# Compiled into the app, so a new name counts from the next release.

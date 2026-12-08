@@ -114,6 +114,14 @@ kbd { font: 600 15px/1 Inter, sans-serif; color: var(--amber); }
 .feature-card p, .feature-card ul { color: var(--muted); font-size: 14px; }
 .feature-card .eyebrow { color: var(--amber); }
 .feature-card .text-link { margin-top: 8px; }
+.supporter-form { display: grid; gap: 8px; margin-top: 18px; }
+.supporter-form label { color: var(--text); font-size: 13px; font-weight: 600; }
+.supporter-form label:not(:first-child) { margin-top: 10px; }
+.supporter-form input, .supporter-form select { width: 100%; min-height: 44px; padding: 9px 12px; border: 1px solid #343a44; border-radius: 6px; background: var(--bg); color: var(--text); font-size: 14px; }
+.supporter-form input::placeholder { color: var(--subtle); }
+.supporter-form input:focus-visible, .supporter-form select:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; border-color: var(--amber); }
+.supporter-form .button { justify-self: start; margin-top: 16px; cursor: pointer; }
+.supporter-form .supporter-trap { position: absolute; left: -9999px; width: 1px; height: 1px; min-height: 0; padding: 0; border: 0; }
 .feature-grid + .feature-grid, .numbered-steps + .feature-grid, .feature-grid + .faq-list, .feature-grid + .split, .numbered-steps + .callout, .feature-grid + .callout { margin-top: 28px; }
 .callout { margin: 28px 0 0; padding: 20px 25px; border-left: 2px solid var(--amber); background: #ffad2b06; color: #aeb6c1; font-size: 14px; }
 .callout strong { color: #e5e8ed; }

@@ -6,6 +6,13 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+### Added
+
+- **Supporters skip the support card's wait.** If you sponsor on GitHub or bought a coffee, send your commander name
+  with the form on the website's Thanks page (the card links it). Names go into `data/supporters.txt`, a public list
+  built into the app: a commander on it gets Close on the card at once, from the next release after the name was
+  added. Elite Nexus asks no server who you are.
+
 ## [0.9.0-beta.4] - 2026-12-06
 
 **Two things that missed beta 3.** Fleet › Plan a loadout is now a map of the ship, and Find commodity's summary and

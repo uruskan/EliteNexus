@@ -68,7 +68,8 @@
 #        accepted, one paused, an error, Inara's key confirmed), from a copy never saved or applied.
 #        On any page: welcome shows the first-run welcome sheet (a fresh data folder hasn't seen it).
 #        On any page: support shows the support card of each start with its countdown running,
-#        support-close with the countdown over and Close showing (other shots never show it).
+#        support-close with the countdown over and Close showing, support-thanks as a commander in
+#        data/supporters.txt sees it (other shots never show it).
 #        On any page: update, update-blocked, update-download, update-ready, update-failed,
 #        update-notes or updated shows the update banner in that state, for a made-up next
 #        version with notes from CHANGELOG.md (with -Page Settings, About's Updates row too).

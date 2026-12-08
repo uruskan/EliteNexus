@@ -19,6 +19,28 @@
 <article class='feature-card'><h3>Anonymous sponsors</h3><p>Some sponsors chose to stay private. Thank you all the same.</p></article>
 </div>
 </section>
+<section class='section container' id='supporters'>
+<div class='section-heading'><p class='eyebrow'>For supporters</p><h2>Skip the wait.</h2><p>Each start of Elite Nexus shows a support card that can be closed after 10 seconds. If you sponsor on GitHub or bought a coffee, send your commander name: from the next release, that commander closes the card at once.</p></div>
+<div class='feature-grid two'>
+<article class='feature-card'><h3>Your commander name</h3>
+<form class='supporter-form' action='FORM_ENDPOINT' method='post'>
+<label for='supporter-cmdr'>Commander name, as the game shows it</label>
+<input id='supporter-cmdr' name='commander' type='text' required maxlength='60' autocomplete='off' placeholder='Jameson'>
+<label for='supporter-where'>Where you supported</label>
+<select id='supporter-where' name='where' required><option>GitHub Sponsors</option><option>Buy Me a Coffee</option></select>
+<label for='supporter-name'>The name you supported under</label>
+<input id='supporter-name' name='supported_as' type='text' required maxlength='80' autocomplete='off' placeholder='Your GitHub user name, or the name on your coffee'>
+<input class='supporter-trap' name='website' type='text' tabindex='-1' autocomplete='off' aria-hidden='true'>
+<button class='button' type='submit'>Send <span aria-hidden='true'>→</span></button>
+</form></article>
+<article class='feature-card'><h3>What happens with it</h3><ul>
+<li>I look for your support under the name you gave, then add your commander name to <a href='https://github.com/uruskan/EliteNexus/blob/main/data/supporters.txt'>supporters.txt</a>, a public file in the repository.</li>
+<li>That list is built into the app, so your name counts from the next release after I add it. The app asks no server who you are.</li>
+<li>A commander on the list still sees the card, with Close there from the start.</li>
+<li>Supporting once is enough, and you stay on the list. Several commanders? Send the form once for each.</li>
+</ul></article>
+</div>
+</section>
 <section class='section container' id='reports'>
 <div class='section-heading'><p class='eyebrow'>Reports &amp; ideas</p><h2>The commanders behind the fixes.</h2><p>What each of them reported or asked for, on GitHub and on the Frontier Forums.</p></div>
 <div class='feature-grid two'>
