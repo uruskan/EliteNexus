@@ -6,7 +6,7 @@ use crate::context::ContextTracker;
 use crate::json::{form_urldecode, gunzip};
 use crate::queue::tests::TempDir;
 use crate::transport::{HttpResponse, Method, RecordingTransport, TransportError, simulated_response};
-use nexus_journal::{Event, LineSource};
+use nexus_journal::{Event, LineSource, WatchMsg, Watcher, WatcherConfig};
 
 const FILEHEADER: &str = r#""event":"Fileheader", "part":1, "language":"English/UK", "Odyssey":true, "gameversion":"4.4.1.1", "build":"r332841/r0 ""#;
 const LOADGAME: &str = r#""event":"LoadGame", "FID":"F1", "Commander":"Jameson", "Horizons":true, "Odyssey":true, "Ship":"explorer_nx", "ShipID":22, "ShipName":"", "ShipIdent":"AL-11E", "GameMode":"Solo", "Credits":100, "Loan":0, "language":"English/UK", "gameversion":"4.4.1.1", "build":"r332841/r0 ""#;
@@ -35,6 +35,8 @@ impl Harness {
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
         let dir = TempDir::new("service");
         let uplink = Uplink::with_transport(cfg, &dir.0, rt.handle(), transport.clone());
+        // The app says which commanders the journals hold once they are read: here, Jameson alone.
+        uplink.set_commanders(vec![jameson()]);
         Harness { rt, dir, transport, uplink: Some(uplink), tracker: ContextTracker::new() }
     }
 
@@ -78,8 +80,18 @@ impl Harness {
     fn restart(&mut self, cfg: UplinkConfig, transport: Arc<RecordingTransport>) {
         drop(self.uplink.take());
         self.transport = transport.clone();
-        self.uplink = Some(Uplink::with_transport(cfg, &self.dir.0, self.rt.handle(), transport));
+        let uplink = Uplink::with_transport(cfg, &self.dir.0, self.rt.handle(), transport);
+        uplink.set_commanders(vec![jameson()]);
+        self.uplink = Some(uplink);
     }
+}
+
+fn jameson() -> KnownCommander {
+    KnownCommander::new("Jameson", "F1")
+}
+
+fn alt() -> KnownCommander {
+    KnownCommander::new("Alt Account", "F2")
 }
 
 fn eddn_cfg() -> UplinkConfig {
@@ -408,56 +420,626 @@ fn multicrew_is_never_uploaded() {
     assert_eq!(edsm_events, 0);
 }
 
-#[test]
-fn credentials_are_bound_to_one_commander() {
-    let mut h = Harness::new(edsm_cfg(), RecordingTransport::simulated());
-    h.session();
-    h.uplink().flush();
-    assert!(h.wait_for(|r| r.iter().any(|q| q.url == edsm::JOURNAL_URL)));
-    // The main commander's events may go out in more than one batch: wait until all are sent.
-    for _ in 0..500 {
-        if h.uplink().status().edsm.queued == 0 {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    h.settle();
-    let posts_before = h.transport.requests().iter().filter(|r| r.url == edsm::JOURNAL_URL).count();
-    // An alt logs in: its journal must never reach Jameson's EDSM account.
-    h.send(FILEHEADER);
-    h.send(&LOADGAME.replace("Jameson", "Alt Account"));
-    h.send(FSDJUMP);
-    h.uplink().flush();
-    h.settle();
-    assert_eq!(h.transport.requests().iter().filter(|r| r.url == edsm::JOURNAL_URL).count(), posts_before);
-    assert!(h.uplink().status().edsm.last_error.unwrap_or_default().contains("Alt Account"));
+// ---- Two commanders, one EDSM account and one Inara key ------------------------------------
 
-    // Inara has no account name: the first commander seen is bound.
-    let mut h = Harness::new(inara_cfg(), RecordingTransport::simulated());
-    h.session();
-    h.send(FILEHEADER);
-    h.send(&LOADGAME.replace("Jameson", "Alt Account"));
-    h.send(FSDJUMP);
-    h.uplink().flush();
-    assert!(h.wait_for(|r| r.iter().any(|q| q.url == inara::API_URL)));
-    h.settle();
-    for post in h.transport.requests_to(inara::API_URL) {
-        let body: Value = serde_json::from_str(&post.body_text()).unwrap();
-        assert_eq!(body["header"]["commanderName"], "Jameson");
+const ALT_LOADGAME: &str = r#""event":"LoadGame", "FID":"F2", "Commander":"Alt Account", "Horizons":true, "Odyssey":true, "Ship":"explorer_nx", "ShipID":3, "ShipName":"", "ShipIdent":"", "GameMode":"Solo", "Credits":100, "Loan":0, "language":"English/UK", "gameversion":"4.4.1.1", "build":"r332841/r0 ""#;
+
+impl Harness {
+    fn alt_session(&mut self) {
+        self.send(FILEHEADER);
+        self.send(ALT_LOADGAME);
+        self.send(FSDJUMP);
+    }
+
+    /// The journals hold Jameson and Alt Account.
+    fn two_commanders(&self) {
+        self.uplink().set_commanders(vec![jameson(), alt()]);
+    }
+
+    fn edsm_status(&self, pred: impl Fn(&ServiceStatus) -> bool) -> ServiceStatus {
+        for _ in 0..500 {
+            let st = self.uplink().status().edsm;
+            if pred(&st) {
+                return st;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        self.uplink().status().edsm
     }
 }
 
+/// Every EDSM post: the account name it was sent with and its events.
+fn edsm_posts(reqs: &[HttpRequest]) -> Vec<(String, Vec<Value>)> {
+    reqs.iter()
+        .filter(|r| r.url == edsm::JOURNAL_URL)
+        .map(|p| {
+            let f = form_urldecode(&p.body_text());
+            let get = |k: &str| f.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap_or_default();
+            (get("commanderName"), serde_json::from_str::<Vec<Value>>(&get("message")).unwrap_or_default())
+        })
+        .collect()
+}
+
+/// The commanders whose `LoadGame` went to EDSM.
+fn edsm_logins(reqs: &[HttpRequest]) -> Vec<String> {
+    edsm_posts(reqs).iter().flat_map(|(_, evs)| evs.iter().filter(|e| e["event"] == "LoadGame").filter_map(|e| e["Commander"].as_str().map(str::to_string))).collect()
+}
+
+/// Every Inara post: the header's commander and the event names.
+fn inara_posts(reqs: &[HttpRequest]) -> Vec<(String, Vec<String>)> {
+    reqs.iter()
+        .filter(|r| r.url == inara::API_URL)
+        .map(|p| {
+            let b: Value = serde_json::from_str(&p.body_text()).unwrap_or(Value::Null);
+            let names = b["events"].as_array().map(|a| a.iter().filter_map(|e| e["eventName"].as_str().map(str::to_string)).collect()).unwrap_or_default();
+            (b["header"]["commanderName"].as_str().unwrap_or_default().to_string(), names)
+        })
+        .collect()
+}
+
+/// Inara posts that carried more than the key check.
+fn inara_uploads(reqs: &[HttpRequest]) -> Vec<(String, Vec<String>)> {
+    inara_posts(reqs).into_iter().filter(|(_, evs)| evs.iter().any(|e| e != "getCommanderProfile")).collect()
+}
+
+fn owner_of(st: &ServiceStatus) -> Option<(String, Option<OwnerHow>)> {
+    st.owner.as_ref().and_then(|o| o.cmdr.clone().map(|c| (c, o.how)))
+}
+
+/// The report's first case: the EDSM name is Jameson's, the alt plays first. Its events never reach EDSM, and Jameson
+/// still uploads after.
 #[test]
-fn binding_rules() {
-    let mut b = Bindings::default();
-    // First commander seen is bound...
-    assert!(b.allow("edsm:1".into(), "Alt", Some("Main"), None).is_ok());
-    assert_eq!(b.allow("edsm:1".into(), "Other", Some("Main"), None), Err("Alt".to_string()));
-    // ...but the commander named like the EDSM account always takes over.
-    assert!(b.allow("edsm:1".into(), "main", Some("Main"), None).is_ok());
-    assert!(b.allow("edsm:1".into(), "Alt", Some("Main"), None).is_err());
-    // Different credentials are bound separately.
-    assert!(b.allow("inara:2".into(), "Alt", None, None).is_ok());
+fn edsm_name_of_one_commander_keeps_the_alt_out() {
+    let mut h = Harness::new(edsm_cfg(), RecordingTransport::simulated());
+    h.two_commanders();
+    h.alt_session();
+    h.uplink().flush();
+    let st = h.edsm_status(|s| s.skipped > 0);
+    assert_eq!(owner_of(&st), Some(("Jameson".into(), Some(OwnerHow::Name))));
+    assert_eq!(st.skipped_cmdr.as_deref(), Some("Alt Account"));
+    assert!(st.last_error.is_none(), "an alt left out is no error: {st:?}");
+    h.settle();
+    assert!(edsm_posts(&h.transport.requests()).is_empty(), "nothing of the alt's went out");
+
+    h.session();
+    h.uplink().flush();
+    assert!(h.wait_for(|r| edsm_logins(r) == ["Jameson"]), "Jameson uploads as before");
+    h.settle();
+    assert!(edsm_posts(&h.transport.requests()).iter().all(|(name, _)| name == "Jameson"));
+    assert_eq!(edsm_logins(&h.transport.requests()), ["Jameson"]);
+}
+
+/// The second case: the EDSM name is nobody's in-game name and the alt plays first. Nothing is sent until the user
+/// says whose account it is; then only that commander's events go, the alt's never.
+#[test]
+fn edsm_name_of_nobody_waits_for_a_choice() {
+    let cfg = UplinkConfig { edsm: Some(EdsmCredentials { commander_name: "jameson_on_edsm".into(), api_key: "k".into() }), ..UplinkConfig::default() };
+    let mut h = Harness::new(cfg, RecordingTransport::simulated());
+    h.two_commanders();
+    h.alt_session();
+    h.uplink().flush();
+    h.settle();
+    h.session();
+    h.uplink().flush();
+    h.settle();
+    assert!(edsm_posts(&h.transport.requests()).is_empty(), "nothing is sent before the choice");
+    let st = h.uplink().status().edsm;
+    let owner = st.owner.clone().expect("EDSM has a key");
+    assert_eq!(owner.cmdr, None);
+    assert!(!owner.asking_inara);
+    assert_eq!(owner.commanders, ["Jameson", "Alt Account"], "the page offers both");
+    assert!(st.queued > 0, "the events wait for the answer");
+
+    h.uplink().choose_commander(KeyService::Edsm, Some("jameson"));
+    assert!(h.wait_for(|r| edsm_logins(r) == ["Jameson"]), "the chosen commander's events go");
+    h.settle();
+    assert_eq!(edsm_logins(&h.transport.requests()), ["Jameson"], "the alt's never");
+    let st = h.uplink().status().edsm;
+    assert_eq!(owner_of(&st), Some(("Jameson".into(), Some(OwnerHow::Chosen))));
+    assert_eq!(st.skipped_cmdr.as_deref(), Some("Alt Account"));
+
+    // Reset: nobody again, and the page asks again.
+    h.uplink().choose_commander(KeyService::Edsm, None);
+    assert_eq!(owner_of(&h.uplink().status().edsm), None);
+    let posts = edsm_posts(&h.transport.requests()).len();
+    h.session();
+    h.uplink().flush();
+    h.settle();
+    assert_eq!(edsm_posts(&h.transport.requests()).len(), posts, "nothing goes after the reset until a new choice");
+}
+
+/// One commander whose EDSM name isn't the in-game name keeps uploading without doing anything.
+#[test]
+fn one_commander_with_another_edsm_name_still_uploads() {
+    let cfg = UplinkConfig { edsm: Some(EdsmCredentials { commander_name: "jameson_on_edsm".into(), api_key: "k".into() }), ..UplinkConfig::default() };
+    let mut h = Harness::new(cfg, RecordingTransport::simulated());
+    h.session();
+    h.uplink().flush();
+    assert!(h.wait_for(|r| edsm_logins(r) == ["Jameson"]));
+    assert!(edsm_posts(&h.transport.requests()).iter().all(|(name, _)| name == "jameson_on_edsm"), "sent as the EDSM account");
+    assert_eq!(owner_of(&h.uplink().status().edsm), Some(("Jameson".into(), Some(OwnerHow::Only))));
+}
+
+/// Until the app has said which commanders the journals hold, nothing is decided and nothing goes to EDSM or Inara.
+#[test]
+fn nothing_is_decided_before_the_commanders_are_known() {
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let dir = TempDir::new("service-untold");
+    let transport = RecordingTransport::simulated();
+    let cfg = UplinkConfig { edsm: edsm_cfg().edsm, inara: inara_cfg().inara, ..UplinkConfig::default() };
+    let uplink = Uplink::with_transport(cfg, &dir.0, rt.handle(), transport.clone());
+    let mut tracker = ContextTracker::new();
+    for body in [FILEHEADER, ALT_LOADGAME, FSDJUMP] {
+        let ev = live_event(body, Timestamp::now());
+        tracker.apply(&ev.raw);
+        uplink.on_event(&ev, tracker.context());
+    }
+    uplink.flush();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(transport.requests().iter().all(|r| r.url != edsm::JOURNAL_URL && r.url != inara::API_URL), "{:?}", transport.requests().iter().map(|r| &r.url).collect::<Vec<_>>());
+    assert_eq!(uplink.status().edsm.owner.and_then(|o| o.cmdr), None);
+    // Told: the EDSM name is Jameson's, so the alt's events are left out.
+    uplink.set_commanders(vec![jameson(), alt()]);
+    uplink.flush();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(transport.requests().iter().all(|r| r.url != edsm::JOURNAL_URL));
+}
+
+/// An answering Inara that names the key's commander `name`.
+fn inara_naming(name: &'static str) -> Arc<RecordingTransport> {
+    RecordingTransport::new(move |r| {
+        if r.url == inara::API_URL {
+            let sent: Value = serde_json::from_str(&r.body_text()).unwrap_or(Value::Null);
+            let events: Vec<Value> = sent["events"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .iter()
+                .map(|e| match e["eventName"].as_str() {
+                    Some("getCommanderProfile") => json!({"eventStatus": 200, "eventData": {"userName": "Test", "commanderName": name}}),
+                    _ => json!({"eventStatus": 200}),
+                })
+                .collect();
+            Ok(HttpResponse::new(200, json!({"header": {"eventStatus": 200}, "events": events}).to_string()))
+        } else {
+            simulated_response(r)
+        }
+    })
+}
+
+/// The fifth case: Inara on, the alt plays first. Nothing of the alt's goes with Jameson's key: the key check goes on
+/// its own, Inara says the key is Jameson's, and Jameson's play uploads after.
+#[test]
+fn inara_alt_first_only_the_check_goes() {
+    let mut h = Harness::new(inara_cfg(), RecordingTransport::simulated());
+    h.two_commanders();
+    h.alt_session();
+    h.uplink().flush();
+    let st = wait_status(&h, |s| s.skipped > 0);
+    assert_eq!(owner_of(&st), Some(("Jameson".into(), Some(OwnerHow::Name))), "Inara's answer says whose key it is");
+    assert_eq!(st.skipped_cmdr.as_deref(), Some("Alt Account"));
+    h.settle();
+    let posts = inara_posts(&h.transport.requests());
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    assert_eq!(posts[0].1, ["getCommanderProfile"], "the check alone, no event of the alt's");
+    // Asked naming nobody: the key may be Jameson's, so the alt's name and Frontier ID never go with it.
+    let check: Value = serde_json::from_str(&h.transport.requests_to(inara::API_URL)[0].body_text()).unwrap();
+    assert!(check["header"].get("commanderName").is_none() && check["header"].get("commanderFrontierID").is_none(), "{}", check["header"]);
+    assert_eq!(check["header"]["APIkey"], "inara-secret");
+
+    h.session();
+    h.uplink().flush();
+    assert!(h.wait_for(|r| inara_uploads(r).iter().any(|(_, evs)| evs.iter().any(|e| e == "addCommanderTravelFSDJump"))));
+    h.settle();
+    assert!(inara_uploads(&h.transport.requests()).iter().all(|(cmdr, _)| cmdr == "Jameson"), "{:?}", inara_posts(&h.transport.requests()));
+}
+
+/// The third and fourth cases: the profile sync at start, the game closed, the alt played last (a day ago, or 45
+/// days). The key isn't bound to the alt and none of its profile goes with Jameson's key.
+#[test]
+fn inara_profile_sync_never_hands_the_key_to_the_last_player() {
+    for days in [1, 45] {
+        let mut h = Harness::new(UplinkConfig::default(), RecordingTransport::simulated());
+        h.two_commanders();
+        h.uplink().set_config(inara_cfg());
+        let then = Timestamp(Timestamp::now().0 - days * 86400);
+        let events: Vec<RawEvent> = [FILEHEADER, ALT_LOADGAME, FSDJUMP].iter().map(|b| live_event(b, then).raw).collect();
+        let mut tracker = ContextTracker::new();
+        for e in &events {
+            tracker.apply(e);
+        }
+        h.uplink().sync_inara_profile(events, tracker.context());
+        h.uplink().flush();
+        let st = wait_status(&h, |s| owner_of(s).is_some());
+        assert_eq!(owner_of(&st), Some(("Jameson".into(), Some(OwnerHow::Name))), "[{days} d]");
+        h.settle();
+        assert!(inara_uploads(&h.transport.requests()).is_empty(), "[{days} d] nothing of the alt's: {:?}", inara_posts(&h.transport.requests()));
+
+        h.session();
+        h.uplink().flush();
+        assert!(h.wait_for(|r| !inara_uploads(r).is_empty()), "[{days} d] Jameson uploads after");
+        h.settle();
+        assert!(inara_uploads(&h.transport.requests()).iter().all(|(cmdr, _)| cmdr == "Jameson"), "[{days} d]");
+    }
+}
+
+/// Inara names a commander the journals don't hold (or none): nothing is sent until the user chooses.
+#[test]
+fn inara_naming_nobody_waits_for_a_choice() {
+    let mut h = Harness::new(inara_cfg(), inara_naming("Somebody Else"));
+    h.two_commanders();
+    h.session();
+    h.uplink().flush();
+    assert!(h.wait_for(|r| !r.is_empty()), "the check goes");
+    let st = wait_status(&h, |s| s.account.is_some());
+    h.settle();
+    assert!(inara_uploads(&h.transport.requests()).is_empty(), "{:?}", inara_posts(&h.transport.requests()));
+    let owner = st.owner.expect("a key");
+    assert_eq!(owner.cmdr, None);
+    assert!(!h.uplink().status().inara.owner.unwrap().asking_inara, "Inara has answered: the page asks the user");
+
+    h.uplink().choose_commander(KeyService::Inara, Some("Jameson"));
+    assert!(h.wait_for(|r| !inara_uploads(r).is_empty()), "held events go once chosen");
+    assert!(inara_uploads(&h.transport.requests()).iter().all(|(cmdr, _)| cmdr == "Jameson"));
+}
+
+/// Inara refuses a key check that names no commander (its commander protection wants a name). Elite Nexus never retries
+/// with a commander's name: the page asks, Inara isn't stopped, and choosing Jameson asks again as Jameson, after which
+/// uploads go.
+#[test]
+fn inara_refusing_a_nameless_check_leaves_the_choice_to_the_user() {
+    let t = RecordingTransport::new(|r| {
+        if r.url != inara::API_URL {
+            return simulated_response(r);
+        }
+        let sent: Value = serde_json::from_str(&r.body_text()).unwrap_or(Value::Null);
+        // Made-up wording: what Inara really answers a nameless check under commander protection isn't known.
+        if sent["header"]["commanderName"] != "Jameson" {
+            return Ok(HttpResponse::new(200, r#"{"header":{"eventStatus":400,"eventStatusText":"Commander identity protection is enabled for this account."}}"#));
+        }
+        simulated_response(r)
+    });
+    let mut h = Harness::new(inara_cfg(), t);
+    h.two_commanders();
+    h.alt_session();
+    h.uplink().flush();
+    let st = wait_status(&h, |s| s.owner.as_ref().is_some_and(|o| o.inara_needs_name));
+    let owner = st.owner.clone().expect("a key");
+    assert!(owner.inara_needs_name && owner.cmdr.is_none() && !owner.asking_inara, "{st:?}");
+    assert!(st.paused.is_none() && st.last_error.is_none(), "not a fault of the key: {st:?}");
+    h.settle();
+    let posts = h.transport.requests_to(inara::API_URL);
+    assert_eq!(posts.len(), 1, "never retried with a commander's name");
+    let check: Value = serde_json::from_str(&posts[0].body_text()).unwrap();
+    assert!(check["header"].get("commanderName").is_none() && check["header"].get("commanderFrontierID").is_none());
+
+    h.uplink().choose_commander(KeyService::Inara, Some("Jameson"));
+    let st = wait_status(&h, |s| s.account.is_some());
+    assert_eq!(owner_of(&st), Some(("Jameson".into(), Some(OwnerHow::Name))), "asked again as the chosen commander: {st:?}");
+    h.session();
+    h.uplink().flush();
+    assert!(h.wait_for(|r| !inara_uploads(r).is_empty()), "uploads go after the choice");
+    h.settle();
+    assert!(inara_uploads(&h.transport.requests()).iter().all(|(cmdr, _)| cmdr == "Jameson"));
+    assert!(inara_posts(&h.transport.requests()).iter().all(|(cmdr, _)| cmdr == "Jameson" || cmdr.is_empty()), "the alt's name never went");
+}
+
+/// Two commanders and a wrong (or revoked) key: Inara's own words are the news, with Inara stopped as for one commander;
+/// the "whose key is it" question never shows for it.
+#[test]
+fn inara_wrong_key_with_two_commanders_is_a_key_error() {
+    for text in ["Invalid API key.", "No access allowed."] {
+        let t = RecordingTransport::new(move |r| {
+            if r.url == inara::API_URL {
+                Ok(HttpResponse::new(200, json!({"header": {"eventStatus": 400, "eventStatusText": text}}).to_string()))
+            } else {
+                simulated_response(r)
+            }
+        });
+        let mut h = Harness::new(inara_cfg(), t);
+        h.two_commanders();
+        h.alt_session();
+        h.uplink().flush();
+        let st = wait_status(&h, |s| s.paused.is_some());
+        assert!(st.paused.as_deref().unwrap_or_default().contains(text.trim_end_matches('.')), "[{text}] {st:?}");
+        let owner = st.owner.clone().expect("a key");
+        assert!(!owner.inara_needs_name && owner.cmdr.is_none() && st.stopped, "[{text}] a stop with Inara's words: {st:?}");
+        // The words may be commander protection in a wording not known here: the choice stays on offer beside them.
+        assert!(owner.inara_refused_nameless, "[{text}] {st:?}");
+        h.settle();
+        assert!(inara_uploads(&h.transport.requests()).is_empty());
+    }
+}
+
+/// A veteran: old journals keep a FID-less name (renamed since), today's commander has a FID. One commander, whatever the
+/// EDSM name is: today's commander uploads, and its events are never held for a choice.
+#[test]
+fn an_old_fidless_name_never_makes_two_commanders() {
+    for (edsm_name, how) in [("Old Name", OwnerHow::Only), ("Jameson", OwnerHow::Name), ("someone_on_edsm", OwnerHow::Only)] {
+        let cfg = UplinkConfig { edsm: Some(EdsmCredentials { commander_name: edsm_name.into(), api_key: "k".into() }), ..UplinkConfig::default() };
+        let mut h = Harness::new(cfg, RecordingTransport::simulated());
+        h.uplink().set_commanders(vec![KnownCommander::new("Old Name", ""), jameson()]);
+        h.session();
+        h.uplink().flush();
+        assert!(h.wait_for(|r| edsm_logins(r) == ["Jameson"]), "[{edsm_name}] today's commander uploads");
+        let st = h.uplink().status().edsm;
+        assert_eq!(owner_of(&st), Some(("Jameson".into(), Some(how))), "[{edsm_name}]");
+        assert_eq!(st.owner.map(|o| o.commanders), Some(vec!["Jameson".to_string()]), "[{edsm_name}] the old name isn't offered");
+    }
+}
+
+/// Inara refuses the nameless check in words Elite Nexus doesn't recognise as its commander protection. Stopped, its
+/// words shown, and still a way out: choosing a commander asks again naming them, and if that is accepted uploads go.
+#[test]
+fn inara_refusal_in_unknown_words_still_offers_the_choice() {
+    let t = RecordingTransport::new(|r| {
+        if r.url != inara::API_URL {
+            return simulated_response(r);
+        }
+        let sent: Value = serde_json::from_str(&r.body_text()).unwrap_or(Value::Null);
+        if sent["header"]["commanderName"] != "Jameson" {
+            return Ok(HttpResponse::new(200, r#"{"header":{"eventStatus":400,"eventStatusText":"Commander name required for this key."}}"#));
+        }
+        simulated_response(r)
+    });
+    let mut h = Harness::new(inara_cfg(), t);
+    h.two_commanders();
+    h.alt_session();
+    h.uplink().flush();
+    let st = wait_status(&h, |s| s.stopped);
+    let owner = st.owner.clone().expect("a key");
+    assert!(owner.inara_refused_nameless && !owner.inara_needs_name && owner.cmdr.is_none(), "{st:?}");
+    assert!(st.paused.as_deref().unwrap_or_default().contains("Commander name required"), "Inara's own words: {st:?}");
+    h.uplink().choose_commander(KeyService::Inara, Some("Jameson"));
+    let st = wait_status(&h, |s| s.account.is_some());
+    assert!(!st.stopped && !st.owner.clone().unwrap().inara_refused_nameless, "{st:?}");
+    h.session();
+    h.uplink().flush();
+    assert!(h.wait_for(|r| !inara_uploads(r).is_empty()), "uploads go after the choice");
+    assert!(inara_uploads(&h.transport.requests()).iter().all(|(cmdr, _)| cmdr == "Jameson"));
+}
+
+/// Change between two commanders of one name, there and back, by Frontier ID: each time only the chosen one's events go.
+#[test]
+fn change_between_two_commanders_of_one_name_and_back() {
+    let cfg = UplinkConfig { edsm: Some(EdsmCredentials { commander_name: "jameson_on_edsm".into(), api_key: "k".into() }), ..UplinkConfig::default() };
+    let mut h = Harness::new(cfg, RecordingTransport::simulated());
+    h.uplink().set_commanders(vec![KnownCommander::new("Jameson", "F9")]);
+    let owner_fid = |h: &Harness| h.uplink().status().edsm.owner.and_then(|o| o.cmdr_fid);
+    h.uplink().choose_commander(KeyService::Edsm, Some("F1"));
+    assert_eq!(owner_fid(&h).as_deref(), Some("F1"));
+    h.session();
+    h.uplink().flush();
+    assert!(h.wait_for(|r| edsm_logins(r).len() == 1), "F1 plays: sent");
+    // Change to the other Jameson: F1's play is left out.
+    h.uplink().choose_commander(KeyService::Edsm, Some("F9"));
+    assert_eq!(owner_fid(&h).as_deref(), Some("F9"));
+    h.session();
+    h.uplink().flush();
+    let st = h.edsm_status(|s| s.skipped > 0);
+    assert!(st.skipped > 0, "{st:?}");
+    h.settle();
+    assert_eq!(edsm_logins(&h.transport.requests()).len(), 1, "nothing of F1's went to F9's account");
+    // And back.
+    h.uplink().choose_commander(KeyService::Edsm, Some("F1"));
+    assert_eq!(owner_fid(&h).as_deref(), Some("F1"));
+    h.session();
+    h.uplink().flush();
+    assert!(h.wait_for(|r| edsm_logins(r).len() == 2), "F1 again: sent");
+}
+
+/// Two commanders of one name on two accounts: they count as two, the EDSM name fits both, so nothing goes until the
+/// user picks one by its Frontier ID.
+#[test]
+fn two_commanders_of_one_name_are_two() {
+    let mut h = Harness::new(edsm_cfg(), RecordingTransport::simulated());
+    h.uplink().set_commanders(vec![KnownCommander::new("Jameson", "F9")]);
+    h.session();
+    h.uplink().flush();
+    h.settle();
+    assert!(edsm_posts(&h.transport.requests()).is_empty(), "the name fits both: nothing is sent");
+    let owner = h.uplink().status().edsm.owner.expect("a key");
+    assert_eq!((owner.cmdr, owner.commanders.len()), (None, 2));
+    assert_eq!(owner.fids, ["F1", "F9"]);
+    h.uplink().choose_commander(KeyService::Edsm, Some("F1"));
+    assert!(h.wait_for(|r| edsm_logins(r) == ["Jameson"]), "the one chosen by its Frontier ID uploads");
+    let owner = h.uplink().status().edsm.owner.expect("a key");
+    assert_eq!((owner.cmdr.as_deref(), owner.cmdr_fid.as_deref()), (Some("Jameson"), Some("F1")), "the page tells which of the two by the owner's FID");
+}
+
+// ---- Two games at once on one PC --------------------------------------------------------------
+
+const ALT_FSDJUMP: &str = r#""event":"FSDJump", "Taxi":false, "Multicrew":false, "StarSystem":"Alt Prime", "SystemAddress":1234567890123, "StarPos":[10.0,20.0,30.0], "SystemAllegiance":"Independent", "Population":0, "Body":"Alt Prime A", "BodyID":1, "BodyType":"Star", "JumpDist":5.0, "FuelUsed":0.4, "FuelLevel":7.5, "Factions":[ { "Name":"Alt Faction", "FactionState":"None", "Influence":0.5, "MyReputation":0.0 } ]"#;
+
+/// Drains the watcher into the uplink the way the app's forwarder does (the context follows the stream), until it
+/// has been quiet a moment. Returns how many files the watcher opened.
+fn pump(rx: &crossbeam_channel::Receiver<WatchMsg>, tracker: &mut ContextTracker, uplink: &Uplink) -> usize {
+    let mut opened = 0;
+    while let Ok(msg) = rx.recv_timeout(Duration::from_millis(250)) {
+        match msg {
+            WatchMsg::Event(e) => {
+                tracker.apply(&e.raw);
+                uplink.on_event(&e, tracker.context());
+            }
+            WatchMsg::Companion(c) => uplink.on_companion(&c, tracker.context()),
+            WatchMsg::FileOpened(_) => opened += 1,
+            WatchMsg::OtherGame(live) => uplink.set_two_games(live),
+            WatchMsg::Error(e) => panic!("watcher error: {e}"),
+        }
+    }
+    opened
+}
+
+/// Two copies of the game on one PC, two commanders, each writing its own journal into the same folder at the same
+/// time, line by line. Every upload carries the commander of the journal it came from: EDDN names that commander,
+/// and EDSM and Inara (Jameson's account and key) get Jameson's events and never Alt Account's. The watcher follows
+/// one journal, the newest: once the second game has started, the first game's new lines aren't read live (nothing
+/// of them is uploaded, rather than uploaded as someone else), and it switches files once, never back and forth.
+#[test]
+fn two_games_at_once_never_mix_commanders() {
+    let journals = TempDir::new("two-games-journals");
+    let file_a = journals.0.join("Journal.2026-12-08T100000.01.log");
+    let file_b = journals.0.join("Journal.2026-12-08T100500.01.log");
+    std::fs::write(&file_a, "").unwrap();
+    let cfg = UplinkConfig { eddn: true, eddn_test_mode: true, edsm: edsm_cfg().edsm, inara: inara_cfg().inara, ..UplinkConfig::default() };
+    let h = Harness::new(cfg, inara_naming("Jameson"));
+    h.two_commanders();
+    let (tx, rx) = crossbeam_channel::unbounded();
+    let mut wcfg = WatcherConfig::new(journals.0.clone());
+    wcfg.poll = Duration::from_millis(20);
+    wcfg.emit_initial_companions = false;
+    let mut watcher = Watcher::spawn(wcfg, tx).unwrap();
+    let mut tracker = ContextTracker::new();
+    let append = |path: &std::path::Path, body: &str| {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+        writeln!(f, r#"{{ "timestamp":"{}", {body} }}"#, Timestamp::now().to_iso()).unwrap();
+    };
+    let mut opened = pump(&rx, &mut tracker, h.uplink());
+
+    // Game A: Jameson.
+    for body in [FILEHEADER, LOADGAME, FSDJUMP] {
+        append(&file_a, body);
+        std::thread::sleep(Duration::from_millis(60));
+    }
+    opened += pump(&rx, &mut tracker, h.uplink());
+    // Game B starts: Alt Account. From here the two journals grow line by line, interleaved.
+    std::fs::write(&file_b, "").unwrap();
+    let b = [FILEHEADER, ALT_LOADGAME, ALT_FSDJUMP, ALT_FSDJUMP, ALT_FSDJUMP];
+    let a = [FSDJUMP, FSDJUMP, FSDJUMP, FSDJUMP, FSDJUMP];
+    for (lb, la) in b.iter().zip(a.iter()) {
+        append(&file_b, lb);
+        std::thread::sleep(Duration::from_millis(60));
+        append(&file_a, la);
+        std::thread::sleep(Duration::from_millis(60));
+        opened += pump(&rx, &mut tracker, h.uplink());
+    }
+    // Long enough for the watcher's once-a-second look for a newer journal.
+    std::thread::sleep(Duration::from_millis(1200));
+    append(&file_a, FSDJUMP);
+    append(&file_b, ALT_FSDJUMP);
+    opened += pump(&rx, &mut tracker, h.uplink());
+    watcher.stop();
+    h.uplink().flush();
+    assert!(h.wait_for(|r| !eddn_bodies(r).is_empty() && !edsm_posts(r).is_empty()));
+    h.settle();
+    h.uplink().flush();
+    h.settle();
+
+    assert_eq!(opened, 2, "A, then B once; never back");
+    let reqs = h.transport.requests();
+    // EDDN: each message names the commander whose journal it came from.
+    let eddn = eddn_bodies(&reqs);
+    let (mut from_a, mut from_b) = (0, 0);
+    for m in &eddn {
+        let system = m["message"]["StarSystem"].as_str().unwrap_or_default();
+        let who = m["header"]["uploaderID"].as_str().unwrap_or_default();
+        match system {
+            "Alt Prime" => {
+                from_b += 1;
+                assert_eq!(who, "Alt Account", "{m}");
+            }
+            "Synuefe BR-L c24-23" => {
+                from_a += 1;
+                assert_eq!(who, "Jameson", "{m}");
+            }
+            _ => {}
+        }
+    }
+    assert!(from_a > 0 && from_b > 0, "both games' jumps reached EDDN: {from_a} and {from_b}");
+    // EDSM and Inara are Jameson's: none of Alt Account's play went to them.
+    for (account, events) in edsm_posts(&reqs) {
+        assert_eq!(account, "Jameson");
+        let text = Value::Array(events).to_string();
+        assert!(!text.contains("Alt Prime") && !text.contains("Alt Account"), "{text}");
+    }
+    assert!(edsm_logins(&reqs).iter().all(|c| c == "Jameson"));
+    for r in reqs.iter().filter(|r| r.url == inara::API_URL) {
+        let body = r.body_text();
+        assert!(!body.contains("Alt Prime") && !body.contains("Alt Account"), "{body}");
+    }
+    assert_eq!(h.uplink().status().edsm.skipped_cmdr.as_deref(), Some("Alt Account"), "B's events were left out, not sent");
+}
+
+/// Journal rollover with two games: the watcher can move from Alt Account's journal to a later part of Jameson's
+/// (`.02.log`, no `LoadGame` in it). Its lines aren't Alt Account's: with no `Continued` right before, the part starts a
+/// session of its own, and nothing goes out as anybody until its commander is known.
+#[test]
+fn a_later_part_after_another_commanders_journal_is_nobodys() {
+    let mut h = Harness::new(UplinkConfig { edsm: edsm_cfg().edsm, ..eddn_cfg() }, RecordingTransport::simulated());
+    h.two_commanders();
+    h.alt_session();
+    h.uplink().flush();
+    assert!(h.wait_for(|r| eddn_bodies(r).iter().any(|m| m["message"]["event"] == "FSDJump")));
+    h.send(r#""event":"Fileheader", "part":2, "language":"English/UK", "Odyssey":true, "gameversion":"4.4.1.1", "build":"r332841/r0 ""#);
+    h.send(r#""event":"FSDJump", "Taxi":false, "Multicrew":false, "StarSystem":"Part Two", "SystemAddress":99, "StarPos":[1.0,2.0,3.0], "Population":0, "JumpDist":5.0, "FuelUsed":0.4, "FuelLevel":7.5"#);
+    h.uplink().flush();
+    h.settle();
+    let reqs = h.transport.requests();
+    assert!(eddn_bodies(&reqs).iter().all(|m| m["message"]["StarSystem"] != "Part Two"), "not sent as Alt Account");
+    assert!(edsm_posts(&reqs).iter().all(|(_, evs)| !Value::Array(evs.clone()).to_string().contains("Part Two")));
+}
+
+/// Events that waited for a choice and expired are counted apart from failures.
+#[test]
+fn held_events_that_expire_are_not_failures() {
+    let c = Counters::default();
+    expired_count(&c, 3, true);
+    expired_count(&c, 1, false);
+    let s = c.snapshot(true, 0);
+    assert_eq!((s.held_expired, s.failed), (3, 1));
+}
+
+/// A `bindings.json` an older version wrote loads. With one commander it means what it meant; with two, a binding to
+/// the alt (what case 2 left behind) no longer sends, and one click repairs it.
+#[test]
+fn an_old_bindings_file_loads_and_a_wrong_one_is_repaired() {
+    let cfg = UplinkConfig { edsm: Some(EdsmCredentials { commander_name: "jameson_on_edsm".into(), api_key: "k".into() }), ..UplinkConfig::default() };
+    let key = format!("edsm:{:016x}", fingerprint(&["jameson_on_edsm", "k"]));
+    let write = |h: &Harness, cmdr: &str| {
+        std::fs::write(h.dir.0.join("uplink").join("bindings.json"), json!({ "map": { key.clone(): cmdr } }).to_string()).unwrap();
+    };
+
+    // One commander, bound by an older version: uploads as before.
+    let mut h = Harness::new(UplinkConfig::default(), RecordingTransport::simulated());
+    write(&h, "Jameson");
+    h.restart(cfg.clone(), RecordingTransport::simulated());
+    h.session();
+    h.uplink().flush();
+    assert!(h.wait_for(|r| edsm_logins(r) == ["Jameson"]));
+
+    // One commander, but the key was bound to a commander these journals don't hold: nothing is sent, the page offers
+    // the one commander there is, and one click sends.
+    let mut h = Harness::new(UplinkConfig::default(), RecordingTransport::simulated());
+    write(&h, "Somebody Gone");
+    h.restart(cfg.clone(), RecordingTransport::simulated());
+    h.session();
+    h.uplink().flush();
+    h.settle();
+    assert!(edsm_posts(&h.transport.requests()).is_empty(), "not handed to the one commander there is");
+    let owner = h.uplink().status().edsm.owner.expect("a key");
+    assert_eq!((owner.cmdr, owner.commanders, owner.previous.as_deref()), (None, vec!["Jameson".to_string()], Some("Somebody Gone")));
+    h.uplink().choose_commander(KeyService::Edsm, Some("Jameson"));
+    assert!(h.wait_for(|r| edsm_logins(r) == ["Jameson"]));
+
+    // Two commanders, bound to the alt by an older version.
+    let mut h = Harness::new(UplinkConfig::default(), RecordingTransport::simulated());
+    write(&h, "Alt Account");
+    h.restart(cfg, RecordingTransport::simulated());
+    h.two_commanders();
+    h.alt_session();
+    h.session();
+    h.uplink().flush();
+    h.settle();
+    assert!(edsm_posts(&h.transport.requests()).is_empty(), "the old binding isn't trusted with two commanders");
+    let owner = h.uplink().status().edsm.owner.expect("a key");
+    assert_eq!((owner.cmdr, owner.previous.as_deref()), (None, Some("Alt Account")), "the page says whom it went to before");
+    h.uplink().choose_commander(KeyService::Edsm, Some("Jameson"));
+    assert!(h.wait_for(|r| edsm_logins(r) == ["Jameson"]));
+    h.settle();
+    assert_eq!(edsm_logins(&h.transport.requests()), ["Jameson"]);
+    let file = std::fs::read_to_string(h.dir.0.join("uplink").join("bindings.json")).unwrap();
+    assert!(file.contains("\"Jameson\"") && file.contains("chosen"), "{file}");
 }
 
 #[test]
@@ -721,7 +1303,8 @@ fn inara_new_key_waits_for_identity_and_checks_after_stale_events_expire() {
     let waiting = h.uplink().status().inara;
     assert!(waiting.checking && waiting.waiting_for_commander, "the page can say what the check waits for: {waiting:?}");
     stale_inara_snapshot(&h);
-    let st = wait_status(&h, |s| s.account.is_some());
+    // The answer and the dropping of the stale events happen in the same sender pass, in either order under load.
+    let st = wait_status(&h, |s| s.account.is_some() && s.queued == 0);
     assert!(!st.waiting_for_commander);
     assert_eq!(st.account.map(|a| a.name), Some("Jameson".into()));
     let posts = h.transport.requests_to(inara::API_URL);
@@ -767,8 +1350,8 @@ fn inara_rejected_key_is_reported() {
     h.uplink().set_config(inara_cfg());
     stale_inara_snapshot(&h);
     let st = wait_status(&h, |s| s.paused.is_some());
-    assert!(st.paused.unwrap_or_default().contains("Invalid API key"));
-    assert!(st.account.is_none() && !st.checking);
+    assert!(st.paused.as_deref().unwrap_or_default().contains("Invalid API key"));
+    assert!(st.account.is_none() && !st.checking, "{st:?}");
 }
 
 #[test]

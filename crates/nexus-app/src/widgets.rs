@@ -5217,6 +5217,106 @@ pub fn status_dot(ui: &mut Ui, dot: Color32, word: &str) -> Response {
 }
 
 // ---------------------------------------------------------------------------------------------
+// The road: one thing on its way through stops (Community goals: out there, aboard, handed in, yours)
+
+/// One stop of a [`road`]: its name ("Aboard"), what it is ("not counted yet") and how it stands.
+#[derive(Clone, Copy, Debug)]
+pub struct Stop<'a> {
+    pub title: &'a str,
+    pub caption: &'a str,
+    /// Something waits here for the commander: the stop is drawn on `ACCENT_BG` with an accent rim, its dot filled
+    /// orange. At most one stop of a road waits.
+    pub waiting: bool,
+    /// Something is at this stop (a dot filled `QUIET_MARK`; hollow when nothing is).
+    pub holds: bool,
+}
+
+/// The stop on `ACCENT_BG` with its rim; the others on `FIELD`.
+fn stop_frame(waiting: bool) -> Frame {
+    let frame = Frame::new().corner_radius(corner::CALLOUT).inner_margin(Margin::same(space::S16 as i8));
+    if waiting { frame.fill(pal::ACCENT_BG).stroke(Stroke::new(1.0, pal::ACCENT)) } else { frame.fill(pal::FIELD) }
+}
+
+/// A road: `stops` side by side in equal tiles as tall as the tallest (all in a row down to `min_width` each, then
+/// two rows, then one under another), each headed by its dot, name and what it is, a hairline and an arrow to the next. `add` draws stop
+/// `i`'s content; [`card_bottom`] puts a block at a tile's bottom. Inside a card.
+pub fn road(ui: &mut Ui, stops: &[Stop<'_>], min_width: f32, mut add: impl FnMut(&mut Ui, usize)) {
+    // All in a row, else half (two rows of two), else one under another: never three and one.
+    let avail = ui.available_width();
+    let n = stops.len().max(1);
+    let fits = |cols: usize| (avail - GAP * (cols as f32 - 1.0)) / cols as f32 >= min_width;
+    let cols = [n, n.div_ceil(2), 1].into_iter().find(|c| fits(*c)).unwrap_or(1);
+    let width = (avail - GAP * (cols as f32 - 1.0)) / cols as f32;
+    let spans = (0..cols).map(|c| (c as f32 * (width + GAP), width)).collect();
+    cards_in(ui, spans, |c| {
+        for (i, s) in stops.iter().enumerate() {
+            let last = i + 1 == stops.len();
+            c.add(|ui| {
+                framed(ui, stop_frame(s.waiting), |ui| {
+                    stop_head(ui, s, !last);
+                    ui.add_space(space::S12);
+                    add(ui, i);
+                });
+            });
+        }
+    });
+}
+
+/// A stop's head: the dot, the name in `TEXT` SemiBold, what it is in `DIM`, then a hairline to an arrow when another
+/// stop follows.
+fn stop_head(ui: &mut Ui, s: &Stop<'_>, arrow: bool) {
+    let r = role::SECONDARY;
+    let h = r.line;
+    let w = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let p = ui.painter();
+    let c = Pos2::new(rect.left() + 4.5, rect.center().y);
+    match (s.waiting, s.holds) {
+        (true, _) => p.circle_filled(c, 4.5, pal::ACCENT),
+        (false, true) => p.circle_filled(c, 4.5, pal::QUIET_MARK),
+        (false, false) => p.circle_stroke(c, 4.0, Stroke::new(1.5, pal::QUIET_MARK)),
+    };
+    let mut x = rect.left() + 9.0 + space::S8;
+    let title = p.layout_no_wrap(s.title.to_owned(), r.semibold().font(), pal::TEXT);
+    let tw = title.size().x;
+    p.galley(Pos2::new(x, rect.center().y - title.size().y / 2.0), title, pal::TEXT);
+    x += tw + 6.0;
+    let room = (rect.right() - x - if arrow { 40.0 } else { 0.0 }).max(0.0);
+    let caption = truncated(p, s.caption, r.font(), pal::DIM, room);
+    let cw = caption.size().x;
+    p.galley(Pos2::new(x, rect.center().y - caption.size().y / 2.0), caption, pal::DIM);
+    x += cw;
+    if arrow {
+        let ink = if s.waiting { pal::ACCENT } else { pal::QUIET_MARK };
+        let end = rect.right() - 14.0;
+        if end - x > 24.0 {
+            p.hline((x + 10.0)..=(end - 4.0), rect.center().y, Stroke::new(1.0, if s.waiting { pal::ACCENT } else { pal::SEPARATOR }));
+        }
+        p.text(Pos2::new(rect.right(), rect.center().y), Align2::RIGHT_CENTER, egui_phosphor::regular::ARROW_RIGHT, FontId::proportional(14.0), ink);
+    }
+}
+
+/// A call on a list of what could go wrong or what is coming (Community goals' pit wall): a 36-pt [`icon_tile`], a
+/// title in `TEXT` SemiBold and a paragraph in `DIM` beside it. `ink` is `TEXT`, or `WARN` / `BAD` for a call that
+/// needs the commander. Hairlines between calls are the caller's ([`hairline`]).
+pub fn call(ui: &mut Ui, icon: &str, ink: Color32, title: &str, text: &str) {
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = space::S12;
+        icon_tile(ui, icon, 36.0, ink);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.add(egui::Label::new(role::SECONDARY.semibold().with_color(pal::TEXT).paragraph(title)).wrap());
+            if !text.is_empty() {
+                ui.add(egui::Label::new(role::SECONDARY.paragraph(text)).wrap());
+            }
+        });
+    });
+}
+
+// ---------------------------------------------------------------------------------------------
 // Formatting
 
 pub fn credits(v: i64) -> String {

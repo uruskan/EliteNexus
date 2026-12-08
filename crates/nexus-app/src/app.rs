@@ -113,7 +113,10 @@ pub struct NexusApp {
     /// Local galaxy/market database + live EDDN feed.
     market: crate::market::MarketService,
     market_ui: pages::market::MarketUi,
+    /// The minor faction followed on BGS & Powerplay › Faction: its history kept from every start, its overview loaded.
+    faction_watch: crate::faction_watch::FactionWatch,
     colo: pages::colonisation::ColonisationUi,
+    cg: pages::community_goals::CgUi,
     /// The "Ask" assistant and its page state.
     assistant: crate::assistant::AssistantService,
     ask_ui: pages::ask::AskUi,
@@ -202,6 +205,9 @@ impl NexusApp {
         let mut market = crate::market::MarketService::open(&data_dir, &cc.egui_ctx);
         market.set_watches(&settings.price_watches);
         let own_journals = ov.journal_dir.is_none() && settings.journal_dir.is_none();
+        // Followed before the journals are read, so the commander's own reports among them are kept by tick day too.
+        let mut faction_watch = crate::faction_watch::FactionWatch::new(market.db.clone());
+        faction_watch.follow(settings.bgs.faction.as_deref(), &settings.bgs.rivals, settings.bgs.tick_hour_utc);
         let core = start_core(&cc.egui_ctx, ov.journal_dir.as_ref().or(settings.journal_dir.as_ref()), market.history_sink(), &settings);
         market.attach(&core);
         market.set_listen(settings.accounts.eddn_listen, rt.handle());
@@ -229,7 +235,7 @@ impl NexusApp {
         }
         let map = pages::galaxy_map::MapUi::new(ov.tab.as_deref() == Some("galaxy"));
         pages::stats::open_tab(&cc.egui_ctx, ov.tab.as_deref());
-        pages::bgs::open_tab(&cc.egui_ctx, ov.tab.as_deref());
+        pages::bgs::open_tab(&cc.egui_ctx, ov.tab.as_deref(), &mut settings.bgs);
         pages::carrier::open_tab(&cc.egui_ctx, ov.tab.as_deref());
         // `--tab more`: the page's tabs, compact, with their More menu open.
         if shot.is_some() && ov.tab.as_deref() == Some("more") {
@@ -330,7 +336,9 @@ impl NexusApp {
             shots,
             market,
             market_ui,
+            faction_watch,
             colo: Default::default(),
+            cg: pages::community_goals::CgUi::new(ov.tab.as_deref(), shot.is_some()),
             assistant: if ov.demo && shot.is_some() { crate::assistant::AssistantService::demo() } else { Default::default() },
             ask_ui: pages::ask::AskUi::new(ov.demo && shot.is_some(), shot.is_some() && ov.tab.as_deref() == Some("tools")),
             ai_routes: Default::default(),
@@ -559,6 +567,11 @@ impl NexusApp {
         if self.shot.is_none() {
             let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
             incoming.extend(self.eddn_quiet.step(self.market.feed_state().map(|f| f.0), self.market.feed_last_frame(), now_ms));
+        }
+        // A community goal ending within the hour with what it counts aboard: once a goal, live runs only, and only once
+        // the journals are read up to now (mid-replay the hold may still hold what later lines sold).
+        if self.live_run() && matches!(self.core.status.read().phase, Phase::Live) {
+            incoming.extend(self.cg.ending(&self.core.model.read(), &self.settings.community_goals));
         }
         for a in incoming {
             if !self.overrides.mute && self.settings.speaks(&a)
@@ -1000,6 +1013,7 @@ impl NexusApp {
             Page::Fleet => of(&pages::fleet::TABS, self.fleet.tab),
             Page::Mining => of(&pages::mining::TABS, self.mining_ui.tab),
             Page::Combat => of(&pages::combat::TABS, self.combat.tab),
+            Page::Bgs => of(&pages::bgs::TABS, self.settings.bgs.tab),
             Page::Logbook => of(&pages::logbook::TABS, self.log.tab),
             Page::Navigation => of(&pages::navigation::TABS, self.nav.tab),
             Page::Hud => pages::hud::bar_tabs(&self.hud),
@@ -1110,6 +1124,8 @@ impl NexusApp {
         let mut to_market = false;
         // The Fleet carrier page asks Navigation for a route to the carrier, or its planner.
         let mut carrier_action = None;
+        // Community goals asks for a route or a pin.
+        let mut cg_action = None;
         // A link on the Dashboard opens the page it names.
         let mut dashboard_goto = None;
         let route = if page == Page::GalaxyMap { pages::navigation::active_route(gs, self.nav.planned.as_ref()) } else { Vec::new() };
@@ -1145,6 +1161,12 @@ impl NexusApp {
                     self.settings.market.clone_from(&self.market_ui.prefs);
                     self.settings_dirty = Some(Instant::now());
                 }
+            }
+            Page::CommunityGoals => {
+                pages::community_goals::take_confirmations(ui, &mut self.settings.community_goals, &self.cg);
+                let (changed, action) = pages::community_goals::show(ui, gs, self.market.db.as_ref(), &mut self.cg, &mut self.settings.community_goals, &self.market_ui.prefs.pins);
+                settings_changed |= changed;
+                cg_action = action;
             }
             Page::Colonisation => settings_changed |= pages::colonisation::show(ui, gs, &self.market, &mut self.colo, &mut self.settings.colonisation, &self.settings.carrier_hold),
             Page::Ask => match pages::ask::show(ui, &mut self.assistant, &mut self.ask_ui, &mut self.settings.ai) {
@@ -1193,7 +1215,13 @@ impl NexusApp {
                     map_action = Some(pages::galaxy_map::MapAction::PlotTo(s));
                 }
             }
-            Page::Bgs => settings_changed |= pages::bgs::show(ui, gs, &mut self.settings.bgs),
+            Page::Bgs => {
+                let (changed, action) = pages::bgs::show(ui, gs, &mut self.settings.bgs, &mut self.faction_watch);
+                settings_changed |= changed;
+                if let Some(pages::bgs_faction::Action::PlotTo(s)) = action {
+                    map_action = Some(pages::galaxy_map::MapAction::PlotTo(s));
+                }
+            }
             Page::Logbook => pages::logbook::show(ui, gs, &mut self.log, &self.core.index),
             Page::Statistics => pages::stats::show(ui, gs),
             Page::Settings => {
@@ -1238,13 +1266,22 @@ impl NexusApp {
                 // never on a journal that's merely quiet (`GameState::game_stopped`).
                 settings_changed |= pages::hud::show(ui, &mut self.hud, &mut s.hud_themes, &mut s.game_dir, !gs.game_stopped(), (&gs.cmdr.game_version, &gs.cmdr.game_build), self.rt.handle());
             }
-            Page::Accounts if self.shot.is_some() && self.overrides.tab.as_deref() == Some("sync") => pages::accounts::show_sample(ui, &mut self.accounts),
+            Page::Accounts
+                if self.shot.is_some()
+                    && matches!(self.overrides.tab.as_deref().and_then(|t| t.split(',').next()), Some("sync" | "sync-owner" | "sync-one" | "sync-inara" | "sync-twins")) =>
+            {
+                let variant = self.overrides.tab.clone().unwrap_or_default();
+                pages::accounts::show_sample(ui, &mut self.accounts, &variant);
+            }
             Page::Accounts => {
                 let name = gs.cmdr.name.clone();
                 let status = pages::accounts::StatusView { eddn_feed: self.market.feed_summary().map(|(_, line)| line), uplink: self.sync.status() };
                 settings_changed |= pages::accounts::show(ui, &mut self.settings.accounts, &mut self.accounts, &name, &status);
                 if std::mem::take(&mut self.accounts.check_inara) {
                     self.sync.check_inara();
+                }
+                if let Some((service, cmdr)) = self.accounts.choose.take() {
+                    self.sync.choose_commander(service, cmdr.as_deref());
                 }
                 if self.sync.any_enabled() {
                     ui.ctx().request_repaint_after(Duration::from_millis(500));
@@ -1303,6 +1340,18 @@ impl NexusApp {
             self.nav.to = system;
             self.nav.pick(pages::navigation::Planner::Exact);
             self.page = Page::Navigation;
+        }
+        match cg_action {
+            Some(pages::community_goals::CgAction::RouteTo(system)) => {
+                self.nav.route_ship_to(&system);
+                self.page = Page::Navigation;
+            }
+            Some(pages::community_goals::CgAction::Pin(pin)) => {
+                self.market_ui.prefs.toggle_pin(pin);
+                self.settings.market.clone_from(&self.market_ui.prefs);
+                self.settings_dirty = Some(Instant::now());
+            }
+            None => {}
         }
         match carrier_action {
             Some(pages::carrier::CarrierAction::RouteShipTo(system)) => {
@@ -2026,8 +2075,9 @@ fn page_about(page: Page) -> &'static str {
         Page::Market => "Prices from EDDN, your journal and Spansh, kept on this PC",
         Page::Mining => "Your mining sessions, and where to mine next",
         Page::Colonisation => "Construction depots, what they need and where to buy it",
+        Page::CommunityGoals => "The goals you signed up to, from your journal",
         Page::Carrier => "Your fleet carrier and your squadron's",
-        Page::Bgs => "What you did for which faction, from your journals",
+        Page::Bgs => "Your faction across its systems, and what you did for which faction",
         Page::Logbook => "Every event in your journals, searchable",
         Page::Statistics => "From your journals and the game's own statistics",
         Page::Bindings => "Your controls, from the game's bindings files",
@@ -2069,6 +2119,8 @@ impl eframe::App for NexusApp {
         let here = self.core.model.read().active().and_then(|g| g.location.star_pos);
         self.market.set_origin(here);
         self.compass_logic();
+        // The followed faction's history is kept from every start, whether the BGS page is opened or not.
+        self.faction_watch.follow(self.settings.bgs.faction.as_deref(), &self.settings.bgs.rivals, self.settings.bgs.tick_hour_utc);
         self.overlay_logic(ctx);
         // egui's Ctrl +/−/0 zoom changes the factor directly; keep the setting in step with it.
         let zoom = ctx.zoom_factor();

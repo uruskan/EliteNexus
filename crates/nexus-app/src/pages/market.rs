@@ -345,7 +345,7 @@ impl MarketPrefs {
     }
 
     /// Pins an entry, or unpins it when it already is.
-    fn toggle_pin(&mut self, pin: Pin) {
+    pub(crate) fn toggle_pin(&mut self, pin: Pin) {
         let before = self.pins.len();
         self.pins.retain(|p| !p.same(pin.market_id, &pin.symbol, pin.sell_here));
         if self.pins.len() == before && self.pins.len() < MAX_PINS {

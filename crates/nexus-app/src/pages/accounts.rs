@@ -8,7 +8,7 @@ use crate::theme::{pal, role, space};
 use crate::widgets::{self, Group, Tone, ago, badge};
 use egui::Ui;
 use egui_phosphor::regular as icon;
-use nexus_uplink::{ServiceStatus, UplinkStatus};
+use nexus_uplink::{KeyOwner, KeyService, OwnerHow, ServiceStatus, UplinkStatus};
 
 /// What the services report, refreshed every frame while the page is open.
 #[derive(Debug, Clone, Default)]
@@ -24,6 +24,179 @@ pub struct AccountsUi {
     inara_key_input: String,
     /// "Check again" was clicked (the app asks the uplink).
     pub check_inara: bool,
+    /// A commander was chosen for a key, or (None) its choice reset: the app tells the uplink.
+    pub choose: Option<(KeyService, Option<String>)>,
+    /// Change was clicked: the commanders are offered (EDSM, Inara).
+    changing: [bool; 2],
+    /// Screenshot samples only (`sync…,inara`): Inara's card drawn first in its column, so a screenful shows it.
+    inara_first: bool,
+}
+
+/// Which commander a key uploads for, and the question when nobody knows: with two or more commanders in the journals,
+/// a key nobody can tell the owner of sends nothing until the user chooses. With one commander and nothing left out,
+/// nothing is shown: the card looks as it always did.
+fn owner_rows(g: &mut Group, o: &KeyOwner, s: &ServiceStatus, service: KeyService, st: &mut AccountsUi) {
+    if o.cmdr.is_none() && o.commanders.is_empty() {
+        return;
+    }
+    if o.cmdr.is_some() && o.commanders.len() < 2 && s.skipped == 0 {
+        return;
+    }
+    // Stopped by a rejection (a wrong key, say): that is the news, in the service's own words below; whose key it is can
+    // be asked once the key works. A wait that ends by itself (a rate limit) keeps the question. Inara refusing the
+    // nameless check is the exception: its words may be its commander protection in a wording Elite Nexus doesn't know,
+    // so the choice stays on offer (choosing asks again naming that commander; a wrong key is refused again).
+    if o.cmdr.is_none() && s.stopped && !(o.inara_refused_nameless && o.commanders.len() >= 2) {
+        return;
+    }
+    // Two commanders of one name (two accounts) are told apart by what the app knows of them, never by the Frontier ID.
+    let twin = |name: &str| o.commanders.iter().filter(|n| n.eq_ignore_ascii_case(name)).count() > 1;
+    let label = |i: usize| {
+        let name = &o.commanders[i];
+        match o.notes.get(i).filter(|n| !n.is_empty()) {
+            Some(note) if twin(name) => format!("CMDR {name} ({note})"),
+            None if twin(name) => format!("CMDR {name} (account {})", i + 1),
+            _ => format!("CMDR {name}"),
+        }
+    };
+    let owner_fid = o.cmdr_fid.as_deref().filter(|f| !f.is_empty());
+    let is_owner = |i: usize| match owner_fid {
+        Some(f) => o.fids.get(i).map(String::as_str) == Some(f),
+        None => o.cmdr.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(&o.commanders[i])),
+    };
+    let (site, what) = match service {
+        KeyService::Edsm => ("EDSM", "EDSM account"),
+        KeyService::Inara => ("Inara", "Inara key"),
+    };
+    let slot = service as usize;
+    // What waits for the answer, and for how long (the queue keeps events 7 days, as for any upload).
+    let waits = {
+        let dropped = match s.held_expired {
+            0 => String::new(),
+            1 => " 1 waiting event passed 7 days and was dropped.".to_string(),
+            n => format!(" {n} waiting events passed 7 days and were dropped."),
+        };
+        format!("What you play meanwhile waits to be sent, for up to 7 days.{dropped}")
+    };
+    g.content(|ui| {
+        ui.spacing_mut().item_spacing.y = space::S8;
+        let mut offer = st.changing[slot];
+        match &o.cmdr {
+            Some(c) => {
+                let why = match o.how {
+                    Some(OwnerHow::Name) if service == KeyService::Edsm => "The commander name above is theirs.",
+                    Some(OwnerHow::Name) => "Inara gives their name for this key.",
+                    Some(OwnerHow::Remembered) => "Inara gave their name last time; it is asked again.",
+                    Some(OwnerHow::Chosen) => "You chose them.",
+                    _ => "Your journals hold this one commander.",
+                };
+                widgets::status_dot(ui, pal::GOOD, &format!("This {what} uploads for CMDR {c}"));
+                // Which of two of that name: in the wrapping line under it (the dot's line doesn't wrap).
+                let which = (0..o.commanders.len())
+                    .find(|&i| is_owner(i))
+                    .filter(|_| twin(c))
+                    .and_then(|i| o.notes.get(i).filter(|n| !n.is_empty()).map(|n| format!("The one {n}. ")))
+                    .unwrap_or_default();
+                let left_out = match (s.skipped, &s.skipped_cmdr) {
+                    (n, Some(other)) if n > 0 => {
+                        let events = if n == 1 { "event" } else { "events" };
+                        if twin(other) && twin(c) {
+                            // Of the same name: the other account's, which the owner line's note already tells apart.
+                            format!(" {n} {events} of the other CMDR {other} left out: they never go with this {what}.")
+                        } else {
+                            format!(" {n} {events} of CMDR {other} left out: they never go to CMDR {c}'s {site}.")
+                        }
+                    }
+                    _ => String::new(),
+                };
+                ui.add(egui::Label::new(role::SECONDARY.text(format!("{which}{why}{left_out}"))).wrap());
+                // A name match is the surest answer: it changes with the name, not here.
+                let can_change = o.commanders.len() >= 2 && o.how != Some(OwnerHow::Name) && !offer;
+                let can_reset = o.how == Some(OwnerHow::Chosen);
+                if can_change || can_reset {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = space::S8;
+                        if can_change && widgets::button(ui, "Change").on_hover_text("Choose which commander this key is for").clicked() {
+                            st.changing[slot] = true;
+                        }
+                        if can_reset && widgets::button(ui, "Reset").on_hover_text("Forget the choice: decided again, or asked").clicked() {
+                            st.choose = Some((service, None));
+                            st.changing[slot] = false;
+                        }
+                    });
+                }
+            }
+            None if o.asking_inara => {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = space::S12;
+                    let (r, _) = ui.allocate_exact_size(egui::vec2(14.0, role::SECONDARY.line), egui::Sense::hover());
+                    widgets::spinner(ui, r.center(), 7.0);
+                    ui.label(role::SECONDARY.text("Asking Inara whose key this is, naming no commander: nothing is sent until it answers"));
+                });
+                ui.add(egui::Label::new(role::SECONDARY.text(&waits)).wrap());
+                offer = true;
+            }
+            None => {
+                let before = o.previous.as_ref().map(|p| format!(" Until now it uploaded for CMDR {p}.")).unwrap_or_default();
+                let detail = match (o.commanders.len(), &o.previous) {
+                    // One commander, but the key was someone else's: a commander these journals don't hold (or a name
+                    // since changed in game).
+                    (1, Some(p)) => format!(
+                        "Until now it uploaded for CMDR {p}, a name your journals don't hold, so nothing goes to {site} until you say whose it is. {waits}"
+                    ),
+                    (n, _) if o.inara_refused_nameless => format!(
+                        "Your journals hold {n} commanders, and Inara refused to say whose key it is (its answer is below). If the key is right, Inara may want a commander's name with the question: choose whose key it is and Elite Nexus asks again naming them. If the key is wrong, paste the right one. {waits}{before}"
+                    ),
+                    (n, _) if o.inara_needs_name => format!(
+                        "Your journals hold {n} commanders. Inara won't say whose key it is without a commander's name, and Elite Nexus never gives a commander's name to a key that may not be theirs, so nothing goes to Inara until you choose. {waits}{before}"
+                    ),
+                    (n, _) => format!("Your journals hold {n} commanders and Elite Nexus can't tell whose it is, so nothing goes to {site} until you choose. {waits}{before}"),
+                };
+                widgets::callout(ui, Tone::Warn, &format!("Which commander is this {what} for?"), &detail, "");
+                offer = true;
+            }
+        }
+        // Nobody's yet: every commander is offered (one, when the key was a commander's these journals don't hold).
+        if offer && (o.commanders.len() >= 2 || (o.cmdr.is_none() && !o.commanders.is_empty())) {
+            // The Frontier ID picks one of two of a name; it is never shown.
+            let pick = |i: usize| {
+                let name = &o.commanders[i];
+                let fid = o.fids.get(i).map(String::as_str).unwrap_or_default();
+                if twin(name) && !fid.is_empty() { fid.to_string() } else { name.clone() }
+            };
+            if o.commanders.iter().any(|n| twin(n)) {
+                // Two of one name: one row each, the button with what tells them apart beside it (wrapping, so a
+                // narrow card keeps its width).
+                for i in (0..o.commanders.len()).filter(|&i| !is_owner(i)) {
+                    let note = label(i).trim_start_matches(&format!("CMDR {}", o.commanders[i])).trim().trim_matches(['(', ')']).to_string();
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = space::S12;
+                        if widgets::button(ui, &format!("CMDR {}", o.commanders[i])).on_hover_text(format!("This {what} uploads for {} only", label(i))).clicked() {
+                            st.choose = Some((service, Some(pick(i))));
+                            st.changing[slot] = false;
+                        }
+                        ui.add(egui::Label::new(role::SECONDARY.text(note)).wrap());
+                    });
+                }
+                if st.changing[slot] && o.cmdr.is_some() && widgets::button(ui, "Cancel").clicked() {
+                    st.changing[slot] = false;
+                }
+            } else {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = space::S8;
+                    for (i, name) in o.commanders.iter().enumerate() {
+                        if !is_owner(i) && widgets::button(ui, &format!("CMDR {name}")).on_hover_text(format!("This {what} uploads for CMDR {name} only")).clicked() {
+                            st.choose = Some((service, Some(pick(i))));
+                            st.changing[slot] = false;
+                        }
+                    }
+                    if st.changing[slot] && o.cmdr.is_some() && widgets::button(ui, "Cancel").clicked() {
+                        st.changing[slot] = false;
+                    }
+                });
+            }
+        }
+    });
 }
 
 /// A card is at least this wide: two columns from 816 pt of page.
@@ -159,12 +332,27 @@ pub fn show(ui: &mut Ui, acc: &mut Accounts, st: &mut AccountsUi, cmdr_name: &st
         &format!("Everything is off until you switch it on, keys are {}, and history is never uploaded: only what happens while Elite Nexus is running.", secrets::KEPT),
         widgets::GAP,
     );
+    // Two copies of the game writing two journals: what that changes for uploads, while it lasts.
+    if status.uplink.two_games {
+        widgets::info_banner(
+            ui,
+            "accounts.two-games",
+            "Two copies of the game are running.",
+            "Elite Nexus follows the one started last and uploads only what its journal says. The files both games overwrite (cargo, ship locker, market, status) could be either's, so nothing from them is uploaded until one game has been closed for two minutes.",
+            widgets::GAP,
+        );
+    }
     let gap = widgets::GAP;
     let two = avail >= 2.0 * CARD_MIN + gap;
     let width = if two { (avail - gap) / 2.0 } else { avail };
     let origin = ui.cursor().min;
     let mut bottom = origin.y;
-    let columns: [&[u8]; 2] = if two { [&[0, 1, 2], &[3, 4]] } else { [&[0, 3, 4, 1, 2], &[]] };
+    let columns: [&[u8]; 2] = match (two, st.inara_first) {
+        (true, false) => [&[0, 1, 2], &[3, 4]],
+        (true, true) => [&[0, 1, 2], &[4, 3]],
+        (false, false) => [&[0, 3, 4, 1, 2], &[]],
+        (false, true) => [&[4, 0, 3, 1, 2], &[]],
+    };
     for (i, cards) in columns.iter().enumerate() {
         let rect = egui::Rect::from_min_size(egui::pos2(origin.x + i as f32 * (width + gap), origin.y), egui::vec2(width, f32::INFINITY));
         let mut col = ui.new_child(egui::UiBuilder::new().id_salt(("accounts-column", i)).max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
@@ -273,6 +461,12 @@ fn edsm(ui: &mut Ui, acc: &mut Accounts, st: &mut AccountsUi, status: &StatusVie
                 widgets::callout(ui, Tone::Warn, "No key yet:", "EDSM takes nothing without your API key.", "");
             });
         }
+        if acc.edsm_enabled
+            && ready
+            && let Some(o) = &s.owner
+        {
+            owner_rows(g, o, s, KeyService::Edsm, st);
+        }
         status_rows(g, s);
     });
     changed
@@ -359,6 +553,9 @@ fn inara(ui: &mut Ui, acc: &mut Accounts, st: &mut AccountsUi, status: &StatusVi
                 }
                 ui.add(egui::Label::new(role::SECONDARY.text("Your profile is sent when sync starts, then updated live as you play.")).wrap());
             });
+            if let Some(o) = &s.owner {
+                owner_rows(g, o, s, KeyService::Inara, st);
+            }
         }
         // Inara approved "Elite Nexus" on 2026-10-13; should it ever refuse the app again, say so plainly.
         if refused {
@@ -390,7 +587,15 @@ fn inara(ui: &mut Ui, acc: &mut Accounts, st: &mut AccountsUi, status: &StatusVi
 /// Screenshot runs (`--tab sync`): the page with every service switched on and a sample of what each reports (an
 /// upload accepted, one paused, an error, Inara's key confirmed), drawn from a copy that is never saved or applied, so
 /// no data folder ever has a service switched on.
-pub fn show_sample(ui: &mut Ui, st: &mut AccountsUi) {
+/// `variant`: `sync` (two commanders: EDSM's card asks which commander its account is for), `sync-owner` (EDSM's says
+/// whom it uploads for, chosen, with Change and Reset; Inara's waits for Inara's answer), `sync-one` (one commander:
+/// the cards as they always were), `sync-inara` (Inara refused a check naming nobody: its card asks) or `sync-twins`
+/// (two commanders of one name, told apart by last played and ship).
+pub fn show_sample(ui: &mut Ui, st: &mut AccountsUi, tab: &str) {
+    let mut parts = tab.split(',');
+    let variant = parts.next().unwrap_or_default();
+    let mods: Vec<&str> = parts.collect();
+    let to_inara = mods.contains(&"inara");
     let mut acc = Accounts {
         eddn_listen: true,
         eddn_upload: true,
@@ -405,6 +610,8 @@ pub fn show_sample(ui: &mut Ui, st: &mut AccountsUi) {
     };
     let now = nexus_journal::Timestamp::now();
     let minutes = |m: i64| nexus_journal::Timestamp(now.0 - m * 60);
+    let pilots = vec!["Test Pilot".to_string(), "Second Pilot".to_string()];
+    let pilots_owned = pilots.clone();
     let uplink = UplinkStatus {
         eddn: ServiceStatus { enabled: true, sent: 42, queued: 1, last_success: Some(minutes(3)), ..Default::default() },
         edastro: ServiceStatus { enabled: true, paused: Some("you paused sharing".into()), ..Default::default() },
@@ -415,12 +622,73 @@ pub fn show_sample(ui: &mut Ui, st: &mut AccountsUi) {
         last_success: Some(minutes(25)),
         last_error: Some("EDSM refused the key (203: commander name or API key not found)".into()),
         last_error_at: Some(minutes(4)),
+        queued: 6,
+        held_expired: 2,
+        // Two commanders and an EDSM name that is neither's: the page asks whose account it is.
+        owner: Some(KeyOwner { commanders: pilots.clone(), previous: Some("Second Pilot".into()), ..Default::default() }),
         ..Default::default()
         },
-        inara: ServiceStatus { enabled: true, sent: 9, last_success: Some(minutes(1)), account: Some(nexus_uplink::Account { name: "Test Pilot".into(), url: Some("https://inara.cz/elite/cmdr/1/".into()) }), ..Default::default() },
+        inara: ServiceStatus {
+            enabled: true,
+            sent: 9,
+            last_success: Some(minutes(1)),
+            account: Some(nexus_uplink::Account { name: "Test Pilot".into(), url: Some("https://inara.cz/elite/cmdr/1/".into()), cmdr_name: Some("Test Pilot".into()) }),
+            // Inara named the key's commander: the other one's events are left out.
+            owner: Some(KeyOwner { cmdr: Some("Test Pilot".into()), how: Some(OwnerHow::Name), commanders: pilots, ..Default::default() }),
+            skipped: 14,
+            skipped_cmdr: Some("Second Pilot".into()),
+            ..Default::default()
+        },
+        two_games: false,
     };
+    let mut uplink = uplink;
+    if variant == "sync-one" {
+        let one = || Some(KeyOwner { cmdr: Some("Test Pilot".into()), how: Some(OwnerHow::Only), commanders: vec!["Test Pilot".into()], ..Default::default() });
+        uplink.edsm.owner = one();
+        uplink.edsm.held_expired = 0;
+        uplink.inara.owner = one();
+        uplink.inara.skipped = 0;
+        uplink.inara.skipped_cmdr = None;
+    }
+    if variant == "sync-owner" {
+        uplink.edsm.owner = Some(KeyOwner { cmdr: Some("Test Pilot".into()), how: Some(OwnerHow::Chosen), commanders: pilots_owned.clone(), ..Default::default() });
+        uplink.edsm.skipped = 3;
+        uplink.edsm.skipped_cmdr = Some("Second Pilot".into());
+        uplink.inara.account = None;
+        uplink.inara.checking = true;
+        uplink.inara.owner = Some(KeyOwner { commanders: pilots_owned.clone(), asking_inara: true, ..Default::default() });
+        uplink.inara.skipped = 0;
+        uplink.inara.skipped_cmdr = None;
+    }
+    if variant == "sync-inara" {
+        // Two commanders; Inara refused to say whose key it is when asked naming nobody: its card asks the user.
+        uplink.edsm.owner = Some(KeyOwner { cmdr: Some("Test Pilot".into()), how: Some(OwnerHow::Name), commanders: pilots_owned.clone(), ..Default::default() });
+        uplink.edsm.held_expired = 0;
+        uplink.inara.account = None;
+        uplink.inara.sent = 0;
+        uplink.inara.last_success = None;
+        uplink.inara.queued = 4;
+        uplink.inara.owner = Some(KeyOwner { commanders: pilots_owned.clone(), inara_needs_name: true, ..Default::default() });
+        uplink.inara.skipped = 0;
+        uplink.inara.skipped_cmdr = None;
+    }
+    if variant == "sync-twins" {
+        // Two commanders of one name on two accounts, told apart by when they last played and in which ship.
+        let twins = vec!["Test Pilot".to_string(), "Test Pilot".to_string()];
+        let fids = vec!["F1".to_string(), "F2".to_string()];
+        let notes = vec!["last played 2026-12-05 · Krait Phantom".to_string(), "last played 2026-11-20 · Python".to_string()];
+        uplink.edsm.owner = Some(KeyOwner { commanders: twins.clone(), fids: fids.clone(), notes: notes.clone(), ..Default::default() });
+        uplink.edsm.held_expired = 0;
+        uplink.inara.owner = Some(KeyOwner { cmdr: Some("Test Pilot".into()), cmdr_fid: Some("F1".into()), how: Some(OwnerHow::Chosen), commanders: twins, fids, notes, ..Default::default() });
+        uplink.inara.skipped_cmdr = Some("Test Pilot".into());
+    }
+    // `,games`: two copies of the game running.
+    uplink.two_games = mods.contains(&"games");
     let status = StatusView { eddn_feed: Some("63 msgs/min · 2,140 received · 812 updates stored".into()), uplink };
+    st.inara_first = to_inara;
     show(ui, &mut acc, st, "Test Pilot", &status);
+    st.inara_first = false;
     st.check_inara = false;
+    st.choose = None;
 }
 

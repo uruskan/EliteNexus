@@ -13,6 +13,7 @@ mod core;
 #[cfg(target_os = "linux")]
 mod desktop_entry;
 mod export;
+mod faction_watch;
 mod finder;
 mod folders;
 mod follow;

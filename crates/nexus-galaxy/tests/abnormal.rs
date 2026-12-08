@@ -41,6 +41,7 @@ fn system(id: u64, name: &str, pos: [f64; 3]) -> Ingest {
         pos: Some(pos),
         timestamp: now() - 60,
         details: Some(SystemDetails { population: Some(1_000_000), ..Default::default() }),
+        source: Source::Eddn,
     })
 }
 

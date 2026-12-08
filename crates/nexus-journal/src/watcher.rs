@@ -32,6 +32,11 @@ pub enum WatchMsg {
     Companion(Companion),
     /// The watcher started tailing a (new) journal file.
     FileOpened(JournalFile),
+    /// Another copy of the game is writing its own journal into the folder (true), or has been quiet for
+    /// [`WatcherConfig::other_game_window`] (false). Sent when it changes. The companion files (`Status.json`,
+    /// `Cargo.json`, `Market.json`, ...) name no commander and both games overwrite them: while this holds, a companion
+    /// file may be the other game's.
+    OtherGame(bool),
     Error(String),
 }
 
@@ -46,6 +51,11 @@ pub struct WatcherConfig {
     /// Append each Status.json read whole, with when it was read, to this file ([`STATUS_RECORDING`]): a recording of a
     /// descent, for measuring how often the game writes and how its position moves. None: nothing is written.
     pub record_status: Option<PathBuf>,
+    /// A journal other than the one followed that grew within this long means a second game is running. The game
+    /// writes at least every few seconds while in play (Music, ReceiveText, Status changes come with journal lines),
+    /// but can sit quiet for a minute or more in a menu or on a long supercruise: two minutes covers that, and a game
+    /// closed for good stops counting two minutes after its last line.
+    pub other_game_window: Duration,
 }
 
 /// The recorder's file name, in the data folder: one JSON object per line, `{"received_ms":…,"status":{…}}`.
@@ -53,7 +63,38 @@ pub const STATUS_RECORDING: &str = "status-recording.jsonl";
 
 impl WatcherConfig {
     pub fn new(dir: PathBuf) -> Self {
-        WatcherConfig { dir, poll: Duration::from_millis(100), resume: None, emit_initial_companions: true, record_status: None }
+        WatcherConfig { dir, poll: Duration::from_millis(100), resume: None, emit_initial_companions: true, other_game_window: Duration::from_secs(120), record_status: None }
+    }
+}
+
+/// Whether another game is writing a journal of its own: the sizes of the journals not followed, and when one last grew.
+#[derive(Default)]
+struct OtherGames {
+    sizes: HashMap<PathBuf, u64>,
+    last_growth: Option<Instant>,
+    live: bool,
+}
+
+impl OtherGames {
+    /// Looks at the journals but `followed`; returns the new state when it changed.
+    fn look(&mut self, files: &[JournalFile], followed: Option<&std::path::Path>, window: Duration) -> Option<bool> {
+        for f in files.iter().filter(|f| Some(f.path.as_path()) != followed) {
+            if let Some(before) = self.sizes.insert(f.path.clone(), f.size)
+                && f.size > before
+            {
+                self.last_growth = Some(Instant::now());
+            }
+        }
+        let live = self.last_growth.is_some_and(|t| t.elapsed() < window);
+        (live != self.live).then(|| {
+            self.live = live;
+            live
+        })
+    }
+
+    /// The followed journal is left for a newer one, read to its end: growth after that is another game's.
+    fn left(&mut self, path: &std::path::Path, read_to: u64) {
+        self.sizes.insert(path.to_path_buf(), read_to);
     }
 }
 
@@ -213,6 +254,7 @@ fn run(cfg: WatcherConfig, tx: Sender<WatchMsg>, stop: Arc<AtomicBool>) {
     }
 
     let mut last_scan = Instant::now() - Duration::from_secs(60);
+    let mut others = OtherGames::default();
 
     while !stop.load(Ordering::Relaxed) {
         // 1. Newer journal file?
@@ -220,6 +262,12 @@ fn run(cfg: WatcherConfig, tx: Sender<WatchMsg>, stop: Arc<AtomicBool>) {
             last_scan = Instant::now();
             match list_journal_files(&cfg.dir) {
                 Ok(files) => {
+                    // A second game: another journal growing (before any switch below, which would read it as ours).
+                    if let Some(live) = others.look(&files, tail.as_ref().map(|t| t.info.path.as_path()), cfg.other_game_window)
+                        && tx.send(WatchMsg::OtherGame(live)).is_err()
+                    {
+                        return;
+                    }
                     let newest_index = files.len().saturating_sub(1) as u32;
                     if let Some(newest) = files.last() {
                         let is_new = match &tail {
@@ -230,6 +278,7 @@ fn run(cfg: WatcherConfig, tx: Sender<WatchMsg>, stop: Arc<AtomicBool>) {
                             // Drain the old file completely before switching.
                             if let Some(t) = tail.as_mut() {
                                 emit_lines(t, &tx, &cfg, &mut companions);
+                                others.left(&t.info.path, t.offset);
                             }
                             let offset = if tail.is_none() && cfg.resume.is_none() { newest.size } else { 0 };
                             match Tail::open(newest.clone(), offset, newest_index) {
@@ -323,5 +372,35 @@ mod tests {
         assert!(lines[0]["received_ms"].as_i64().is_some_and(|ms| ms > 0));
         assert_eq!(lines[0]["status"]["Latitude"].as_f64(), Some(-12.43));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn file(name: &str, size: u64) -> JournalFile {
+        let (started, part) = crate::paths::parse_journal_file_name(name).expect("a journal name");
+        JournalFile { path: PathBuf::from(name), file_name: name.to_string(), started, part, size }
+    }
+
+    /// Another journal that grows means a second game; one that only sits there (old sessions, the part a game left
+    /// for its next) doesn't; quiet for the window, it stops counting.
+    #[test]
+    fn a_second_game_is_a_journal_that_grows() {
+        let window = Duration::from_millis(300);
+        let followed = PathBuf::from("Journal.2026-12-08T100500.01.log");
+        let mut o = OtherGames::default();
+        let files = |a: u64, b: u64| vec![file("Journal.2026-12-07T090000.01.log", 5000), file("Journal.2026-12-08T100000.01.log", a), file("Journal.2026-12-08T100500.01.log", b)];
+        assert_eq!(o.look(&files(100, 10), Some(&followed), window), None, "first look: sizes only");
+        assert_eq!(o.look(&files(100, 50), Some(&followed), window), None, "the followed journal growing is the one game");
+        assert_eq!(o.look(&files(160, 60), Some(&followed), window), Some(true), "another journal grew: a second game");
+        assert_eq!(o.look(&files(160, 70), Some(&followed), window), None, "still within the window");
+        std::thread::sleep(Duration::from_millis(350));
+        assert_eq!(o.look(&files(160, 80), Some(&followed), window), Some(false), "quiet for the window: one game again");
+        // A game rolling over to its next part: the part left behind was read to its end and doesn't grow.
+        let mut o = OtherGames::default();
+        let part1 = PathBuf::from("Journal.2026-12-08T100000.01.log");
+        o.look(&[file("Journal.2026-12-08T100000.01.log", 900)], Some(&part1), window);
+        o.left(&part1, 1000);
+        let part2 = PathBuf::from("Journal.2026-12-08T120000.02.log");
+        let rolled = vec![file("Journal.2026-12-08T100000.01.log", 1000), file("Journal.2026-12-08T120000.02.log", 40)];
+        assert_eq!(o.look(&rolled, Some(&part2), window), None);
+        assert_eq!(o.look(&rolled, Some(&part2), window), None, "one game");
     }
 }

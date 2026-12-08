@@ -20,6 +20,25 @@ the summary it opens with (the lines before its first group), with a link to the
   there are no calls, only distance and arrival. The calls can be spoken: **Say the calls aloud** on the Surface tab,
   or Settings › Voice › Navigation › Surface compass calls, off until you switch it on. The glide's height and speed
   are estimates until a descent has been recorded.
+- **BGS & Powerplay: follow your faction.** A new **Faction** tab reads one minor faction across every system it is
+  in as a briefing: one sentence on what changed since you last looked, every system as a dot by its lead and its
+  change, a card for each faction pushing on you in several systems at once, your wars and elections with the days
+  won and what is at stake, what rose and fell, where to go first (with **Plot route**), what the next tick can
+  change (rules, never a forecast) and a sortable table of all systems. **Copy as orders** puts the briefing on the
+  clipboard for your squadron. Pick the faction by name or take your squadron's, and track rivals. The figures are
+  the game's own, from your journal and from EDDN while Elite Nexus listens to it; history is kept from the day you
+  follow a faction, and a system nobody reported shows as unknown, never as unchanged. What you did yourself, and
+  your Powerplay merits, are on the **Your work** tab.
+- **Community goals** (asked for by Alvarrune on the Frontier Forums): a page for the community goals you signed up
+  to, read from your journal. Each goal shows four stops: what's still out there to fetch (sellers near the goal from
+  the market database, with stock, price and the report's age; pin one or plan a route there), what you carry that
+  doesn't count yet, what you've handed in with your band and tier as the goal's board last showed them, and the
+  reward that's yours. A Pit wall beside it times your round trips from your journal and watches the goal's price and the sellers' stock.
+  The journal never says what a goal asks for, so the page learns it from your hand-ins or asks you to confirm its
+  guess. Rewards still waiting and your earlier goals show when you've joined none. Voice and the overlay warn when
+  you carry bounties and bonds worth twice your rebuy, when a goal ends within the hour with what it counts still aboard,
+  and when you arrive a jump from a reward still to collect (each with its own switch under Settings › Voice). Ask
+  answers "how is my community goal going?" from the same figures.
 - **Linux: the overlay knows which window is in front on Wayland** (GitHub pull request #36 by fernandofig): with
   Elite Nexus running natively on Wayland, the overlay hides when you switch to another window and comes back when
   the game or Elite Nexus is in front again. It asks XWayland, where the game runs under Proton or Wine; a game
@@ -46,6 +65,30 @@ the summary it opens with (the lines before its first group), with a link to the
   silence and its end are one alert each (**EDDN quiet**, **EDDN is back**) in the alert history; they're low
   priority, so they're spoken only if you lower Speak from priority, and Settings › Voice › Speak these has a new
   System group to switch them off.
+
+### Fixed
+
+- **EDSM and Inara: with two commanders, one could upload into the other's account.** An EDSM account or Inara key
+  went to the first commander Elite Nexus saw with it, for good. If that was your second commander (it played
+  first after you entered the key, or, for Inara, it was the last one played when the app started, even with the
+  game closed), its events went to your main account, and your main commander was refused after that. Now Elite
+  Nexus knows whose account it is only from a name: the EDSM commander name, or the commander Inara names for the
+  key. When neither is one of your commanders, Accounts & sync asks which commander the account is for, and nothing
+  goes to that service until you answer. The EDSM and Inara cards say which commander a key uploads for, with
+  **Change** and **Reset**; events that wait for the answer are kept for 7 days. While nobody knows whose an Inara
+  key is, the key check names no commander; a wrong or revoked key still shows Inara's own words, not the question.
+  Two commanders of one name are told apart by when each last played and in which ship. Players with one commander
+  see no change, unless an older version bound a key to a commander their journals no longer hold, or to their name
+  before a rename in game: then the card asks once. A name only your oldest journals hold (from before Frontier IDs,
+  such as the name you had before a rename) doesn't count as a second commander. If your EDSM name isn't your
+  in-game name and you have two commanders, uploads to EDSM wait for that one click, even where they went to the
+  right account before.
+- **Two copies of the game at once could mix their shared files into uploads.** With two accounts running on one PC,
+  each game writes its own journal but both overwrite `Cargo.json`, `ShipLocker.json`, `Market.json`, `Status.json`
+  and the like. Elite Nexus follows the game started last; while the other is still writing its journal, nothing is
+  uploaded from those files (EDSM gets cargo as the journal states it, EDDN no market, outfitting or shipyard), and
+  `Status.json` changes nothing uploads depend on. Accounts & sync says so while it lasts. A later journal part that
+  doesn't follow its own `Continued` line is treated as a new session, never as the previous file's commander.
 
 ## [0.9.0-beta.4] - 2026-12-06
 

@@ -206,7 +206,7 @@ pub(crate) fn convert_journal(
                 return Vec::new();
             }
             let mut out = Vec::with_capacity(2);
-            let Some(sys) = system_arrival(v, ts) else {
+            let Some(sys) = system_arrival(v, ts, source) else {
                 return out;
             };
             let (id, name) = (sys.id64, sys.name.clone());
@@ -223,7 +223,7 @@ pub(crate) fn convert_journal(
             let mut out = Vec::with_capacity(2);
             let sys_id = get_id(v, "SystemAddress").filter(|a| *a > 1);
             let sys_name = get_text(v, "StarSystem");
-            out.extend(position_only(v, ts, sys_id, sys_name.as_deref()));
+            out.extend(position_only(v, ts, sys_id, sys_name.as_deref(), source));
             if let Some(st) = station_from_event(v, ts, sys_id, sys_name) {
                 out.push(Ingest::Station(st));
             }
@@ -233,7 +233,7 @@ pub(crate) fn convert_journal(
             let mut out = Vec::with_capacity(2);
             let sys_id = get_id(v, "SystemAddress").filter(|a| *a > 1);
             let sys_name = get_text(v, "StarSystem");
-            out.extend(position_only(v, ts, sys_id, sys_name.as_deref()));
+            out.extend(position_only(v, ts, sys_id, sys_name.as_deref(), source));
             if let Some(market_id) = get_id(v, "MarketID")
                 && let Some(name) = get_text(v, "Name")
                 && !name.starts_with('$')
@@ -248,7 +248,7 @@ pub(crate) fn convert_journal(
             let mut out = Vec::with_capacity(2);
             let sys_id = get_id(v, "SystemAddress").filter(|a| *a > 1);
             let sys_name = get_text(v, "StarSystem");
-            out.extend(position_only(v, ts, sys_id, sys_name.as_deref()));
+            out.extend(position_only(v, ts, sys_id, sys_name.as_deref(), source));
             match ring_signals(v, ts, sys_id, sys_name) {
                 Some(r) => out.push(Ingest::RingSignals(r)),
                 None => out.extend(body_signals(v, ts, source).map(Ingest::Body)),
@@ -430,7 +430,7 @@ fn on_foot(
 
 /// A position-only system update when the event carries `StarSystem` + `SystemAddress` + `StarPos`
 /// (EDDN senders add `StarPos` to `Docked` / `SAASignalsFound`; our own journal doesn't have it).
-fn position_only(v: &Value, ts: i64, id: Option<u64>, name: Option<&str>) -> Option<Ingest> {
+fn position_only(v: &Value, ts: i64, id: Option<u64>, name: Option<&str>, source: Source) -> Option<Ingest> {
     let pos = get_pos(v, "StarPos")?;
     Some(Ingest::System(SystemUpdate {
         id64: id?,
@@ -438,10 +438,11 @@ fn position_only(v: &Value, ts: i64, id: Option<u64>, name: Option<&str>) -> Opt
         pos: Some(pos),
         timestamp: ts,
         details: None,
+        source,
     }))
 }
 
-fn system_arrival(v: &Value, ts: i64) -> Option<SystemUpdate> {
+fn system_arrival(v: &Value, ts: i64, source: Source) -> Option<SystemUpdate> {
     let id64 = get_id(v, "SystemAddress").filter(|a| *a > 1)?;
     let name = get_text(v, "StarSystem")?;
     let (controlling_faction, controlling_faction_state) = match v.get("SystemFaction") {
@@ -480,6 +481,7 @@ fn system_arrival(v: &Value, ts: i64) -> Option<SystemUpdate> {
         pos: get_pos(v, "StarPos"),
         timestamp: ts,
         details: Some(details),
+        source,
     })
 }
 

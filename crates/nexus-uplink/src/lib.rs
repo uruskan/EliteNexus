@@ -25,6 +25,7 @@ pub mod edsm;
 pub mod geo;
 pub mod inara;
 pub mod json;
+pub mod owner;
 mod queue;
 pub mod service;
 pub mod session;
@@ -33,6 +34,7 @@ pub mod transport;
 
 pub use config::{EdsmCredentials, InaraCredentials, UplinkConfig};
 pub use context::{ContextTracker, UploadContext};
+pub use owner::{KeyService, KnownCommander, OwnerHow};
 pub use service::Uplink;
-pub use status::{Account, ServiceStatus, UplinkStatus};
+pub use status::{Account, KeyOwner, ServiceStatus, UplinkStatus};
 pub use transport::{HttpRequest, HttpResponse, Method, RecordingTransport, ReqwestTransport, Transport, TransportError};

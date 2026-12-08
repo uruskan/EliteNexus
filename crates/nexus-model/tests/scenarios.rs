@@ -740,6 +740,39 @@ fn squadron_carrier_alongside_a_personal_one() {
     assert!(gs.carrier.owned());
 }
 
+/// The squadron's faction, marked `SquadronFaction` among a system's factions, is remembered after leaving that system,
+/// and forgotten with the squadron.
+#[test]
+fn the_squadrons_faction_is_remembered_after_leaving_its_system() {
+    let mut m = Model::default();
+    feed(&mut m, LOGIN);
+    assert!(m.active().unwrap().squadron_faction().is_none());
+    feed(
+        &mut m,
+        &[
+            r#"{ "timestamp":"2026-10-01T10:00:04Z", "event":"SquadronStartup", "SquadronName":"VANGUARDS OF TEST", "SquadronID":42, "CurrentRank":3 }"#,
+            r#"{ "timestamp":"2026-10-01T10:30:00Z", "event":"FSDJump", "StarSystem":"Home", "SystemAddress":500, "StarPos":[1.0,0.0,0.0], "Population":5000, "JumpDist":1.0, "FuelUsed":0.1, "FuelLevel":63.0,
+                "Factions":[ { "Name":"Home Rule", "FactionState":"None", "Government":"Democracy", "Influence":0.6, "Allegiance":"Independent", "Happiness":"", "MyReputation":10.0 },
+                             { "Name":"Vanguard Collective", "FactionState":"Boom", "Government":"Cooperative", "Influence":0.4, "Allegiance":"Independent", "Happiness":"", "MyReputation":50.0, "SquadronFaction":true } ] }"#,
+        ],
+    );
+    let gs = m.active().unwrap();
+    let mine = gs.location.info.factions.iter().map(|f| (f.name.as_str(), f.squadron)).collect::<Vec<_>>();
+    assert_eq!(mine, [("Home Rule", false), ("Vanguard Collective", true)]);
+    let seen = gs.squadron_faction().expect("seen");
+    assert_eq!((seen.name.as_str(), seen.system.as_str()), ("Vanguard Collective", "Home"));
+
+    // Somewhere it isn't: still known, from where it was seen.
+    feed(&mut m, &[r#"{ "timestamp":"2026-10-01T10:40:00Z", "event":"FSDJump", "StarSystem":"Away", "SystemAddress":600, "StarPos":[2.0,0.0,0.0], "Population":5000, "JumpDist":1.0, "FuelUsed":0.1, "FuelLevel":62.0,
+        "Factions":[ { "Name":"Away Corp", "FactionState":"None", "Government":"Corporate", "Influence":1.0, "Allegiance":"Federation", "Happiness":"" } ] }"#]);
+    let gs = m.active().unwrap();
+    assert_eq!(gs.squadron_faction().map(|f| (f.name.as_str(), f.system.as_str())), Some(("Vanguard Collective", "Home")));
+    assert_eq!(gs.squadron_faction().map(|f| f.seen), nexus_journal::Timestamp::parse("2026-10-01T10:30:00Z"));
+
+    feed(&mut m, &[r#"{ "timestamp":"2026-10-01T11:00:00Z", "event":"LeftSquadron", "SquadronName":"VANGUARDS OF TEST", "SquadronID":42 }"#]);
+    assert!(m.active().unwrap().squadron_faction().is_none(), "gone with the squadron");
+}
+
 /// The Reddit report: a commander scrapped their own carrier and now uses their squadron's. The
 /// page kept showing the old one as "decommissioning" and never the squadron carrier.
 #[test]
