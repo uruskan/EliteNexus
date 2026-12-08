@@ -116,6 +116,7 @@ pub struct NexusApp {
     /// The minor faction followed on BGS & Powerplay › Faction: its history kept from every start, its overview loaded.
     faction_watch: crate::faction_watch::FactionWatch,
     colo: pages::colonisation::ColonisationUi,
+    cg: pages::community_goals::CgUi,
     /// The "Ask" assistant and its page state.
     assistant: crate::assistant::AssistantService,
     ask_ui: pages::ask::AskUi,
@@ -330,6 +331,7 @@ impl NexusApp {
             market_ui,
             faction_watch,
             colo: Default::default(),
+            cg: pages::community_goals::CgUi::new(ov.tab.as_deref(), shot.is_some()),
             assistant: if ov.demo && shot.is_some() { crate::assistant::AssistantService::demo() } else { Default::default() },
             ask_ui: pages::ask::AskUi::new(ov.demo && shot.is_some(), shot.is_some() && ov.tab.as_deref() == Some("tools")),
             ai_routes: Default::default(),
@@ -1102,6 +1104,8 @@ impl NexusApp {
         let mut to_market = false;
         // The Fleet carrier page asks Navigation for a route to the carrier, or its planner.
         let mut carrier_action = None;
+        // Community goals asks for a route or a pin.
+        let mut cg_action = None;
         // A link on the Dashboard opens the page it names.
         let mut dashboard_goto = None;
         let route = if page == Page::GalaxyMap { pages::navigation::active_route(gs, self.nav.planned.as_ref()) } else { Vec::new() };
@@ -1137,6 +1141,12 @@ impl NexusApp {
                     self.settings.market.clone_from(&self.market_ui.prefs);
                     self.settings_dirty = Some(Instant::now());
                 }
+            }
+            Page::CommunityGoals => {
+                pages::community_goals::take_confirmations(ui, &mut self.settings.community_goals, &self.cg);
+                let (changed, action) = pages::community_goals::show(ui, gs, self.market.db.as_ref(), &mut self.cg, &mut self.settings.community_goals, &self.market_ui.prefs.pins);
+                settings_changed |= changed;
+                cg_action = action;
             }
             Page::Colonisation => settings_changed |= pages::colonisation::show(ui, gs, &self.market, &mut self.colo, &mut self.settings.colonisation, &self.settings.carrier_hold),
             Page::Ask => match pages::ask::show(ui, &mut self.assistant, &mut self.ask_ui, &mut self.settings.ai) {
@@ -1299,6 +1309,18 @@ impl NexusApp {
             self.nav.to = system;
             self.nav.pick(pages::navigation::Planner::Exact);
             self.page = Page::Navigation;
+        }
+        match cg_action {
+            Some(pages::community_goals::CgAction::RouteTo(system)) => {
+                self.nav.route_ship_to(&system);
+                self.page = Page::Navigation;
+            }
+            Some(pages::community_goals::CgAction::Pin(pin)) => {
+                self.market_ui.prefs.toggle_pin(pin);
+                self.settings.market.clone_from(&self.market_ui.prefs);
+                self.settings_dirty = Some(Instant::now());
+            }
+            None => {}
         }
         match carrier_action {
             Some(pages::carrier::CarrierAction::RouteShipTo(system)) => {
@@ -2022,6 +2044,7 @@ fn page_about(page: Page) -> &'static str {
         Page::Market => "Prices from EDDN, your journal and Spansh, kept on this PC",
         Page::Mining => "Your mining sessions, and where to mine next",
         Page::Colonisation => "Construction depots, what they need and where to buy it",
+        Page::CommunityGoals => "The goals you signed up to, from your journal",
         Page::Carrier => "Your fleet carrier and your squadron's",
         Page::Bgs => "Your faction across its systems, and what you did for which faction",
         Page::Logbook => "Every event in your journals, searchable",

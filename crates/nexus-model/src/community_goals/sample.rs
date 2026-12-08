@@ -166,7 +166,7 @@ impl Sample {
         self.login(2000, "Tarn's Hollow", Some(TARNS_PORT));
         self.join(1999, 802, PIRATES, "Tarn's Hollow");
         self.push(1990, "RedeemVoucher", r#""Type":"bounty", "Amount":38500000, "Factions":[ { "Faction":"Tarn's Hollow Alliance", "Amount":38500000 } ]"#);
-        self.reading(1985, &[pirates(9_400_000_000, 38_500_000, 25, 9_100_000)]);
+        self.reading(1985, &[pirates(74_600_000_000, 38_500_000, 25, 9_100_000)]);
         self.undock(1980, TARNS_PORT);
         self.login(140, "Tarn's Hollow", None);
         let kills = [
@@ -219,7 +219,7 @@ pub fn journal(state: &str, now: Timestamp) -> Vec<String> {
             if state == "several" {
                 s.pirates();
                 s.join(15, 803, "Vance Platinum Drive", "Vance");
-                s.reading(14, &[kestrel(ends, 24_600_000, 2_256, 8_140, 50, 3, 4_800_000), pirates(9_400_000_000, 38_500_000, 25, 9_100_000), vance()]);
+                s.reading(14, &[kestrel(ends, 24_600_000, 2_256, 8_140, 50, 3, 4_800_000), pirates(74_600_000_000, 38_500_000, 25, 9_100_000), vance()]);
             }
         }
         "last" => {

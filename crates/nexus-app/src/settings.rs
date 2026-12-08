@@ -66,6 +66,8 @@ pub struct Settings {
     pub carrier_hold: std::collections::BTreeMap<u64, nexus_model::carrier::HoldCorrection>,
     /// Colonisation: hidden depots, which groups are open.
     pub colonisation: crate::pages::colonisation::ColonisationPrefs,
+    /// Community goals: what a goal asks for, as confirmed on the page.
+    pub community_goals: crate::pages::community_goals::CgPrefs,
     /// BGS & Powerplay: the period shown and the tick hour.
     pub bgs: crate::pages::bgs::BgsPrefs,
     /// Missions: how far each commander cleared the recent mission history.
@@ -330,6 +332,7 @@ impl Default for Settings {
             carrier: Default::default(),
             carrier_hold: Default::default(),
             colonisation: Default::default(),
+        community_goals: Default::default(),
             bgs: Default::default(),
             missions: Default::default(),
             exobio: Default::default(),
