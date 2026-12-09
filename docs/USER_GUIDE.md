@@ -20,8 +20,17 @@ for, such as early-access ships to test in the game, and a thank-you to the supp
 README (the release notes thank the same people). Elite Nexus is free, with no ads, and nothing in it depends on
 support. After a 10-second countdown, **Close** appears; until then the card stays (Esc and clicks outside it don't
 close it). The countdown runs only while you can see it: with Elite Nexus minimised or behind the game, it waits. It's only in the main window: never on the overlay or in VR, and it doesn't take focus from the game. On
-a first start it comes after the welcome. A later version will skip it for supporters and everyone who bought a
-coffee. Settings › About links GitHub Sponsors too.
+a first start it comes after the welcome. **Supporters skip the wait**: if you sponsor on GitHub or bought a coffee,
+send your commander name with the issue form on GitHub: the card's **Send your commander name** link opens it, and
+so does the website's Thanks page (<https://uruskan.github.io/EliteNexus/thanks.html#supporters>). It asks for the
+commander name, where you supported and the name you supported under, and needs a GitHub account. The issue is
+public, with your GitHub account beside it; to keep your support private, write your commander name in the message of
+a coffee on Buy Me a Coffee instead, where a message can be made private (GitHub Sponsors takes no message). The name
+is added once the support is found, and goes into
+`data/supporters.txt`, a public list in the repository that is built into the app, so it counts from the next release
+after it was added; Elite Nexus asks no server who you are. A commander on the list still sees the card, with Close
+there at once (as soon as the journals are read and Elite Nexus knows the commander's name). Upper and lower case and a
+leading "CMDR" don't matter. Settings › About links GitHub Sponsors too.
 
 ## The window
 

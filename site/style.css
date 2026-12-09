@@ -114,6 +114,7 @@ kbd { font: 600 15px/1 Inter, sans-serif; color: var(--amber); }
 .feature-card p, .feature-card ul { color: var(--muted); font-size: 14px; }
 .feature-card .eyebrow { color: var(--amber); }
 .feature-card .text-link { margin-top: 8px; }
+.feature-card .actions { margin-top: 4px; margin-bottom: 0; }
 .feature-grid + .feature-grid, .numbered-steps + .feature-grid, .feature-grid + .faq-list, .feature-grid + .split, .numbered-steps + .callout, .feature-grid + .callout { margin-top: 28px; }
 .callout { margin: 28px 0 0; padding: 20px 25px; border-left: 2px solid var(--amber); background: #ffad2b06; color: #aeb6c1; font-size: 14px; }
 .callout strong { color: #e5e8ed; }

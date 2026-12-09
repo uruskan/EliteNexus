@@ -35,6 +35,11 @@ the summary it opens with (the lines before its first group), with a link to the
 - Engineering › Materials has an **On foot** view beside Ship: the goods, assets and data in your ship locker with the
   same filter, each with what it's needed for in the suit and weapon upgrades, modifications and engineer referrals
   Elite Nexus knows, and what your backpack carries. Asked for by NetworX on the Frontier Forums.
+- **Supporters skip the support card's wait.** If you sponsor on GitHub or bought a coffee, send your commander name
+  with the card's **Send your commander name** link (or the website's Thanks page): it opens a short issue form on
+  GitHub. That issue is public; to stay private, write your commander name in a private coffee message instead. Names
+  go into `data/supporters.txt`, a public list built into the app: a commander on it gets Close on the card at once,
+  from the next release after the name was added. Elite Nexus asks no server who you are.
 
 ## [0.9.0-beta.5] - 2026-12-09
 

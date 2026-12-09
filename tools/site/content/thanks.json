@@ -18,6 +18,10 @@
       "label": "Sponsors"
     },
     {
+      "id": "supporters",
+      "label": "For supporters"
+    },
+    {
       "id": "reports",
       "label": "Reports & ideas"
     },

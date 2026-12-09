@@ -134,7 +134,7 @@ names or as the icon rail whatever the window's size, never saved; add `-hover` 
   a journal folder holding two commanders or more (`-JournalDir`): the commander switcher's list open at the sidebar's foot, or the pages showing a
   commander who isn't the one in the game, with the band and its Back button; combine them with each other and with a page's own tab, e.g.
   `sidebar-icons,cmdr-open` or `journal,cmdr-other`; with one commander they show nothing, as a run without them), `support`, `support-close` (any page: the support card shown at
-  each start, which screenshot runs otherwise never show; its countdown running, or over with Close showing), `update`,
+  each start, which screenshot runs otherwise never show; its countdown running, or over with Close showing; `support-thanks`: as a commander in `data/supporters.txt` sees it), `update`,
   `update-blocked`, `update-download`, `update-ready`, `update-failed`, `update-notes`, `updated` (any page: the update
   banner's states, a next version made up, the notes from CHANGELOG.md; with `-Page Settings`, About's Updates row too), `display` (Settings scrolled to its Display card: Hide explanations, Show closed texts again), `voice` (Settings scrolled to Voice's Speak these, Exploration open), `glare`, `cockpit` or a preset name such as `mocha` (Hud: that tab, or HUD colours starting from that
   theme; add `,options` to open the protection's options, `,hue:120` to set the Colour slider to 120° on top of
