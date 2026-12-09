@@ -496,7 +496,11 @@ impl NexusApp {
                     self.nav.copied = Some(next.clone());
                     self.notify(Alert::new(nexus_journal::Timestamp::now(), nexus_model::AlertKind::Navigation, Priority::Low, format!("Next: {next}")).about(nexus_model::Topic::NextCopied).detail("Copied to clipboard"));
                 }
-                Err(e) => tracing::warn!("clipboard: {e}"),
+                Err(e) => {
+                    // A clipboard that failed (its X server restarted, say) is made afresh at the next jump.
+                    tracing::warn!("clipboard: {e}");
+                    self.clipboard = None;
+                }
             }
         }
     }
