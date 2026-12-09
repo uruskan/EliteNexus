@@ -293,8 +293,8 @@ What each system can do:
 
 **VR mode** (Settings › Overlay) makes the overlay an opaque black panel of fixed size that never hides, with nothing
 smaller than 14 pt, so a tool that mirrors desktop windows into your headset always has it to show. The panel is
-shorter than the tallest island: the lists (the route's next stops, the planets worth mapping) and the Rhino's hold
-are left out there. What the side capsule shows over the game (a pinned order, the other carrier's countdown) is a row of
+shorter than the tallest island: a list that doesn't fit (the route's next stops, the planets worth mapping) is left
+out there, the rest of the card stays. What the side capsule shows over the game (a pinned order, the other carrier's countdown) is a row of
 its own at the panel's foot. Elite Nexus draws nothing inside VR itself. Tools that mirror a window ("Elite Nexus overlay"):
 
 * **Desktop+** (free), **OVR Toolkit** and **XSOverlay** (both paid), with the game in SteamVR: add the window and pin
