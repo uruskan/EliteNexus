@@ -555,7 +555,7 @@ fn out_there(ui: &mut Ui, ctx: &Ctx, g: &Goal, asks: Option<&Asks>, certainty: C
         Some(Asks::Bounties | Asks::CombatBonds) => {
             let v = &ctx.gs.community_goals.vouchers;
             let since = v.kills.first().map(|k| k.ts);
-            big(ui, &format!("{} kills", v.kills.len()));
+            big(ui, &if v.kills.len() == 1 { "1 kill".to_string() } else { format!("{} kills", v.kills.len()) });
             para(ui, format!("Since your last hand-in, in {}.", g.system));
             if let (Some(first), Some(last)) = (since, v.kills.last().map(|k| k.ts)) {
                 let secs = last.secs_since(first).max(60);

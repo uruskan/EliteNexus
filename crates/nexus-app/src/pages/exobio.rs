@@ -565,7 +565,7 @@ fn bonus_tour(gs: &GameState, species: &str, list: &[&Candidate]) -> PlannedRout
             value: c.value_first_logged.max(0) as u64,
         })
         .collect();
-    let summary = format!("{} planets · {species} · up to {} if first logged", list.len(), short_credits(total));
+    let summary = format!("{} · {species} · up to {} if first logged", count(list.len(), "planet", "planets"), short_credits(total));
     tours::tour_through("Bonus hunt", summary, gs.location.star_pos, tours::jump_range(gs), stops)
 }
 
@@ -587,7 +587,7 @@ fn known_species(ui: &mut Ui, gs: &GameState, st: &mut ExobioUi, spansh: &nexus_
         f.field("Stops", "Spansh plans up to 2,000 systems.", |ui| {
             widgets::whole_field(ui, &mut k.systems, limits::SYSTEMS, widgets::Steps::Through(&STOPS), "");
         });
-        f.field("Planets worth at least", "", |ui| {
+        f.field("Planets worth at least", "Up to 200 M Cr: Elite Nexus's own cap, not Spansh's, as hardly any planet's species are worth more.", |ui| {
             let mut m = k.min_value as f64 / 1e6;
             if widgets::number_field(ui, &mut m, 0.0..=200.0, widgets::Steps::Through(&WORTH), 1, " M Cr").changed() {
                 k.min_value = (m * 1e6).round() as u64;
@@ -613,7 +613,7 @@ fn known_species(ui: &mut Ui, gs: &GameState, st: &mut ExobioUi, spansh: &nexus_
         Some(Err(e)) => widgets::loading(ui, busy, looking, "", |ui| widgets::banner(ui, Tone::Warn, "The search failed.", e)),
         Some(Ok(t)) if t.is_empty() => widgets::loading(ui, busy, looking, "", |ui| {
             widgets::card(ui, "", |ui| {
-                empty(ui, icon::PLANT, &format!("No species on record within {} ly", group(t.radius as usize)), "Spansh found no planets with logged species worth this much, even with the search widened. Lower the value, or search from somewhere else.");
+                empty(ui, icon::PLANT, &format!("No species on record within {} ly", group(t.radius as usize)), &format!("Spansh found no planets with logged species worth this much{}. Lower the value, or search from somewhere else.", if t.widened_from.is_some() { ", even with the search widened" } else { "" }));
             });
         }),
         Some(Ok(t)) => widgets::loading(ui, busy, looking, "The route found last stays until the new one comes", |ui| action = known_results(ui, t)),

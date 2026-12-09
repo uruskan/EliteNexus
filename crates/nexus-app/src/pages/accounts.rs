@@ -404,6 +404,11 @@ fn eddn(ui: &mut Ui, acc: &mut Accounts, status: &StatusView) -> bool {
             );
         }
         changed |= g.switch(&mut acc.eddn_test_mode, "Test mode", "Send to EDDN's test schemas only.");
+        if nexus_uplink::config::is_prerelease(env!("CARGO_PKG_VERSION")) {
+            g.content(|ui| {
+                widgets::footnote(ui, "This is a beta of Elite Nexus: what it shares goes to EDDN's test schemas, as with Test mode, so other tools don't receive it.");
+            });
+        }
         status_rows(g, s);
     });
     changed

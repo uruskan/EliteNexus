@@ -392,10 +392,15 @@ fn holdings(ui: &mut Ui, gs: &GameState, hidden_depots: &[u64], now: Timestamp, 
             );
             widgets::block_gap(ui);
             materials(ui, gs);
-            for d in gs.colonisation.active_depots(now).filter(|d| !hidden_depots.contains(&d.market_id)).take(2) {
+            let depots: Vec<_> = gs.colonisation.active_depots(now).filter(|d| !hidden_depots.contains(&d.market_id)).collect();
+            for d in depots.iter().take(2) {
                 widgets::block_gap(ui);
                 let name = d.station.clone().unwrap_or_else(|| d.system.clone());
                 widgets::meter(ui, &format!("{} {name}", icon::BUILDINGS), &format!("{:.0}% built", d.progress * 100.0), d.progress as f32, None);
+            }
+            if depots.len() > 2 {
+                ui.add_space(space::S4);
+                ui.label(role::SECONDARY.text(format!("And {} more on the Colonisation page.", depots.len() - 2)));
             }
             // The commander's own carrier and their squadron's; a scrapped one isn't a holding any more.
             let carriers = gs.carriers(now);

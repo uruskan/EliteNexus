@@ -283,7 +283,7 @@ fn nothing_scanned(ui: &mut Ui, gs: &GameState, sys: Option<&SystemScan>, st: &m
         (
             if name.is_empty() { "Nothing scanned yet.".to_string() } else { format!("Nothing scanned in {name} yet.") },
             match sys.and_then(|s| s.fss_body_count) {
-                Some(n) if n > 0 => format!("{n} bodies detected by the discovery scan. Open the FSS to resolve them: values, signals and first-discovery flags appear here as you scan."),
+                Some(n) if n > 0 => format!("{} detected by the discovery scan. Open the FSS to resolve them: values, signals and first-discovery flags appear here as you scan.", count(n as usize, "body", "bodies")),
                 _ => "Honk (discovery scan) and open the FSS: every body appears here as you resolve it.".to_string(),
             },
         )
@@ -460,14 +460,14 @@ fn find_bodies(ui: &mut Ui, gs: &GameState, f: &mut FindBodies, spansh: &nexus_s
             widgets::number_field(ui, &mut f.range, limits::RANGE_LY, Steps::By(1.0), 1, " ly");
         });
         if f.kind == BodyFilter::All {
-            c.field("Bodies worth at least", "Bodies worth less than this are left out of the tour.", |ui| {
+            c.field("Bodies worth at least", "Bodies worth less than this are left out of the tour. Up to 50 M Cr: Elite Nexus's own cap, not Spansh's, as hardly any body is worth more.", |ui| {
                 let mut m = f.min_value as f64 / 1e6;
                 if widgets::number_field(ui, &mut m, 0.0..=50.0, Steps::Through(&WORTH), 2, " M Cr").changed() {
                     f.min_value = (m * 1e6).round() as u64;
                 }
             });
         }
-        c.field("Furthest from the star", "Bodies further out take long to reach in supercruise.", |ui| {
+        c.field("Furthest from the star", "Bodies further out take long to reach in supercruise. Up to 1,000,000 ls: Elite Nexus's own cap, not Spansh's, as hardly any body is further out.", |ui| {
             widgets::whole_field(ui, &mut f.max_ls, 100..=1_000_000, Steps::Through(&FURTHEST), " ls");
         });
         c.field("Values", "What a body is worth to you: once mapped with the Detailed Surface Scanner, or from the FSS scan alone (quicker, but it pays much less).", |ui| {
@@ -506,7 +506,7 @@ fn find_bodies(ui: &mut Ui, gs: &GameState, f: &mut FindBodies, spansh: &nexus_s
                     ui,
                     icon::PLANET,
                     &format!("Nothing worth scanning within {} ly", t.radius),
-                    "Spansh skips populated systems and found no bodies that match, even with the search widened. Lower \"Bodies worth at least\", or start from somewhere further out.",
+                    &format!("Spansh skips populated systems and found no bodies that match{}. Lower \"Bodies worth at least\", or start from somewhere further out.", if t.widened_from.is_some() { ", even with the search widened" } else { "" }),
                 );
             });
         }),
