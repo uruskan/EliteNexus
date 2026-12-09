@@ -40,6 +40,9 @@ pub struct ProspectResult {
     pub remaining: f64,
 }
 
+/// How long a session runs before its rate an hour means something ([`MiningSession::rate_per_hour`]).
+pub const RATE_MIN_SECS: i64 = 5 * 60;
+
 #[derive(Debug, Clone, Default)]
 pub struct MiningSession {
     pub start: Timestamp,
@@ -70,6 +73,12 @@ impl MiningSession {
 
     pub fn tons_per_hour(&self) -> f64 {
         self.total_refined() as f64 * 3600.0 / self.duration_secs() as f64
+    }
+
+    /// Tonnes an hour once the session has lasted [`RATE_MIN_SECS`]; None before (show "—"). A Rhino session starts at its
+    /// first refined tonne, so over its first seconds [`tons_per_hour`](Self::tons_per_hour) reads thousands an hour.
+    pub fn rate_per_hour(&self) -> Option<f64> {
+        (self.last_activity.0 - self.start.0 >= RATE_MIN_SECS).then(|| self.tons_per_hour())
     }
 
     /// High, medium and low prospects, by the content's symbol: the text shown is in the game's language. The text is
@@ -451,6 +460,21 @@ mod tests {
         assert_eq!(mining_location("Uutoni Extraction Platform"), None);
         assert_eq!(mining_location(""), None);
         assert_eq!(mining_location("$SAA_Unknown_Signal:#type=$PlanetaryMiningLocation_Name;:#index=;"), None);
+    }
+
+    /// A session that starts at its first refined tonne (the Rhino's) has no rate until it has run five minutes: one
+    /// tonne in its first second isn't 3,600 t an hour.
+    #[test]
+    fn no_rate_over_a_sessions_first_minutes() {
+        let mut s = MiningSession { start: Timestamp(1000), last_activity: Timestamp(1000), ..Default::default() };
+        s.refined.insert("Bauxite".into(), 1);
+        assert_eq!(s.tons_per_hour(), 3600.0, "the old figure, kept for callers");
+        assert_eq!(s.rate_per_hour(), None);
+        s.last_activity = Timestamp(1000 + RATE_MIN_SECS - 1);
+        assert_eq!(s.rate_per_hour(), None);
+        s.last_activity = Timestamp(1000 + 3600);
+        s.refined.insert("Bauxite".into(), 40);
+        assert_eq!(s.rate_per_hour(), Some(40.0));
     }
 
     /// Each place the Rhino refines at on a deposit is kept once it's 20 m from the others, up to 24 of them.
