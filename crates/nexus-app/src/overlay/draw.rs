@@ -253,6 +253,14 @@ impl Lay {
     fn compact(&self, c: &Compact, rect: Rect) {
         let k = self.k;
         let y = rect.center().y;
+        // Nothing at the right (an alert's title alone): the lead sits in the middle of a capsule wider than it, not
+        // against its left with the room left over at the right.
+        if c.trail.is_empty() {
+            let w = self.width(&c.lead);
+            let x = (rect.center().x - w / 2.0).max(rect.left() + 9.0 * k);
+            self.pieces(&c.lead, x, y, rect.right() - 14.0 * k - x);
+            return;
+        }
         let room = rect.width() - 35.0 * k;
         let trail = self.width(&c.trail).min((room - self.width(&c.lead)).max(room * 0.5));
         self.pieces(&c.trail, rect.right() - 14.0 * k - trail, y, trail);
