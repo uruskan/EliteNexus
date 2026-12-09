@@ -6,6 +6,8 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+## [0.9.0-beta.7] - 2026-12-09
+
 ### Added
 
 - **BGS & Powerplay › Faction has a map** (asked for by Falcon911 in GitHub discussion #29). **Map**, beside
