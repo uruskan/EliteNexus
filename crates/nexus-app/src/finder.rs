@@ -527,16 +527,22 @@ impl<'a> Candidates<'a> {
     }
 }
 
+/// The jumps a leg of a route takes, about: its length over the jump range (`tours::jump_range`), at least one, as
+/// tours count them. Every stop is a destination: Navigation reads a first waypoint of 0 jumps as the route's start.
+pub fn leg_jumps(leg_ly: Option<f64>, range_ly: f64) -> u32 {
+    leg_ly.map_or(1, |l| (l / range_ly.max(1.0)).ceil().max(1.0) as u32)
+}
+
 /// A shopping trip as a route for Navigation: one waypoint per system (two stops in one system share it), with what
-/// to buy where.
-pub fn trip_route(trip: &Trip) -> PlannedRoute {
+/// to buy where, and the jumps to it about, at `range_ly`.
+pub fn trip_route(trip: &Trip, range_ly: f64) -> PlannedRoute {
     let mut points: Vec<Waypoint> = Vec::new();
     for s in &trip.stops {
         let goods: Vec<String> = s.buys.iter().map(|b| if b.tonnes > 1 { format!("{} t {}", nexus_data::names::group_digits(b.tonnes), b.name) } else { b.name.clone() }).collect();
         let note = format!("{}: buy {}", s.hit.station, goods.join(", "));
         match points.last_mut() {
             Some(w) if w.system.eq_ignore_ascii_case(&s.hit.system) => w.note = format!("{}; {note}", w.note),
-            _ => points.push(Waypoint { system: s.hit.system.clone(), pos: s.hit.pos, star_class: None, jumps: 0, neutron: false, refuel: false, scoopable: None, value: None, note }),
+            _ => points.push(Waypoint { system: s.hit.system.clone(), pos: s.hit.pos, star_class: None, jumps: leg_jumps(Some(s.leg_ly), range_ly), neutron: false, refuel: false, scoopable: None, value: None, note }),
         }
     }
     let n = trip.stops.len();
@@ -844,11 +850,32 @@ mod tests {
         let trip = shopping_trip(db, [0.0; 3], &goods, &TripFilters::default()).unwrap();
         assert_eq!(trip.stops.len(), 2);
         assert_eq!(trip.stops[1].leg_ly, 0.0, "the same system");
-        let route = trip_route(&trip);
+        let route = trip_route(&trip, 20.0);
         assert_eq!(route.waypoints.len(), 1);
         assert_eq!(route.waypoints[0].system, "Twin");
         let note = &route.waypoints[0].note;
         assert!(note.contains("Twin A: buy 20 t Cobalt") && note.contains("Twin B: buy Micro Controllers"), "{note}");
         assert_eq!(route.summary, "2 stops, about 5 ly");
+    }
+
+    /// A trip's first stop is a stop, not the route's start: Navigation reads a first waypoint of 0 jumps as where the
+    /// route starts, numbered 0 and left out of the stops and jumps (Follow on a 3-stop trip said "2 stops").
+    #[test]
+    fn a_shopping_trip_follows_with_every_stop_a_destination() {
+        let t = TempDb::new("trip-jumps");
+        let db = t.db();
+        station(db, ("One", 3001, 5.0), "One A", 7001, json!([good("cobalt", 400, 500, 0, 0)]));
+        station(db, ("Two", 3002, 10.0), "Two A", 7002, json!([good("microcontrollers", 3_000, 200, 0, 0)]));
+        station(db, ("Three", 3003, 15.0), "Three A", 7003, json!([good("gold", 9_000, 200, 0, 0)]));
+        db.flush().unwrap();
+
+        let goods = [line("cobalt", "Cobalt", 1), line("microcontrollers", "Micro Controllers", 1), line("gold", "Gold", 1)];
+        let trip = shopping_trip(db, [0.0; 3], &goods, &TripFilters::default()).unwrap();
+        let route = trip_route(&trip, 4.0);
+        assert_eq!(route.waypoints.iter().map(|w| w.system.as_str()).collect::<Vec<_>>(), ["One", "Two", "Three"]);
+        // 5 ly legs at 4 ly a jump: two jumps each, the first stop's too.
+        assert_eq!(route.waypoints.iter().map(|w| w.jumps).collect::<Vec<_>>(), [2, 2, 2]);
+        assert_eq!(leg_jumps(None, 20.0), 1, "no position: one jump at least");
+        assert_eq!(leg_jumps(Some(0.0), 20.0), 1, "in the system you're in: still a stop");
     }
 }

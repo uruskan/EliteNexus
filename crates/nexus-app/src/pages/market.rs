@@ -3953,7 +3953,7 @@ fn plan_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, heigh
         });
     });
     if follow {
-        st.follow = Some(run_route(plan));
+        st.follow = Some(run_route(plan, crate::tours::jump_range(gs)));
     }
     if let Some(system) = copy {
         ui.ctx().copy_text(system.clone());
@@ -3962,8 +3962,9 @@ fn plan_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, heigh
     open.map(Nav::Station)
 }
 
-/// The run as a Navigation route: one waypoint per system, with what to do there.
-fn run_route(plan: &RunPlan) -> crate::pages::navigation::PlannedRoute {
+/// The run as a Navigation route: one waypoint per system, with what to do there, and the jumps to it about, at
+/// `range_ly` ([`finder::leg_jumps`]).
+fn run_route(plan: &RunPlan, range_ly: f64) -> crate::pages::navigation::PlannedRoute {
     use crate::pages::navigation::{PlannedRoute, Waypoint};
     let mut points: Vec<Waypoint> = Vec::new();
     for s in &plan.stops {
@@ -3974,7 +3975,7 @@ fn run_route(plan: &RunPlan) -> crate::pages::navigation::PlannedRoute {
             Some(w) if w.system.eq_ignore_ascii_case(&s.place.system) => {
                 w.note = format!("{}; {note}", w.note);
             }
-            _ => points.push(Waypoint { system: s.place.system.clone(), pos: s.place.pos, star_class: None, jumps: 0, neutron: false, refuel: false, scoopable: None, value: None, note }),
+            _ => points.push(Waypoint { system: s.place.system.clone(), pos: s.place.pos, star_class: None, jumps: finder::leg_jumps(s.leg_ly, range_ly), neutron: false, refuel: false, scoopable: None, value: None, note }),
         }
     }
     let summary = format!("{} stops, {} profit, about {:.0} ly", plan.stops.len(), short_credits(plan.profit()), plan.distance_ly);
@@ -4248,7 +4249,7 @@ fn trip_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, marke
         });
     });
     if follow {
-        st.follow = Some(finder::trip_route(trip));
+        st.follow = Some(finder::trip_route(trip, crate::tours::jump_range(gs)));
     }
     if let Some(system) = copy {
         ui.ctx().copy_text(system.clone());
@@ -7994,6 +7995,19 @@ mod tests {
         assert_eq!(here, abn_key(&p, 1, 100));
         assert_ne!(here, abn_key(&p, 2, 100), "a jump");
         assert_ne!(here, abn_key(&p, 1, 720), "another hold");
+    }
+
+    /// A trade run's first stop is a stop, not the route's start: Navigation reads a first waypoint of 0 jumps as where
+    /// the route starts (numbered 0, left out of the stops and the jumps). Two stops in one system share a waypoint.
+    #[test]
+    fn a_trade_run_follows_with_every_stop_a_destination() {
+        let place = |id: u64, system: &str| runplan::Place { market_id: id, station: format!("{system} Port {id}"), system: system.into(), pos: None, is_carrier: false, max_pad: Some('L'), updated_unix: 0 };
+        let stop = |id: u64, system: &str, leg: Option<f64>| runplan::Stop { place: place(id, system), buys: vec![("Gold".into(), 10, 9_000)], sells: Vec::new(), leg_ly: leg };
+        let plan = RunPlan { stops: vec![stop(1, "One", Some(30.0)), stop(2, "Two", None), stop(3, "Two", Some(0.0)), stop(4, "Three", Some(45.0))], ..Default::default() };
+        let route = run_route(&plan, 20.0);
+        assert_eq!(route.waypoints.iter().map(|w| w.system.as_str()).collect::<Vec<_>>(), ["One", "Two", "Three"]);
+        // 30 ly at 20 a jump: two; no position: one at least; 45 ly: three.
+        assert_eq!(route.waypoints.iter().map(|w| w.jumps).collect::<Vec<_>>(), [2, 1, 3]);
     }
 
     /// At 24 pins a row's pin says there's no room (a click did nothing, and nothing said why): full only for a pin
