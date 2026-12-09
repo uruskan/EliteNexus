@@ -1390,7 +1390,8 @@ impl NexusApp {
                     pages::navigation::Tab::Routes => {
                         settings_changed |= pages::navigation::show(ui, gs, &mut self.nav, &mut self.settings.auto_copy_next_system, &mut self.settings.carrier, &self.spansh, self.market.db.as_ref(), self.rt.handle())
                     }
-                    pages::navigation::Tab::Surface => settings_changed |= pages::surface::show(ui, gs, &mut self.compass, &mut self.surface, &mut self.settings),
+                    // The compass follows the commander in the game: so do the body, the position and Mark where you are.
+                    pages::navigation::Tab::Surface => settings_changed |= pages::surface::show(ui, playing, &mut self.compass, &mut self.surface, &mut self.settings),
                 }
             }
             Page::Bindings => settings_changed |= pages::bindings::show(ui, &mut self.binds, &self.data_dir, &mut self.settings.game_dir),
