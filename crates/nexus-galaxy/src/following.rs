@@ -317,6 +317,10 @@ pub(crate) fn overview(conn: &Connection, q: &FactionQuery) -> Result<FactionOve
             }
         }
         sys.conflicts = if b.listed { listed_conflicts(&mut listed, id, &name)? } else { derived_conflicts(sys, &name) };
+        // A report says what was true then. A conflict it shows that can't still be running is left out: a faction in
+        // 300 systems has most of them last reported weeks ago, and every war seen then would read as a war now.
+        let age_days = q.today - sys.updated_unix.div_euclid(86_400);
+        sys.conflicts.retain(|c| may_still_run(c, age_days));
         for c in &mut sys.conflicts {
             c.won_history = vec![None; days];
             if c.opponent.is_empty() {
@@ -392,6 +396,22 @@ fn derived_conflicts(sys: &FactionSystem, me: &str) -> Vec<FactionConflict> {
     }
     sort_conflicts(&mut out);
     out
+}
+
+/// The longest a conflict is fought: the first side to win four of seven days takes it.
+const CONFLICT_DAYS: i64 = 7;
+/// The longest a conflict is pending before its first day (the game gives notice of a day or more; three covers it).
+const PENDING_DAYS: i64 = 3;
+
+/// Whether a conflict seen in a report `age_days` tick days old (a day either way: the report's own tick hour isn't
+/// known here) can still be running. An active one ends at most seven days after it began, and the days already won
+/// in the report had passed by then; a pending one has its notice and then its seven days.
+fn may_still_run(c: &FactionConflict, age_days: i64) -> bool {
+    let left = match c.status {
+        ConflictStatus::Active => CONFLICT_DAYS - c.won.map_or(0, |(a, b)| i64::from(a + b)).min(CONFLICT_DAYS),
+        _ => PENDING_DAYS + CONFLICT_DAYS,
+    };
+    age_days <= left + 1
 }
 
 /// Active before pending, wars before elections.
@@ -618,6 +638,37 @@ mod tests {
         assert!(o.systems.iter().all(|s| s.distance_ly == 0.0));
         let none = overview(&conn, &FactionQuery { faction: "Nobody".into(), ..q }).expect("unknown");
         assert!(none.systems.is_empty() && none.history_since.is_none());
+    }
+
+    /// A faction in hundreds of systems has most of them last reported weeks ago: a war seen then isn't a war now. A
+    /// conflict stays only while it can still be running, by the report's age and the days it showed as fought.
+    #[test]
+    fn a_conflict_from_an_old_report_is_not_a_conflict_now() {
+        let conn = crate::schema::memory();
+        let now = now_unix();
+        let today = tick_day(now, 0);
+        let war = |id: i64, name: &str, age_days: i64, won: (i64, i64), status: &str| {
+            let at = now - age_days * DAY;
+            sys(&conn, id, name, [id as f64, 0.0, 0.0], "Mother Gaia", Some(at));
+            faction(&conn, id, "Mother Gaia", 0.40, [r#"["War"]"#, ""], at, false);
+            faction(&conn, id, "Rival", 0.38, [r#"["War"]"#, ""], at, false);
+            conn.execute("INSERT INTO system_conflicts VALUES (?1, 'Mother Gaia', 'Rival', 'war', ?2, NULL, NULL, ?3, ?4, ?5)", params![id, status, won.0, won.1, at]).unwrap();
+        };
+        war(1, "Fresh", 0, (2, 1), "active");
+        war(2, "Three days on, day three then", 3, (2, 1), "active");
+        war(3, "Six days on, day five then", 6, (3, 2), "active");
+        war(4, "Three weeks on", 21, (0, 0), "active");
+        war(5, "Pending last week", 6, (0, 0), "pending");
+        war(6, "Pending a month ago", 30, (0, 0), "pending");
+        // A dump's states with no list of conflicts, months old.
+        sys(&conn, 7, "Dump", [7.0, 0.0, 0.0], "Mother Gaia", None);
+        faction(&conn, 7, "Mother Gaia", 0.40, [r#"["War"]"#, ""], now - 90 * DAY, false);
+        faction(&conn, 7, "Rival", 0.38, [r#"["War"]"#, ""], now - 90 * DAY, false);
+
+        let o = overview(&conn, &FactionQuery { faction: "Mother Gaia".into(), origin: None, today, days: 30 }).expect("overview");
+        let with: Vec<&str> = o.systems.iter().filter(|s| !s.conflicts.is_empty()).map(|s| s.name.as_str()).collect();
+        assert_eq!(with, ["Fresh", "Pending last week", "Three days on, day three then"], "only what can still be running (by name: no origin)");
+        assert_eq!(o.systems.len(), 7, "the systems themselves all stay");
     }
 
     /// Spansh's factions dump lists a system's factions with no influence and no time. A faction known only so is never
