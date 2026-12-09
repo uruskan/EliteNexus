@@ -150,6 +150,8 @@ struct Cx<'a> {
     map: bool,
     /// Where the ship is, is known: distances mean something.
     placed: bool,
+    /// Systems the faction is known to be in only by name (an imported factions dump, no influence figures): not drawn.
+    nameless: usize,
 }
 
 pub fn show(ui: &mut Ui, gs: &GameState, st: &mut BgsPrefs, watch: &mut FactionWatch) -> Option<Action> {
@@ -214,7 +216,13 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut BgsPrefs, watch: &mut FactionW
     };
     let b = Brief::new(&o, ticks, &st.rivals);
     if b.rows.is_empty() {
-        widgets::empty(ui, icon::SCALES, &format!("{faction} isn\u{2019}t in any system this PC knows"), "The galaxy database fills from your own journal as you fly and, if you listen to it (Accounts & sync), from EDDN. Visit one of its systems, or check the name.");
+        let nameless = watch.without_figures().len();
+        if nameless > 0 {
+            let hint = format!("{} The figures come from your own journal as you fly and, if you listen to it (Accounts & sync), from EDDN: visit one of its systems.", nameless_words(nameless));
+            widgets::empty(ui, icon::SCALES, &format!("{faction} has no influence figures on this PC yet"), &hint);
+        } else {
+            widgets::empty(ui, icon::SCALES, &format!("{faction} isn\u{2019}t in any system this PC knows"), "The galaxy database fills from your own journal as you fly and, if you listen to it (Accounts & sync), from EDDN. Visit one of its systems, or check the name.");
+        }
         widgets::page_gap(ui);
         if widgets::button(ui, "Follow another faction").clicked() {
             view.picking = true;
@@ -231,6 +239,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut BgsPrefs, watch: &mut FactionW
         since_look,
         map: st.view == FactionView::Map,
         placed: view.shot.is_some() || gs.location.star_pos.is_some(),
+        nameless: watch.without_figures().len(),
     };
     let mut action = None;
     if cx.map {
@@ -961,6 +970,12 @@ fn go_first(ui: &mut Ui, b: &Brief, view: &mut View, cx: &Cx, action: &mut Optio
     });
 }
 
+/// The systems known only by name, from an imported factions dump that gives no influence figures.
+fn nameless_words(n: usize) -> String {
+    let systems = if n == 1 { "1 system is".to_string() } else { format!("{} systems are", nexus_data::names::group_digits(n as i64)) };
+    format!("{systems} known only by name, from an imported factions dump with no influence figures.")
+}
+
 /// How much of the page is known: the systems reported since the tick, earlier this week and longer ago, the tick
 /// hour, and where the figures come from. One band across the page, above the table it qualifies.
 fn coverage(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, cx: &Cx) {
@@ -994,6 +1009,10 @@ fn coverage(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, cx: &Cx) {
         });
         ui.add_space(space::S4);
         ui.add(Label::new(role::SECONDARY.paragraph("A system without a report shows its last known figures, and its change counts as unknown.")).wrap());
+        if cx.nameless > 0 {
+            ui.add_space(space::S4);
+            ui.add(Label::new(role::SECONDARY.paragraph(format!("{} They aren\u{2019}t counted or shown here.", nameless_words(cx.nameless)))).wrap());
+        }
     };
     let tick = |ui: &mut Ui, st: &mut BgsPrefs| {
         ui.label(role::LABEL.text("Tick at"));
@@ -1372,7 +1391,12 @@ fn picker(ui: &mut Ui, st: &mut BgsPrefs, view: &mut View, watch: &mut FactionWa
                     ui.add_space(space::S8);
                     let hits = watch.hits();
                     if hits.is_empty() {
-                        ui.label(role::SECONDARY.text(if watch.searching() { "Searching\u{2026}" } else { "No faction of that name in the galaxy database on this PC." }));
+                        let said = match watch.search_error() {
+                            _ if watch.searching() => "Searching\u{2026}".to_string(),
+                            Some(e) => e.to_string(),
+                            None => "No faction of that name in the galaxy database on this PC.".to_string(),
+                        };
+                        ui.add(Label::new(role::SECONDARY.text(said)).wrap());
                     }
                     for (n, hit) in hits.iter().take(8).enumerate() {
                         if n > 0 {
@@ -1429,6 +1453,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn systems_known_only_by_name_are_counted() {
+        assert_eq!(nameless_words(1), "1 system is known only by name, from an imported factions dump with no influence figures.");
+        assert!(nameless_words(1_200).starts_with("1,200 systems are known only by name"));
+    }
+
+    #[test]
     fn the_days_of_a_conflict_keep_their_order() {
         // Kept newest first: 2-1 today, 1-1 yesterday, 1-0 the day before.
         let c = FactionConflict { won: Some((2, 1)), won_history: vec![Some((2, 1)), Some((1, 1)), Some((1, 0))], ..Default::default() };
@@ -1447,7 +1477,7 @@ mod tests {
         let (o, _) = sample::sample(Kind::Big);
         let b = Brief::new(&o, 1, &[]);
         let r = &b.rows[0];
-        let cx = |placed| Cx { now: 0, here: None, selected: None, here_name: "", since_look: false, map: false, placed };
+        let cx = |placed| Cx { now: 0, here: None, selected: None, here_name: "", since_look: false, map: false, placed, nameless: 0 };
         assert_eq!(distance(r, &cx(false)), None);
         assert_eq!(distance_text(None), "\u{2014}");
         assert_eq!(distance(r, &cx(true)).is_some(), r.sys.pos.is_some());
