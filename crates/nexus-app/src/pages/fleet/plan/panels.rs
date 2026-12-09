@@ -679,7 +679,8 @@ pub fn power(ui: &mut Ui, plan: &Plan, f: &Figures) -> Option<PowerEdit> {
                         });
                         row.col(|ui| {
                             // The share in words beside the meter: its colour says it's close or over, the figure how far.
-                            let pct = format!("{:.0} %", g.deployed / plant * 100.0);
+                            let word = if over { " · over" } else if g.deployed / plant > 0.9 { " · near the limit" } else { "" };
+                            let pct = format!("{:.0} %{word}", g.deployed / plant * 100.0);
                             widgets::bar(ui, (g.deployed / plant).min(1.0) as f32, fill, 6.0, Some(&pct));
                         });
                         row.col(|ui| {
@@ -855,8 +856,9 @@ pub fn travel(ui: &mut Ui, f: &Figures) {
                 note(ui, role::SECONDARY, &format!("At {} engine pips, with what's carried", pips_text(eng)));
                 widgets::block_gap(ui);
                 // Its top speed at each number of engine pips, the pips across: narrow columns, so all five fit a card
-                // as narrow as a row of cards makes it.
-                let each = ((ui.available_width() - 44.0) / 5.0 - ui.spacing().item_spacing.x).clamp(30.0, 44.0);
+                // as narrow as a row of cards makes it (at 1,000 pt a floor of 30 pushed the card 6 pt past its column;
+                // three digits need 24).
+                let each = ((ui.available_width() - 44.0) / 5.0 - ui.spacing().item_spacing.x).clamp(24.0, 44.0);
                 widgets::table(ui, "plan-speed-pips", |t| {
                     let mut t = t.vscroll(false).column(widgets::flex_column(36.0));
                     for _ in 0..5 {

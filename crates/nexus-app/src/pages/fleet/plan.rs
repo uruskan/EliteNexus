@@ -633,6 +633,11 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut PlanUi) -> Option<PlanOut> {
         }
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(room).layout(Layout::top_down(Align::Min)));
         child.set_clip_rect(room.expand2(Vec2::new(6.0, 4.0)).intersect(ui.clip_rect()));
+        // A big hull's map is taller than the room in a small window: its bar shows that it scrolls (the theme's
+        // floating bars hide until hovered), beside the map rather than over its slots, as `widgets::capped_list`'s.
+        let scroll = &mut child.spacing_mut().scroll;
+        scroll.dormant_handle_opacity = 0.5;
+        scroll.floating_allocated_width = scroll.bar_width + space::S4;
         egui::ScrollArea::vertical().id_salt(("plan-left", st.sheet.is_some())).auto_shrink([false, false]).show(&mut child, |ui| {
             left(ui, st, room, &mut out);
         });
@@ -797,7 +802,17 @@ fn instruments(hull: &Hull, f: &Figures, against: Option<&Figures>, preview: Opt
     let plant = v.power_generated.max(0.01);
     let share = v.power_deployed / plant;
     let over = v.power_deployed > v.power_generated + 1e-9;
-    let mut power = tile(4, if tight { "Power" } else { "Power, deployed" }, v.power_deployed, 1, &if tight { "MW".to_string() } else { format!("/ {:.1} MW", v.power_generated) }, change(&|x| x.power_deployed, 1, false), if over { "more than the plant makes".into() } else { format!("{:.0} % · retracted {:.1}", share * 100.0, v.power_retracted) });
+    // A coloured meter carries its word (docs/DESIGN.md): in the label, which a compact strip keeps (it drops the last
+    // line), and in the last line.
+    let close = !over && share > 0.9;
+    let label = match (over, close, tight) {
+        (true, ..) => "Power · over",
+        (_, true, _) => "Power · near limit",
+        (.., true) => "Power",
+        _ => "Power, deployed",
+    };
+    let more = if over { "more than the plant makes".to_string() } else if close { format!("{:.0} % · near the plant's limit", share * 100.0) } else { format!("{:.0} % · retracted {:.1}", share * 100.0, v.power_retracted) };
+    let mut power = tile(4, label, v.power_deployed, 1, &if tight { "MW".to_string() } else { format!("/ {:.1} MW", v.power_generated) }, change(&|x| x.power_deployed, 1, false), more);
     power.meter = Some((share.min(1.0) as f32, if over { pal::BAD } else if share > 0.9 { pal::WARN } else { widgets::neutral() }));
     // In the unit the cost reads best in.
     let total = v.total_cost();
@@ -1923,6 +1938,22 @@ fn whats_new_rows(ui: &mut Ui, hull: &Hull, reference: Option<&Plan>, owned: boo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A yellow or red power meter says why in its label, which a compact strip keeps.
+    #[test]
+    fn a_coloured_power_meter_has_a_word() {
+        let hull = fitting::hull("anaconda").expect("the Anaconda's data");
+        let at = |deployed: f64, tight: bool| {
+            let f = Figures { power_generated: 20.0, power_deployed: deployed, ..Default::default() };
+            let tiles = instruments(hull, &f, None, None, "", None, tight, None);
+            (tiles[4].label.clone(), tiles[4].more.clone())
+        };
+        assert_eq!(at(10.0, false).0, "Power, deployed");
+        assert_eq!(at(10.0, true).0, "Power");
+        assert_eq!(at(19.0, true).0, "Power · near limit");
+        assert!(at(19.0, false).1.contains("near the plant's limit"));
+        assert_eq!(at(21.0, false), ("Power · over".to_string(), "more than the plant makes".to_string()));
+    }
 
     /// Undo and Redo step through the changes one at a time, a change that changes nothing isn't a step, a new change
     /// drops what Redo held, and "As it was" brings the core modules back.
