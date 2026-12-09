@@ -137,7 +137,7 @@ impl Sapi {
 
     /// Stops the line being spoken. SAPI no longer reads its text when this returns: without SPF_ASYNC the purge
     /// returns once the voice has stopped.
-    fn stop(&mut self) {
+    pub fn stop(&mut self) {
         if self.line.is_some() {
             // SAFETY: as in open.
             let _ = unsafe { self.voice.Speak(PCWSTR::null(), SPF_PURGEBEFORESPEAK.0 as u32, None) };

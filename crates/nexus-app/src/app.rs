@@ -299,7 +299,8 @@ impl NexusApp {
         }
         // Test runs never check for updates; `--tab update` and its siblings show the update's states.
         let update = crate::update::Updater::new(live_run, &mut settings.updates, ov.updated_from.clone(), &data_dir, rt.handle().clone(), shot_tab.as_deref());
-        let restarted = ov.updated_from.is_some();
+        // A copy started by an update, or after the last one lost its graphics device: the same sitting, no support card.
+        let restarted = ov.updated_from.is_some() || ov.gpu_reset;
         let sidebar_shot = shot.as_ref().and(ov.tab.as_deref()).and_then(|t| {
             use crate::settings::SidebarSize as S;
             let (name, hover) = t.strip_suffix("-hover").map_or((t, false), |n| (n, true));
@@ -495,7 +496,11 @@ impl NexusApp {
                     self.nav.copied = Some(next.clone());
                     self.notify(Alert::new(nexus_journal::Timestamp::now(), nexus_model::AlertKind::Navigation, Priority::Low, format!("Next: {next}")).about(nexus_model::Topic::NextCopied).detail("Copied to clipboard"));
                 }
-                Err(e) => tracing::warn!("clipboard: {e}"),
+                Err(e) => {
+                    // A clipboard that failed (its X server restarted, say) is made afresh at the next jump.
+                    tracing::warn!("clipboard: {e}");
+                    self.clipboard = None;
+                }
             }
         }
     }
@@ -505,6 +510,11 @@ impl NexusApp {
         if !self.alert_history.push(&a) {
             return;
         }
+        self.toast(a);
+    }
+
+    /// Shows an alert already kept in the history as a banner.
+    fn toast(&mut self, a: Alert) {
         self.toasts.push(Toast { alert: a, born: Instant::now() });
         if self.toasts.len() > 5 {
             self.toasts.remove(0);
@@ -624,15 +634,20 @@ impl NexusApp {
             incoming.extend(self.cg.ending(&self.core.model.read(), &self.settings.community_goals));
         }
         for a in incoming {
+            // A repeat within 20 seconds is left out of everything: not spoken, nor opening the island, again.
+            if !self.alert_history.push(&a) {
+                continue;
+            }
             if !self.overrides.mute && self.settings.speaks(&a)
                 && let Some(s) = &a.speech {
-                    self.speaker.say(s.clone());
+                    // A critical line is spoken however long it waits behind others; the rest only while still fresh.
+                    self.speaker.say_line(s.clone(), a.priority == Priority::Critical);
                 }
             self.overlay.alert(&a);
             if self.settings.overlay.xsoverlay && self.shot.is_none() {
                 self.xsoverlay.send(&a);
             }
-            self.notify(a);
+            self.toast(a);
         }
     }
 
@@ -658,7 +673,7 @@ impl NexusApp {
         // that isn't enough.
         let room = (ui.available_height() - if gs.is_some() { SIDEBAR_FOOT } else { 0.0 }).max(80.0);
         let fit = NavFit::new(room, wide);
-        egui::ScrollArea::vertical().id_salt("nav").max_height(room).auto_shrink([false, true]).show(ui, |ui| {
+        let pages_list = egui::ScrollArea::vertical().id_salt("nav").max_height(room).auto_shrink([false, true]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
             for (i, (group, items)) in Page::GROUPS.iter().enumerate() {
                 if wide {
@@ -676,6 +691,8 @@ impl NexusApp {
                 }
             }
         });
+        // Pages past the list's end (a short window): its foot fades, with an arrow that scrolls the rest into view.
+        nav_more_cue(ui, &pages_list);
         if let Some(gs) = gs {
             let foot = Rect::from_min_max(egui::pos2(inner.left(), inner.bottom() - SIDEBAR_FOOT), inner.max);
             // In the game: the commander the journal follows, never one only looked at.
@@ -1060,9 +1077,10 @@ impl NexusApp {
         }
     }
 
-    /// Writes settings.json, unless it couldn't be read at start (then the file stays as the commander left it).
+    /// Writes settings.json, unless it couldn't be read at start (then the file stays as the commander left it), or in
+    /// a screenshot run (it may run beside the commander's own copy, and what the shot set up isn't theirs).
     fn save_settings(&self) {
-        if !self.settings_read_only {
+        if !self.settings_read_only && self.shot.is_none() {
             self.settings.save(&self.data_dir);
         }
     }
@@ -1374,7 +1392,8 @@ impl NexusApp {
                     pages::navigation::Tab::Routes => {
                         settings_changed |= pages::navigation::show(ui, gs, &mut self.nav, &mut self.settings.auto_copy_next_system, &mut self.settings.carrier, &self.spansh, self.market.db.as_ref(), self.rt.handle())
                     }
-                    pages::navigation::Tab::Surface => settings_changed |= pages::surface::show(ui, gs, &mut self.compass, &mut self.surface, &mut self.settings),
+                    // The compass follows the commander in the game: so do the body, the position and Mark where you are.
+                    pages::navigation::Tab::Surface => settings_changed |= pages::surface::show(ui, playing, &mut self.compass, &mut self.surface, &mut self.settings),
                 }
             }
             Page::Bindings => settings_changed |= pages::bindings::show(ui, &mut self.binds, &self.data_dir, &mut self.settings.game_dir),
@@ -1458,11 +1477,13 @@ impl NexusApp {
             self.nav.to = system;
             self.nav.pick(pages::navigation::Planner::Exact);
             self.page = Page::Navigation;
+            self.nav.tab = pages::navigation::Tab::Routes;
         }
         match cg_action {
             Some(pages::community_goals::CgAction::RouteTo(system)) => {
                 self.nav.route_ship_to(&system);
                 self.page = Page::Navigation;
+                self.nav.tab = pages::navigation::Tab::Routes;
             }
             Some(pages::community_goals::CgAction::Pin(pin)) => {
                 self.market_ui.prefs.toggle_pin(pin);
@@ -1475,14 +1496,17 @@ impl NexusApp {
             Some(pages::carrier::CarrierAction::RouteShipTo(system)) => {
                 self.nav.route_ship_to(&system);
                 self.page = Page::Navigation;
+                self.nav.tab = pages::navigation::Tab::Routes;
             }
             Some(pages::carrier::CarrierAction::Plan) => {
                 self.nav.pick(pages::navigation::Planner::Carrier);
                 self.page = Page::Navigation;
+                self.nav.tab = pages::navigation::Tab::Routes;
             }
             Some(pages::carrier::CarrierAction::Administration) => {
                 self.nav.show_admin();
                 self.page = Page::Navigation;
+                self.nav.tab = pages::navigation::Tab::Routes;
             }
             None => {}
         }
@@ -1491,6 +1515,7 @@ impl NexusApp {
             self.nav.planned = Some(route);
             self.nav.pick(pages::navigation::Planner::InGame);
             self.page = Page::Navigation;
+            self.nav.tab = pages::navigation::Tab::Routes;
         }
         match dashboard_goto {
             Some(pages::dashboard::Goto::Engineers) => {
@@ -1576,6 +1601,8 @@ impl NexusApp {
             self.speaker.set_volume(self.settings.tts_volume);
             self.speaker.set_voice(&self.settings.tts_voice);
             self.speaker.set_engine(self.settings.tts_engine);
+            // Voice switched off: what's waiting to be said, and the line being said, stop now.
+            self.speaker.set_enabled(self.settings.tts_enabled);
             self.sync.apply(&self.settings.accounts);
             self.shots.apply(&self.settings.screenshots);
             self.market.set_watches(&self.settings.price_watches);
@@ -1608,7 +1635,8 @@ impl NexusApp {
     /// Alerts as macOS-style notification banners, top right, newest first. None over the open alert history, which
     /// lists them at its top anyway.
     fn toasts(&mut self, ctx: &egui::Context) {
-        let life = Duration::from_secs_f32(self.settings.toast_seconds.max(1.0));
+        // Clamped when read, but never a panic whatever the field holds.
+        let life = Duration::try_from_secs_f32(self.settings.toast_seconds.max(1.0)).unwrap_or(Duration::from_secs(7));
         self.toasts.retain(|t| t.born.elapsed() < life);
         if self.toasts.is_empty() || self.alert_history.is_open() {
             return;
@@ -1680,7 +1708,9 @@ fn agent_tools(core: &Core, db: Option<nexus_galaxy::GalaxyDb>, rt: &tokio::runt
 /// and how far each commander cleared their unsold exobiology list.
 fn start_core(ctx: &egui::Context, journal_dir: Option<&PathBuf>, history: Option<crate::core::HistorySink>, settings: &Settings) -> Core {
     let repaint_ctx = ctx.clone();
-    Core::start(journal_dir.cloned(), move || repaint_ctx.request_repaint(), history, pages::mining::drops(&settings.mining), settings.exobio.cleared.clone())
+    // Within a quarter second, not at once: Status.json is written several times a second in flight, and each write
+    // redrew the whole window (behind the game too); writes in between come in one frame.
+    Core::start_with(journal_dir.cloned(), move || repaint_ctx.request_repaint_after(Duration::from_millis(250)), history, pages::mining::drops(&settings.mining), settings.exobio.cleared.clone(), settings.high_value_threshold)
 }
 
 #[derive(Clone, Copy)]
@@ -2058,13 +2088,15 @@ impl NavFit {
         let groups = Page::GROUPS.len() as f32;
         let items = Page::GROUPS.iter().map(|g| g.1.len()).sum::<usize>() as f32;
         // Each row and label is 1 pt from the next.
+        // The rail's separators can come closer than the labelled groups' (down to 6 pt: a hairline with room around it).
+        let gap_give = if wide { 8.0 } else { 10.0 };
         let (natural, give) = if wide {
             (groups * (16.0 + role::LABEL.line + 6.0 + 1.0) + items * (34.0 + 1.0), groups * 10.0 + items * 6.0)
         } else {
-            ((groups - 1.0) * (16.0 + 1.0) + items * (34.0 + 1.0), (groups - 1.0) * 8.0 + items * 6.0)
+            ((groups - 1.0) * (16.0 + 1.0) + items * (34.0 + 1.0), (groups - 1.0) * gap_give + items * 6.0)
         };
         let t = ((natural - room) / give).clamp(0.0, 1.0);
-        NavFit { item_h: 34.0 - 6.0 * t, label_top: 16.0 - 10.0 * t, group_gap: 16.0 - 8.0 * t }
+        NavFit { item_h: 34.0 - 6.0 * t, label_top: 16.0 - 10.0 * t, group_gap: 16.0 - gap_give * t }
     }
 }
 
@@ -2142,6 +2174,44 @@ fn nav_item(ui: &mut Ui, page: Page, selected: bool, wide: bool, height: f32) ->
     } else {
         p.text(rect.center(), Align2::CENTER_CENTER, page.icon(), glyph, if selected { pal::ACCENT } else { pal::DIM });
         resp.on_hover_text(page.label()).clicked()
+    }
+}
+
+/// The sidebar's page list when it doesn't all fit (a short window, a large text size): its end fades into the sidebar
+/// with an arrow, so the pages below are seen to be there; a click on the arrow scrolls to them. The same at the top
+/// once scrolled down.
+fn nav_more_cue(ui: &mut Ui, list: &egui::scroll_area::ScrollAreaOutput<()>) {
+    const BAND: f32 = 32.0;
+    let view = list.inner_rect;
+    let (content, offset) = (list.content_size.y, list.state.offset.y);
+    let room = (content - view.height()).max(0.0);
+    for (down, shows) in [(true, offset < room - 1.0), (false, offset > 1.0)] {
+        if !shows {
+            continue;
+        }
+        let band = if down { Rect::from_min_max(egui::pos2(view.left(), view.bottom() - BAND), view.max) } else { Rect::from_min_max(view.min, egui::pos2(view.right(), view.top() + BAND)) };
+        // The fade: the sidebar's colour, from clear at the band's inner edge to solid halfway, where the arrow sits.
+        let p = ui.painter().with_clip_rect(band);
+        let steps = 8;
+        for s in 0..steps {
+            let f = s as f32 / steps as f32;
+            let y0 = if down { band.top() + f * BAND } else { band.bottom() - (f + 1.0 / steps as f32) * BAND };
+            let strip = Rect::from_min_size(egui::pos2(band.left(), y0), Vec2::new(band.width(), BAND / steps as f32 + 0.5));
+            p.rect_filled(strip, 0.0, pal::SIDEBAR.gamma_multiply((2.0 * (s + 1) as f32 / steps as f32).min(1.0)));
+        }
+        let at = if down { egui::pos2(band.center().x, band.bottom() - 8.0) } else { egui::pos2(band.center().x, band.top() + 8.0) };
+        let hit = Rect::from_center_size(at, Vec2::new(band.width().min(40.0), 18.0));
+        let resp = ui.interact(hit, ui.id().with(("nav-more", down)), Sense::click()).on_hover_text(if down { "More pages below" } else { "More pages above" });
+        if resp.hovered() {
+            ui.painter().rect_filled(hit, corner::CONTROL, nav_hover());
+        }
+        let caret = if down { icon::CARET_DOWN } else { icon::CARET_UP };
+        ui.painter().text(at, Align2::CENTER_CENTER, caret, egui::FontId::proportional(14.0), if resp.hovered() { pal::TEXT } else { pal::DIM });
+        if resp.clicked() {
+            let mut state = list.state;
+            state.offset.y = if down { room } else { 0.0 };
+            state.store(ui.ctx(), list.id);
+        }
     }
 }
 
@@ -2400,7 +2470,7 @@ impl NexusApp {
                 route: self.nav.route_of(model.active.as_deref()).filter(|p| !p.complete()),
                 pins: &self.settings.market.pins,
                 mining: &self.settings.mining,
-                auto_copy: self.settings.auto_copy_next_system,
+                copied: self.nav.copied.as_deref().filter(|_| self.settings.auto_copy_next_system),
                 high_value: self.settings.high_value_threshold,
                 now: nexus_journal::Timestamp::now().0,
                 compass: self.compass.view.as_ref(),
@@ -2473,13 +2543,14 @@ impl NexusApp {
             drop(model);
             match res {
                 pages::welcome::WelcomeResult::Open => {}
+                // The sheet's switches (sharing, the live feed, voice) take effect now, not at the next start.
                 pages::welcome::WelcomeResult::Done => {
                     self.settings.welcomed = true;
-                    self.settings_dirty = Some(Instant::now());
+                    self.after_settings(&ctx, true, false, false);
                 }
                 pages::welcome::WelcomeResult::GoToAccounts => {
                     self.settings.welcomed = true;
-                    self.settings_dirty = Some(Instant::now());
+                    self.after_settings(&ctx, true, false, false);
                     self.page = Page::Accounts;
                 }
             }

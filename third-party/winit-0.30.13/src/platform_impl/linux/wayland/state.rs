@@ -315,6 +315,10 @@ impl WindowHandler for WinitState {
 impl LayerShellHandler for WinitState {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
         let window_id = super::make_wid(layer.wl_surface());
+        // A surface closed before its first configure would otherwise keep `Window::new` waiting for one for good.
+        if let Some(window) = self.windows.get_mut().get(&window_id) {
+            window.lock().unwrap().layer_closed();
+        }
         Self::queue_close(&mut self.window_compositor_updates, window_id);
     }
 

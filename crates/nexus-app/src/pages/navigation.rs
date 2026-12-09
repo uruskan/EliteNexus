@@ -2450,13 +2450,18 @@ mod tests {
 
     #[test]
     fn a_search_that_never_answers_holds_no_scroll() {
-        // A search task that ends without sending: the slot calls it running for good, so the scroll never comes (the
+        // A search task that ends without sending: the slot lets it go with no list, so the scroll never comes (the
         // page is never pinned), and the next pick drops the request.
         let mut slot: Slot<Result<AdminList, String>> = Slot::default();
         slot.run(&egui::Context::default(), || -> Result<AdminList, String> { std::panic::resume_unwind(Box::new("dropped")) });
-        std::thread::sleep(std::time::Duration::from_millis(50));
-        slot.tick();
-        assert!(slot.busy());
+        for _ in 0..500 {
+            slot.tick();
+            if !slot.busy() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(!slot.busy() && slot.last.is_none());
         assert!(!admin_shown(slot.busy(), slot.last.as_ref(), &(Near::Me, "Leesti".into())));
         let mut st = NavUi::default();
         st.show_admin();

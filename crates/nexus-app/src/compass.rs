@@ -180,6 +180,9 @@ impl CompassRun {
         let fix = self.track.last().copied().filter(|_| phase != Phase::Away);
         let motion = self.track.motion(now);
         let fresh = match (self.last_write, fix) {
+            // Landed, parked or standing, the game writes nothing until something changes: that silence is the normal
+            // case, not data lost, so the call stays live (else every stop turned into "No position" after seconds).
+            (Some(_), Some(_)) if matches!(phase, Phase::Landed | Phase::Srv | Phase::Foot) => Freshness::Live,
             (Some(t), Some(_)) => Freshness::of(now, t, &self.track.motion(t)),
             _ => Freshness::Live,
         };
@@ -217,7 +220,8 @@ impl CompassRun {
                 s.reached = Some(now as i64);
                 self.dirty = true;
             }
-        } else {
+        } else if !call.stale {
+            // A moment without data doesn't start "You are there" over; only another call does.
             self.there_since = None;
         }
         Some(CompassView { call, phase, target, body })
@@ -360,6 +364,28 @@ mod tests {
         assert!(run.plans.get("Alpha 1").and_then(|p| p.current()).is_none());
         feed(&mut run, &mut gs, status(target.0, target.1, 90.0, 0), 118.0);
         assert!(run.view.is_none());
+    }
+
+    /// Audit, 2026-12-09: the SRV driven up to the place and parked. The game writes nothing more while it stands still,
+    /// which isn't lost data: the call stays "You are there" (not "No position") and the stop is reached.
+    #[test]
+    fn standing_still_at_the_place_reaches_it() {
+        let mut run = CompassRun::default();
+        let mut gs = GameState::default();
+        let target = nexus_model::compass::destination((10.0, 20.0), 90.0, 200.0, 1_412_000.0);
+        run.apply(GuideRequest { body: "Alpha 1".into(), system_address: None, stop: Stop::at(Place { name: "Rim".into(), lat: target.0, lon: target.1, ..Place::default() }) });
+        // Driving east at about 20 m/s, a write every step, the last one at the place.
+        for n in 0..=10 {
+            let p = nexus_model::compass::destination((10.0, 20.0), 90.0, 20.0 * f64::from(n), 1_412_000.0);
+            feed(&mut run, &mut gs, status(p.0, p.1, 90.0, 0), 100.0 + f64::from(n));
+        }
+        assert_eq!(run.view.as_ref().map(|v| v.call.kind), Some(Kind::There));
+        // Parked: no more writes, the app ticks on.
+        for s in 1..=8 {
+            run.tick(&gs, 110.0 + f64::from(s));
+            assert_ne!(run.view.as_ref().map(|v| v.call.kind), Some(Kind::NoPosition), "{s} s after the last write");
+        }
+        assert!(run.plans.get("Alpha 1").and_then(|p| p.current()).is_none(), "reached");
     }
 
     #[test]

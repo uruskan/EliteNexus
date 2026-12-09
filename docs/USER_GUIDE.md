@@ -172,7 +172,7 @@ What it shows depends on what you're doing:
 * **Next jump**: in supercruise with a route, the next star and whether you can scoop it, and the jumps left with
   the straight-line distance to where the route ends ("Scoopable · 12 jumps · 231 ly"). It opens while the FSD
   charges a hyperspace jump, in hyperspace (the star you're arriving at) and in the galaxy map: the next system's
-  name (on your clipboard when "copy next system" is on), the next neutron star on the route, your fuel, the two stops
+  name ("on your clipboard" once "copy next system" has copied it after a jump), the next neutron star on the route, your fuel, the two stops
   after it (in hyperspace, after the star you're arriving at), each with its star and whether you can scoop it, and
   the route's last system with how far it is ("Orrere · 23.4 ly away", or "Last jump of the route"); when the last
   system is one of those two, it's named once, on that last line, with its star. The route is the one plotted in the
@@ -243,10 +243,12 @@ What it shows depends on what you're doing:
   jumping, it says which is which ("Squadron cooldown", "Your carrier → Colonia"), shows the one that jumped last
   (else the next to leave) and the other beside it.
 * **Alerts**: an important alert opens the island for four seconds, then it goes back to what it was. One that comes
-  while a cockpit panel is open waits until the panel closes.
+  while a cockpit panel is open waits until the panel closes (if that's within 45 seconds, but a critical alert or
+  the docking answer always shows).
 
 While a cockpit panel or the station's menus are open it stays small, with its words ("Buy Tritium", "Pad 36",
-"Pinned here"), and doesn't open; alerts wait until the panel closes. In danger or while being interdicted it
+"Pinned here"), and doesn't open; alerts wait until the panel closes, and those that waited more than 45 seconds are
+dropped then (not a critical alert or the docking answer). In danger or while being interdicted it
 disappears (only a critical alert shows). It shows only while Elite Dangerous or Elite Nexus is the window in front;
 **Visible over every window** keeps it. When there's nothing to say it fades away; **Keep it when idle** keeps it, with
 your next jump when a route is plotted, else a market you pinned (in this system, or the first one pinned elsewhere:
@@ -310,7 +312,9 @@ on this computer, through its notification API (UDP port 42069); with XSOverlay 
 
 Alerts are spoken through Windows speech (on Linux through speech-dispatcher's `spd-say`, which most desktop
 distributions include, or `espeak-ng` / `espeak` without it; with none of them alerts are shown, not spoken; on macOS
-through the system's `say`). Settings › **Test voice** says which one spoke, or why none could.
+through the system's `say`). Settings › **Test voice** says which one spoke, or why none could. Alerts are spoken one
+after another; a line that has waited more than half a minute behind others is left out (a critical one never is),
+and switching voice off stops what is being said and what is waiting.
 
 Two settings choose what is spoken. **Speak from priority** is the quick one: alerts less important than it aren't
 spoken. **Speak these**, under it, lists the alerts that speak by what they're about, in groups that fold open

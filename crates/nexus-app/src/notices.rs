@@ -81,7 +81,7 @@ pub fn last_run(data_dir: &Path, gpu_reset: bool) -> Option<Notice> {
     let _ = std::fs::write(&marker, b"");
     if gpu_reset {
         return Some(Notice {
-            title: "Elite Nexus restarted after the graphics card reset",
+            title: "Elite Nexus restarted after the graphics card reset.",
             text: "Windows or the graphics driver reset the graphics card (after sleep, a driver update, or the card stopping under load), and the window couldn't draw on it any more, so Elite Nexus started again by itself. If it happens often, a newer graphics driver usually helps; crash.log in the data folder has the details.".into(),
             closable: true,
             action: Some(Action::DataFolder),

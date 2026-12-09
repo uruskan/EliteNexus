@@ -217,7 +217,8 @@ fn main() -> eframe::Result {
             .find(|pg| pg.label().replace(' ', "").eq_ignore_ascii_case(&p.replace(' ', "")) || format!("{pg:?}").eq_ignore_ascii_case(&p))
             .copied()
     });
-    let delay = std::time::Duration::from_secs_f64(arg("--shot-delay").and_then(|s| s.parse().ok()).unwrap_or(0.0));
+    // A negative, NaN or huge delay is no delay, not a panic.
+    let delay = arg("--shot-delay").and_then(|s| s.parse::<f64>().ok()).and_then(|s| std::time::Duration::try_from_secs_f64(s).ok()).unwrap_or_default();
     let shot = arg("--screenshot").map(|p| app::ScreenshotJob::new(p.into(), delay));
     let screenshot_mode = shot.is_some();
     if screenshot_mode {

@@ -7,13 +7,39 @@
 use crossbeam_channel::{Receiver, Sender};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 #[cfg(windows)]
 mod sapi;
 
+/// A line waiting longer than this to be spoken is dropped when its turn comes, unless it is urgent: the commander has
+/// moved on (the last system's bodies heard after arriving in the next).
+const STALE_AFTER: Duration = Duration::from_secs(30);
+
+/// A line to speak: when it was asked for, and whether it is spoken however late it comes (a critical alert).
+pub struct Line {
+    text: String,
+    asked: Instant,
+    urgent: bool,
+}
+
+/// The next line still worth speaking; older ones that aren't urgent are dropped.
+fn next_line(lines: &mut VecDeque<Line>) -> Option<String> {
+    while let Some(line) = lines.pop_front() {
+        if line.urgent || line.asked.elapsed() < STALE_AFTER {
+            return Some(line.text);
+        }
+        tracing::info!(text = %line.text, "not spoken: waited too long");
+    }
+    None
+}
+
 pub enum TtsCmd {
-    Say(String),
+    Say(Line),
+    /// Drops every line waiting and stops the one being spoken (voice switched off).
+    Clear,
     Rate(f32),
     Volume(f32),
     /// Windows: speak through this engine.
@@ -79,6 +105,8 @@ pub struct Speaker {
     status: Arc<Mutex<VoiceStatus>>,
     /// The voices of the engine in use (Windows; empty elsewhere and until the engine has started).
     voices: Arc<Mutex<Vec<VoiceInfo>>>,
+    /// Voice is switched on (Settings), as last told.
+    on: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Speaker {
@@ -89,11 +117,25 @@ impl Speaker {
         let st = status.clone();
         let vs = voices.clone();
         let _ = std::thread::Builder::new().name("nexus-tts".into()).spawn(move || run(rx, st, vs));
-        Speaker { tx, status, voices }
+        Speaker { tx, status, voices, on: Arc::new(std::sync::atomic::AtomicBool::new(true)) }
     }
 
+    /// Speaks a line after those already waiting; dropped if it waits more than half a minute.
     pub fn say(&self, text: impl Into<String>) {
-        let _ = self.tx.send(TtsCmd::Say(text.into()));
+        self.say_line(text, false);
+    }
+
+    /// `urgent`: spoken however long it waits (a critical alert).
+    pub fn say_line(&self, text: impl Into<String>, urgent: bool) {
+        let _ = self.tx.send(TtsCmd::Say(Line { text: text.into(), asked: Instant::now(), urgent }));
+    }
+
+    /// Voice switched on or off (Settings): switched off, the lines waiting are dropped and the one being spoken stops.
+    /// Only on the change: a setting moved while voice is off doesn't cut Test voice short.
+    pub fn set_enabled(&self, on: bool) {
+        if self.on.swap(on, std::sync::atomic::Ordering::Relaxed) && !on {
+            let _ = self.tx.send(TtsCmd::Clear);
+        }
     }
 
     pub fn set_rate(&self, rate: f32) {
@@ -212,12 +254,22 @@ impl Engine {
         }
     }
 
-    /// Queues rather than interrupts, so back-to-back alerts are all heard: WinRT plays its lines one after another,
-    /// SAPI starts this line (`speaking` until `wait` says it ended) and the speech thread gives it the next one then.
+    /// Queues rather than interrupts, so back-to-back alerts are all heard: the engine starts this line (`busy` until
+    /// it ends) and the speech thread gives it the next one then.
     fn speak(&mut self, text: &str) -> Result<(), String> {
         match self {
             Engine::WinRt(tts, _) => tts.speak(text, false).map(|_| ()).map_err(|e| e.to_string()),
             Engine::Sapi(sapi) => sapi.speak(text),
+        }
+    }
+
+    /// Stops the line being spoken, and Windows speech's own queue with it.
+    fn stop(&mut self) {
+        match self {
+            Engine::WinRt(tts, _) => {
+                let _ = tts.stop();
+            }
+            Engine::Sapi(sapi) => sapi.stop(),
         }
     }
 
@@ -226,11 +278,24 @@ impl Engine {
         matches!(self, Engine::Sapi(sapi) if sapi.speaking())
     }
 
-    /// Waits up to `up_to` for SAPI's line: how it went once it has ended, None while it goes on.
+    /// Either engine is speaking a line: the next one waits in the speech thread's own queue, where a line too old
+    /// is dropped and a Clear empties it, rather than in Windows speech's.
+    fn busy(&self) -> bool {
+        match self {
+            Engine::Sapi(sapi) => sapi.speaking(),
+            Engine::WinRt(tts, _) => tts.is_speaking().unwrap_or(false),
+        }
+    }
+
+    /// Waits up to `up_to` for SAPI's line: how it went once it has ended, None while it goes on. Windows speech says
+    /// how a line went when it's handed over: this only waits.
     fn wait(&mut self, up_to: std::time::Duration) -> Option<Result<(), String>> {
         match self {
             Engine::Sapi(sapi) => sapi.wait(up_to),
-            Engine::WinRt(..) => None,
+            Engine::WinRt(..) => {
+                std::thread::sleep(up_to);
+                None
+            }
         }
     }
 }
@@ -238,14 +303,15 @@ impl Engine {
 #[cfg(windows)]
 fn run(rx: Receiver<TtsCmd>, status: Arc<Mutex<VoiceStatus>>, voices: Arc<Mutex<Vec<VoiceInfo>>>) {
     use crossbeam_channel::TryRecvError;
-    use std::collections::VecDeque;
-    use std::time::Duration;
     let com = sapi::Com::init();
     let (mut kind, mut voice, mut rate, mut volume) = (EngineKind::default(), String::new(), 1.0, 1.0);
-    // Started by the first engine choice or line to speak. One that can't start says why on every line.
+    // Started by the first engine choice or line to speak. One that can't start says why on every line, and is tried
+    // again at most once a minute (the speech service may not have been ready, at logon).
     let mut engine: Option<Result<Engine, String>> = None;
+    let mut opened_at = Instant::now();
+    const RETRY_AFTER: Duration = Duration::from_secs(60);
     // Lines waiting while SAPI speaks one, and a voice chosen meanwhile, which takes over from the next line.
-    let mut lines: VecDeque<String> = VecDeque::new();
+    let mut lines: VecDeque<Line> = VecDeque::new();
     let mut voice_due = false;
     let open = |kind: EngineKind, voice: &str, rate: f32, volume: f32| {
         let mut engine = Engine::open(kind).inspect_err(|e| tracing::warn!("text-to-speech ({}) unavailable: {e}", kind.label()));
@@ -258,10 +324,10 @@ fn run(rx: Receiver<TtsCmd>, status: Arc<Mutex<VoiceStatus>>, voices: Arc<Mutex<
         engine
     };
     loop {
-        let speaking = matches!(&engine, Some(Ok(e)) if e.speaking());
+        let speaking = matches!(&engine, Some(Ok(e)) if e.busy());
         let cmd = if speaking {
-            // While SAPI speaks a line, commands are taken between looks at it, 50 ms apart: a new rate or volume
-            // reaches that line, a new voice the next one, and none waits for it to end.
+            // While a line is spoken, commands are taken between looks at it, 50 ms apart: a new rate or volume
+            // reaches that line, a new voice (SAPI) the next one, and none waits for it to end.
             match rx.try_recv() {
                 Ok(cmd) => cmd,
                 Err(TryRecvError::Empty) => {
@@ -274,9 +340,11 @@ fn run(rx: Receiver<TtsCmd>, status: Arc<Mutex<VoiceStatus>>, voices: Arc<Mutex<
                 }
                 Err(TryRecvError::Disconnected) => break,
             }
-        } else if let Some(text) = lines.pop_front() {
-            if engine.is_none() {
+        } else if let Some(text) = next_line(&mut lines) {
+            if engine.is_none() || (matches!(engine, Some(Err(_))) && opened_at.elapsed() >= RETRY_AFTER) {
+                drop(engine.take());
                 engine = Some(open(kind, &voice, rate, volume));
+                opened_at = Instant::now();
                 voice_due = false;
             }
             match engine.as_mut() {
@@ -301,12 +369,19 @@ fn run(rx: Receiver<TtsCmd>, status: Arc<Mutex<VoiceStatus>>, voices: Arc<Mutex<
             }
         };
         match cmd {
-            TtsCmd::Say(text) => lines.push_back(text),
-            TtsCmd::Engine(k) if k != kind || engine.is_none() => {
+            TtsCmd::Say(line) => lines.push_back(line),
+            TtsCmd::Clear => {
+                lines.clear();
+                if let Some(Ok(e)) = &mut engine {
+                    e.stop();
+                }
+            }
+            TtsCmd::Engine(k) if k != kind || engine.is_none() || (matches!(engine, Some(Err(_))) && opened_at.elapsed() >= RETRY_AFTER) => {
                 kind = k;
                 // One engine at a time: the old one goes (stopping a line it speaks) before the new one starts.
                 drop(engine.take());
                 engine = Some(open(kind, &voice, rate, volume));
+                opened_at = Instant::now();
                 voice_due = false;
             }
             TtsCmd::Engine(_) => {}
@@ -378,26 +453,52 @@ fn run(rx: Receiver<TtsCmd>, status: Arc<Mutex<VoiceStatus>>, _voices: Arc<Mutex
         tracing::warn!("text-to-speech unavailable: none of {PROGRAMS:?} found");
     }
     let (mut rate, mut volume) = (1.0, 1.0);
-    while let Ok(cmd) = rx.recv() {
+    let mut lines: VecDeque<Line> = VecDeque::new();
+    // Takes a command; a Clear empties the lines waiting and answers true (the line being spoken stops too).
+    let take = |cmd: TtsCmd, lines: &mut VecDeque<Line>, rate: &mut f32, volume: &mut f32| -> bool {
         match cmd {
-            TtsCmd::Say(text) => {
-                let Some(program) = program else {
-                    *status.lock() = VoiceStatus::Missing;
-                    continue;
-                };
-                *status.lock() = match speak(program, &text, rate, volume) {
-                    Ok(()) => VoiceStatus::Spoke(program),
-                    Err(e) => {
-                        tracing::warn!("text-to-speech ({program}) failed: {e}");
-                        VoiceStatus::Failed(program, e)
-                    }
-                };
+            TtsCmd::Say(line) => lines.push_back(line),
+            TtsCmd::Clear => {
+                lines.clear();
+                return true;
             }
-            TtsCmd::Rate(r) => rate = r,
-            TtsCmd::Volume(v) => volume = v,
+            TtsCmd::Rate(r) => *rate = r,
+            TtsCmd::Volume(v) => *volume = v,
             // Only Windows has engines and voices to choose from here.
             TtsCmd::Engine(_) | TtsCmd::Voice(_) | TtsCmd::ListVoices => {}
         }
+        false
+    };
+    loop {
+        let Some(text) = next_line(&mut lines) else {
+            match rx.recv() {
+                Ok(cmd) => {
+                    take(cmd, &mut lines, &mut rate, &mut volume);
+                    continue;
+                }
+                Err(_) => break,
+            }
+        };
+        let Some(program) = program else {
+            *status.lock() = VoiceStatus::Missing;
+            continue;
+        };
+        // Commands that come while the line is spoken are taken between looks at the program; a Clear stops it.
+        let (r, v) = (rate, volume);
+        let result = speak(program, &text, r, v, || {
+            let mut stop = false;
+            while let Ok(cmd) = rx.try_recv() {
+                stop |= take(cmd, &mut lines, &mut rate, &mut volume);
+            }
+            stop
+        });
+        *status.lock() = match result {
+            Ok(()) => VoiceStatus::Spoke(program),
+            Err(e) => {
+                tracing::warn!("text-to-speech ({program}) failed: {e}");
+                VoiceStatus::Failed(program, e)
+            }
+        };
     }
 }
 
@@ -425,9 +526,10 @@ fn invocation(program: &str, text: &str, rate: f32, volume: f32) -> (Vec<String>
 }
 
 /// Speaks one line and waits for it (so back-to-back alerts queue rather than interrupt), up to 2 minutes (only a
-/// stuck program takes that long). The error is what the program printed, or how it ended.
+/// stuck program takes that long). The error is what the program printed, or how it ended. `stop` is asked every
+/// 50 ms meanwhile: true ends the program and the line (voice switched off).
 #[cfg(not(windows))]
-fn speak(program: &str, text: &str, rate: f32, volume: f32) -> Result<(), String> {
+fn speak(program: &str, text: &str, rate: f32, volume: f32, mut stop: impl FnMut() -> bool) -> Result<(), String> {
     use std::io::{Read, Write};
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
@@ -455,6 +557,11 @@ fn speak(program: &str, text: &str, rate: f32, volume: f32) -> Result<(), String
                 }
                 let said = said.trim();
                 return Err(if said.is_empty() { format!("it ended with {exit}") } else { said.to_string() });
+            }
+            Ok(None) if stop() => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Ok(());
             }
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
             Ok(None) => {
@@ -509,10 +616,47 @@ fn say_input(text: &str, volume: f32) -> String {
     if volume < 0.995 { format!("[[volm {volume:.2}]] {text}") } else { text }
 }
 
+#[cfg(test)]
+mod queue_tests {
+    use super::*;
+
+    /// A line that waited more than half a minute is dropped when its turn comes, unless it is urgent.
+    #[test]
+    fn stale_lines_are_dropped_unless_urgent() {
+        let long_ago = Instant::now().checked_sub(Duration::from_secs(45)).unwrap_or_else(Instant::now);
+        let line = |text: &str, asked: Instant, urgent: bool| Line { text: text.into(), asked, urgent };
+        let mut lines: VecDeque<Line> =
+            [line("Old body", long_ago, false), line("Hull critical", long_ago, true), line("Arrived", Instant::now(), false)].into_iter().collect();
+        assert_eq!(next_line(&mut lines).as_deref(), Some("Hull critical"));
+        assert_eq!(next_line(&mut lines).as_deref(), Some("Arrived"));
+        assert_eq!(next_line(&mut lines), None);
+    }
+}
+
 // Linux CI runs these too, the macOS ones included (say through a stand-in script).
 #[cfg(all(test, not(windows)))]
 mod tests {
     use super::*;
+
+    /// A line being spoken stops when asked (voice switched off): the program is ended, not waited for.
+    #[test]
+    fn a_line_stops_when_asked() {
+        let started = Instant::now();
+        // `sleep` takes espeak's arguments as a time it can't read and fails at once; a script that waits doesn't.
+        let dir = std::env::temp_dir().join(format!("nexus-stop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let script = dir.join("espeak");
+        std::fs::write(&script, "#!/bin/sh\nsleep 30\n").expect("script");
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        }
+        let mut asked = 0;
+        assert_eq!(speak(&script.to_string_lossy(), "Old body", 1.0, 1.0, || { asked += 1; asked > 2 }), Ok(()));
+        assert!(started.elapsed() < Duration::from_secs(10));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn spd_say_ranges() {
@@ -574,7 +718,7 @@ mod tests {
         let (script, out) = (dir.join("say"), dir.join("heard.txt"));
         std::fs::write(&script, format!("#!/bin/sh\nprintf '%s|' \"$@\" > '{}'\ncat >> '{}'\n", out.display(), out.display())).expect("script");
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("mode");
-        speak(&script.to_string_lossy(), "-1 jump left", 1.5, 0.25).expect("spoken");
+        speak(&script.to_string_lossy(), "-1 jump left", 1.5, 0.25, || false).expect("spoken");
         assert_eq!(std::fs::read_to_string(&out).expect("heard"), "-r|270|[[volm 0.25]] -1 jump left");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -582,8 +726,8 @@ mod tests {
     #[test]
     fn a_failing_program_says_why() {
         // `false` exits with an error and prints nothing.
-        let e = speak("false", "test", 1.0, 1.0).expect_err("fails");
+        let e = speak("false", "test", 1.0, 1.0, || false).expect_err("fails");
         assert!(e.starts_with("it ended with"), "{e}");
-        assert!(speak("no-such-speech-program", "test", 1.0, 1.0).is_err());
+        assert!(speak("no-such-speech-program", "test", 1.0, 1.0, || false).is_err());
     }
 }

@@ -2927,7 +2927,8 @@ pub fn icon_button(ui: &mut Ui, icon: &str, tip: &str) -> Response {
     }
     let col = if resp.hovered() { pal::TEXT } else { pal::DIM };
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, icon, FontId::proportional(17.0), col);
-    resp.on_hover_text(tip)
+    // Disabled too ("Undo: nothing changed yet"): only one of the two shows.
+    resp.on_hover_text(tip).on_disabled_hover_text(tip)
 }
 
 /// A selectable pill (filters): the accent's tint when selected.
@@ -3638,6 +3639,10 @@ fn number_field_impl(ui: &mut Ui, value: &mut f64, range: std::ops::RangeInclusi
     }
     if plus.clicked() {
         *value = round(steps.step(*value, true, lo, hi));
+    }
+    // A typed number too long for a float (hundreds of 9s) reads as infinity: it's no change, not "inf" stuck there.
+    if !value.is_finite() {
+        *value = before;
     }
     if *value != before {
         resp.mark_changed();
@@ -4360,7 +4365,9 @@ pub fn instruments(ui: &mut Ui, id: &str, items: &[Instrument]) -> Option<usize>
         match &it.text {
             Some(t) => job.append(t, 0.0, value_role.with_color(if it.preview { ink } else { pal::DIM }).format()),
             None => {
-                let shown = ui.ctx().animate_value_with_time(base.with((i, "v")), it.value as f32, 0.22);
+                // Keyed by the unit too: a figure that changes unit (950 k Cr to 1.2 M Cr) shows the new one at once
+                // rather than counting between numbers of different units.
+                let shown = ui.ctx().animate_value_with_time(base.with((i, "v", it.unit.as_str())), it.value as f32, 0.22);
                 // Settled, the exact value: an f32 can't carry every figure's last digit.
                 let v = if (f64::from(shown) - it.value).abs() < 0.5 * 10f64.powi(-(it.decimals as i32)) { it.value } else { f64::from(shown) };
                 job.append(&grouped(v, it.decimals), 0.0, value_role.with_color(ink).format());
@@ -5856,6 +5863,39 @@ mod tests {
         note_frame(&ctx, 0.3, vec![press(false)], "");
         assert!(!crate::texts::is_closed(&ctx, "test.note", crate::texts::Kind::Explanation));
         assert_eq!(crate::texts::changed(&ctx, &mut seen).and_then(|t| t.closed.get("test.note").copied()), Some(false));
+    }
+
+    /// Audit, 2026-12-09: 400 nines typed into a limit field read as infinity, shown as "inf" and stuck there. A number
+    /// too long for a float is no change.
+    #[test]
+    fn a_number_too_long_for_a_float_is_no_change() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let value = std::cell::Cell::new(50.0);
+        let id = std::cell::Cell::new(egui::Id::NULL);
+        let frame = |ctx: &egui::Context, time: f64, events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 200.0))), time: Some(time), events, ..Default::default() };
+            let out = ctx.run_ui(input, |ui| {
+                let mut v = value.get();
+                id.set(limit_field(ui, &mut v, 1_000.0, Steps::By(10.0), 0, " ly").id);
+                value.set(v);
+            });
+            out.drop_without_applying_deltas();
+        };
+        frame(&ctx, 0.0, Vec::new());
+        // A click on the value types a new one.
+        click(&ctx, id.get(), 0.1, frame);
+        let enter = |pressed| egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed, repeat: false, modifiers: Default::default() };
+        frame(&ctx, 0.2, vec![egui::Event::Text("9".repeat(400))]);
+        frame(&ctx, 0.3, vec![enter(true), enter(false)]);
+        frame(&ctx, 0.4, Vec::new());
+        assert_eq!(value.get(), 50.0);
+        // A number that fits is taken, as before.
+        click(&ctx, id.get(), 0.5, frame);
+        frame(&ctx, 0.6, vec![egui::Event::Text("120".into())]);
+        frame(&ctx, 0.7, vec![enter(true), enter(false)]);
+        frame(&ctx, 0.8, Vec::new());
+        assert_eq!(value.get(), 120.0, "the field took typing at all");
     }
 
     /// A press and release of the primary button at the centre of the widget `id` drew last frame, as three frames of
