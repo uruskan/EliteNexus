@@ -358,12 +358,32 @@ impl MarketPrefs {
             self.pins.push(Pin { pinned_unix: nexus_journal::Timestamp::now().0, ..pin });
         }
     }
+
+    /// No room for another pin ([`MAX_PINS`]): [`toggle_pin`](Self::toggle_pin) would only unpin.
+    fn pins_full(&self) -> bool {
+        self.pins.len() >= MAX_PINS
+    }
 }
 
-/// The pin toggle at the start of a row.
-fn pin_button(ui: &mut Ui, pinned: bool) -> bool {
-    let tip = if pinned { "Pinned: click to unpin" } else { "Pin it: it stays on top of the Market page with its latest price, and the run planner fills it" };
-    pin_toggle(ui, pinned, tip)
+/// What a pin that can't be added says, and does nothing.
+fn pins_full_tip() -> String {
+    format!("No room for another pin: {MAX_PINS} pins at most. Unpin one first.")
+}
+
+/// The pin toggle at the start of a row. `full`: no room for another pin ([`MarketPrefs::pins_full`]), so an unpinned
+/// one says so and its click does nothing.
+fn pin_button(ui: &mut Ui, pinned: bool, full: bool) -> bool {
+    let full = full && !pinned;
+    let full_tip: String;
+    let tip = if pinned {
+        "Pinned: click to unpin"
+    } else if full {
+        full_tip = pins_full_tip();
+        full_tip.as_str()
+    } else {
+        "Pin it: it stays on top of the Market page with its latest price, and the run planner fills it"
+    };
+    pin_toggle(ui, pinned, tip) && !full
 }
 
 /// A pin toggle with a tooltip of its own (`Market.dc.html`'s row pin): a 28-pt ghost button with the pin in `DIM`,
@@ -2376,7 +2396,7 @@ fn hits_table(ui: &mut Ui, id: &str, hits: &[CommodityHit], mode: TradeMode, ave
                 row.set_selected(selected.is_some_and(|k| k.0 == h.market_id && k.1 == symbol));
                 if let Some((_, prefs, _)) = pins {
                     row.col(|ui| {
-                        if pin_button(ui, prefs.is_pinned(h.market_id, symbol, !buying)) {
+                        if pin_button(ui, prefs.is_pinned(h.market_id, symbol, !buying), prefs.pins_full()) {
                             action = Some(RowAction::Pin(Pin {
                                 market_id: h.market_id,
                                 station: h.station.clone(),
@@ -2528,7 +2548,7 @@ fn latest_table(ui: &mut Ui, quotes: &[CommodityQuote], average: Option<i64>, se
                     // Pins the side it trades (where it buys, when it does both).
                     let pinned = [true, false].into_iter().find(|s| prefs.is_pinned(q.market_id, symbol, *s));
                     let sell_here = pinned.unwrap_or(q.sell > 0 && q.demand > 0);
-                    if pin_button(ui, pinned.is_some()) {
+                    if pin_button(ui, pinned.is_some(), prefs.pins_full()) {
                         let (price, qty) = if sell_here { (q.sell, q.demand) } else { (q.buy, q.stock) };
                         action = Some(RowAction::Pin(Pin {
                             market_id: q.market_id,
@@ -3007,7 +3027,9 @@ fn pick_card(ui: &mut Ui, d: &PickDetail, (symbol, name): (&str, &str), origin: 
                     let sell_here = if buys && sells { prefer_sell } else { buys };
                     let pinned = prefs.is_pinned(st.market_id, symbol, sell_here);
                     let label = if pinned { format!("{} Pinned", icon::PUSH_PIN) } else { format!("{} Pin", icon::PUSH_PIN) };
-                    if widgets::button(ui, &label).on_hover_text("Keep it on top of the Market page with its latest price; the run planner fills it").clicked() {
+                    let full = !pinned && prefs.pins_full();
+                    let tip = if full { pins_full_tip() } else { "Keep it on top of the Market page with its latest price; the run planner fills it".to_string() };
+                    if ui.add_enabled_ui(!full, |ui| widgets::button(ui, &label)).inner.on_hover_text(&tip).on_disabled_hover_text(&tip).clicked() {
                         let (price, qty) = if sell_here { (r.sell, r.demand) } else { (r.buy, r.stock) };
                         action = PickAction::Pin(Pin {
                             market_id: st.market_id,
@@ -3365,7 +3387,7 @@ fn abnormal_table(ui: &mut Ui, deals: &[Deal], sell: bool, rows: Option<f32>, pr
                 body.rows(ROW_H, deals.len(), |mut row| {
                     let d = &deals[order[row.index()]];
                     row.col(|ui| {
-                        if pin_button(ui, prefs.is_pinned(d.market_id, &d.commodity, sell)) {
+                        if pin_button(ui, prefs.is_pinned(d.market_id, &d.commodity, sell), prefs.pins_full()) {
                             pin = Some(Pin {
                                 market_id: d.market_id,
                                 station: d.station.clone(),
@@ -6550,7 +6572,7 @@ fn tile_table(ui: &mut Ui, m: &StationMarket, cx: &TileCtx, sort: &mut TableSort
                 let best = cx.cache.best.get(&i.symbol).copied().unwrap_or_default();
                 row.col(|ui| {
                     // Pins the side it trades (where it buys, when it does both).
-                    if pin_button(ui, cx.prefs.is_pinned(s.market_id, &i.symbol, buys)) {
+                    if pin_button(ui, cx.prefs.is_pinned(s.market_id, &i.symbol, buys), cx.prefs.pins_full()) {
                         let (price, qty) = if buys { (i.sell, i.demand) } else { (i.buy, i.stock) };
                         *action = Some(TileAction::Pin(Pin {
                             market_id: s.market_id,
@@ -7953,6 +7975,21 @@ mod tests {
         assert_eq!(here, abn_key(&p, 1, 100));
         assert_ne!(here, abn_key(&p, 2, 100), "a jump");
         assert_ne!(here, abn_key(&p, 1, 720), "another hold");
+    }
+
+    /// At 24 pins a row's pin says there's no room (a click did nothing, and nothing said why): full only for a pin
+    /// that would be added, and unpinning still works.
+    #[test]
+    fn a_full_pin_list_says_so() {
+        let mut p = MarketPrefs::default();
+        for id in 0..MAX_PINS as u64 {
+            assert!(!p.pins_full());
+            p.toggle_pin(Pin { market_id: 100 + id, symbol: "silver".into(), ..Default::default() });
+        }
+        assert!(p.pins_full());
+        assert!(pins_full_tip().contains("24 pins at most"), "{}", pins_full_tip());
+        p.toggle_pin(Pin { market_id: 100, symbol: "silver".into(), ..Default::default() });
+        assert!(!p.pins_full(), "unpinning makes room");
     }
 
     /// Trade routes' cargo space follows the ship's hold until the commander sets one; older settings have none.
