@@ -106,9 +106,9 @@ impl<T: Serialize + DeserializeOwned> DiskQueue<T> {
         }
     }
 
-    /// Rewrites the log with only the live items.
-    fn compact(&mut self) {
-        let Some(path) = self.path.clone() else { return };
+    /// Rewrites the log with only the live items; false when it couldn't (the log, if any, is then the old one).
+    fn compact(&mut self) -> bool {
+        let Some(path) = self.path.clone() else { return false };
         self.log = None; // close before replacing the file (Windows)
         let tmp = path.with_extension("tmp");
         let written = (|| -> std::io::Result<()> {
@@ -130,11 +130,11 @@ impl<T: Serialize + DeserializeOwned> DiskQueue<T> {
                 tracing::warn!(file = %path.display(), %e, "uplink: cannot rewrite queue file, appending to it as it is");
                 self.log = Some(BufWriter::new(f));
                 self.dead_records = 0;
-                return;
+                return false;
             }
             tracing::warn!(file = %path.display(), %e, "uplink: cannot write queue file, queue is memory-only");
             self.path = None;
-            return;
+            return false;
         }
         self.dead_records = 0;
         match OpenOptions::new().append(true).open(&path) {
@@ -144,6 +144,7 @@ impl<T: Serialize + DeserializeOwned> DiskQueue<T> {
                 self.path = None;
             }
         }
+        true
     }
 
     fn append(&mut self, rec: RecordRef<'_, T>) {
@@ -251,12 +252,14 @@ impl<T: Serialize + DeserializeOwned> DiskQueue<T> {
 
     pub fn clear(&mut self) -> usize {
         let n = self.items.len();
-        // Recorded one by one first: should the file not be rewritten below, they still never come back.
-        for e in std::mem::take(&mut self.items) {
-            self.append(RecordRef::Del { id: e.id });
-        }
+        let gone = std::mem::take(&mut self.items);
         self.dead_records += n * 2;
-        self.compact();
+        if !self.compact() {
+            // The old log is still there: recorded one by one, so they never come back from it.
+            for e in gone {
+                self.append(RecordRef::Del { id: e.id });
+            }
+        }
         n
     }
 }
