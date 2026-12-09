@@ -1819,9 +1819,28 @@ pub struct Model {
     /// the name in journals that give none), set before the journal is read: each commander's state starts with theirs
     /// ([`ExoBio::cleared`]).
     pub exobio_cleared: BTreeMap<String, Timestamp>,
+    /// The community goals each commander said they have the reward of (by the same key), set before the journal is
+    /// read: each commander's state starts with theirs ([`CommunityGoals::with_received`]).
+    pub cg_received: BTreeMap<String, std::collections::BTreeSet<u64>>,
 }
 
 impl Model {
+    /// Gives each commander the community goals they said they have the reward of, before the journal is read.
+    pub fn with_cg_received(self, received: BTreeMap<String, std::collections::BTreeSet<u64>>) -> Model {
+        Model { cg_received: received, ..self }
+    }
+
+    /// `cmdr` has the reward of goal `id` (Community goals › I have it): it is done at once, and kept for a commander's
+    /// state made later.
+    pub fn cg_mark_received(&mut self, cmdr: &str, id: u64) {
+        let ids = self.cg_received.entry(cmdr.to_string()).or_default();
+        ids.insert(id);
+        let ids = ids.clone();
+        if let Some(gs) = self.commanders.get_mut(cmdr) {
+            gs.community_goals.set_received(ids);
+        }
+    }
+
     /// A model that gives every commander the Rhino drops recorded on earlier runs.
     pub fn with_mining_drops(drops: BTreeMap<Timestamp, SiteKey>) -> Model {
         Model { mining_drops: drops, ..Default::default() }
@@ -1871,9 +1890,11 @@ impl Model {
         }
         let drops = &self.mining_drops;
         let cleared = self.exobio_cleared.get(&key).copied();
+        let received = &self.cg_received;
         let gs = self.commanders.entry(key.clone()).or_insert_with(|| GameState {
             mining: Mining { drops: drops.clone(), ..Default::default() },
             exobio: ExoBio { cleared, ..Default::default() },
+            community_goals: CommunityGoals::with_received(received.get(&key).cloned().unwrap_or_default()),
             ..Default::default()
         });
         if let Some(h) = self.pending_header.take() {

@@ -17,7 +17,7 @@ use nexus_journal::Timestamp;
 use nexus_model::community_goals::{aboard, sample, Asks, Goal, Stage};
 use nexus_model::{Alerts, GameState, Model};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A paragraph in a stop: 13 pt `DIM` on lines of 18.
 const PARA: Role = role::SECONDARY;
@@ -39,6 +39,10 @@ pub struct CgPrefs {
     pub asks: BTreeMap<u64, String>,
     /// Guesses the commander turned down (goal id → symbol).
     pub not: BTreeMap<u64, String>,
+    /// The goals each commander said they have the reward of ("I have it"), by FID (or by name where the journals give
+    /// none): the game pays some rewards by itself and writes no line for them. The model is rebuilt from the journals
+    /// at every start and starts with these, so the goals stay done.
+    pub received: BTreeMap<String, BTreeSet<u64>>,
 }
 
 /// What the page asks of the app.
@@ -47,6 +51,28 @@ pub enum CgAction {
     RouteTo(String),
     /// Pin this market (Market's pins; the overlay shows a pinned stop).
     Pin(Pin),
+    /// The commander has this goal's reward ("I have it"): done for the commander shown, kept in settings.json.
+    Received(u64),
+}
+
+/// A goal that ended this long ago with no reward line is more likely paid by the game or lapsed than waiting: its
+/// route button is no longer the page's main action.
+const OLD_WAIT_SECS: i64 = 14 * 86_400;
+
+const I_HAVE_IT_TIP: &str = "The game pays some goals' rewards by itself and writes no line in the journal. If the credits arrived, this takes the goal off the page.";
+
+/// "I have it": a quiet button for a goal with no reward line.
+fn i_have_it(ui: &mut Ui, g: &Goal, quiet: bool, act: &mut Option<CgAction>) {
+    let text = format!("{} I have it", icon::CHECK);
+    let r = if quiet { widgets::ghost_button(ui, &text) } else { widgets::button(ui, &text) };
+    if r.on_hover_text(I_HAVE_IT_TIP).clicked() {
+        *act = Some(CgAction::Received(g.id));
+    }
+}
+
+/// Ended this long ago, or more: with no reward line, more likely paid or lapsed than waiting.
+fn long_ended(g: &Goal, now: Timestamp) -> bool {
+    g.expiry.is_some_and(|e| now.secs_since(e) > OLD_WAIT_SECS)
 }
 
 /// What the market database says about one goal.
@@ -110,7 +136,8 @@ impl CgUi {
 
 /// A sample state's model, from its journal.
 pub fn sample_model(name: &str, now: Timestamp) -> (Model, Timestamp) {
-    let mut m = Model::default();
+    // The sample commander's "I have it", as settings.json would give it.
+    let mut m = Model::default().with_cg_received([("F9".to_string(), sample::received(name))].into());
     let mut alerts = Alerts::disabled();
     for line in sample::journal(name, now) {
         let Some((ts, event)) = nexus_journal::raw::scan_line(&line) else { continue };
@@ -150,6 +177,10 @@ pub fn show(ui: &mut Ui, real: &GameState, db: Option<&GalaxyDb>, st: &mut CgUi,
         one_goal(ui, &ctx, g, &waiting, db, lk, &mut act);
     } else {
         none_joined(ui, gs, &waiting, now, &mut act);
+    }
+    // A sample's goals aren't the commander's: "I have it" there keeps nothing.
+    if sample && matches!(act, Some(CgAction::Received(_))) {
+        act = None;
     }
     (*prefs != before, act)
 }
@@ -403,7 +434,7 @@ fn one_goal(ui: &mut Ui, ctx: &Ctx, g: &Goal, waiting: &[&Goal], db: Option<&Gal
             Stop { title: "Out there", caption: if ended { "closed" } else if asks.as_ref().is_some_and(Asks::tonnes) { "to fetch" } else { "to hunt" }, waiting: wait == 0, holds: !ended },
             Stop { title: "Aboard", caption: if ended { "left over" } else { "not counted yet" }, waiting: wait == 1, holds: held > 0 },
             Stop { title: "Handed in", caption: if ended { "final" } else { "counted" }, waiting: false, holds: g.contributed() > 0 },
-            Stop { title: "Yours", caption: if g.stage(now) == Stage::Waiting { "waiting for you" } else { "paid when it ends" }, waiting: wait == 3, holds: g.last().and_then(|r| r.bonus).is_some() },
+            Stop { title: "Yours", caption: if g.stage(now) == Stage::Waiting { "no reward line yet" } else { "paid when it ends" }, waiting: wait == 3, holds: g.last().and_then(|r| r.bonus).is_some() },
         ];
         widgets::road(ui, &stops, 240.0, |ui, i| match i {
             0 => out_there(ui, ctx, g, asks.as_ref(), certainty, look, wait == 0, last_hours, act),
@@ -711,11 +742,15 @@ fn yours(ui: &mut Ui, ctx: &Ctx, g: &Goal, waiting: bool, act: &mut Option<CgAct
     let bonus = r.and_then(|r| r.bonus).unwrap_or(0);
     big(ui, &widgets::short_credits(bonus));
     if waiting {
-        rich(ui, &[(&format!("Waiting at {}.", g.station), true), (" Open the goal's board there to take it. The final reward is fixed at the end and can be more than the last reading.", false)]);
-        if !(ctx.gs.location.docked && ctx.gs.location.station.as_ref().is_some_and(|s| s.name.eq_ignore_ascii_case(&g.station))) {
-            ui.add_space(space::S8);
-            route_button(ui, &g.station, &g.system, true, act);
-        }
+        rich(ui, &[("No reward line in your journal yet.", true), (&format!(" To collect it, open the goal's board at {}. The game pays some goals' rewards by itself without one: if the credits arrived, press I have it. The final reward is fixed at the end and can be more than the last reading.", g.station), false)]);
+        ui.add_space(space::S8);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = space::S8;
+            if !(ctx.gs.location.docked && ctx.gs.location.station.as_ref().is_some_and(|s| s.name.eq_ignore_ascii_case(&g.station))) {
+                route_button(ui, &g.station, &g.system, true, act);
+            }
+            i_have_it(ui, g, false, act);
+        });
         widgets::card_bottom(ui, |ui| para(ui, ly_from_here(ctx.gs, &g.system).map(|d| jumps_words(Some(d))).unwrap_or_default()));
         return;
     }
@@ -970,7 +1005,8 @@ fn pit_wall(ui: &mut Ui, ctx: &Ctx, g: &Goal, asks: Option<&Asks>, held: i64, lo
         let mut calls: Vec<(&str, egui::Color32, String, String)> = Vec::new();
         match (g.stage(now), asks) {
             (Stage::Waiting, _) => {
-                calls.push((icon::GIFT, pal::TEXT, "It stays on this page".into(), "Until your journal shows the reward taken.".into()));
+                calls.push((icon::GIFT, pal::TEXT, "It stays on this page".into(), "Until your journal shows the reward taken, or you press I have it.".into()));
+                calls.push((icon::INFO, pal::TEXT, "The game pays some rewards by itself".into(), "And writes no line for them in the journal. If the credits arrived, the reward is yours already.".into()));
                 calls.push((icon::MAP_PIN, pal::TEXT, "The voice speaks when you pass near".into(), "Within one jump of its system, once a session (Settings › Voice › Community goal reward waiting).".into()));
                 calls.push((icon::CLOCK, pal::TEXT, "Don't leave it for weeks".into(), "The game keeps a reward only for a while; the journal doesn't say how long.".into()));
             }
@@ -1209,12 +1245,13 @@ fn none_joined(ui: &mut Ui, gs: &GameState, waiting: &[&Goal], now: Timestamp, a
     let data = gs.exploration.unsold_value();
     let cargo: i64 = gs.inventory.cargo.items.iter().map(|c| c.count).sum();
     let reward = waiting.first();
+    let old = reward.is_some_and(|g| long_ended(g, now));
     widgets::card(ui, "", |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = space::S8;
             ui.label(role::BODY.with_color(pal::DIM).text(icon::INFO));
             ui.label(role::BODY.semibold().text("No community goal joined."));
-            ui.label(role::BODY.with_color(pal::DIM).text(if reward.is_some() { "The road is ready for the next one, and one thing from the last is still on it." } else { "The road is ready for the next one." }));
+            ui.label(role::BODY.with_color(pal::DIM).text(if reward.is_some() { "The road is ready for the next one; a goal before it has no reward line in your journal." } else { "The road is ready for the next one." }));
         });
         ui.add_space(space::S16);
         let carried = v.total() + data;
@@ -1222,7 +1259,7 @@ fn none_joined(ui: &mut Ui, gs: &GameState, waiting: &[&Goal], now: Timestamp, a
             Stop { title: "Out there", caption: "goals to join", waiting: false, holds: false },
             Stop { title: "Aboard", caption: "already with you", waiting: false, holds: carried > 0 || cargo > 0 },
             Stop { title: "Handed in", caption: "counted", waiting: false, holds: false },
-            Stop { title: "Yours", caption: if reward.is_some() { "not collected" } else { "rewards" }, waiting: reward.is_some(), holds: reward.is_some() },
+            Stop { title: "Yours", caption: if old { "no reward line" } else if reward.is_some() { "not collected" } else { "rewards" }, waiting: reward.is_some() && !old, holds: reward.is_some() },
         ];
         widgets::road(ui, &stops, 210.0, |ui, i| match i {
             0 => {
@@ -1249,15 +1286,22 @@ fn none_joined(ui: &mut Ui, gs: &GameState, waiting: &[&Goal], now: Timestamp, a
                     let bonus = g.last().and_then(|r| r.bonus).unwrap_or(0);
                     big(ui, &widgets::short_credits(bonus));
                     let ago = g.expiry.map(|e| age_words(now.secs_since(e))).unwrap_or_default();
-                    rich(ui, &[(&g.title, true), (&format!(" ended {ago}. Your journal has no reward line for it since."), false)]);
+                    rich(ui, &[(&g.title, true), (&format!(" ended {ago}. Your journal has no reward line for it since; the game pays some goals' rewards by itself without one. If the credits arrived, press I have it."), false)]);
+                    if old {
+                        para(ui, "After two weeks with no line, it is more likely paid or lapsed than still waiting.");
+                    }
                     ui.add_space(space::S8);
-                    route_button(ui, if g.station.is_empty() { &g.system } else { &g.station }, &g.system, true, act);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = space::S8;
+                        route_button(ui, if g.station.is_empty() { &g.system } else { &g.station }, &g.system, !old, act);
+                        i_have_it(ui, g, false, act);
+                    });
                     widgets::card_bottom(ui, |ui| para(ui, format!("{}The game keeps a reward only for a while; the journal doesn't say how long.", ly_from_here(gs, &g.system).map(|d| format!("{} · ", jumps_words(Some(d)))).unwrap_or_default())));
                 }
                 None => {
                     big(ui, "0 Cr");
                     let any = !gs.community_goals.earlier(now).is_empty();
-                    para(ui, if any { "No reward waiting: every goal in your journals is collected." } else { "No reward waiting." });
+                    para(ui, if any { "No reward waiting: every goal in your journals is collected or settled." } else { "No reward waiting." });
                 }
             },
         });
@@ -1266,11 +1310,11 @@ fn none_joined(ui: &mut Ui, gs: &GameState, waiting: &[&Goal], now: Timestamp, a
     // "When you join one" only explains: its X closes it for good, and Settings › Display › Hide explanations too.
     const JOIN_HELP: &str = "cg-when-you-join";
     if widgets::closable(ui, JOIN_HELP) <= 0.0 {
-        earlier_panel(ui, gs, now);
+        earlier_panel(ui, gs, now, act);
         return;
     }
     widgets::cards_weighted(ui, &[2.0, 1.0], &[520.0, 300.0], |c| {
-        c.add(|ui| earlier_panel(ui, gs, now));
+        c.add(|ui| earlier_panel(ui, gs, now, act));
         c.add(|ui| {
             widgets::card(ui, "", |ui| {
                 ui.horizontal(|ui| {
@@ -1300,7 +1344,7 @@ fn none_joined(ui: &mut Ui, gs: &GameState, waiting: &[&Goal], now: Timestamp, a
     });
 }
 
-fn earlier_panel(ui: &mut Ui, gs: &GameState, now: Timestamp) {
+fn earlier_panel(ui: &mut Ui, gs: &GameState, now: Timestamp, act: &mut Option<CgAction>) {
     let cg = &gs.community_goals;
     let mut all: Vec<&Goal> = cg.waiting(now).into_iter().chain(cg.earlier(now)).collect();
     all.sort_by_key(|g| std::cmp::Reverse(g.expiry.unwrap_or(Timestamp(0))));
@@ -1315,7 +1359,7 @@ fn earlier_panel(ui: &mut Ui, gs: &GameState, now: Timestamp) {
             t.vscroll(false)
                 .column(widgets::flex_column(200.0))
                 .column(Column::exact(140.0))
-                .column(Column::exact(130.0))
+                .column(Column::exact(180.0))
                 .header(ROW_H, |mut h| {
                     h.col(|ui| widgets::th(ui, "Goal"));
                     h.col(|ui| widgets::th(ui, "Band"));
@@ -1335,7 +1379,11 @@ fn earlier_panel(ui: &mut Ui, gs: &GameState, now: Timestamp) {
                             row.col(|ui| {
                                 // Top-aligned like the two-line cells beside it, not centred under their first line.
                                 ui.vertical(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 2.0;
                                     ui.label(role::BODY.text(g.last().and_then(|r| r.band_words()).unwrap_or_else(|| "—".into())));
+                                    if g.stage(now) == Stage::Waiting {
+                                        i_have_it(ui, g, true, act);
+                                    }
                                 });
                             });
                             row.col(|ui| {
@@ -1350,10 +1398,18 @@ fn earlier_panel(ui: &mut Ui, gs: &GameState, now: Timestamp) {
                                             ui.label(role::BODY.with_color(pal::DIM).text("—"));
                                             ui.label(PARA.text("nothing to collect"));
                                         }
+                                        None if g.received => {
+                                            ui.label(role::BODY.tabular().text(widgets::short_credits(g.last().and_then(|r| r.bonus).unwrap_or(0))));
+                                            ui.label(PARA.text("marked as received")).on_hover_text("You pressed I have it: the game paid it by itself, with no line in the journal.");
+                                        }
+                                        None if g.gone.is_some() => {
+                                            ui.label(role::BODY.tabular().text(widgets::short_credits(g.last().and_then(|r| r.bonus).unwrap_or(0))));
+                                            ui.label(PARA.text("no longer among your goals")).on_hover_text("A later reading of your goals no longer lists it, and the journal has no reward line for it: the game paid it by itself, or it lapsed. The journal doesn't say which.");
+                                        }
                                         None => {
                                             let b = g.last().and_then(|r| r.bonus).unwrap_or(0);
                                             ui.label(role::BODY.tabular().with_color(pal::ACCENT).text(widgets::short_credits(b)));
-                                            ui.label(PARA.text("not collected"));
+                                            ui.label(PARA.text("no reward line"));
                                         }
                                     }
                                 });

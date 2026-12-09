@@ -47,7 +47,9 @@ line, and a web search found none published. So:
   treats every line as a reading with its own time and never asks the commander to open the board; it says how old
   the last reading is.
 * **Whether an ended goal stays in `CurrentGoals` until collected is unverified.** The page keeps an ended goal as
-  "reward waiting" until a `CommunityGoalReward` with its `CGID` appears, whatever later readings list.
+  "no reward line" until a `CommunityGoalReward` with its `CGID` appears, the commander presses I have it (the game
+  pays some rewards by itself with no line), or a reading taken after its end no longer lists it (then it counts as
+  paid or lapsed; a later reading that lists it again takes that back). A reading with no goals marks nothing.
 
 ## Draft A's estimate: can the page say "this many more and you hold Top 25 %"?
 

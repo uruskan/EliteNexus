@@ -165,6 +165,13 @@ pub struct Goal {
     pub laps: Vec<Lap>,
     /// The reward collected: when, and how much.
     pub reward: Option<(Timestamp, i64)>,
+    /// No longer among the commander's goals: a reading after its end (`CommunityGoal` lists every goal the commander
+    /// is signed up to) left it out, with no reward line. The game paid it by itself, or it lapsed; the journal
+    /// doesn't say which. A later reading that lists it again takes this back.
+    pub gone: Option<Timestamp>,
+    /// The commander said they have its reward (the page's "I have it"): the game pays some rewards by itself and
+    /// writes no line for them.
+    pub received: bool,
 }
 
 /// Where a goal is on its road.
@@ -172,9 +179,9 @@ pub struct Goal {
 pub enum Stage {
     /// Running: hand-ins count.
     Running,
-    /// Ended, and the reward not collected (as far as the journal knows).
+    /// Ended, with no reward line in the journal (the game may still have paid it by itself).
     Waiting,
-    /// Ended and collected, or left.
+    /// Ended and collected, left, no longer among the commander's goals, or marked received by the commander.
     Done,
 }
 
@@ -208,7 +215,7 @@ impl Goal {
     }
 
     pub fn stage(&self, now: Timestamp) -> Stage {
-        if self.discarded.is_some() || self.reward.is_some() {
+        if self.discarded.is_some() || self.reward.is_some() || self.gone.is_some() || self.received {
             Stage::Done
         } else if !self.ended(now) {
             Stage::Running
@@ -320,6 +327,8 @@ impl Goal {
         if let Some(e) = Timestamp::parse(&g.expiry) {
             self.expiry = Some(e);
         }
+        // Listed again: still the commander's.
+        self.gone = None;
         // The same figures again add nothing.
         if self.last().is_some_and(|p| Reading { ts: p.ts, ..r.clone() } == *p) {
             return;
@@ -434,6 +443,14 @@ pub struct CommunityGoals {
     pub vouchers_announced: bool,
     /// The last login: no round trip is timed across it (the game was closed in between, for all the journal knows).
     pub last_login: Option<Timestamp>,
+    /// Goals whose reward the commander said they have ([`Goal::received`]), kept by the app: set before the journals
+    /// are read and whenever the commander says so, given to each goal as the journal brings it.
+    received: BTreeSet<u64>,
+}
+
+/// The goal `id`, made if new; a new one carries the commander's "I have it".
+fn goal_entry<'a>(goals: &'a mut BTreeMap<u64, Goal>, received: &BTreeSet<u64>, id: u64) -> &'a mut Goal {
+    goals.entry(id).or_insert_with(|| Goal { id, received: received.contains(&id), ..Default::default() })
 }
 
 /// Where the commander is docked, for hand-ins.
@@ -443,10 +460,33 @@ pub struct At<'a> {
 }
 
 impl CommunityGoals {
+    /// Goals whose reward the commander said they have ("I have it"): each is done, wherever it shows.
+    pub fn with_received(received: BTreeSet<u64>) -> CommunityGoals {
+        CommunityGoals { received, ..Default::default() }
+    }
+
+    /// The commander's "I have it" for these goals, in place of the ones before.
+    pub fn set_received(&mut self, received: BTreeSet<u64>) {
+        for g in self.goals.values_mut() {
+            g.received = received.contains(&g.id);
+        }
+        self.received = received;
+    }
+
+    /// A reading lists every goal the commander is signed up to (docs/research/community-goals.md). So a goal that had
+    /// ended by then, was read before it, has no reward line and isn't in it, is no longer theirs ([`Goal::gone`]). A
+    /// reading with no goals, or one whose goal has no id, marks nothing: it can't tell what it left out.
     pub fn on_reading(&mut self, c: &ev::CommunityGoal, ts: Timestamp) {
+        let listed: BTreeSet<u64> = c.current_goals.iter().map(|g| g.cgid).collect();
+        if !listed.is_empty() && !listed.contains(&0) {
+            for goal in self.goals.values_mut() {
+                if goal.reward.is_none() && goal.discarded.is_none() && goal.gone.is_none() && !listed.contains(&goal.id) && goal.last().is_some_and(|r| r.ts < ts) && goal.ended(ts) {
+                    goal.gone = Some(ts);
+                }
+            }
+        }
         for g in c.current_goals.iter().filter(|g| g.cgid != 0) {
-            let goal = self.goals.entry(g.cgid).or_insert_with(|| Goal { id: g.cgid, ..Default::default() });
-            goal.reading(g, ts);
+            goal_entry(&mut self.goals, &self.received, g.cgid).reading(g, ts);
         }
     }
 
@@ -455,9 +495,10 @@ impl CommunityGoals {
         if e.cgid == 0 {
             return;
         }
-        let goal = self.goals.entry(e.cgid).or_insert_with(|| Goal { id: e.cgid, ..Default::default() });
+        let goal = goal_entry(&mut self.goals, &self.received, e.cgid);
         goal.joined = Some(ts);
         goal.discarded = None;
+        goal.gone = None;
         if goal.title.is_empty() {
             goal.title.clone_from(&e.name);
         }
@@ -478,7 +519,7 @@ impl CommunityGoals {
     }
 
     pub fn on_reward(&mut self, e: &ev::CommunityGoalEvent, ts: Timestamp) {
-        let goal = self.goals.entry(e.cgid).or_insert_with(|| Goal { id: e.cgid, title: e.name.clone(), system: e.system.clone(), ..Default::default() });
+        let goal = self.goals.entry(e.cgid).or_insert_with(|| Goal { id: e.cgid, title: e.name.clone(), system: e.system.clone(), received: self.received.contains(&e.cgid), ..Default::default() });
         goal.reward = Some((ts, e.reward.unwrap_or(0)));
     }
 
@@ -589,14 +630,15 @@ impl CommunityGoals {
         v
     }
 
-    /// Ended goals with a reward not collected, the latest first.
+    /// Ended goals with a reward and no reward line, not settled otherwise ([`Stage::Waiting`]), the latest first.
     pub fn waiting(&self, now: Timestamp) -> Vec<&Goal> {
         let mut v: Vec<&Goal> = self.goals.values().filter(|g| g.stage(now) == Stage::Waiting).collect();
         v.sort_by_key(|g| std::cmp::Reverse(g.expiry.unwrap_or(Timestamp(0))));
         v
     }
 
-    /// Goals over and done (collected or ended with nothing handed in), the latest first.
+    /// Goals over and done (collected, ended with nothing handed in, no longer among the commander's goals, or marked
+    /// received), the latest first.
     pub fn earlier(&self, now: Timestamp) -> Vec<&Goal> {
         let mut v: Vec<&Goal> = self.goals.values().filter(|g| g.stage(now) == Stage::Done && g.discarded.is_none()).collect();
         v.sort_by_key(|g| std::cmp::Reverse(g.expiry.unwrap_or(Timestamp(0))));

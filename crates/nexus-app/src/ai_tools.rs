@@ -250,7 +250,7 @@ impl NexusTools {
             json!({
                 "title": g.title, "system": g.system, "station": g.station,
                 "ends": g.expiry.map(|e| e.to_iso()), "minutes_left": g.secs_left(now).map(|s| s / 60),
-                "stage": match g.stage(now) { Stage::Running => "running", Stage::Waiting => "ended, reward to collect", Stage::Done => "done" },
+                "stage": match g.stage(now) { Stage::Running => "running", Stage::Waiting => "ended; no reward line in the journal (the game pays some rewards by itself)", Stage::Done => "done" },
                 "asks_for": asks.map(|a| a.words().to_string()),
                 "asks_for_sure": g.asks.as_ref().map(|(_, sure)| *sure),
                 "aboard_that_counts": asks.map(|a| aboard(a, |s| gs.inventory.cargo.count(s), &cg.vouchers, gs.exploration.unsold_value())),
@@ -274,7 +274,7 @@ impl NexusTools {
             "ended_reward_waiting": waiting,
             "earlier_goals": cg.earlier(now).len(),
             "vouchers_aboard_cr": { "bounties": cg.vouchers.bounty_total(), "combat_bonds": cg.vouchers.bond_total() },
-            "notes": "From the journal only: the game writes a goal's board (total, contribution, band, tier) now and then, so last_reading is as old as it says; handed_in_since_last_reading (and your_contribution_now, the reading plus it) is counted from the commander's own hand-ins since. The journal never names what a goal asks for (asks_for is learned from hand-ins) nor its tier thresholds, and lists only goals the commander joined. The Community goals page shows the same, with sellers near the goal.",
+            "notes": "From the journal only: the game writes a goal's board (total, contribution, band, tier) now and then, so last_reading is as old as it says; handed_in_since_last_reading (and your_contribution_now, the reading plus it) is counted from the commander's own hand-ins since. The journal never names what a goal asks for (asks_for is learned from hand-ins) nor its tier thresholds, and lists only goals the commander joined. ended_reward_waiting holds ended goals with no reward line: the game pays some rewards by itself without one, so the reward may be paid already; a goal a later reading no longer lists, or one the commander marked I have it on the page, counts as done. The Community goals page shows the same, with sellers near the goal.",
         }))
     }
 
