@@ -354,7 +354,7 @@ fn session_summary(ui: &mut Ui, gs: &GameState, s: &MiningSession) {
     widgets::block_gap(ui);
     widgets::hero(ui, &format!("{} t", s.total_refined()), "refined", None);
     widgets::block_gap(ui);
-    let per_hour = format!("{:.1} t", s.tons_per_hour());
+    let per_hour = s.rate_per_hour().map_or_else(|| "—".to_string(), |r| format!("{r:.1} t"));
     let took = duration(s.duration_secs());
     let prospected = s.prospected.to_string();
     let (h, m, l) = s.content_counts();
@@ -363,7 +363,7 @@ fn session_summary(ui: &mut Ui, gs: &GameState, s: &MiningSession) {
     widgets::figure_row(
         ui,
         &[
-            Figure::new(&per_hour, "Per hour").zero(s.total_refined() == 0),
+            Figure::new(&per_hour, "Per hour").zero(s.total_refined() == 0 || s.rate_per_hour().is_none()).tip("Shown once the session has run 5 minutes: before that, a few tonnes would read as thousands an hour"),
             Figure::new(&took, "Duration"),
             Figure::new(&prospected, "Prospected").zero(none),
             Figure::new(&quality, "High / med / low").zero(none).tip("Asteroids the prospector limpets found of high, medium and low material content"),
@@ -501,7 +501,7 @@ fn history_table(ui: &mut Ui, gs: &GameState, list: &[&MiningSession]) {
                     row.col(|ui| {
                         let total = s.total_refined();
                         let top = if total == 0 { NUM.with_color(pal::DIM) } else { VALUE };
-                        stacked(ui, top.text(format!("{total} t")), Some(UNDER.text(format!("{:.1} t per hour", s.tons_per_hour()))), true);
+                        stacked(ui, top.text(format!("{total} t")), Some(UNDER.text(s.rate_per_hour().map_or_else(|| "— per hour".to_string(), |r| format!("{r:.1} t per hour")))), true);
                     });
                     row.col(|ui| {
                         let (h, m, l) = s.content_counts();
