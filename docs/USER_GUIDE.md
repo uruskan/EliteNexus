@@ -202,9 +202,11 @@ What it shows depends on what you're doing:
   13.8 km"), what comes next, and a row of the steps down (Orbit, Descend, Glide, Fly in, Land, Go, Ship). It opens
   when the call changes and stays open through the glide and the count before nose down. On the ground "there" means
   within 25 m; from the air, it says to land within 500 m. After your third sample of a species it turns to your ship
-  by itself. The calls come from Status.json: when it stops changing while you're moving (3 seconds, or longer on a slow, straight
+  by itself. The aim of a glide is held to the slopes a glide holds (about 15° to 60° down): a place steeper or
+  shallower below than that gets the nearest of them, and the island says why. The calls come from Status.json: when it stops changing while you're flying (3 seconds, or longer on a slow, straight
   flight, where the game writes only when you've moved a step; a menu, a stutter, the game paused), the calls stop, the island turns yellow ("No position for 7 s"), keeps the last call as a record
-  and says how far off you may be by now; after 15 seconds it says the position is lost. In a taxi or as crew there
+  and says how far off you may be by now; after 15 seconds it says the position is lost. On the ground (landed, in
+  the SRV, on foot) the game writes nothing while you keep still, so there the last call stands. In a taxi or as crew there
   are no calls, only distance and arrival. The glide's height and speed come from what commanders report, and how
   often the game writes Status.json from its documentation; until a descent has been recorded here, the timings are
   approximate.

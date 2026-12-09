@@ -3,7 +3,7 @@
 //! and every boundary between two calls has room on both sides (hysteresis), so a figure hovering at a threshold never
 //! makes the call flap.
 
-use super::{bearing_words, clock_words, descend_in_s, distance_words, wrap180, Freshness, Numbers, Phase, RuleView, DESCENT_DEG, GLIDE_ALT_M, THERE_AIR_M, THERE_GROUND_M};
+use super::{bearing_words, clock_words, descend_in_s, distance_words, wrap180, Freshness, Numbers, Phase, RuleView, DESCENT_DEG, GLIDE_ALT_M, GLIDE_SLOPE_DEG, THERE_AIR_M, THERE_GROUND_M};
 
 /// What the call says to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -172,7 +172,10 @@ pub struct Caller {
 impl Caller {
     /// The call for this situation.
     pub fn call(&mut self, s: &Situation<'_>) -> Call {
-        match s.fresh {
+        // On the ground (landed, a parked SRV, standing on foot) the game writes nothing while you keep still, and you
+        // stop moving at once: silence there is the normal case, never "No position".
+        let freshness = if s.phase.on_ground() { Freshness::Live } else { s.fresh };
+        match freshness {
             Freshness::Live => {
                 let prev = self.last.as_ref().map(|c| c.kind);
                 let c = fresh(s, prev);
@@ -420,16 +423,22 @@ fn orbit(s: &Situation<'_>, n: &Numbers, prev: Option<Kind>) -> Call {
     let w = descend_in_s(h, n.dist_m, v);
     let down = w <= 0.0 || (prev == Some(Kind::NoseDown) && w <= 5.0);
     if down {
+        // Late, the place is steeper below than a glide holds: aim at the steepest it does.
+        let aim = format!("{}°", glide_aim(dep).round() as i64);
         return Call {
             kind: Kind::NoseDown,
             lead: Lead::Arrow(180),
             verb: "Nose down".into(),
-            figure: Some(dep_w.clone()),
-            why: format!("Aim {dep_w} below the horizon"),
+            figure: Some(aim.clone()),
+            why: if dep > GLIDE_SLOPE_DEG.1 {
+                format!("It is {dep_w} below: steeper than a glide holds. Aim {aim} down and come back to it")
+            } else {
+                format!("Aim {aim} below the horizon")
+            },
             next: format!("The glide begins about {} up", distance_words(GLIDE_ALT_M)),
             step: Some(Step::Descend),
             short_verb: "Nose down".into(),
-            short: vec![caption(format!("aim {dep_w} down"))],
+            short: vec![caption(format!("aim {aim} down"))],
             spoken: "Nose down now.".into(),
             stale: false,
         };
@@ -450,9 +459,29 @@ fn orbit(s: &Situation<'_>, n: &Numbers, prev: Option<Kind>) -> Call {
     }
 }
 
+/// The aim for a place `dep` degrees below the horizon, held to the slopes a glide holds ([`GLIDE_SLOPE_DEG`]): a figure
+/// outside them would abort the glide.
+pub fn glide_aim(dep: f64) -> f64 {
+    dep.clamp(GLIDE_SLOPE_DEG.0, GLIDE_SLOPE_DEG.1)
+}
+
+/// Why the aim isn't the place itself: it lies steeper or shallower below than a glide holds. None within.
+fn out_of_glide(dep: f64) -> Option<String> {
+    let (lo, hi) = GLIDE_SLOPE_DEG;
+    let at = dep.round() as i64;
+    if dep > hi {
+        Some(format!("It is {at}° below, steeper than a glide holds: you pass it and come back"))
+    } else if dep < lo {
+        Some(format!("It is {at}° below, shallower than a glide holds: fly the rest after the glide"))
+    } else {
+        None
+    }
+}
+
 fn glide(n: &Numbers, prev: Option<Kind>) -> Call {
     let d = distance_words(n.dist_m);
-    let dep = n.depression.unwrap_or(0.0).round() as i64;
+    let out = n.depression.and_then(out_of_glide);
+    let dep = n.depression.map_or(0, |p| glide_aim(p).round() as i64);
     let turning = if prev == Some(Kind::Turn) { n.turn.abs() >= 10.0 } else { n.turn.abs() >= 15.0 };
     if turning {
         let verb = format!("Turn {} {}°", side(n.turn), n.turn.abs().round() as i64);
@@ -478,7 +507,7 @@ fn glide(n: &Numbers, prev: Option<Kind>) -> Call {
             lead: Lead::Arrow(180),
             verb: format!("Aim {dep}° down"),
             figure: None,
-            why: "The slope you fly isn't known yet: it needs two position steps".into(),
+            why: out.clone().unwrap_or_else(|| "The slope you fly isn't known yet: it needs two position steps".into()),
             next,
             step: Some(Step::Glide),
             short_verb: "Aim down".into(),
@@ -487,9 +516,15 @@ fn glide(n: &Numbers, prev: Option<Kind>) -> Call {
             stale: false,
         };
     };
-    // On it while it ends within a tenth of the way (2 km at least); out again past half as much more.
+    // On it while it ends within a tenth of the way (2 km at least); out again past half as much more. A place outside
+    // the slopes a glide holds can't be met: on it while the slope is within 3° of the aim (5° once holding).
     let tol = (0.1 * n.dist_m).max(2_000.0);
-    let hold = if prev == Some(Kind::HoldSlope) { long.abs() < 1.5 * tol } else { long.abs() < tol };
+    let off_aim = slope - dep as f64;
+    let hold = match (&out, prev == Some(Kind::HoldSlope)) {
+        (Some(_), held) => off_aim.abs() < if held { 5.0 } else { 3.0 },
+        (None, true) => long.abs() < 1.5 * tol,
+        (None, false) => long.abs() < tol,
+    };
     let slope = slope.round() as i64;
     if hold {
         return Call {
@@ -497,7 +532,7 @@ fn glide(n: &Numbers, prev: Option<Kind>) -> Call {
             lead: Lead::Check,
             verb: "Hold this slope".into(),
             figure: Some(format!("{slope}°")),
-            why: format!("It ends within {} of the place", distance_words(long.abs().max(1.0))),
+            why: out.clone().unwrap_or_else(|| format!("It ends within {} of the place", distance_words(long.abs().max(1.0)))),
             next,
             step: Some(Step::Glide),
             short_verb: "Hold this slope".into(),
@@ -506,10 +541,11 @@ fn glide(n: &Numbers, prev: Option<Kind>) -> Call {
             stale: false,
         };
     }
-    let (kind, verb, why, lead) = if long > 0.0 {
-        (Kind::Steeper, "Steeper", format!("Aim {dep}° down: at {slope}° you pass it by {}", distance_words(long)), Lead::Arrow(180))
-    } else {
-        (Kind::Shallower, "Shallower", format!("Aim {dep}° down: at {slope}° you land {} short", distance_words(long)), Lead::Arrow(0))
+    let (kind, verb, why, lead) = match &out {
+        Some(o) if off_aim < 0.0 => (Kind::Steeper, "Steeper", format!("Aim {dep}° down, not {slope}°. {o}"), Lead::Arrow(180)),
+        Some(o) => (Kind::Shallower, "Shallower", format!("Aim {dep}° down, not {slope}°. {o}"), Lead::Arrow(0)),
+        None if long > 0.0 => (Kind::Steeper, "Steeper", format!("Aim {dep}° down: at {slope}° you pass it by {}", distance_words(long)), Lead::Arrow(180)),
+        None => (Kind::Shallower, "Shallower", format!("Aim {dep}° down: at {slope}° you land {} short", distance_words(long)), Lead::Arrow(0)),
     };
     Call {
         kind,
@@ -863,6 +899,65 @@ mod tests {
         assert_eq!(c.short_verb, "No position for 7 s");
         let lost = caller.call(&s(Freshness::Lost { secs: 20.0 }));
         assert_eq!(lost.why, "Last known: 12.6 km from Crater rim");
+    }
+
+    /// Driving the SRV to the place and parking: the game stops writing Status.json, which is the normal case on the
+    /// ground. The call stays "You are there", never "No position" (which also reset the app's "there" hold), whatever
+    /// the freshness the movement before the stop gives.
+    #[test]
+    fn stopping_on_the_ground_is_not_stale() {
+        use super::super::{destination, Fix, Track, STEP_SRV_DEG};
+        let place = (-12.43, 44.13);
+        let mut track = Track::default();
+        let mut last = 0.0;
+        // At 20 m/s on 90°, a write a second, the position rounded to the SRV's step, ending 10 m short.
+        for i in 0..10 {
+            let t = f64::from(i);
+            let p = destination(place, 270.0, 10.0 + 20.0 * (9.0 - t), R);
+            let q = |v: f64| (v / STEP_SRV_DEG).round() * STEP_SRV_DEG;
+            track.push(Fix { t, lat: q(p.0), lon: q(p.1), alt: Some(2.0), heading: 90.0, radius: R }, STEP_SRV_DEG);
+            last = t;
+        }
+        let fix = *track.last().expect("fix");
+        let mut caller = Caller::default();
+        for now in [last, last + 4.0, last + 8.0, last + 30.0] {
+            // As the app judges it: from how you moved at the last write.
+            let fresh = Freshness::of(now, last, &track.motion(last));
+            if now >= last + 30.0 {
+                assert!(!fresh.live(), "the movement before the stop would call it stale");
+            }
+            let n = Numbers::of(&fix, &track.motion(now), place);
+            let c = caller.call(&Situation { phase: Phase::Srv, goal: goal("Crater rim"), numbers: Some(n), heading: 90.0, fresh });
+            assert_eq!(c.kind, Kind::There, "{now}: {c:?}");
+        }
+        // In the air the same silence is stale.
+        let moving = Motion { ground_mps: Some(310.0), vertical_mps: Some(-12.0), track: Some(133.0), moving: true, next_write_s: None };
+        let n = kit(12_600.0, 139.0, 131.0, Some(133.0), 310.0, Some(-12.0), Some(2_400.0));
+        let c = caller.call(&Situation { phase: Phase::Flight, goal: goal("A"), numbers: Some(n), heading: 131.0, fresh: Freshness::of(17.0, 10.0, &moving) });
+        assert_eq!(c.kind, Kind::NoPosition);
+    }
+
+    /// The glide's aim stays within the slopes a glide holds: a place 72° below (orbital cruise reached late, nearly
+    /// overhead) is aimed at 60°, and the call says why; one 10° below at 15°.
+    #[test]
+    fn the_glide_aim_stays_in_the_band() {
+        // 46 km up, 15 km out: the place is about 72° below.
+        let n = kit(15_000.0, 131.0, 131.0, Some(131.0), 2_500.0, Some(-900.0), Some(46e3));
+        assert!(n.depression.is_some_and(|d| d > 70.0), "{:?}", n.depression);
+        let glide = at(Phase::Glide, n);
+        assert_eq!((glide.kind, glide.figure.as_deref()), (Kind::Steeper, Some("60°")), "{glide:?}");
+        assert!(glide.why.contains("steeper than a glide holds"), "{}", glide.why);
+        let down = at(Phase::Orbit, kit(15_000.0, 131.0, 131.0, Some(131.0), 3_100.0, Some(0.0), Some(46e3)));
+        assert_eq!((down.kind, down.figure.as_deref()), (Kind::NoseDown, Some("60°")));
+        // Flying 60° down at it: on the aim, held.
+        let steep = kit(15_000.0, 131.0, 131.0, Some(131.0), 1_000.0, Some(-1_732.0), Some(46e3));
+        assert_eq!(at(Phase::Glide, steep).kind, Kind::HoldSlope);
+        // A flat approach: 10° below is aimed at 15°.
+        let flat = kit(60_000.0, 131.0, 131.0, Some(131.0), 2_500.0, Some(-200.0), Some(10_000.0));
+        assert!(flat.depression.is_some_and(|d| d < 15.0), "{:?}", flat.depression);
+        let c = at(Phase::Glide, flat);
+        assert_eq!(c.figure.as_deref(), Some("15°"), "{c:?}");
+        assert!(c.why.contains("shallower than a glide holds"), "{}", c.why);
     }
 
     #[test]
