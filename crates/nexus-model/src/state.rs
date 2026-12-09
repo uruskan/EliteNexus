@@ -1369,7 +1369,12 @@ impl GameState {
                 self.bgs.on_crime(c, ts, &here);
             }
             Event::Statistics(s) => {
-                self.cmdr.statistics = Some(Arc::new((**s).clone()));
+                let mut next = (**s).clone();
+                // Figures the game stopped writing in 4.5 keep their last value rather than falling to zero.
+                if let Some(prev) = &self.cmdr.statistics {
+                    crate::career::carry_removed(prev, &mut next);
+                }
+                self.cmdr.statistics = Some(Arc::new(next));
                 self.cmdr.statistics_at = ts;
             }
             Event::ReceiveText(_) | Event::Friends(_) => {}

@@ -365,8 +365,8 @@ fn career_activities(ui: &mut Ui, gs: &GameState, c: &Career) {
     let fig = |a: &mut Activity, g: &str, k: &str| {
         let v = get(g, k);
         if v != 0.0 {
-            let (label, unit) = career::describe(g, k);
-            a.facts.push((label, career::show(v, unit)));
+            let (_, unit) = career::describe(g, k);
+            a.facts.push((c.label(g, k), career::show(v, unit)));
         }
     };
     // A count and what it earned, on one line: "17 · 1.6 M Cr".
@@ -390,6 +390,8 @@ fn career_activities(ui: &mut Ui, gs: &GameState, c: &Career) {
     fig(&mut a, "Trading", "Highest_Single_Transaction");
     fig(&mut a, "Smuggling", "Black_Markets_Profits");
     fig(&mut a, "Smuggling", "Resources_Smuggled");
+    fig(&mut a, "Smuggling", "stolenGoods_Profits");
+    fig(&mut a, "Smuggling", "illegalGoods_Profits");
     list.push(a);
 
     let mut a = Activity::new("Combat");
