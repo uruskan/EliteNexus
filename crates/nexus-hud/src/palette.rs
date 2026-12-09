@@ -64,6 +64,10 @@ pub fn concerns(m: &crate::HudMatrix, protect: Option<&Protect>) -> Vec<&'static
     if distance(r, g) < 0.3 || (chroma(r) < 0.15 && chroma(g) < 0.15) {
         out.push("Hostile and friendly contacts look alike: in a fight you may not tell them apart on the scanner.");
     }
+    // Apart from each other but swapped in meaning: hostile contacts in the green that means friendly.
+    if distance(r, GREEN.rgb) < 0.5 && distance(r, GREEN.rgb) < distance(r, RED.rgb) {
+        out.push("Hostile contacts turn green, the colour that usually means friendly: easy to misread in a fight.");
+    }
     if distance(r, o) < 0.2 {
         out.push("Hostile contacts look like the rest of the HUD, so they no longer stand out.");
     }
@@ -80,6 +84,19 @@ pub fn concerns(m: &crate::HudMatrix, protect: Option<&Protect>) -> Vec<&'static
 mod tests {
     use super::*;
     use crate::HudMatrix;
+
+    #[test]
+    fn hostile_contacts_turned_green_are_flagged() {
+        let green_hostiles = |m: &HudMatrix, p: Option<&Protect>| concerns(m, p).iter().any(|c| c.starts_with("Hostile contacts turn green"));
+        // Turned 120° round the wheel: hostile red becomes green, though friend and foe still differ from each other.
+        assert!(green_hostiles(&HudMatrix::hue_rotation(120.0), None));
+        // Mocha keeps hostile contacts reddish, further from its HUD colour than the standard red is from orange.
+        let mocha = crate::presets::ALL.iter().find(|p| p.name == "Mocha").expect("Mocha").matrix;
+        assert!(concerns(&mocha, None).is_empty());
+        // With the protection on, hostile red stays red.
+        assert!(!green_hostiles(&HudMatrix::hue_rotation(120.0), Some(&Protect { on: true, ..Protect::default() })));
+        assert!(!green_hostiles(&HudMatrix::IDENTITY, None));
+    }
 
     #[test]
     fn the_standard_hud_has_no_concerns() {

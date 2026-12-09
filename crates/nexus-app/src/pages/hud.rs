@@ -784,7 +784,7 @@ fn limits_card(ui: &mut Ui) {
             role::BODY,
             &[
                 "One colour matrix for the whole interface: cockpit HUD, panels, scanner contacts, shields, station menus, the on-foot HUD and the portraits on mission boards (strong themes give them colour bands). It can't give one element, say the scanner, a colour of its own.",
-                "Friend and foe colours move with everything else, which is why the preview warns when hostile and friendly contacts end up alike. \"Keep hostile red, friendly green and shield blue\" changes that, with Elite Nexus's graphics hook.",
+                "Friend and foe colours move with everything else, which is why the preview warns when hostile and friendly contacts end up alike, or hostile ones turn green. \"Keep hostile red, friendly green and shield blue\" changes that, with Elite Nexus's graphics hook.",
                 "The main menu and the store's ship previews stay in the standard colours.",
                 "It doesn't touch the cockpit's own lighting: dashboard lights and cabin glow keep their colour and brightness.",
                 "The game reads it only at launch; there is no way to reload it while playing.",
