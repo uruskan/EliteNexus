@@ -91,6 +91,11 @@ tried in the game.
   hand-ins; a goal that ended below its first tier says there's nothing to collect instead of waiting for a reward;
   a goal with no known end stops running six weeks on; a voucher warning crossed while the history loaded still
   sounds live.
+- Community goals no longer say a reward waits when the game paid it by itself (reported by NetworX). Some goals'
+  rewards arrive with no line in the journal, so the page says just that ("no reward line") and offers **I have it**:
+  the goal then leaves the page, the voice and overlay stop calling the reward a jump away, and Ask counts it as
+  done. A goal that a later reading of your goals no longer lists counts as settled (paid or lapsed; the journal
+  doesn't say which), and after two weeks with no line the route to the station is no longer the main button.
 - "Nearest full hold" is the nearest to the goal, as its table measures; pinning goods when 24 pins are already set
   says there's no room.
 - **Market.** Price alerts: "Measure it against" no longer shows the previous commodity's or side's prices while the
