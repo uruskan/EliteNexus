@@ -1496,6 +1496,15 @@ impl NexusApp {
                 self.settings.market.clone_from(&self.market_ui.prefs);
                 self.settings_dirty = Some(Instant::now());
             }
+            // I have it: the goal is done at once, for the commander shown, and settings.json keeps it for the next start.
+            Some(pages::community_goals::CgAction::Received(id)) => {
+                let cmdr = self.switcher.key(&self.core.model.read()).cloned();
+                if let Some(cmdr) = cmdr {
+                    self.core.model.write().cg_mark_received(&cmdr, id);
+                    self.settings.community_goals.received.entry(cmdr).or_default().insert(id);
+                    self.settings_dirty = Some(Instant::now());
+                }
+            }
             None => {}
         }
         match carrier_action {
@@ -1716,7 +1725,7 @@ fn start_core(ctx: &egui::Context, journal_dir: Option<&PathBuf>, history: Optio
     let repaint_ctx = ctx.clone();
     // Within a quarter second, not at once: Status.json is written several times a second in flight, and each write
     // redrew the whole window (behind the game too); writes in between come in one frame.
-    Core::start_with(journal_dir.cloned(), move || repaint_ctx.request_repaint_after(Duration::from_millis(250)), history, pages::mining::drops(&settings.mining), settings.exobio.cleared.clone(), settings.high_value_threshold)
+    Core::start_with(journal_dir.cloned(), move || repaint_ctx.request_repaint_after(Duration::from_millis(250)), history, pages::mining::drops(&settings.mining), settings.exobio.cleared.clone(), settings.community_goals.received.clone(), settings.high_value_threshold)
 }
 
 #[derive(Clone, Copy)]

@@ -120,6 +120,9 @@ pub type Drops = std::collections::BTreeMap<nexus_journal::Timestamp, nexus_mode
 /// How far each commander cleared their unsold exobiology list ([`nexus_model::Model::exobio_cleared`]).
 pub type ExobioCleared = std::collections::BTreeMap<String, nexus_journal::Timestamp>;
 
+/// The community goals each commander said they have the reward of ([`nexus_model::Model::cg_received`]).
+pub type CgReceived = std::collections::BTreeMap<String, std::collections::BTreeSet<u64>>;
+
 pub struct Core {
     pub model: Arc<RwLock<Model>>,
     /// Every journal event (24 bytes each; JSON read from disk on demand).
@@ -138,12 +141,12 @@ impl Core {
     /// journals. High-value body at its default: [`Core::start_with`]. The tests' way in.
     #[cfg(test)]
     pub fn start(journal_dir: Option<PathBuf>, repaint: impl Fn() + Send + 'static, history_sink: Option<HistorySink>, drops: Drops, exobio_cleared: ExobioCleared) -> Core {
-        Self::start_with(journal_dir, repaint, history_sink, drops, exobio_cleared, nexus_model::exploration::HIGH_VALUE_THRESHOLD)
+        Self::start_with(journal_dir, repaint, history_sink, drops, exobio_cleared, CgReceived::default(), nexus_model::exploration::HIGH_VALUE_THRESHOLD)
     }
 
     /// [`Core::start`] with `high_value`: Settings › Exploration › High-value body, which the history read marks bodies
     /// by too, as the live alerts do.
-    pub fn start_with(journal_dir: Option<PathBuf>, repaint: impl Fn() + Send + 'static, history_sink: Option<HistorySink>, drops: Drops, exobio_cleared: ExobioCleared, high_value: i64) -> Core {
+    pub fn start_with(journal_dir: Option<PathBuf>, repaint: impl Fn() + Send + 'static, history_sink: Option<HistorySink>, drops: Drops, exobio_cleared: ExobioCleared, cg_received: CgReceived, high_value: i64) -> Core {
         let model = Arc::new(RwLock::new(Model::default()));
         let index = Arc::new(RwLock::new(JournalIndex::default()));
         let status = Arc::new(RwLock::new(CoreStatus::default()));
@@ -155,7 +158,7 @@ impl Core {
             let (model, index, status, subscribers, stop, high_value) = (model.clone(), index.clone(), status.clone(), subscribers.clone(), stop.clone(), high_value.clone());
             std::thread::Builder::new()
                 .name("nexus-core".into())
-                .spawn(move || run(journal_dir, model, index, status, subscribers, alert_tx, stop, high_value, repaint, history_sink, drops, exobio_cleared))
+                .spawn(move || run(journal_dir, model, index, status, subscribers, alert_tx, stop, high_value, repaint, history_sink, drops, exobio_cleared, cg_received))
                 .expect("spawn core thread");
         }
         Core { model, index, status, alerts: alert_rx, high_value, subscribers, stop }
@@ -195,6 +198,7 @@ fn run(
     mut history_sink: Option<HistorySink>,
     drops: Drops,
     exobio_cleared: ExobioCleared,
+    cg_received: CgReceived,
 ) {
     let Some(dir) = journal_dir.or_else(nexus_journal::default_journal_dir) else {
         tracing::warn!("no journal folder found");
@@ -229,7 +233,7 @@ fn run(
         st.phase = Phase::Loading { done: 0, total };
     }
     repaint();
-    let mut local = Model::with_mining_drops(drops).with_exobio_cleared(exobio_cleared)
+    let mut local = Model::with_mining_drops(drops).with_exobio_cleared(exobio_cleared).with_cg_received(cg_received)
         .with_commander_ids(CommanderIds::from_journals(&files));
     let mut idx = JournalIndex::default();
     // Bodies heard as high value are marked against the commander's setting, as live: otherwise one announced yesterday

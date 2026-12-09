@@ -328,6 +328,122 @@ fn vouchers_crossed_in_the_history_still_warn_live() {
     assert_eq!(alerts.iter().filter(|a| a.topic == Topic::CgVouchers).count(), 1);
 }
 
+/// A goal as a reading lists it, ending `ends_mins` minutes from NOW (negative: ended), with a reward reached.
+fn goal_json(id: u64, ends_mins: i64, complete: bool) -> String {
+    format!(r#"{{ "CGID":{id}, "Title":"Goal {id}", "SystemName":"Kestrel Reach", "MarketName":"Marlowe Dock", "Expiry":"{}", "IsComplete":{complete}, "CurrentTotal":1000000, "PlayerContribution":500, "NumContributors":100, "TopTier":{{ "Name":"Tier 5", "Bonus":"" }}, "TierReached":"Tier 3", "Bonus":48000000, "PlayerPercentileBand":25 }}"#, Timestamp(NOW.0 + ends_mins * 60).to_iso())
+}
+
+fn reading_of(mins_ago: i64, goals: &[String]) -> String {
+    line(mins_ago, "CommunityGoal", &format!(r#""CurrentGoals":[ {} ]"#, goals.join(", ")))
+}
+
+/// Two goals joined and read while they ran: 970 ended 600 minutes before NOW, 971 runs on.
+fn two_read(mut m: Model) -> Model {
+    feed(
+        &mut m,
+        &[
+            line(3000, "Commander", r#""FID":"F9", "Name":"Sample""#),
+            login(3000),
+            line(2999, "CommunityGoalJoin", r#""CGID":970, "Name":"Goal 970", "System":"Kestrel Reach""#),
+            line(2999, "CommunityGoalJoin", r#""CGID":971, "Name":"Goal 971", "System":"Kestrel Reach""#),
+            reading_of(2000, &[goal_json(970, -600, false), goal_json(971, 3000, false)]),
+        ],
+        false,
+    );
+    m
+}
+
+fn ids(goals: Vec<&nexus_model::community_goals::Goal>) -> Vec<u64> {
+    goals.iter().map(|g| g.id).collect()
+}
+
+/// The reported case: the game paid an ended goal's reward by itself and wrote no reward line. A reading after its end
+/// lists every goal the commander is still signed up to, and no longer this one: it is settled, not waiting.
+#[test]
+fn a_later_reading_without_an_ended_goal_settles_it() {
+    let mut m = two_read(Model::default());
+    assert_eq!(gs(&m).community_goals.goals[&970].stage(NOW), Stage::Waiting, "ended, no reward line, no later reading");
+    feed(&mut m, &[reading_of(100, &[goal_json(971, 3000, false)])], false);
+    let cg = &gs(&m).community_goals;
+    assert_eq!(cg.goals[&970].gone, Some(Timestamp(NOW.0 - 100 * 60)));
+    assert_eq!(cg.goals[&970].stage(NOW), Stage::Done);
+    assert!(cg.waiting(NOW).is_empty());
+    assert_eq!(ids(cg.earlier(NOW)), [970]);
+    assert_eq!(cg.goals[&971].stage(NOW), Stage::Running);
+    // Listed again (were the premise ever wrong): it waits again.
+    feed(&mut m, &[reading_of(50, &[goal_json(970, -600, true), goal_json(971, 3000, false)])], false);
+    assert_eq!(gs(&m).community_goals.goals[&970].stage(NOW), Stage::Waiting);
+}
+
+/// A reading taken before the goal ended, or one that still lists it, settles nothing; nor does an empty one.
+#[test]
+fn only_a_reading_after_the_end_that_leaves_it_out_settles_a_goal() {
+    // Before its end (700 minutes ago; it ended 600 minutes ago), leaving it out.
+    let mut m = two_read(Model::default());
+    feed(&mut m, &[reading_of(700, &[goal_json(971, 3000, false)])], false);
+    assert_eq!(gs(&m).community_goals.goals[&970].gone, None);
+    assert_eq!(gs(&m).community_goals.goals[&970].stage(NOW), Stage::Waiting);
+    // After its end, still listing it.
+    let mut m = two_read(Model::default());
+    feed(&mut m, &[reading_of(100, &[goal_json(970, -600, true), goal_json(971, 3000, false)])], false);
+    assert_eq!(ids(gs(&m).community_goals.waiting(NOW)), [970]);
+    // An empty reading, one with no list, and one with a goal without an id: they can't tell what they left out.
+    let mut m = two_read(Model::default());
+    feed(&mut m, &[line(100, "CommunityGoal", r#""CurrentGoals":[ ]"#), line(90, "CommunityGoal", r#""Other":1"#), reading_of(80, &[goal_json(0, 3000, false)])], false);
+    let cg = &gs(&m).community_goals;
+    assert_eq!(cg.goals[&970].gone, None);
+    assert_eq!(ids(cg.waiting(NOW)), [970]);
+}
+
+/// "I have it": the goal is done everywhere: not waiting, and no alert passing near. Given before the journals are
+/// read (a restart: settings.json keeps it) or while the app runs.
+#[test]
+fn a_goal_the_commander_has_is_done() {
+    let near = |m: &mut Model| {
+        let cg = &mut m.active_mut().expect("a commander").community_goals;
+        cg.announced.clear();
+        cg.reward_near([100.0, 0.0, 0.0], 20.0, NOW, |_| Some([100.0, 0.0, 0.0])).map(|(id, _)| id)
+    };
+    let mut live = two_read(Model::default());
+    assert_eq!(near(&mut live), Some(970), "waiting: said passing near");
+    live.cg_mark_received("F9", 970);
+    let cg = &gs(&live).community_goals;
+    assert!(cg.goals[&970].received);
+    assert_eq!(cg.goals[&970].stage(NOW), Stage::Done);
+    assert!(cg.waiting(NOW).is_empty());
+    assert_eq!(near(&mut live), None);
+    assert!(live.cg_received.get("F9").is_some_and(|s| s.contains(&970)));
+    // A restart: the model starts with it, before any journal line names the goal.
+    let mut again = two_read(Model::default().with_cg_received([("F9".to_string(), [970].into())].into()));
+    assert_eq!(gs(&again).community_goals.goals[&970].stage(NOW), Stage::Done);
+    assert_eq!(near(&mut again), None);
+    // Another commander's mark isn't this one's.
+    let other = two_read(Model::default().with_cg_received([("F2".to_string(), [970].into())].into()));
+    assert_eq!(gs(&other).community_goals.goals[&970].stage(NOW), Stage::Waiting);
+}
+
+/// A reward line still wins: the amount collected shows, marked or no longer listed.
+#[test]
+fn a_reward_line_still_shows_what_was_collected() {
+    let mut m = two_read(Model::default().with_cg_received([("F9".to_string(), [970].into())].into()));
+    feed(&mut m, &[reading_of(100, &[goal_json(971, 3000, false)]), line(90, "CommunityGoalReward", r#""CGID":970, "Name":"Goal 970", "System":"Kestrel Reach", "Reward":51000000"#)], false);
+    let g = &gs(&m).community_goals.goals[&970];
+    assert_eq!(g.stage(NOW), Stage::Done);
+    assert_eq!(g.reward, Some((Timestamp(NOW.0 - 90 * 60), 51_000_000)));
+}
+
+/// The `settled` sample: one goal no longer listed, one marked, one still with no reward line (the screenshot's card).
+#[test]
+fn the_settled_sample() {
+    let mut m = Model::default().with_cg_received([("F9".to_string(), sample::received("settled"))].into());
+    feed(&mut m, &sample::journal("settled", NOW), false);
+    let cg = &gs(&m).community_goals;
+    assert!(cg.goals[&811].gone.is_some());
+    assert!(cg.goals[&812].received && cg.goals[&812].gone.is_none());
+    assert_eq!(ids(cg.waiting(NOW)), [810]);
+    assert_eq!(ids(cg.earlier(NOW)), [790, 812, 811, 785]);
+}
+
 /// Two kinds handed in at the goal's station before any reading: the page can't say what counts.
 #[test]
 fn two_kinds_handed_in_leave_the_ask_open() {

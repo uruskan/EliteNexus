@@ -4,8 +4,17 @@
 
 use nexus_journal::Timestamp;
 
-/// The states, by name.
-pub const STATES: &[&str] = &["trade", "combat", "several", "none", "joined", "last", "reward"];
+/// The states, by name. `settled`: three goals ended about three weeks ago with no reward line: one a later reading
+/// no longer lists, one the commander said they have (see [`received`]), one still with no line.
+pub const STATES: &[&str] = &["trade", "combat", "several", "none", "joined", "last", "reward", "settled"];
+
+/// The goals the sample commander said they have the reward of ("I have it"), as settings.json would give them.
+pub fn received(state: &str) -> std::collections::BTreeSet<u64> {
+    match state {
+        "settled" => [812].into(),
+        _ => Default::default(),
+    }
+}
 
 const MARLOWE: (&str, u64) = ("Marlowe Dock", 3_700_000_001);
 const HALDEN: (&str, u64) = ("Halden Ring", 3_700_000_002);
@@ -37,6 +46,20 @@ fn kestrel(ends_in: i64, total: i64, mine: i64, people: i64, band: i64, tier: u3
 
 fn pirates(total: i64, mine: i64, band: i64, bonus: i64) -> G {
     G { id: 802, title: PIRATES, system: "Tarn's Hollow", station: TARNS_PORT.0, ends_in: (5 * 24 + 2) * 60, total, mine, people: 3_100, band, tier: 4, tiers: 6, bonus }
+}
+
+fn orlov() -> G {
+    G { id: 790, title: "Defence of the Orlov Convoys", system: "Orlov", station: "Orlov Port", ends_in: -12 * 1440, total: 9_800_000_000, mine: 41_000_000, people: 2_400, band: 25, tier: 5, tiers: 6, bonus: 6_200_000 }
+}
+
+/// The `settled` state's goals, ended three weeks ago: `id` 810, 811 or 812.
+fn old_goal(id: u64) -> G {
+    let (title, system, station, ends_days) = match id {
+        810 => ("Medical Supplies for Brannock", "Brannock", "Hale Terminal", 20),
+        811 => ("Brannock Security Drive", "Brannock", "Hale Terminal", 21),
+        _ => ("Ceramic Composites for Vance", "Vance", "Foundry One", 20),
+    };
+    G { id, title, system, station, ends_in: -ends_days * 1440, total: 52_000_000, mine: 9_400, people: 6_200, band: 25, tier: 6, tiers: 8, bonus: 48_000_000 }
 }
 
 fn vance() -> G {
@@ -127,13 +150,19 @@ impl Sample {
 
     /// Two goals that ended before: one collected, the other (`collected`) too or not.
     fn earlier(&mut self, collected: bool) {
+        self.earlier_with(collected, &[], &[]);
+    }
+
+    /// [`earlier`](Self::earlier), with other goals the commander is signed up to in its two readings (a reading lists
+    /// every goal they are signed up to).
+    fn earlier_with(&mut self, collected: bool, also_first: &[G], also_second: &[G]) {
         let hesper = G { id: 785, title: "Tritium for the Hesper Yards", system: "Hesper", station: "Hesper Yards", ends_in: -26 * 1440, total: 31_000_000, mine: 21_000, people: 4_000, band: 10, tier: 6, tiers: 8, bonus: 31_000_000 };
-        let orlov = G { id: 790, title: "Defence of the Orlov Convoys", system: "Orlov", station: "Orlov Port", ends_in: -12 * 1440, total: 9_800_000_000, mine: 41_000_000, people: 2_400, band: 25, tier: 5, tiers: 6, bonus: 6_200_000 };
+        let orlov = orlov();
         self.join(40 * 1440, 785, hesper.title, "Hesper");
-        self.reading(27 * 1440, &[hesper]);
+        self.reading(27 * 1440, &[&[hesper][..], also_first].concat());
         self.reward(25 * 1440, 785, "Tritium for the Hesper Yards", "Hesper", 31_000_000);
         self.join(19 * 1440, 790, orlov.title, "Orlov");
-        self.reading(13 * 1440, &[orlov]);
+        self.reading(13 * 1440, &[&[orlov][..], also_second].concat());
         if collected {
             self.reward(11 * 1440, 790, "Defence of the Orlov Convoys", "Orlov", 6_200_000);
         }
@@ -239,6 +268,15 @@ pub fn journal(state: &str, now: Timestamp) -> Vec<String> {
             s.earlier(true);
             s.pirates();
         }
+        "settled" => {
+            for id in [810, 811, 812] {
+                let g = old_goal(id);
+                s.join(30 * 1440, id, g.title, g.system);
+            }
+            // Read while they ran; then, after their end, a reading lists 810 and 812 but no longer 811.
+            s.earlier_with(true, &[old_goal(810), old_goal(811), old_goal(812)], &[old_goal(810), old_goal(812)]);
+            s.login(30, "Halden", None);
+        }
         "reward" => {
             s.earlier(false);
             s.login(9 * 1440, "Kestrel Reach", Some(MARLOWE));
@@ -248,10 +286,11 @@ pub fn journal(state: &str, now: Timestamp) -> Vec<String> {
                 s.lap(t + 21);
                 let n = i as i64 + 1;
                 let band = if n <= 2 { 75 } else if n <= 4 { 50 } else { 25 };
-                s.reading(t - 1, &[kestrel(end, 20_000_000 + n * 2_000_000, 752 * n, 9_000 + n * 150, band, 2 + n as u32 / 2, 1_200_000 + n * 1_100_000)]);
+                // Orlov's reward has no line: a reading still lists it, as it lists every goal the commander is signed up to.
+                s.reading(t - 1, &[kestrel(end, 20_000_000 + n * 2_000_000, 752 * n, 9_000 + n * 150, band, 2 + n as u32 / 2, 1_200_000 + n * 1_100_000), orlov()]);
             }
             s.lap(2 * 1440 + 200);
-            s.reading(2 * 1440 - 30, &[kestrel(end, 31_600_000, 5_264, 9_870, 25, 5, 12_400_000)]);
+            s.reading(2 * 1440 - 30, &[kestrel(end, 31_600_000, 5_264, 9_870, 25, 5, 12_400_000), orlov()]);
             s.buy(2 * 1440 - 60, HALDEN.1, 96, 2310);
             s.login(20, "Orlov", None);
         }
