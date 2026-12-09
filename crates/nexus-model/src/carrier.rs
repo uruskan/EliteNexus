@@ -398,8 +398,10 @@ impl Carrier {
     /// later changes on top. Most first; commodities at 0 are left out.
     pub fn hold(&self, fix: Option<&HoldCorrection>) -> Vec<HoldLine> {
         let base = [self.hold_empty_at, fix.and_then(|f| f.reset)].into_iter().flatten().max();
-        // A count set by hand after the base starts its commodity there; the others start at the base.
-        let set = |symbol: &str| fix.and_then(|f| f.counts.get(symbol)).filter(|(_, at)| base.is_none_or(|b| *at > b)).copied();
+        // A count set by hand after the base starts its commodity there; the others start at the base. One stamped the
+        // same moment as the base was made after it (corrections take the newest journal time, which stands still while
+        // the game writes nothing, and "start from empty" clears every older count), so it counts.
+        let set = |symbol: &str| fix.and_then(|f| f.counts.get(symbol)).filter(|(_, at)| base.is_none_or(|b| *at >= b)).copied();
         let mut lines: BTreeMap<&str, HoldLine> = BTreeMap::new();
         for symbol in fix.map(|f| f.counts.keys()).into_iter().flatten() {
             if let Some((count, at)) = set(symbol) {

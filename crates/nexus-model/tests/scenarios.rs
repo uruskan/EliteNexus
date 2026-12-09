@@ -2002,6 +2002,33 @@ fn carrier_hold_from_an_unknown_start() {
     assert_eq!(c.hold_check(None).gap(), Some(0));
 }
 
+/// A correction made right after "Start from empty", or after carrier management showed an empty hold, with no journal
+/// line in between (the game closed or idle): it carries the same stamp as the empty hold, and still counts.
+#[test]
+fn carrier_hold_correction_in_the_same_second_as_an_empty_hold() {
+    use nexus_model::carrier::{correction_time, HoldCorrection};
+    let mut m = Model::default();
+    feed(&mut m, LOGIN);
+    feed(&mut m, &[OWN_STATS]);
+    let c = m.active().unwrap().carrier.clone();
+    let at = correction_time(m.active().unwrap().last_event, nexus_journal::Timestamp::now());
+    let mut fix = HoldCorrection::default();
+    fix.start_empty(at);
+    fix.set("steel", 500, at);
+    let steel = c.hold(Some(&fix)).into_iter().find(|l| l.symbol == "steel").expect("steel");
+    assert_eq!((steel.count, steel.corrected), (500, true), "after Start from empty");
+
+    // Carrier management shows an empty hold; the commander then adds goods by hand.
+    let empty = OWN_STATS.replace("\"Cargo\":1200", "\"Cargo\":0");
+    let mut m = Model::default();
+    feed(&mut m, LOGIN);
+    feed(&mut m, &[&empty]);
+    let g = m.active().unwrap();
+    let mut fix = HoldCorrection::default();
+    fix.set("steel", 500, correction_time(g.last_event, nexus_journal::Timestamp::now()));
+    assert_eq!(g.carrier.hold_count("steel", Some(&fix)), 500, "after an empty hold in carrier management");
+}
+
 /// Transfers while docked somewhere else, or on another commander's carrier, aren't your carrier's.
 #[test]
 fn carrier_hold_ignores_other_stations() {
