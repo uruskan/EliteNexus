@@ -420,7 +420,8 @@ fn rare_average(conn: &Connection, category: Option<&str>) -> Result<Option<i64>
     let (mut sum, mut n) = (0_i64, 0_i64);
     for cid in ids {
         if let Some(avg) = crate::deals::global_average(conn, cid)? {
-            sum += avg;
+            // An absurd average from EDDN stops the sum at the largest number rather than wrapping it.
+            sum = sum.saturating_add(avg);
             n += 1;
         }
     }
