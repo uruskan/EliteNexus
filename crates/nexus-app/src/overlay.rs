@@ -1129,7 +1129,8 @@ impl Rhythm {
         };
         let call_open = card.moment == Moment::Compass && i.compass.as_ref().is_some_and(call_lasts);
         if !in_panel && card.expanded.is_some() && (lasting(c, card.moment) || opened || call_open) {
-            return expanded(card, next);
+            let side = open_side(card.moment, side);
+            return IslandView { side, ..expanded(card, next) };
         }
         IslandView { moment: Some(card.moment), size: Size::Compact, compact: Some(card.compact), expanded: None, side, next_change: next }
     }
@@ -1259,6 +1260,12 @@ fn quiet(keep_minimal: bool) -> IslandView {
     IslandView { size: if keep_minimal { Size::Minimal } else { Size::Gone }, ..IslandView::default() }
 }
 
+/// The side capsule an open card keeps: over the game it shows only beside the small island, but VR's panel, which
+/// never shrinks to it, shows it as a row of its own. Not beside a body's card, whose open card ends with the order.
+fn open_side(moment: Moment, side: Option<Side>) -> Option<Side> {
+    side.filter(|_| moment != Moment::Approach)
+}
+
 fn expanded(card: Card, next_change: Option<f64>) -> IslandView {
     IslandView { moment: Some(card.moment), size: Size::Expanded, compact: Some(card.compact), expanded: card.expanded, side: None, next_change }
 }
@@ -1380,7 +1387,8 @@ fn jump_card(j: &Jump, c: &Context) -> Card {
         let mark = if tint == Tint::Green { icon(glyph::CHECK_CIRCLE, Tint::Green, 16) } else { icon(glyph::WARNING, tint, 16) };
         spread.push(vec![Piece::Glyph(mark), text(word, Style::Label, tint)]);
     }
-    if let Some(n) = j.neutron_in {
+    // "Neutron next" beside "Neutron star" would say it twice: the next star is the neutron.
+    if let Some(n) = j.neutron_in.filter(|n| !(*n <= 1 && word == "Neutron star")) {
         spread.push(vec![text(if n <= 1 { "Neutron next".to_string() } else { format!("Neutron in {n}") }, Style::Label, Tint::Cyan)]);
     }
     if let Some(f) = j.fuel {
@@ -1856,10 +1864,34 @@ fn alert_card(a: &Alert) -> Card {
         Glyph::Icon { icon: g, tint, .. } => icon(g, tint, 20),
         other => other,
     };
-    Card {
-        moment: Moment::Alert,
-        compact: Compact { lead: vec![Piece::Glyph(small), text(a.title.clone(), Style::Label, Tint::White)], trail: Vec::new() },
-        expanded: Some(Expanded { rows: vec![Row::Header { lead: Some(alert_glyph(a)), top: span(a.title.clone(), Style::Title, Tint::White), bottom: span(detail, Style::Caption, Tint::Dim), right: Vec::new() }] }),
+    // Too long for the line under the title, its last part (where to hand vouchers in, the goal a reward is for) gets a
+    // line of its own rather than being cut short.
+    let (bottom, more) = alert_lines(&detail);
+    let mut rows = vec![Row::Header { lead: Some(alert_glyph(a)), top: span(a.title.clone(), Style::Title, Tint::White), bottom: span(bottom, Style::Caption, Tint::Dim), right: Vec::new() }];
+    if let Some(more) = more {
+        rows.push(Row::Spread(vec![vec![text(more, Style::Label, Tint::White)]]));
+    }
+    Card { moment: Moment::Alert, compact: Compact { lead: vec![Piece::Glyph(small), text(a.title.clone(), Style::Label, Tint::White)], trail: Vec::new() }, expanded: Some(Expanded { rows }) }
+}
+
+/// An alert's detail as the line under its title, and, when that's longer than the line holds (about 46 characters in
+/// VR's larger text; a few more over the game), its last part after " · " or ": " on a line of its own, with a capital.
+/// Only where what stays under the title fits it: a long sentence with a colon inside isn't broken in two.
+fn alert_lines(detail: &str) -> (String, Option<String>) {
+    const FITS: usize = 46;
+    if detail.chars().count() <= FITS {
+        return (detail.to_string(), None);
+    }
+    let fits = |i: usize| detail[..i].chars().count() <= FITS;
+    let split = detail.rfind(" · ").filter(|i| fits(*i)).map(|i| (i, " · ".len())).or_else(|| detail.find(": ").filter(|i| fits(*i)).map(|i| (i, ": ".len())));
+    match split {
+        Some((i, sep)) => {
+            let rest = &detail[i + sep..];
+            let mut c = rest.chars();
+            let rest = c.next().map(|f| f.to_uppercase().chain(c).collect::<String>()).unwrap_or_default();
+            (detail[..i].to_string(), Some(rest))
+        }
+        None => (detail.to_string(), None),
     }
 }
 
@@ -1887,9 +1919,21 @@ fn compass_card(v: &CompassView) -> Card {
         Lead::Warn => CallLead::Glyph(icon(glyph::WARNING, Tint::Dim, 24)),
         _ => CallLead::Glyph(glyph(24)),
     };
+    // Open, the count's dial says the seconds, so under a minute its figure ("0:10") isn't said again beside it (from a
+    // minute on, the dial's "200" reads better with "3:20"); a passenger's arrival time ("0:41") goes under the
+    // distance with what it is, not alone at the right.
+    let (figure, why) = match (&c.lead, &c.kind, &c.figure) {
+        (Lead::Countdown { secs, .. }, _, _) if *secs < 60 => (None, c.why.clone()),
+        (_, nexus_model::compass::call::Kind::Distance, Some(f)) => (None, format!("{} · {f} at this speed", c.why)),
+        _ => (c.figure.clone(), c.why.clone()),
+    };
+    // The why is the second half of a spoken sentence ("Keep going 207 m, then you are far enough…"): a line of its own
+    // starts with a capital.
+    let mut w = why.chars();
+    let why = w.next().map(|f| f.to_uppercase().chain(w).collect::<String>()).unwrap_or_default();
     let mut rows = vec![
-        Row::Call { lead, verb: span(c.verb.clone(), Style::Hero, ink), figure: c.figure.clone().map(|f| span(f, Style::Figure, ink)) },
-        Row::Spread(vec![vec![text(c.why.clone(), Style::Label, Tint::White)]]),
+        Row::Call { lead, verb: span(c.verb.clone(), Style::Hero, ink), figure: figure.map(|f| span(f, Style::Figure, ink)) },
+        Row::Spread(vec![vec![text(why, Style::Label, Tint::White)]]),
         Row::Spread(vec![vec![text(c.next.clone(), Style::Caption, Tint::Dim)]]),
     ];
     if let Some(step) = c.step {
@@ -1958,7 +2002,7 @@ pub fn demo(name: &str) -> Option<(IslandView, IslandView)> {
     };
     let card_views = |card: Card, side: Option<Side>| {
         let compact = IslandView { moment: Some(card.moment), size: Size::Compact, compact: Some(card.compact.clone()), expanded: card.expanded.clone(), side, next_change: None };
-        let expanded = IslandView { size: if card.expanded.is_some() { Size::Expanded } else { Size::Compact }, side: None, ..compact.clone() };
+        let expanded = IslandView { size: if card.expanded.is_some() { Size::Expanded } else { Size::Compact }, side: open_side(card.moment, compact.side.clone()), ..compact.clone() };
         (compact, expanded)
     };
     let now = 1_000_000;
@@ -2992,5 +3036,41 @@ mod tests {
             let steps = rows.iter().any(|r| matches!(r, Row::Steps { .. }));
             assert_eq!(steps, *name != "compass-taxi", "{name}");
         }
+    }
+
+    /// The open card's texts, row by row, for the checks below.
+    fn open_texts(name: &str) -> Vec<String> {
+        let (_, open) = demo(name).expect(name);
+        let piece = |p: &Piece| if let Piece::Text(s) = p { s.text.clone() } else { String::new() };
+        open.expanded
+            .expect("open")
+            .rows
+            .iter()
+            .map(|r| match r {
+                Row::Header { top, bottom, .. } => format!("{} | {}", top.text, bottom.text),
+                Row::Spread(g) => g.iter().map(|g| g.iter().map(piece).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join(" | "),
+                Row::Call { verb, figure, .. } => format!("{} | {}", verb.text, figure.as_ref().map(|f| f.text.clone()).unwrap_or_default()),
+                _ => String::new(),
+            })
+            .collect()
+    }
+
+    /// Audit 2026-12-09 (visual): where to hand vouchers in and the goal a reward is for were cut off the alert's line;
+    /// the route said "Neutron star" and "Neutron next" side by side; the count's dial and "0:10" said the same; a
+    /// passenger's "0:41" had no word; a line began "then you are far enough".
+    #[test]
+    fn open_cards_say_each_thing_once_and_whole() {
+        let v = open_texts("cg-vouchers");
+        assert_eq!(v, ["8.7 M Cr aboard | More than twice your rebuy of 4.3 M Cr", "Hand in at Tarn's Port"]);
+        assert_eq!(open_texts("cg-reward")[1], "Defence of the Orlov Convoys");
+        // Short details stay on the line under the title; a long sentence isn't broken at a colon inside it.
+        assert_eq!(open_texts("alert").len(), 1);
+        assert_eq!(alert_lines("Nothing for 14 min. The game's servers may be down for maintenance, or EDDN itself stopped: Elite Nexus can't tell which.").1, None);
+        assert!(!open_texts("route").iter().any(|r| r.contains("Neutron next")), "{:?}", open_texts("route"));
+        assert!(open_texts("jump").iter().any(|r| r.contains("Neutron in 3")));
+        assert_eq!(open_texts("compass-drop")[0], "Hold level | ");
+        assert_eq!(open_texts("compass-taxi")[0], "12.6 km | ");
+        assert!(open_texts("compass-taxi")[1].ends_with("· 0:41 at this speed"), "{:?}", open_texts("compass-taxi"));
+        assert!(open_texts("compass-foot")[1].starts_with("Then you are far enough"), "{:?}", open_texts("compass-foot"));
     }
 }

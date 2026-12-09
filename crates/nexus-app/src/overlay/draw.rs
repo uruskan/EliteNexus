@@ -29,6 +29,8 @@ const INSET: f32 = 16.0;
 const WIDE: f32 = 408.0;
 const PAD_X: f32 = 24.0;
 const PAD_Y: f32 = 18.0;
+/// VR's panel at its fullest: the padding over and under its rows, so a last row (the side capsule's) isn't dropped.
+const VR_PAD_Y: f32 = 12.0;
 const ROW_GAP: f32 = 14.0;
 const CORNER: f32 = 44.0;
 /// A [`Row::Lines`] line's height and the gap between its lines.
@@ -251,6 +253,14 @@ impl Lay {
     fn compact(&self, c: &Compact, rect: Rect) {
         let k = self.k;
         let y = rect.center().y;
+        // Nothing at the right (an alert's title alone): the lead sits in the middle of a capsule wider than it, not
+        // against its left with the room left over at the right.
+        if c.trail.is_empty() {
+            let w = self.width(&c.lead);
+            let x = (rect.center().x - w / 2.0).max(rect.left() + 9.0 * k);
+            self.pieces(&c.lead, x, y, rect.right() - 14.0 * k - x);
+            return;
+        }
         let room = rect.width() - 35.0 * k;
         let trail = self.width(&c.trail).min((room - self.width(&c.lead)).max(room * 0.5));
         self.pieces(&c.trail, rect.right() - 14.0 * k - trail, y, trail);
@@ -655,7 +665,8 @@ pub fn island(ui: &mut Ui, view: &IslandView, look: &Look, anim: &mut Anim) -> O
                 cp.multiply_opacity(alpha * fade_in);
                 content(&Lay { p: cp, k, min: lay.min }, view, size, Rect::from_center_size(rect.center(), full.size()));
             });
-            if let Some(side) = &view.side {
+            // An open card's side capsule is for VR's panel: over the game it shows beside the small island only.
+            if let Some(side) = view.side.as_ref().filter(|_| size == Size::Compact) {
                 let v = anim.side.sprung(t).clamp(0.0, 1.1);
                 if v > 0.01 {
                     let w = lay.side_width(side, view.compact.as_ref()) * k;
@@ -747,12 +758,28 @@ fn vr_panel(panel: &Lay, view: &IslandView, size: Size, canvas: Rect) {
         }
         Size::Expanded => {
             if let Some(e) = &view.expanded {
-                let h = expanded_height(e).min(canvas.height() / k) * k;
-                panel.rows(e, Rect::from_center_size(canvas.center(), Vec2::new(canvas.width(), h)).shrink2(Vec2::new(PAD_X * k, PAD_Y * k)));
+                let e = vr_rows(e, view.side.as_ref());
+                // The padding gives way before a row does (down to VR_PAD_Y).
+                let rows = wanted_height(&e) - 2.0 * PAD_Y;
+                let pad = ((canvas.height() / k - rows) / 2.0).clamp(VR_PAD_Y, PAD_Y);
+                let h = (rows + 2.0 * pad).clamp(84.0, canvas.height() / k) * k;
+                panel.rows(&e, Rect::from_center_size(canvas.center(), Vec2::new(canvas.width(), h)).shrink2(Vec2::new(PAD_X * k, pad * k)));
             }
         }
         Size::Minimal | Size::Gone => {}
     }
+}
+
+/// The open card's rows in VR's panel: with a second thing going on (the side capsule over the game), its words as a
+/// last row of their own, so VR leaves out nothing but the lists.
+fn vr_rows(e: &Expanded, side: Option<&Side>) -> Expanded {
+    let mut e = e.clone();
+    if let Some(s) = side {
+        let mut pieces = vec![Piece::Glyph(side_glyph(s))];
+        pieces.extend(side_pieces(s));
+        e.rows.push(Row::Spread(vec![pieces]));
+    }
+    e
 }
 
 /// `--overlay <moment>`: the moment compact and expanded as the island draws it over the game (see-through), as its
@@ -853,6 +880,27 @@ mod tests {
             let h = wanted_height(e.expanded.as_ref().expect("open"));
             assert!(h <= VR_CANVAS.y, "{name}: wants {h}");
         }
+    }
+
+    /// Audit 2026-12-09: VR's panel dropped the pinned order ("Buy Tritium · Ray Gateway") and the carrier's countdown
+    /// beside sampling or the other carrier. Every open card keeps all its rows but the lists, its side capsule's words
+    /// included.
+    #[test]
+    fn vrs_panel_leaves_out_only_the_lists() {
+        for name in super::super::DEMOS {
+            let (compact, open) = super::super::demo(name).expect("demo");
+            let Some(e) = open.expanded.as_ref().filter(|_| open.size == Size::Expanded) else { continue };
+            if compact.side.is_some() && *name != "approach-trade" {
+                assert!(open.side.is_some(), "{name}: the open card keeps its side capsule for VR");
+            }
+            let mut rows = vr_rows(e, open.side.as_ref()).rows;
+            rows.retain(|r| !matches!(r, Row::Lines(_)));
+            let h: f32 = rows.iter().map(row_height).sum::<f32>() + ROW_GAP * rows.len().saturating_sub(1) as f32;
+            assert!(h + 2.0 * VR_PAD_Y <= VR_CANVAS.y, "{name}: its rows want {h}");
+        }
+        let (_, two) = super::super::demo("two").expect("demo");
+        let last = vr_rows(two.expanded.as_ref().expect("open"), two.side.as_ref()).rows.pop();
+        assert!(matches!(&last, Some(Row::Spread(g)) if g[0].iter().any(|p| matches!(p, Piece::Text(s) if s.text == "7:42"))), "{last:?}");
     }
 
     /// Play-test, 2026-11-04: with see-through off the island was a 408 × 168 black panel, mostly empty for "K ·

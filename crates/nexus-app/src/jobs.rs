@@ -28,6 +28,19 @@ impl<T: Send + 'static> Job<T> {
         }
     }
 
+    /// Like [`Self::poll`], but a job that ended without a result (its thread or task panicked; crash.log has it) gives
+    /// `lost()`, so whoever waits for it stops waiting and can say so, rather than waiting for the rest of the run.
+    pub fn poll_or(&mut self, lost: impl FnOnce() -> T) -> Option<T> {
+        match self.rx.try_recv() {
+            Ok(v) => Some(v),
+            Err(TryRecvError::Disconnected) => {
+                tracing::warn!("a background job ended without a result");
+                Some(lost())
+            }
+            Err(TryRecvError::Empty) => None,
+        }
+    }
+
     pub fn elapsed(&self) -> Duration {
         self.started.elapsed()
     }
@@ -126,5 +139,32 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(slot.last, Some(Ok(2)));
+    }
+
+    /// The jobs polled directly (the update's download and check, a folder picker, the faction overview, the market
+    /// database's figures) waited for good when their worker panicked: `poll_or` answers for it.
+    #[test]
+    fn poll_or_answers_for_a_job_that_panicked() {
+        let ctx = egui::Context::default();
+        let mut job: Job<Result<u32, String>> = Job::spawn(&ctx, || -> Result<u32, String> { std::panic::resume_unwind(Box::new("boom")) });
+        let start = Instant::now();
+        let got = loop {
+            if let Some(r) = job.poll_or(|| Err("lost".into())) {
+                break r;
+            }
+            assert!(start.elapsed() < Duration::from_secs(5), "still waiting");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(got, Err("lost".to_string()));
+        // A job that finishes gives its own result.
+        let mut job = Job::spawn(&ctx, || Ok::<u32, String>(7));
+        let got = loop {
+            if let Some(r) = job.poll_or(|| Err("lost".into())) {
+                break r;
+            }
+            assert!(start.elapsed() < Duration::from_secs(5), "still waiting");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(got, Ok(7));
     }
 }

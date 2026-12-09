@@ -187,7 +187,7 @@ impl Card {
                         if supporter {
                             ui.add(egui::Label::new(RichText::new("You're on the supporters list: no wait for you. Thank you, commander.").size(size::FOOTNOTE).color(pal::DIM)).wrap());
                         } else {
-                            ui.add(egui::Label::new(RichText::new("Shown at every start. Supporters skip the wait.").size(size::FOOTNOTE).color(pal::FAINT)).wrap());
+                            ui.add(egui::Label::new(RichText::new("Shown at every start. Supporters skip the wait.").size(size::FOOTNOTE).color(pal::DIM)).wrap());
                         }
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -305,7 +305,7 @@ fn thanks_lines(ui: &mut Ui, t: &Thanks) {
         if !t.others.is_empty() {
             ui.add_space(4.0);
             let line = format!("Thanks also to {} for code, bug reports and ideas, and to many more on the Frontier Forums.", t.others.join(", "));
-            ui.add(egui::Label::new(RichText::new(line).size(size::FOOTNOTE).color(pal::FAINT)).wrap().halign(Align::Center));
+            ui.add(egui::Label::new(RichText::new(line).size(size::FOOTNOTE).color(pal::DIM)).wrap().halign(Align::Center));
         }
     });
 }

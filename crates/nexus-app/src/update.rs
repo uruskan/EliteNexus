@@ -32,6 +32,32 @@ const RETRY: Duration = Duration::from_secs(3600);
 const PROGRAM: &str = if cfg!(windows) { "EliteNexus.exe" } else { "EliteNexus" };
 /// main.rs writes why the swap at exit failed here; the next start says so.
 const SWAP_ERROR: &str = "update-error.txt";
+/// Why a check, download or changelog that ended without an answer (its task panicked) failed.
+const LOST: &str = "it stopped unexpectedly; crash.log in the data folder says why";
+
+/// An error as a sentence of its own: a capital first, a full stop last ("no connection to GitHub" and "The download
+/// isn't the file the release signed, so nothing was changed." both come back).
+fn sentence(e: &str) -> String {
+    let e = e.trim();
+    let mut c = e.chars();
+    let mut s = c.next().map(|f| f.to_uppercase().chain(c).collect::<String>()).unwrap_or_default();
+    if !s.is_empty() && !s.ends_with(['.', '!', '?']) {
+        s.push('.');
+    }
+    s
+}
+
+/// An error after a colon: no capital on a plain "The" or "A", no full stop of its own.
+fn clause(e: &str) -> String {
+    let e = e.trim().trim_end_matches('.');
+    match e.split_once(' ') {
+        Some(("The" | "A", _)) => {
+            let mut c = e.chars();
+            c.next().map(|f| f.to_lowercase().chain(c).collect()).unwrap_or_default()
+        }
+        _ => e.to_string(),
+    }
+}
 
 /// Settings › About › Updates (settings.json `updates`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -316,7 +342,7 @@ impl Updater {
         self.playing = playing;
         let now = Instant::now();
         let mut changed = false;
-        if let Some(result) = self.check.as_mut().and_then(Job::poll) {
+        if let Some(result) = self.check.as_mut().and_then(|j| j.poll_or(|| Err(LOST.into()))) {
             self.check = None;
             match result {
                 Ok(found) => {
@@ -349,7 +375,7 @@ impl Updater {
             self.start_check(ctx);
         }
         if let Some(d) = self.download.as_mut() {
-            if let Some(result) = d.job.poll() {
+            if let Some(result) = d.job.poll_or(|| Err(LOST.into())) {
                 let version = d.version.clone();
                 let cancelled = d.cancel.load(Ordering::Relaxed);
                 self.download = None;
@@ -378,7 +404,7 @@ impl Updater {
             }
         }
         if let Notes::Loading(job) = &mut self.notes
-            && let Some(r) = job.poll()
+            && let Some(r) = job.poll_or(|| Err(LOST.into()))
         {
             self.notes = match r {
                 Ok(s) => Notes::Ready(s),
@@ -491,15 +517,16 @@ impl Updater {
             return;
         }
         if let Some(e) = self.failed.clone() {
-            let (mut again, mut page, mut close) = (false, false, false);
-            let detail = format!("{e} Elite Nexus {cur} keeps running as it was.");
+            // A yellow banner has no close (docs/DESIGN.md › Banner): it stays until Try again, or until the release page
+            // is opened to update by hand.
+            let (mut again, mut page) = (false, false);
+            let detail = format!("{} Elite Nexus {cur} keeps running as it was.", sentence(&e));
             banner(
                 ui,
                 Tone::Warn,
                 "The update didn't work.",
                 &detail,
                 |ui| {
-                    close = close_button(ui);
                     page = widgets::button(ui, &format!("Release page {}", icon::ARROW_SQUARE_OUT)).clicked();
                     if self.found.is_some() && self.installable.is_ok() {
                         again = widgets::button(ui, "Try again").clicked();
@@ -512,10 +539,7 @@ impl Updater {
             }
             if page {
                 ctx.open_url(egui::OpenUrl::new_tab(self.found.as_ref().map_or_else(|| nexus_update::RELEASES_PAGE.to_string(), Found::page)));
-            }
-            if close {
                 self.failed = None;
-                self.banner_closed = true;
             }
             return;
         }
@@ -683,14 +707,31 @@ impl Updater {
     /// Under the app's name in the sidebar, `indent` in: a newer version, which opens its banner again. Nothing, and no
     /// room taken, when there's none. `None`: the icon rail, where the arrow stands alone and its tooltip names the
     /// version.
-    pub fn sidebar_line(&mut self, ui: &mut Ui, prefs: &UpdatePrefs, indent: Option<f32>) {
-        let text = if let Some(v) = &self.ready {
-            format!("{} {v} ready", icon::ARROW_CIRCLE_UP)
+    /// `beside`: the room right of the version under the app's name. The line goes there when it fits (as "↑ 0.9.1" at
+    /// least), so the pages under it keep their room; a short window's list would otherwise lose its last page.
+    pub fn sidebar_line(&mut self, ui: &mut Ui, prefs: &UpdatePrefs, indent: Option<f32>, beside: Option<egui::Rect>) {
+        let (text, short) = if let Some(v) = &self.ready {
+            (format!("{} {v} ready", icon::ARROW_CIRCLE_UP), format!("{} {v} ready", icon::ARROW_CIRCLE_UP))
         } else if let Some(f) = self.offered(prefs) {
-            format!("{} {} available", icon::ARROW_CIRCLE_UP, f.version)
+            (format!("{} {} available", icon::ARROW_CIRCLE_UP, f.version), format!("{} {}", icon::ARROW_CIRCLE_UP, f.version))
         } else {
             return;
         };
+        if let (Some(_), Some(room)) = (indent, beside) {
+            let font = egui::FontId::proportional(size::CAPTION);
+            let fits = [&text, &short].into_iter().map(|t| ui.painter().layout_no_wrap(t.clone(), font.clone(), pal::ACCENT)).find(|g| g.size().x <= room.width());
+            if let Some(g) = fits {
+                let rect = egui::Rect::from_min_size(egui::pos2(room.right() - g.size().x, room.center().y - g.size().y / 2.0), g.size());
+                let resp = ui.interact(rect, ui.id().with("update-line"), egui::Sense::click());
+                let tip = format!("Elite Nexus {}: show the update banner", text.trim_start_matches(icon::ARROW_CIRCLE_UP).trim());
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &tip));
+                ui.painter().galley(rect.min, g, pal::ACCENT);
+                if resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    self.banner_closed = false;
+                }
+                return;
+            }
+        }
         let Some(indent) = indent else {
             let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), egui::Sense::click());
             let tip = format!("Elite Nexus {}: show the update banner", text.trim_start_matches(icon::ARROW_CIRCLE_UP).trim());
@@ -720,7 +761,11 @@ impl Updater {
         }
         let status = self.status(prefs);
         let mut action = None;
-        g.row("Updates", &status, |ui| {
+        // Two buttons beside a long line squeeze it into a narrow column: in a narrow card, they go under it.
+        let two = self.download.is_none() && self.ready.is_none() && self.found.is_some();
+        let stacked = two && g.ui.available_width() < 560.0;
+        let failed = self.failed.is_some();
+        let buttons = |ui: &mut Ui| {
             if self.download.is_some() {
                 if widgets::button(ui, "Cancel").clicked() {
                     action = Some("cancel");
@@ -731,7 +776,8 @@ impl Updater {
                 }
             } else if let Some(f) = &self.found {
                 let can = self.installable.is_ok() && f.manifest.asset(&nexus_update::manifest::this_platform()).is_some();
-                if can && widgets::primary_button(ui, "Update").clicked() {
+                // After a failed download, the banner's name for it.
+                if can && widgets::primary_button(ui, if failed { "Try again" } else { "Update" }).clicked() {
                     action = Some("update");
                 }
                 if !can && widgets::primary_button(ui, &format!("Download {}", icon::ARROW_SQUARE_OUT)).clicked() {
@@ -746,7 +792,12 @@ impl Updater {
                     action = Some("check");
                 }
             }
-        });
+        };
+        if stacked {
+            g.stacked("Updates", &status, |ui| ui.horizontal(buttons));
+        } else {
+            g.row("Updates", &status, buttons);
+        }
         match action {
             Some("cancel") => {
                 if let Some(d) = &self.download {
@@ -788,7 +839,7 @@ impl Updater {
             return format!("{v} is downloaded and checked: it's put in place when you close Elite Nexus.");
         }
         if let Some(e) = &self.failed {
-            return format!("The last update didn't work: {e}");
+            return format!("The last update didn't work: {}.", clause(e));
         }
         if let Some(f) = &self.found {
             let skipped = if prefs.skipped == f.version.to_string() { " (you skipped it)" } else { "" };
@@ -1089,6 +1140,18 @@ mod tests {
         // A release build's changelog names its own version; a build between releases has "Unreleased" on top.
         let cur = Version::current().to_string();
         assert!(CHANGELOG.contains(&format!("## [{cur}]")) || CHANGELOG.contains("## Unreleased"), "CHANGELOG.md for {cur}");
+    }
+
+    #[test]
+    fn errors_read_as_a_sentence_or_after_a_colon() {
+        // Audit 2026-12-09: About read "didn't work: The download…", and a network error ran into the banner's next
+        // sentence with no full stop.
+        let signed = "The download isn't the file the release signed, so nothing was changed.";
+        assert_eq!(sentence(signed), signed);
+        assert_eq!(sentence("no connection to GitHub (offline?)"), "No connection to GitHub (offline?).");
+        assert_eq!(clause(signed), "the download isn't the file the release signed, so nothing was changed");
+        assert_eq!(clause("GitHub didn't answer in time"), "GitHub didn't answer in time");
+        assert_eq!(sentence(LOST), "It stopped unexpectedly; crash.log in the data folder says why.");
     }
 
     #[test]
