@@ -218,7 +218,8 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut ExplorationUi, high_value: i64
 /// sold it.
 pub fn header_line(gs: &GameState) -> String {
     let ex = &gs.exploration;
-    let explored = format!("{} explored", count(ex.systems.len(), "system", "systems"));
+    // What History lists: systems with a body scanned, not every system visited.
+    let explored = format!("{} explored", count(ex.history().count(), "system", "systems"));
     let unsold = ex.unsold().count();
     if unsold > 0 {
         format!("{explored} · {} with unsold data, {}", group(unsold), short_credits(ex.unsold_value()))
@@ -1275,10 +1276,10 @@ fn signal_group(ui: &mut Ui, kind: SignalKind, list: &[&FssSignal], sys: &System
     const ROW_H: f32 = 30.0;
     ui.label(role::CARD_TITLE.text(format!("{}  {} · {}", kind.icon(), kind.label(), list.len())));
     ui.add_space(space::S4);
-    let avail = ui.available_width();
-    let cols = (((avail + GAP_X) / (MIN_W + GAP_X)).floor() as usize).clamp(1, 5);
-    let w = (avail - GAP_X * (cols as f32 - 1.0)) / cols as f32;
-    ui.scope(|ui| {
+    let rows = |ui: &mut Ui| {
+        let avail = ui.available_width();
+        let cols = (((avail + GAP_X) / (MIN_W + GAP_X)).floor() as usize).clamp(1, 5);
+        let w = (avail - GAP_X * (cols as f32 - 1.0)) / cols as f32;
         ui.spacing_mut().item_spacing.y = 0.0;
         for row in list.chunks(cols) {
             let (band, _) = ui.allocate_exact_size(Vec2::new(avail, ROW_H), Sense::hover());
@@ -1288,8 +1289,18 @@ fn signal_group(ui: &mut Ui, kind: SignalKind, list: &[&FssSignal], sys: &System
                 signal_row(&mut cell, s, kind, sys, here);
             }
         }
-    });
+    };
+    if list.len() > FEW {
+        // A busy system's carriers run to a hundred and more: a few rows, the rest scroll inside the panel, so the page
+        // under it isn't pushed screens down.
+        widgets::capped_list(ui, ("signals", sys.address, kind.label()), LONG_ROWS * ROW_H, rows);
+    } else {
+        ui.scope(rows);
+    }
 }
+
+/// Rows a long kind of signal shows before it scrolls.
+const LONG_ROWS: f32 = 5.0;
 
 /// One signal: its name and a detail, dim when it wasn't seen on the latest visit (with when it was), and its copy
 /// button at the right. Its tooltip says when it was seen.
