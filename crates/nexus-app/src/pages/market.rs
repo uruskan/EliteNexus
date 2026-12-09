@@ -1066,40 +1066,65 @@ fn pad_picker(ui: &mut Ui, pad: &mut Option<char>) -> bool {
 /// The landing-pad filter of a search that follows the ship you fly until you pick a pad (Find commodity, Shopping
 /// trip), in a [`widgets::filter_card`].
 fn pad_filter(f: &mut widgets::Filters<'_>, p: &mut MarketPrefs) {
+    pad_filter_unless(f, p, None);
+}
+
+/// [`pad_filter`], greyed out with `off` (why it doesn't apply) added to its tooltip when given.
+fn pad_filter_unless(f: &mut widgets::Filters<'_>, p: &mut MarketPrefs, off: Option<&str>) {
     let (label, tip) = if p.pad_auto { ("Landing pad · your ship's", format!("{PAD_TIP}\n\nIt follows the ship you fly until you pick one.")) } else { ("Landing pad", PAD_TIP.to_string()) };
-    f.field(label, &tip, |ui| {
-        if pad_picker(ui, &mut p.min_pad) {
-            // Picked by hand: it no longer follows the ship.
-            p.pad_auto = false;
-        }
+    f.field(label, &with_off(&tip, off), |ui| {
+        ui.add_enabled_ui(off.is_none(), |ui| {
+            if pad_picker(ui, &mut p.min_pad) {
+                // Picked by hand: it no longer follows the ship.
+                p.pad_auto = false;
+            }
+        });
     });
 }
 
+/// A filter's tooltip, with why it doesn't apply to what's shown after it.
+fn with_off(tip: &str, off: Option<&str>) -> String {
+    match off {
+        Some(why) if tip.is_empty() => why.to_string(),
+        Some(why) => format!("{tip}\n\n{why}"),
+        None => tip.to_string(),
+    }
+}
+
+/// Why Find commodity's filters are greyed out on the Rare Goods page's Every rare good.
+const RARE_HOMES_OFF: &str = "Not for Every rare good: it lists each rare good at its home station, nearest first, whatever the filters say. They apply to the other three views.";
+
 /// Find commodity's filters, all in view in its filter card: how far, which pad, how old a price may be, how much stock
-/// or demand, which kinds of market, and the order.
-fn commodity_filters(f: &mut widgets::Filters<'_>, p: &mut MarketPrefs) {
-    f.field("Within", "How far from you to look. The local database has no limit of its own: up to the whole galaxy, 100,000 ly.", |ui| {
-        widgets::number_field(ui, &mut p.max_dist, 1.0..=MAX_SEARCH_LY, Steps::Through(LY), 0, " ly");
+/// or demand, which kinds of market, and the order. `off`: why none of them applies to what's shown (Every rare good):
+/// they're greyed out, and their tooltips say so.
+fn commodity_filters(f: &mut widgets::Filters<'_>, p: &mut MarketPrefs, off: Option<&str>) {
+    let on = off.is_none();
+    f.field("Within", &with_off("How far from you to look. The local database has no limit of its own: up to the whole galaxy, 100,000 ly.", off), |ui| {
+        ui.add_enabled_ui(on, |ui| widgets::number_field(ui, &mut p.max_dist, 1.0..=MAX_SEARCH_LY, Steps::Through(LY), 0, " ly"));
     });
-    pad_filter(f, p);
-    f.field("Prices no older than", "Leaves out prices reported longer ago than this, up to 30 days.", |ui| {
-        widgets::number_field(ui, &mut p.max_age_h, 1.0..=720.0, Steps::Through(HOURS), 0, " h");
+    pad_filter_unless(f, p, off);
+    f.field("Prices no older than", &with_off("Leaves out prices reported longer ago than this, up to 30 days.", off), |ui| {
+        ui.add_enabled_ui(on, |ui| widgets::number_field(ui, &mut p.max_age_h, 1.0..=720.0, Steps::Through(HOURS), 0, " h"));
     });
-    f.field("Stock or demand at least", "Least stock where you buy, least demand where you sell. 1 lists every market.", |ui| {
-        let mut q = p.min_qty.clamp(1, 100_000) as u32;
-        if widgets::whole_field(ui, &mut q, 1..=100_000, Steps::Through(TONNES), " t").changed() {
-            p.min_qty = i64::from(q);
-        }
-    });
-    f.field("Include", "Fleet carriers' markets (their owners set the prices and who may dock, and they move) and ports on planets' surfaces.", |ui| {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = space::S8;
-            widgets::chip_toggle(ui, &mut p.carriers, "Fleet carriers");
-            widgets::chip_toggle(ui, &mut p.planetary, "Planetary");
+    f.field("Stock or demand at least", &with_off("Least stock where you buy, least demand where you sell. 1 lists every market.", off), |ui| {
+        ui.add_enabled_ui(on, |ui| {
+            let mut q = p.min_qty.clamp(1, 100_000) as u32;
+            if widgets::whole_field(ui, &mut q, 1..=100_000, Steps::Through(TONNES), " t").changed() {
+                p.min_qty = i64::from(q);
+            }
         });
     });
-    f.field("Sort by", "", |ui| {
-        widgets::segmented(ui, &mut p.sort, &[(Sort::BestPrice, "Best price"), (Sort::Nearest, "Nearest"), (Sort::Freshest, "Newest")]);
+    f.field("Include", &with_off("Fleet carriers' markets (their owners set the prices and who may dock, and they move) and ports on planets' surfaces.", off), |ui| {
+        ui.add_enabled_ui(on, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = space::S8;
+                widgets::chip_toggle(ui, &mut p.carriers, "Fleet carriers");
+                widgets::chip_toggle(ui, &mut p.planetary, "Planetary");
+            });
+        });
+    });
+    f.field("Sort by", &with_off("", off), |ui| {
+        ui.add_enabled_ui(on, |ui| widgets::segmented(ui, &mut p.sort, &[(Sort::BestPrice, "Best price"), (Sort::Nearest, "Nearest"), (Sort::Freshest, "Newest")]));
     });
 }
 
@@ -1791,7 +1816,8 @@ fn commodity_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, 
                     }
                 }
             });
-            commodity_filters(f, p);
+            let homes = p.rare_goods.is_some() && p.rare_homes;
+            commodity_filters(f, p, homes.then_some(RARE_HOMES_OFF));
             if filters_changed(p) {
                 f.action(|ui| reset = widgets::icon_action(ui, icon::ARROW_COUNTER_CLOCKWISE, "Back to the default filters").clicked());
             }
@@ -7626,6 +7652,14 @@ fn alerts_table(ui: &mut Ui, svc: &MarketService, watches: &mut Vec<PriceWatch>,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// On Every rare good the filters are greyed out, and each tooltip says why; elsewhere they're as they were.
+    #[test]
+    fn a_filter_that_does_not_apply_says_why() {
+        assert_eq!(with_off("Least stock.", None), "Least stock.");
+        assert_eq!(with_off("Least stock.", Some(RARE_HOMES_OFF)), format!("Least stock.\n\n{RARE_HOMES_OFF}"));
+        assert_eq!(with_off("", Some(RARE_HOMES_OFF)), RARE_HOMES_OFF, "Sort by has no tooltip of its own");
+    }
 
     /// Find commodity's counts and the line under the filters name the limit the list was searched with, so they stay
     /// true after Show more (the maintainer couldn't tell what "100+" meant).
