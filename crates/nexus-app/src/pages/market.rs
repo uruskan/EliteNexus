@@ -358,12 +358,32 @@ impl MarketPrefs {
             self.pins.push(Pin { pinned_unix: nexus_journal::Timestamp::now().0, ..pin });
         }
     }
+
+    /// No room for another pin ([`MAX_PINS`]): [`toggle_pin`](Self::toggle_pin) would only unpin.
+    fn pins_full(&self) -> bool {
+        self.pins.len() >= MAX_PINS
+    }
 }
 
-/// The pin toggle at the start of a row.
-fn pin_button(ui: &mut Ui, pinned: bool) -> bool {
-    let tip = if pinned { "Pinned: click to unpin" } else { "Pin it: it stays on top of the Market page with its latest price, and the run planner fills it" };
-    pin_toggle(ui, pinned, tip)
+/// What a pin that can't be added says, and does nothing.
+fn pins_full_tip() -> String {
+    format!("No room for another pin: {MAX_PINS} pins at most. Unpin one first.")
+}
+
+/// The pin toggle at the start of a row. `full`: no room for another pin ([`MarketPrefs::pins_full`]), so an unpinned
+/// one says so and its click does nothing.
+fn pin_button(ui: &mut Ui, pinned: bool, full: bool) -> bool {
+    let full = full && !pinned;
+    let full_tip: String;
+    let tip = if pinned {
+        "Pinned: click to unpin"
+    } else if full {
+        full_tip = pins_full_tip();
+        full_tip.as_str()
+    } else {
+        "Pin it: it stays on top of the Market page with its latest price, and the run planner fills it"
+    };
+    pin_toggle(ui, pinned, tip) && !full
 }
 
 /// A pin toggle with a tooltip of its own (`Market.dc.html`'s row pin): a 28-pt ghost button with the pin in `DIM`,
@@ -404,8 +424,14 @@ type Res<T> = Result<Vec<T>, String>;
 /// The database's carriers by callsign (those the game listed here), and every station and carrier it places in this
 /// system.
 type HereView = (FxHashMap<String, StationInfo>, Vec<StationInfo>);
-/// Abnormal-price filters: mode, ratio ×100, radius, age, carriers, pad.
-type AbnKey = (TradeMode, u64, Option<u64>, u64, bool, Option<char>);
+/// Abnormal-price filters: mode, ratio ×100, radius, age, carriers, pad; and the system the distances are from and the
+/// hold the results are ranked for, so a jump or a ship swap scans again.
+type AbnKey = (TradeMode, u64, Option<u64>, u64, bool, Option<char>, u64, i64);
+
+/// What an abnormal-prices scan depends on ([`AbnKey`]).
+fn abn_key(p: &MarketPrefs, system: u64, cargo: i64) -> AbnKey {
+    (p.abn_mode, (p.abn_ratio * 100.0) as u64, p.abn_radius.map(|r| r as u64), p.abn_age_h as u64, p.abn_carriers, p.min_pad, system, cargo)
+}
 
 /// Everything on a commodity's page.
 pub struct CommodityPage {
@@ -498,6 +524,8 @@ pub struct MarketUi {
     /// what the trip shown was planned for.
     trip_input: String,
     trip_unknown: Option<String>,
+    /// Goods typed (a pasted list) that found the list full: kept in the field, and said.
+    trip_full: Option<String>,
     trip: Slot<Result<finder::Trip, String>>,
     trip_key: Option<String>,
     trip_for: Option<String>,
@@ -528,7 +556,8 @@ pub struct MarketUi {
     sell_key: (i64, i64, u64, u64, u64),
     /// The rule being composed in "Price alerts", and the prices it's measured against (with what they were found for).
     new_watch: PriceWatch,
-    alert_ref: Slot<Result<AlertRef, String>>,
+    /// The answer with the key it was asked for ([`alert_ref_key`]): shown only while that is still the rule's key.
+    alert_ref: Slot<(String, Result<AlertRef, String>)>,
     alert_ref_key: Option<String>,
     abn: Slot<Res<Deal>>,
     /// The pins' markets as the database has them now, refreshed every half minute and on arrival.
@@ -610,6 +639,7 @@ impl MarketUi {
             hotspots_for: String::new(),
             trip_input: String::new(),
             trip_unknown: None,
+            trip_full: None,
             trip: Slot::default(),
             trip_key: None,
             trip_for: None,
@@ -754,21 +784,22 @@ impl MarketUi {
     }
 
     /// Puts a good on the Shopping trip's list (any spelling the suggestions understand); one on it already stays
-    /// once. Text that matches no commodity is kept to say so.
-    fn add_trip_good(&mut self, db: &GalaxyDb, text: &str) {
+    /// once. Text that matches no commodity is kept to say so. False when there's no room for it (the list holds
+    /// [`finder::TRIP_GOODS`] goods).
+    fn add_trip_good(&mut self, db: &GalaxyDb, text: &str) -> bool {
         if self.commodities.is_empty() {
             self.commodities = db.commodities();
         }
         let name = resolve_commodity(db, &self.commodities, text);
         let Some(c) = name.and_then(|n| self.commodities.iter().find(|c| c.name == n)).filter(|c| listed(c)) else {
             self.trip_unknown = Some(text.trim().to_string());
-            return;
+            return true;
         };
-        if !self.prefs.trip.iter().any(|g| g.symbol.eq_ignore_ascii_case(&c.symbol)) && self.prefs.trip.len() < finder::TRIP_GOODS {
-            self.prefs.trip.push(TripGood { symbol: c.symbol.clone(), name: c.name.clone(), tonnes: 1 });
-        }
+        let (symbol, name) = (c.symbol.clone(), c.name.clone());
+        let room = trip_push(&mut self.prefs.trip, symbol, name);
         self.trip_input.clear();
         self.trip_unknown = None;
+        room
     }
 
     /// Opens what a "where to get it" panel (Engineering, Missions) asked for: the material traders of a kind, where
@@ -1087,7 +1118,7 @@ fn pad_rank(p: Option<char>) -> u8 {
     }
 }
 
-/// How old a price is ("5m", "3h", "2d"), and the colour of its freshness dot (`widgets::freshness`: `GOOD` under an
+/// How old a price is ("5 min", "3 h", "2 d"), and the colour of its freshness dot (`widgets::freshness`: `GOOD` under an
 /// hour, `GRAY` up to 12 hours, `WARN` older).
 pub(crate) fn age(updated_unix: i64) -> (String, egui::Color32) {
     let s = (nexus_journal::Timestamp::now().0 - updated_unix).max(0);
@@ -1100,17 +1131,18 @@ fn age_secs(updated_unix: i64) -> i64 {
     (nexus_journal::Timestamp::now().0 - updated_unix).max(0)
 }
 
-/// A stretch of time in its largest whole unit: "40s", "5m", "3h", "2d".
+/// A stretch of time in its largest whole unit, the unit as the rest of the app writes it ("18 h ago",
+/// `widgets::age_text`), a non-breaking space before it: "40 s", "5 min", "3 h", "2 d".
 fn span(secs: i64) -> String {
     let s = secs.max(0);
     if s < 60 {
-        format!("{s}s")
+        format!("{s}\u{a0}s")
     } else if s < 3600 {
-        format!("{}m", s / 60)
+        format!("{}\u{a0}min", s / 60)
     } else if s < 86_400 {
-        format!("{}h", s / 3600)
+        format!("{}\u{a0}h", s / 3600)
     } else {
-        format!("{}d", s / 86_400)
+        format!("{}\u{a0}d", s / 86_400)
     }
 }
 
@@ -1631,7 +1663,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, svc: &mut MarketService, st: &mut Marke
     body.set_clip_rect(body_rect.intersect(body.clip_rect()));
     let ui = &mut body;
     let Some(db) = svc.db.clone() else {
-        empty(ui, icon::DATABASE, "Market database unavailable", svc.db_error.as_deref().unwrap_or("Starting…"));
+        no_database(ui, svc);
         return false;
     };
     let ctx = ui.ctx().clone();
@@ -1806,6 +1838,8 @@ fn commodity_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, 
     let key = (p.rare_goods.is_some(), q);
     if st.page_key.as_ref() != Some(&key) && !st.page.busy() {
         st.page_key = Some(key.clone());
+        // The picked market's card is read again with the list: Search again brings fresh prices to both.
+        st.detail_key = None;
         let db = db.clone();
         st.page.run(ui.ctx(), move || load_page(&db, key.0, &key.1).map_err(|e| e.to_string()));
     }
@@ -1866,7 +1900,13 @@ fn commodity_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, 
     let p = &st.prefs;
     let name = &page.summary.name;
     let range = if origin.is_some() { format!(" within {} ly", group(p.max_dist.round() as i64)) } else { String::new() };
-    let sorted = TableSort::load(ui, if side == Side::Latest { LATEST_TABLE } else { HITS_TABLE }).column.is_some();
+    let named = page.summary.symbol.is_empty();
+    let sorted = match side {
+        Side::Latest => drawn_sort(TableSort::load(ui, LATEST_TABLE), LATEST_COMMODITY, named),
+        _ => drawn_sort(TableSort::load(ui, HITS_TABLE), HITS_COMMODITY, named),
+    }
+    .column
+    .is_some();
     let order = match (side, p.sort) {
         (Side::Latest, _) | (_, Sort::Freshest) => "newest price first",
         (_, Sort::Nearest) => "nearest first",
@@ -2030,7 +2070,22 @@ fn commodity_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, 
         PickAction::Close => st.pick = None,
         PickAction::Open(id) => nav = Some(Nav::Station(id)),
     }
+    if st.pick.is_none() {
+        // Picking the row again reads its market again.
+        st.detail_key = None;
+    }
     nav
+}
+
+/// The page in place of its lists without the market database: still opening (it shows itself once open), or why it
+/// couldn't be opened.
+fn no_database(ui: &mut Ui, svc: &MarketService) {
+    if svc.db_error.is_none() && crate::market::db_opening() {
+        empty(ui, icon::DATABASE, "Opening the market database", "The markets show here once it's open: a big database on a slow disk can take a minute after the PC starts.");
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+    } else {
+        empty(ui, icon::DATABASE, "Market database unavailable", svc.db_error.as_deref().unwrap_or("It couldn't be opened."));
+    }
 }
 
 /// A card holding only an empty state, where a table card goes: before there's a table to show.
@@ -2124,7 +2179,8 @@ fn commodity_card(ui: &mut Ui, page: &CommodityPage, p: &MarketPrefs, have_origi
         widgets::Figure::new(&average, "Galactic average").zero(s.average.is_none()).tip(avg_tip),
         widgets::Figure::new(&cheap, &cheap_label).zero(cheapest.is_none()),
         widgets::Figure::new(&sale, &sale_label).zero(best.is_none()),
-        widgets::Figure::new(&markets, "Markets selling · buying").zero(s.sellers + s.buyers == 0).tip(&markets_tip),
+        // The whole database's count, beside two figures within range: the label says so.
+        widgets::Figure::new(&markets, "Markets selling · buying anywhere").zero(s.sellers + s.buyers == 0).tip(&markets_tip),
     ];
     let mut facts = Vec::new();
     if let Some(v) = s.lowest_buy {
@@ -2208,11 +2264,14 @@ impl Relax {
 /// clicked.
 fn empty_side(ui: &mut Ui, page: &CommodityPage, side: Side, p: &MarketPrefs, have_origin: bool) -> Option<Relax> {
     let s = &page.summary;
-    let (title, any, hint, verb) = match side {
-        Side::Buy => (format!("Nobody in range sells {}", s.name), s.sellers, page.buy_hint.as_ref(), "sells"),
-        Side::Sell => (format!("Nobody in range buys {}", s.name), s.buyers, page.sell_hint.as_ref(), "buys"),
-        Side::Latest => (format!("No market in range trades {}", s.name), s.sellers + s.buyers, page.buy_hint.as_ref().or(page.sell_hint.as_ref()), "trades"),
+    let (title, any, hint) = match side {
+        Side::Buy => (format!("Nobody in range sells {}", s.name), s.sellers, page.buy_hint.as_ref()),
+        Side::Sell => (format!("Nobody in range buys {}", s.name), s.buyers, page.sell_hint.as_ref()),
+        Side::Latest => (format!("No market in range trades {}", s.name), s.sellers + s.buyers, page.buy_hint.as_ref().or(page.sell_hint.as_ref())),
     };
+    // Whether the nearest market named is a buyer: on Latest prices, the seller when there's one, else the buyer.
+    let buyer = side == Side::Sell || (side == Side::Latest && page.buy_hint.is_none());
+    let verb = if buyer { "buys" } else { "sells" };
     let mut relax = None;
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(space::S8, space::S8);
@@ -2240,7 +2299,7 @@ fn empty_side(ui: &mut Ui, page: &CommodityPage, side: Side, p: &MarketPrefs, ha
             }
             if let Some(h) = hint {
                 let r = Relax::for_hit(h, p, have_origin);
-                let qty = if h.quantity > 0 { format!(", {} {}", group(h.quantity), if side == Side::Sell { "wanted" } else { "in stock" }) } else { String::new() };
+                let qty = if h.quantity > 0 { format!(", {} {}", group(h.quantity), if buyer { "wanted" } else { "in stock" }) } else { String::new() };
                 let dist = h.distance_ly.map(|d| format!(", {d:.0} ly away")).unwrap_or_default();
                 let kind = if h.is_carrier { " (fleet carrier)" } else { "" };
                 let nearest = format!("The nearest market that {verb} it: {}{kind} in {}{dist}, {}{qty}, {} ago.", h.station, h.system, cr(h.price), age(h.updated_unix).0);
@@ -2257,6 +2316,18 @@ fn empty_side(ui: &mut Ui, page: &CommodityPage, side: Side, p: &MarketPrefs, ha
         ui.add_space(space::S24);
     });
     relax
+}
+
+/// The Commodity column of Find commodity's Where to buy / Where to sell table and of its Latest prices table: drawn
+/// only on the Rare Goods page, whose rows name their rare good.
+const HITS_COMMODITY: u8 = 6;
+const LATEST_COMMODITY: u8 = 7;
+
+/// A table's stored sort as it applies to the columns drawn: one by `named_col` while that column isn't drawn (`named`
+/// false: a single commodity, after sorting the Rare Goods page by Commodity) is no sort, as no heading shows it or
+/// can undo it.
+fn drawn_sort(sort: TableSort, named_col: u8, named: bool) -> TableSort {
+    if !named && sort.column == Some(named_col) { TableSort::default() } else { sort }
 }
 
 /// A commodity's (symbol, name) with the pins to compare against, and whether it's the Rare Goods page, whose rows
@@ -2304,7 +2375,7 @@ fn hits_table(ui: &mut Ui, id: &str, hits: &[CommodityHit], mode: TradeMode, ave
     let name_w = if many { (flex * 0.36).max(120.0) } else { 0.0 };
     let station_w = (flex - name_w).max(140.0);
     let mut action = None;
-    let mut sort = TableSort::load(ui, id);
+    let mut sort = drawn_sort(TableSort::load(ui, id), HITS_COMMODITY, many);
     // Its own id for each set of columns.
     let layout = format!("{id}/{}{}{}", if pad { "pad" } else { "nopad" }, if vs { "/vs" } else { "" }, if many { "/named" } else { "" });
     widgets::table(ui, &layout, |mut t| {
@@ -2331,7 +2402,7 @@ fn hits_table(ui: &mut Ui, id: &str, hits: &[CommodityHit], mode: TradeMode, ave
                 h.col(|_| {});
             }
             if many {
-                h.col(|ui| widgets::th_sort(ui, "Commodity", 6, &mut sort, id, false));
+                h.col(|ui| widgets::th_sort(ui, "Commodity", HITS_COMMODITY, &mut sort, id, false));
             }
             h.col(|ui| widgets::right(ui, |ui| widgets::th_sort(ui, if buying { "Buy for, Cr" } else { "Sell for, Cr" }, 0, &mut sort, id, !buying)));
             if vs {
@@ -2363,7 +2434,7 @@ fn hits_table(ui: &mut Ui, id: &str, hits: &[CommodityHit], mode: TradeMode, ave
                 row.set_selected(selected.is_some_and(|k| k.0 == h.market_id && k.1 == symbol));
                 if let Some((_, prefs, _)) = pins {
                     row.col(|ui| {
-                        if pin_button(ui, prefs.is_pinned(h.market_id, symbol, !buying)) {
+                        if pin_button(ui, prefs.is_pinned(h.market_id, symbol, !buying), prefs.pins_full()) {
                             action = Some(RowAction::Pin(Pin {
                                 market_id: h.market_id,
                                 station: h.station.clone(),
@@ -2454,7 +2525,7 @@ fn latest_table(ui: &mut Ui, quotes: &[CommodityQuote], average: Option<i64>, se
     let name_w = if name_rows { (flex * 0.36).max(120.0) } else { 0.0 };
     let station_w = (flex - name_w).max(140.0);
     let mut action = None;
-    let mut sort = TableSort::load(ui, TABLE);
+    let mut sort = drawn_sort(TableSort::load(ui, TABLE), LATEST_COMMODITY, name_rows);
     let layout = format!("{TABLE}/{}{}", if wide { "wide" } else { "narrow" }, if name_rows { "/named" } else { "" });
     widgets::table(ui, &layout, |t| {
         let mut t = rows_scroll(t.sense(egui::Sense::click()), rows).column(Column::exact(32.0));
@@ -2475,7 +2546,7 @@ fn latest_table(ui: &mut Ui, quotes: &[CommodityQuote], average: Option<i64>, se
         let t = t.header(HEAD_H, |mut h| {
             h.col(|_| {});
             if name_rows {
-                h.col(|ui| widgets::th_sort(ui, "Commodity", 7, &mut sort, TABLE, false));
+                h.col(|ui| widgets::th_sort(ui, "Commodity", LATEST_COMMODITY, &mut sort, TABLE, false));
             }
             h.col(|ui| widgets::th_sort(ui, "Station", 0, &mut sort, TABLE, false));
             h.col(|ui| widgets::right(ui, |ui| widgets::th_sort(ui, "Buy for, Cr", 1, &mut sort, TABLE, false)));
@@ -2515,7 +2586,7 @@ fn latest_table(ui: &mut Ui, quotes: &[CommodityQuote], average: Option<i64>, se
                     // Pins the side it trades (where it buys, when it does both).
                     let pinned = [true, false].into_iter().find(|s| prefs.is_pinned(q.market_id, symbol, *s));
                     let sell_here = pinned.unwrap_or(q.sell > 0 && q.demand > 0);
-                    if pin_button(ui, pinned.is_some()) {
+                    if pin_button(ui, pinned.is_some(), prefs.pins_full()) {
                         let (price, qty) = if sell_here { (q.sell, q.demand) } else { (q.buy, q.stock) };
                         action = Some(RowAction::Pin(Pin {
                             market_id: q.market_id,
@@ -2627,13 +2698,19 @@ fn homes_order(homes: &[nexus_galaxy::RareHome], away: &[Option<f64>], sort: Tab
     let price = |h: &nexus_galaxy::RareHome| some(h.row.as_ref().filter(|r| r.buy > 0).map(|r| r.buy as f64));
     let stock = |h: &nexus_galaxy::RareHome| some(h.row.as_ref().map(|r| r.stock as f64));
     let updated = |h: &nexus_galaxy::RareHome| some(h.row.as_ref().map(|r| r.updated_unix as f64));
-    let station = |h: &nexus_galaxy::RareHome| h.station.as_ref().map_or("", |s| s.name.as_str()).to_owned();
+    // A good without a station: last whichever way (the order is reversed for descending).
+    let station = |x: &nexus_galaxy::RareHome, y: &nexus_galaxy::RareHome| match (&x.station, &y.station) {
+        (Some(a), Some(b)) => cmp_text(&a.name, &b.name),
+        (None, None) => std::cmp::Ordering::Equal,
+        (None, Some(_)) => if desc { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater },
+        (Some(_), None) => if desc { std::cmp::Ordering::Greater } else { std::cmp::Ordering::Less },
+    };
     let rows: Vec<usize> = base;
     let ordered = sort.order(&rows, |&a, &b, c| {
         let (x, y) = (&homes[a], &homes[b]);
         match c {
             0 => cmp_text(&x.name, &y.name),
-            1 => cmp_text(&station(x), &station(y)),
+            1 => station(x, y),
             2 => cmp_opt(some(away[a]), some(away[b])),
             3 => cmp_opt(price(x), price(y)),
             4 => cmp_opt(stock(x), stock(y)),
@@ -2994,7 +3071,9 @@ fn pick_card(ui: &mut Ui, d: &PickDetail, (symbol, name): (&str, &str), origin: 
                     let sell_here = if buys && sells { prefer_sell } else { buys };
                     let pinned = prefs.is_pinned(st.market_id, symbol, sell_here);
                     let label = if pinned { format!("{} Pinned", icon::PUSH_PIN) } else { format!("{} Pin", icon::PUSH_PIN) };
-                    if widgets::button(ui, &label).on_hover_text("Keep it on top of the Market page with its latest price; the run planner fills it").clicked() {
+                    let full = !pinned && prefs.pins_full();
+                    let tip = if full { pins_full_tip() } else { "Keep it on top of the Market page with its latest price; the run planner fills it".to_string() };
+                    if ui.add_enabled_ui(!full, |ui| widgets::button(ui, &label)).inner.on_hover_text(&tip).on_disabled_hover_text(&tip).clicked() {
                         let (price, qty) = if sell_here { (r.sell, r.demand) } else { (r.buy, r.stock) };
                         action = PickAction::Pin(Pin {
                             market_id: st.market_id,
@@ -3052,6 +3131,12 @@ fn stood_words(s: Stood, selling: bool, last: i64) -> String {
     }
 }
 
+/// The price changes a history holds: the points whose prices differ from the point before (the history keeps a
+/// report just before each change as well as the one at it, so its points are about twice its changes).
+fn price_changes(pts: &[PricePoint]) -> usize {
+    pts.windows(2).filter(|w| (w[0].buy, w[0].sell) != (w[1].buy, w[1].sell)).count()
+}
+
 /// This commodity's recorded prices at one market, up to its latest report (`latest`, unix seconds), with the
 /// changes in a table. Each price holds until the next point, so the lines step: the history keeps a report just
 /// before each change and one at it, and nothing says when between them the price changed.
@@ -3067,7 +3152,8 @@ fn history_plot(ui: &mut Ui, market_id: u64, pts: &[PricePoint], latest: Option<
     }
     let mut table = false;
     ui.horizontal(|ui| {
-        ui.label(role::CARD_TITLE.text(format!("Price history · {} changes", pts.len())));
+        let n = price_changes(pts);
+        ui.label(role::CARD_TITLE.text(format!("Price history · {n} change{}", if n == 1 { "" } else { "s" })));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| table = charts::table_view(ui, "market-price-history"));
     });
     let price = |v: i64| if v > 0 { cr(v) } else { "none".to_string() };
@@ -3176,7 +3262,7 @@ fn abnormal_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, h
     }
     price_index_banner(ui, db);
     let p = &st.prefs;
-    let key = (p.abn_mode, (p.abn_ratio * 100.0) as u64, p.abn_radius.map(|r| r as u64), p.abn_age_h as u64, p.abn_carriers, p.min_pad);
+    let key = abn_key(p, gs.location.system_address, cargo);
     // A distance needs to know where you are; the whole galaxy doesn't.
     let placed = p.abn_radius.is_none() || origin.is_some();
     if st.abn_key != Some(key) && !st.abn.busy() && placed {
@@ -3352,7 +3438,7 @@ fn abnormal_table(ui: &mut Ui, deals: &[Deal], sell: bool, rows: Option<f32>, pr
                 body.rows(ROW_H, deals.len(), |mut row| {
                     let d = &deals[order[row.index()]];
                     row.col(|ui| {
-                        if pin_button(ui, prefs.is_pinned(d.market_id, &d.commodity, sell)) {
+                        if pin_button(ui, prefs.is_pinned(d.market_id, &d.commodity, sell), prefs.pins_full()) {
                             pin = Some(Pin {
                                 market_id: d.market_id,
                                 station: d.station.clone(),
@@ -3790,7 +3876,9 @@ fn plan_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, heigh
             },
         );
         f.field("For your ship", "The run fits this hold and these credits, at stations with this pad, with prices up to Find commodity's age limit.", |ui| {
-            value_label(ui, &format!("{} pad · {} t, {} t free · {}", pad.unwrap_or('L'), capacity, (capacity - cargo_used).max(0), short_credits(gs.cmdr.credits)));
+            // No ship known: the run takes any pad, and says so.
+            let pad = pad.map_or_else(|| "Any pad".to_string(), |p| format!("{p} pad"));
+            value_label(ui, &format!("{pad} · {} t, {} t free · {}", capacity, (capacity - cargo_used).max(0), short_credits(gs.cmdr.credits)));
         });
         f.action(|ui| again = widgets::icon_action(ui, icon::ARROWS_CLOCKWISE, "Plan again with the latest prices and stock").clicked());
     });
@@ -3918,7 +4006,7 @@ fn plan_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, heigh
         });
     });
     if follow {
-        st.follow = Some(run_route(plan));
+        st.follow = Some(run_route(plan, crate::tours::jump_range(gs)));
     }
     if let Some(system) = copy {
         ui.ctx().copy_text(system.clone());
@@ -3927,8 +4015,9 @@ fn plan_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, heigh
     open.map(Nav::Station)
 }
 
-/// The run as a Navigation route: one waypoint per system, with what to do there.
-fn run_route(plan: &RunPlan) -> crate::pages::navigation::PlannedRoute {
+/// The run as a Navigation route: one waypoint per system, with what to do there, and the jumps to it about, at
+/// `range_ly` ([`finder::leg_jumps`]).
+fn run_route(plan: &RunPlan, range_ly: f64) -> crate::pages::navigation::PlannedRoute {
     use crate::pages::navigation::{PlannedRoute, Waypoint};
     let mut points: Vec<Waypoint> = Vec::new();
     for s in &plan.stops {
@@ -3939,11 +4028,24 @@ fn run_route(plan: &RunPlan) -> crate::pages::navigation::PlannedRoute {
             Some(w) if w.system.eq_ignore_ascii_case(&s.place.system) => {
                 w.note = format!("{}; {note}", w.note);
             }
-            _ => points.push(Waypoint { system: s.place.system.clone(), pos: s.place.pos, star_class: None, jumps: 0, neutron: false, refuel: false, scoopable: None, value: None, note }),
+            _ => points.push(Waypoint { system: s.place.system.clone(), pos: s.place.pos, star_class: None, jumps: finder::leg_jumps(s.leg_ly, range_ly), neutron: false, refuel: false, scoopable: None, value: None, note }),
         }
     }
     let summary = format!("{} stops, {} profit, about {:.0} ly", plan.stops.len(), short_credits(plan.profit()), plan.distance_ly);
     PlannedRoute::new("Trade run", summary, String::new(), points)
+}
+
+/// Puts a good on the Shopping trip's list unless it's on it already. False when there's no room for it: the list holds
+/// [`finder::TRIP_GOODS`] goods.
+fn trip_push(trip: &mut Vec<TripGood>, symbol: String, name: String) -> bool {
+    if trip.iter().any(|g| g.symbol.eq_ignore_ascii_case(&symbol)) {
+        return true;
+    }
+    if trip.len() >= finder::TRIP_GOODS {
+        return false;
+    }
+    trip.push(TripGood { symbol, name, tonnes: 1 });
+    true
 }
 
 /// What a Shopping trip good's tonnes mean, for its tooltip.
@@ -4050,14 +4152,24 @@ fn trip_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, marke
     // Several at once, with commas between ("Cobalt, Micro Controllers").
     if let Some(text) = add {
         let parts: Vec<&str> = text.split(',').map(str::trim).filter(|t| !t.is_empty()).collect();
-        let mut unknown = Vec::new();
+        let (mut unknown, mut no_room) = (Vec::new(), Vec::new());
         for part in parts {
-            st.add_trip_good(db, part);
+            if !st.add_trip_good(db, part) {
+                no_room.push(part.to_string());
+            }
             unknown.extend(st.trip_unknown.take());
         }
-        // What matched nothing stays in the field, to put right.
-        st.trip_input = unknown.join(", ");
+        // What matched nothing, or found no room, stays in the field, to put right.
+        st.trip_input = unknown.iter().chain(&no_room).cloned().collect::<Vec<_>>().join(", ");
         st.trip_unknown = (!unknown.is_empty()).then(|| unknown.join("\", \""));
+        st.trip_full = (!no_room.is_empty()).then(|| no_room.join(", "));
+    }
+    if st.trip_full.is_some() && st.prefs.trip.len() < finder::TRIP_GOODS {
+        // Room again: what didn't fit is still in the field.
+        st.trip_full = None;
+    }
+    if let Some(t) = &st.trip_full {
+        widgets::banner(ui, widgets::Tone::Warn, &format!("No room for {t}."), &format!("A trip plans for {} goods at most: take one off the list to add another.", finder::TRIP_GOODS));
     }
     // Asked again: planned once the run under way (if any) is done.
     if again {
@@ -4213,7 +4325,7 @@ fn trip_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, marke
         });
     });
     if follow {
-        st.follow = Some(finder::trip_route(trip));
+        st.follow = Some(finder::trip_route(trip, crate::tours::jump_range(gs)));
     }
     if let Some(system) = copy {
         ui.ctx().copy_text(system.clone());
@@ -4342,6 +4454,8 @@ fn routes_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, hei
     let docked = gs.location.station.as_ref().filter(|s| gs.location.docked && s.market_id != 0);
     let mut find = std::mem::take(&mut st.autorun);
     let mut switched = false;
+    // One search at a time: a scan can't be stopped, so another click would only start a second one beside it.
+    let finding = st.routes.busy();
     {
         let p = &mut st.prefs;
         widgets::filter_card(ui, |f| {
@@ -4391,7 +4505,7 @@ fn routes_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, hei
                 });
             });
             f.field("Credits", "Each route buys what these credits pay for, up to the cargo space.", |ui| value_label(ui, &short_credits(gs.cmdr.credits)));
-            f.action(|ui| find |= widgets::search_action(ui, "Find routes", None));
+            f.action(|ui| find |= widgets::search_action(ui, "Find routes", finding.then_some("Finding…")));
         });
     }
     // The other kind's routes would read as this kind's.
@@ -4679,9 +4793,11 @@ fn routes_table(ui: &mut Ui, routes: &[TradeRoute], here: bool, prefs: &MarketPr
     (nav, pin)
 }
 
-/// A service's name after "a" or "an": "an Interstellar Factors", "a Shipyard".
+/// A service's name after "a" or "an": "an Interstellar Factors", "a Shipyard", "a Universal Cartographics" (a vowel
+/// read as "you" takes "a").
 fn with_article(name: &str) -> String {
-    let an = name.chars().next().is_some_and(|c| "AEIOUaeiou".contains(c));
+    let lower = name.to_lowercase();
+    let an = lower.chars().next().is_some_and(|c| "aeiou".contains(c)) && !lower.starts_with("uni") && !lower.starts_with("use");
     format!("{} {name}", if an { "an" } else { "a" })
 }
 
@@ -4913,7 +5029,7 @@ pub fn show_hotspots(ui: &mut Ui, gs: &GameState, svc: &MarketService, st: &mut 
     st.hotspot_prices.tick();
     st.pins_live.tick();
     let Some(db) = svc.db.clone() else {
-        empty(ui, icon::DATABASE, "Market database unavailable", svc.db_error.as_deref().unwrap_or("Starting…"));
+        no_database(ui, svc);
         return false;
     };
     refresh_pins(&ui.ctx().clone(), gs, &db, st);
@@ -4935,6 +5051,9 @@ pub fn show_hotspots(ui: &mut Ui, gs: &GameState, svc: &MarketService, st: &mut 
     opened || st.tab != tab
 }
 
+/// Rings a hotspot search lists at most, nearest first (said in its results line when reached).
+const HOTSPOT_RINGS: usize = 50;
+
 /// Mining hotspots (`Market.dc.html`'s anatomy): which commodity, how many hotspots one ring needs and how far, in a card
 /// that ends with Find hotspots; what the results are under it; the rings with hotspots of it, nearest first, and where
 /// it sells best within twice that distance, each in a table card; where hotspots come from at the end. The search
@@ -4942,6 +5061,8 @@ pub fn show_hotspots(ui: &mut Ui, gs: &GameState, svc: &MarketService, st: &mut 
 /// for [`with_notes`].
 fn hotspots_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, height: f32, top: f32) -> Option<Nav> {
     let mut find = std::mem::take(&mut st.hotspots_autorun);
+    // One search at a time: a scan can't be stopped, so another click would only start a second one beside it.
+    let finding = st.hotspots.busy() || st.hotspot_prices.busy();
     {
         let p = &mut st.prefs;
         widgets::filter_card(ui, |f| {
@@ -4962,7 +5083,7 @@ fn hotspots_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, h
             f.field("Within", "Every ring Elite Nexus knows, up to the whole galaxy.", |ui| {
                 widgets::number_field(ui, &mut p.max_dist, 1.0..=MAX_SEARCH_LY, Steps::Through(LY), 0, " ly");
             });
-            f.action(|ui| find |= widgets::search_action(ui, "Find hotspots", None));
+            f.action(|ui| find |= widgets::search_action(ui, "Find hotspots", finding.then_some("Finding…")));
         });
     }
     let Some(origin) = gs.location.star_pos else {
@@ -4971,7 +5092,7 @@ fn hotspots_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, h
     };
     if find {
         let p = &st.prefs;
-        let q = HotspotQuery { origin, signal: p.hotspot_signal.clone(), max_distance_ly: Some(p.max_dist), min_count: p.hotspot_min, limit: 50 };
+        let q = HotspotQuery { origin, signal: p.hotspot_signal.clone(), max_distance_ly: Some(p.max_dist), min_count: p.hotspot_min, limit: HOTSPOT_RINGS };
         let db2 = db.clone();
         st.hotspots.run(ui.ctx(), move || db2.hotspots_near(&q).map_err(|e| e.to_string()));
         let pq = CommodityQuery {
@@ -5024,7 +5145,9 @@ fn hotspots_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, h
         Some(Ok(list)) => list,
     };
     let count = if busy { String::new() } else { took_words(rings.len(), "ring", "rings", st.hotspots.took) };
-    widgets::results_note(ui, "market.hotspots", &st.hotspots_what, "", &count);
+    // A cap is a fact about this result: it stays when the explanation is closed.
+    let fact = if rings.len() >= HOTSPOT_RINGS { format!("The nearest {HOTSPOT_RINGS} are listed: the cap keeps the search quick.") } else { String::new() };
+    widgets::results_note(ui, "market.hotspots", &st.hotspots_what, &fact, &count);
     let signal = st.hotspots_for.as_str();
     let mut nav = None;
     ui.scope(|ui| {
@@ -5633,6 +5756,11 @@ fn station_search(ui: &mut Ui, db: &GalaxyDb, st: &mut MarketUi) -> Option<u64> 
             })
             .collect()
     });
+    if let Some(Err(e)) = &st.station_found.last
+        && st.station_find.trim().chars().count() >= 2
+    {
+        widgets::banner(ui, widgets::Tone::Danger, "The search failed", e);
+    }
     let picked = c.picked.and_then(|p| found.iter().find(|s| label(s) == p).map(|s| s.market_id));
     if picked.is_some() {
         st.station_find.clear();
@@ -5668,6 +5796,12 @@ fn here_list(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, dock
     // is asked again, the answer before stays.
     let view = match &st.here.last {
         Some(Ok(v)) if st.here_for.as_ref() == Some(&key) => Some(v),
+        Some(Err(e)) if st.here_for.as_ref() == Some(&key) => {
+            // Said, not a spinner that never stops: it's asked again in a minute.
+            list_heading(ui, &format!("In {system}"), |_| {});
+            widgets::banner(ui, widgets::Tone::Danger, "This system's markets couldn't be read", e);
+            return;
+        }
         _ => None,
     };
     let Some((known, recorded)) = view else {
@@ -5679,8 +5813,16 @@ fn here_list(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, dock
     let has_market = |s: &StationInfo| s.market_updated_unix > 0;
     let mut stations: Vec<&StationInfo> = recorded.iter().filter(|s| !s.is_carrier && Some(s.market_id) != docked).collect();
     stations.sort_by(|a, b| has_market(b).cmp(&has_market(a)).then_with(|| cmp_text(&a.name, &b.name)));
-    let gone: Vec<&StationInfo> = recorded.iter().filter(|s| s.is_carrier && !listed.iter().any(|(_, c)| c.eq_ignore_ascii_case(&s.name))).collect();
-    let mut carriers: Vec<(&str, Option<&StationInfo>)> = listed.iter().map(|(name, cs)| (name.as_str(), known.get(cs))).collect();
+    // A carrier you're docked at is the list's first row already.
+    let gone: Vec<&StationInfo> = recorded.iter().filter(|s| s.is_carrier && Some(s.market_id) != docked && !listed.iter().any(|(_, c)| c.eq_ignore_ascii_case(&s.name))).collect();
+    // The game names a carrier you dock at by its ID, as it lists it.
+    let docked_name = gs.location.station.as_ref().filter(|_| docked.is_some()).map(|s| s.name.as_str());
+    let mut carriers: Vec<(&str, Option<&StationInfo>)> = listed
+        .iter()
+        .filter(|(_, cs)| !docked_name.is_some_and(|n| n.eq_ignore_ascii_case(cs)))
+        .map(|(name, cs)| (name.as_str(), known.get(cs)))
+        .filter(|(_, s)| docked.is_none() || s.map(|s| s.market_id) != docked)
+        .collect();
     carriers.sort_by(|a, b| a.1.is_some_and(has_market).cmp(&b.1.is_some_and(has_market)).reverse().then_with(|| cmp_text(a.0, b.0)));
     // The markets that can be opened here, in list order.
     let openable: Vec<u64> = stations
@@ -6533,7 +6675,7 @@ fn tile_table(ui: &mut Ui, m: &StationMarket, cx: &TileCtx, sort: &mut TableSort
                 let best = cx.cache.best.get(&i.symbol).copied().unwrap_or_default();
                 row.col(|ui| {
                     // Pins the side it trades (where it buys, when it does both).
-                    if pin_button(ui, cx.prefs.is_pinned(s.market_id, &i.symbol, buys)) {
+                    if pin_button(ui, cx.prefs.is_pinned(s.market_id, &i.symbol, buys), cx.prefs.pins_full()) {
                         let (price, qty) = if buys { (i.sell, i.demand) } else { (i.buy, i.stock) };
                         *action = Some(TileAction::Pin(Pin {
                             market_id: s.market_id,
@@ -6656,7 +6798,9 @@ fn database_tab(ui: &mut Ui, svc: &mut MarketService, st: &mut MarketUi, rt: &to
                             ("Newest market report", newest),
                         ],
                     );
-                    widgets::card_footer(ui, &format!("{} market reports stored this session, {} older than what was already known.", digits(s.market_snapshots), digits(s.stale_markets)), "");
+                    // A whole sentence: it wraps in a narrow card rather than ending in "…" (as card_footer's note does).
+                    let stored = format!("{} market reports stored this session, {} older than what was already known.", digits(s.market_snapshots), digits(s.stale_markets));
+                    widgets::card_bottom(ui, |ui| ui.add(egui::Label::new(role::SECONDARY.paragraph(stored)).wrap()));
                     widgets::block_gap(ui);
                     sources_explain(ui);
                 }
@@ -6786,7 +6930,7 @@ fn import_card(ui: &mut Ui, svc: &mut MarketService, st: &mut MarketUi, rt: &tok
             ui,
             "market-import-what",
             "What it downloads, and how long it takes",
-            "Spansh's daily dump of every station (services, landing pads and the last known market of each), about 4.5 GB, is streamed straight into the database: nothing else is saved, and the database grows to roughly 1 GB. It takes from a few minutes to half an hour, depending on your connection. The live feed keeps running meanwhile, and newer prices from it are never overwritten.",
+            "Spansh's daily dump of every station (services, landing pads and the last known market of each), about 4.5 GB, is streamed straight into the database: nothing else is saved, but the database grows by several GB: databases with the import and the live feed's price history have reached 6 to 7 GB, so leave room on the disk it's on. It takes from a few minutes to half an hour, depending on your connection. The live feed keeps running meanwhile, and newer prices from it are never overwritten.",
         );
         widgets::block_gap(ui);
         let running = svc.import().is_some_and(|j| j.running());
@@ -7201,11 +7345,11 @@ pub struct AlertRef {
 /// the best price in its range now, with its filters (prices up to 72 h old).
 fn alert_reference(gs: &GameState, db: &GalaxyDb, ctx: &egui::Context, st: &mut MarketUi) {
     let w = &st.new_watch;
-    let key = format!("{:?}", (w.commodity.trim().to_lowercase(), w.sell, w.max_ly.round() as i64, w.min_pad, w.carriers, w.min_qty, gs.location.system_address));
+    let key = alert_ref_key(w, gs);
     if st.alert_ref_key.as_deref() == Some(key.as_str()) || st.alert_ref.busy() {
         return;
     }
-    st.alert_ref_key = Some(key);
+    st.alert_ref_key = Some(key.clone());
     let (db, origin) = (db.clone(), gs.location.star_pos);
     let q = CommodityQuery {
         commodity: w.commodity.trim().to_string(),
@@ -7221,10 +7365,24 @@ fn alert_reference(gs: &GameState, db: &GalaxyDb, ctx: &egui::Context, st: &mut 
         sort: Sort::BestPrice,
     };
     st.alert_ref.run(ctx, move || {
-        let average = db.commodity_summary(&q.commodity, q.max_age_hours).map_err(|e| e.to_string())?.and_then(|s| s.average);
-        let best = db.search_commodity(&q).map_err(|e| e.to_string())?.into_iter().next();
-        Ok(AlertRef { average, best })
+        let found = (|| {
+            let average = db.commodity_summary(&q.commodity, q.max_age_hours).map_err(|e| e.to_string())?.and_then(|s| s.average);
+            let best = db.search_commodity(&q).map_err(|e| e.to_string())?.into_iter().next();
+            Ok(AlertRef { average, best })
+        })();
+        (key, found)
     });
+}
+
+/// What the new alert's reference prices depend on: its commodity, side, range, pad, carriers, quantity and the system.
+fn alert_ref_key(w: &PriceWatch, gs: &GameState) -> String {
+    format!("{:?}", (w.commodity.trim().to_lowercase(), w.sell, w.max_ly.round() as i64, w.min_pad, w.carriers, w.min_qty, gs.location.system_address))
+}
+
+/// The reference prices to show: only an answer asked for `key`, the rule as it stands. While a changed rule's prices
+/// load, the last answer belongs to another commodity or side, and a click on it would set a wrong price.
+fn alert_ref_current<'a>(last: Option<&'a (String, Result<AlertRef, String>)>, key: &str) -> Option<&'a AlertRef> {
+    last.filter(|(k, _)| k == key).and_then(|(_, r)| r.as_ref().ok())
 }
 
 /// The new alert's "Measure it against" field: its galactic average and the best price in its range now, each a
@@ -7325,7 +7483,7 @@ fn alerts_tab(ui: &mut Ui, gs: &GameState, svc: &MarketService, db: &GalaxyDb, s
             f.field("Include", "Fleet carriers' orders: their owners set the prices, and they move.", |ui| {
                 widgets::chip_toggle(ui, &mut w.carriers, "Fleet carriers");
             });
-            if let Some(Ok(r)) = reference.as_ref().filter(|_| known) {
+            if let Some(r) = alert_ref_current(reference.as_ref(), &alert_ref_key(w, gs)).filter(|_| known) {
                 f.field("Measure it against", "Click one to make it the alert's price.", |ui| set = alert_reference_buttons(ui, w, r));
             }
             f.action(|ui| {
@@ -7368,7 +7526,7 @@ fn alerts_tab(ui: &mut Ui, gs: &GameState, svc: &MarketService, db: &GalaxyDb, s
         table_card(ui, room, false, |ui, rows| {
             if watches.is_empty() {
                 ui.add_space(space::S12);
-                table_empty(ui, icon::BELL_RINGING, "No alerts yet", "Example: Tritium, a station pays at least 60,000 Cr, within 50 ly. Set one up in the card above.");
+                table_empty(ui, icon::BELL_RINGING, "No alerts yet", "Example: Tritium, a station pays at least 60,000\u{a0}Cr, within 50\u{a0}ly. Set one up in the card above.");
                 ui.add_space(space::S12);
             } else {
                 changed |= alerts_table(ui, svc, watches, rows);
@@ -7482,6 +7640,24 @@ mod tests {
         assert_eq!(cap_fact(150, 200, "nearest first", false), "");
         let tip = show_tip(200);
         assert!(tip.contains("first 200") && tip.contains("\"200+\"") && tip.contains("Show 100 more") && tip.contains("quick"), "{tip}");
+    }
+
+    /// Price alerts' "Measure it against" shows only prices found for the rule as it stands: while Painite's load, the
+    /// answer found for Tritium (or for the other side) isn't offered, so a click can't set another good's price.
+    #[test]
+    fn alert_reference_is_shown_only_for_its_own_rule() {
+        let gs = GameState::default();
+        let mut w = PriceWatch { commodity: "Tritium".into(), sell: true, ..Default::default() };
+        let tritium = alert_ref_key(&w, &gs);
+        let last = (tritium.clone(), Ok(AlertRef { average: Some(48_000), best: None }));
+        assert_eq!(alert_ref_current(Some(&last), &tritium).and_then(|r| r.average), Some(48_000));
+        w.commodity = "Painite".into();
+        assert!(alert_ref_current(Some(&last), &alert_ref_key(&w, &gs)).is_none(), "another commodity's prices");
+        w.commodity = "Tritium".into();
+        w.sell = false;
+        assert!(alert_ref_current(Some(&last), &alert_ref_key(&w, &gs)).is_none(), "the other side's prices");
+        let failed: (String, Result<AlertRef, String>) = (tritium.clone(), Err("locked".into()));
+        assert!(alert_ref_current(Some(&failed), &tritium).is_none());
     }
 
     /// A station's line in the Station tab's list keeps how old its prices are, however long its name and kind
@@ -7669,6 +7845,38 @@ mod tests {
         assert_eq!(homes_order(&homes, &away, by(3, false)), vec![2, 0, 1, 3]);
         assert_eq!(homes_order(&homes, &away, by(3, true)), vec![0, 2, 1, 3]);
         assert_eq!(homes_order(&homes, &away, by(0, false)), vec![0, 2, 3, 1]);
+        // By home station: a good whose station the database doesn't know comes last either way.
+        let at = |name: &str| nexus_galaxy::StationInfo {
+            market_id: 1,
+            name: name.into(),
+            station_type: None,
+            system: String::new(),
+            system_id64: None,
+            pos: None,
+            dist_ls: None,
+            max_pad: None,
+            is_carrier: false,
+            is_planetary: false,
+            is_odyssey_settlement: false,
+            services: Services::NONE,
+            material_trader: None,
+            tech_broker: None,
+            economy: None,
+            second_economy: None,
+            faction: None,
+            faction_state: None,
+            government: None,
+            allegiance: None,
+            carrier_docking_access: None,
+            updated_unix: 0,
+            market_updated_unix: 0,
+            commodity_count: 0,
+        };
+        let mut placed = homes.clone();
+        placed[0].station = Some(at("Zeta Port"));
+        placed[2].station = Some(at("Alpha Port"));
+        assert_eq!(homes_order(&placed, &away, by(1, false)), vec![2, 0, 1, 3]);
+        assert_eq!(homes_order(&placed, &away, by(1, true)), vec![0, 2, 1, 3]);
         // Retired goods aren't listed, as in the search field's count.
         assert!(home_listed(&homes[0]));
         assert!(!home_listed(&home("Galactic Travel Guide", "Salvage", None)));
@@ -7757,14 +7965,14 @@ mod tests {
         let last = 100 * D;
         let since = |s, selling| stood_words(s, selling, last);
         let changed = since(Stood::Since { since: 88 * D, before: 82 * D, previous: 50_000 }, false);
-        assert!(changed.starts_with("Price unchanged in every report from ") && changed.contains("to the latest") && changed.contains("(12d)"), "{changed}");
+        assert!(changed.starts_with("Price unchanged in every report from ") && changed.contains("to the latest") && changed.contains("(12\u{a0}d)"), "{changed}");
         assert!(changed.ends_with(&format!("had {}.", cr(50_000))), "{changed}");
         let wanted = since(Stood::Since { since: 95 * D, before: 90 * D, previous: 0 }, false);
         assert!(wanted.starts_with("Wanted at this price") && wanted.ends_with("had no buy order for it."), "{wanted}");
         let for_sale = since(Stood::Since { since: last, before: 90 * D, previous: 0 }, true);
         assert!(for_sale.starts_with("For sale since the latest report") && for_sale.ends_with("had none for sale."), "{for_sale}");
         let kept = since(Stood::AtLeast { since: 75 * D }, false);
-        assert!(kept.contains("(25d)") && kept.contains("can't see further back"), "{kept}");
+        assert!(kept.contains("(25\u{a0}d)") && kept.contains("can't see further back"), "{kept}");
         // One report on record (or one older than the history kept): nothing about how long.
         for one in [Stood::AtLeast { since: last }, Stood::AtLeast { since: last + 5 * D }] {
             assert!(since(one, false).starts_with("Only the latest report"), "{one:?}");
@@ -7893,6 +8101,87 @@ mod tests {
         assert!(!route_pins_full(&p, &r));
         pin_route(&mut p, &r);
         assert_eq!((p.pins.len(), route_unpinned(&p, &r)), (MAX_PINS, 0));
+    }
+
+    /// Abnormal prices scans again after a jump (its distances and radius are from where you are) and after a ship swap
+    /// (its order is for one hold).
+    #[test]
+    fn abnormal_prices_scan_again_after_a_jump_or_a_ship_swap() {
+        let p = MarketPrefs::default();
+        let here = abn_key(&p, 1, 100);
+        assert_eq!(here, abn_key(&p, 1, 100));
+        assert_ne!(here, abn_key(&p, 2, 100), "a jump");
+        assert_ne!(here, abn_key(&p, 1, 720), "another hold");
+    }
+
+    /// A pasted list past the trip's 8 goods: those that found no room are reported, not dropped without a word.
+    #[test]
+    fn a_full_trip_says_there_is_no_room() {
+        let mut trip = Vec::new();
+        for i in 0..finder::TRIP_GOODS {
+            assert!(trip_push(&mut trip, format!("good{i}"), format!("Good {i}")));
+        }
+        assert!(trip_push(&mut trip, "GOOD0".into(), "Good 0".into()), "on the list already");
+        assert!(!trip_push(&mut trip, "gold".into(), "Gold".into()));
+        assert_eq!(trip.len(), finder::TRIP_GOODS);
+    }
+
+    /// Sorting the Rare Goods page by Commodity, then opening a single commodity (no Commodity column): no sort, so the
+    /// line under the filters states the order again; the Rare Goods page keeps it.
+    #[test]
+    fn a_sort_by_a_column_not_drawn_is_no_sort() {
+        let by = TableSort { column: Some(HITS_COMMODITY), descending: false };
+        assert_eq!(drawn_sort(by, HITS_COMMODITY, false), TableSort::default());
+        assert_eq!(drawn_sort(by, HITS_COMMODITY, true), by);
+        let price = TableSort { column: Some(0), descending: true };
+        assert_eq!(drawn_sort(price, HITS_COMMODITY, false), price);
+    }
+
+    /// The price history's title counts changes, not the reports kept around them.
+    #[test]
+    fn price_history_counts_its_changes() {
+        let p = |ts: i64, buy: i64, sell: i64| PricePoint { ts_unix: ts, buy, sell };
+        // 100 → 120 → 90, each change with the report just before it.
+        let pts = [p(1, 100, 0), p(2, 100, 0), p(3, 120, 0), p(4, 120, 0), p(5, 90, 0)];
+        assert_eq!(price_changes(&pts), 2);
+        assert_eq!(price_changes(&pts[..1]), 0);
+    }
+
+    /// Services' sentences take the article the name is said with.
+    #[test]
+    fn a_service_takes_the_article_it_is_said_with() {
+        assert_eq!(with_article("Universal Cartographics"), "a Universal Cartographics");
+        assert_eq!(with_article("Interstellar Factors"), "an Interstellar Factors");
+        assert_eq!(with_article("Outfitting"), "an Outfitting");
+        assert_eq!(with_article("Shipyard"), "a Shipyard");
+    }
+
+    /// A trade run's first stop is a stop, not the route's start: Navigation reads a first waypoint of 0 jumps as where
+    /// the route starts (numbered 0, left out of the stops and the jumps). Two stops in one system share a waypoint.
+    #[test]
+    fn a_trade_run_follows_with_every_stop_a_destination() {
+        let place = |id: u64, system: &str| runplan::Place { market_id: id, station: format!("{system} Port {id}"), system: system.into(), pos: None, is_carrier: false, max_pad: Some('L'), updated_unix: 0 };
+        let stop = |id: u64, system: &str, leg: Option<f64>| runplan::Stop { place: place(id, system), buys: vec![("Gold".into(), 10, 9_000)], sells: Vec::new(), leg_ly: leg };
+        let plan = RunPlan { stops: vec![stop(1, "One", Some(30.0)), stop(2, "Two", None), stop(3, "Two", Some(0.0)), stop(4, "Three", Some(45.0))], ..Default::default() };
+        let route = run_route(&plan, 20.0);
+        assert_eq!(route.waypoints.iter().map(|w| w.system.as_str()).collect::<Vec<_>>(), ["One", "Two", "Three"]);
+        // 30 ly at 20 a jump: two; no position: one at least; 45 ly: three.
+        assert_eq!(route.waypoints.iter().map(|w| w.jumps).collect::<Vec<_>>(), [2, 1, 3]);
+    }
+
+    /// At 24 pins a row's pin says there's no room (a click did nothing, and nothing said why): full only for a pin
+    /// that would be added, and unpinning still works.
+    #[test]
+    fn a_full_pin_list_says_so() {
+        let mut p = MarketPrefs::default();
+        for id in 0..MAX_PINS as u64 {
+            assert!(!p.pins_full());
+            p.toggle_pin(Pin { market_id: 100 + id, symbol: "silver".into(), ..Default::default() });
+        }
+        assert!(p.pins_full());
+        assert!(pins_full_tip().contains("24 pins at most"), "{}", pins_full_tip());
+        p.toggle_pin(Pin { market_id: 100, symbol: "silver".into(), ..Default::default() });
+        assert!(!p.pins_full(), "unpinning makes room");
     }
 
     /// Trade routes' cargo space follows the ship's hold until the commander sets one; older settings have none.
