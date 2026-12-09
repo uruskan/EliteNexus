@@ -2425,7 +2425,7 @@ impl NexusApp {
                 route: self.nav.route_of(model.active.as_deref()).filter(|p| !p.complete()),
                 pins: &self.settings.market.pins,
                 mining: &self.settings.mining,
-                auto_copy: self.settings.auto_copy_next_system,
+                copied: self.nav.copied.as_deref().filter(|_| self.settings.auto_copy_next_system),
                 high_value: self.settings.high_value_threshold,
                 now: nexus_journal::Timestamp::now().0,
                 compass: self.compass.view.as_ref(),

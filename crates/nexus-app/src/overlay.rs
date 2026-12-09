@@ -554,8 +554,9 @@ pub struct Sources<'a> {
     pub route: Option<&'a PlannedRoute>,
     pub pins: &'a [Pin],
     pub mining: &'a MiningPrefs,
-    /// The next system is copied to the clipboard after each jump.
-    pub auto_copy: bool,
+    /// The system Copy next system put on the clipboard after the last jump (None with the switch off): the island says
+    /// "on your clipboard" only for that one.
+    pub copied: Option<&'a str>,
     /// A body worth at least this (mapped) makes an arrival worth opening the island for.
     pub high_value: i64,
     /// Unix seconds.
@@ -573,7 +574,7 @@ impl Inputs {
             jump: read_jump(gs, src),
             arrival: read_arrival(gs, src.high_value),
             approach: read_approach(gs, &context, src.mining, here),
-            sampling: read_sampling(gs, here),
+            sampling: read_sampling(gs, &context, here),
             mining: read_mining(gs, src.mining),
             trade: read_trade(gs, src),
             pinned: src.pins.iter().find(|p| !p.system.is_empty() && !p.system.eq_ignore_ascii_case(&gs.location.system)).map(|p| Pinned {
@@ -668,7 +669,7 @@ fn read_jump(gs: &GameState, src: &Sources<'_>) -> Option<Jump> {
         ahead = ahead_of(&planned, shown);
     }
     Some(Jump {
-        on_clipboard: src.auto_copy && next.is_some_and(|(s, _)| s.eq_ignore_ascii_case(&system)),
+        on_clipboard: src.copied.is_some_and(|c| c.eq_ignore_ascii_case(&system)) && next.is_some_and(|(s, _)| s.eq_ignore_ascii_case(&system)),
         jumps_left: (jumps > 0).then_some(jumps).or_else(|| fsd.and_then(|t| t.remaining_jumps)),
         neutron_in,
         system,
@@ -822,9 +823,13 @@ fn landing_target(gs: &GameState, prefs: &MiningPrefs, body_id: Option<u32>, h: 
     gs.mining.sites.values().filter(|s| on_body(s.key.system_address, s.key.body_id)).filter_map(|s| s.landings.last().map(|p| (s.last, *p))).max_by_key(|(t, _)| t.0).map(|(_, p)| at("Your last landing here".into(), p))
 }
 
-fn read_sampling(gs: &GameState, here: Option<Here>) -> Option<Sampling> {
+fn read_sampling(gs: &GameState, c: &Context, here: Option<Here>) -> Option<Sampling> {
     let cur = gs.exobio.current.as_ref()?;
     let range = cur.colony_range_m;
+    // The samples are latitudes and longitudes on their own body: on another (the species left unfinished on A 1,
+    // landed on A 2) they measure nothing, so the count shows without distances or the dial.
+    let elsewhere = cur.system_address != gs.location.system_address || c.body.as_ref().is_some_and(|b| b.id.map_or(b.name != cur.body_name, |id| id != cur.body_id));
+    let here = here.filter(|_| !elsewhere);
     let near = here.filter(|_| !cur.points.is_empty()).and_then(|h| cur.nearest_sample_m(h.pos, h.radius_m).map(|d| (h, d)));
     let dial = near.map(|(h, _)| {
         let r = f64::from(range.unwrap_or(100));
@@ -995,6 +1000,8 @@ const OPEN_CALL: f64 = 5.0;
 const OPEN_LIST: f64 = 8.0;
 /// It opens by itself at most once every this many seconds.
 const OPEN_GAP: f64 = 2.0;
+/// An alert held while a cockpit panel or the station's menus are open is dropped once it has waited this long.
+const HELD_AT_MOST: f64 = 45.0;
 /// Within this of a deposit, you've reached it.
 const AT_DEPOSIT_M: u32 = 150;
 
@@ -1007,8 +1014,8 @@ pub struct Rhythm {
     open: Option<(Moment, f64, f64)>,
     /// When it last opened by itself.
     last_open: Option<f64>,
-    /// Alerts waiting their turn, oldest first.
-    queue: VecDeque<Alert>,
+    /// Alerts waiting their turn, oldest first, with when the island first saw them waiting (its clock).
+    queue: VecDeque<(Alert, Option<f64>)>,
     /// The alert showing, until then.
     showing: Option<(Alert, f64)>,
 }
@@ -1029,6 +1036,9 @@ struct Seen {
     listed: Option<u64>,
     /// The surface compass's last call.
     call: Option<nexus_model::compass::call::Kind>,
+    /// The first look has been taken: what was already so then (the system you're in, the station you're docked at,
+    /// a sample under way, when Elite Nexus starts or the overlay is switched on) opens nothing.
+    primed: bool,
 }
 
 /// Alerts the island opens for (and XSOverlay shows): the important ones, except sampling progress (the Sampling
@@ -1048,7 +1058,7 @@ impl Rhythm {
             if self.queue.len() >= 3 {
                 self.queue.pop_front();
             }
-            self.queue.push_back(a.clone());
+            self.queue.push_back((a.clone(), None));
         }
     }
 
@@ -1069,14 +1079,22 @@ impl Rhythm {
         if self.showing.as_ref().is_some_and(|(_, until)| t >= *until) {
             self.showing = None;
         }
+        for (_, at) in self.queue.iter_mut() {
+            at.get_or_insert(t);
+        }
         if c.danger {
-            self.queue.retain(|a| a.priority == Priority::Critical);
+            self.queue.retain(|(a, _)| a.priority == Priority::Critical);
         }
         // A cockpit panel keeps the island small: alerts wait for it to close rather than run out unseen (docking is
         // usually requested from the left panel, so its answer comes while that panel is open).
         let held = c.in_panel() && !c.danger;
+        // But not for minutes (trading in the station's menus): what waited longer than that is old news when the panel
+        // closes, except a critical alert and the docking answer the hold is for.
+        if !held {
+            self.queue.retain(|(a, at)| at.is_none_or(|at| t - at < HELD_AT_MOST) || a.priority == Priority::Critical || a.topics().any(|tp| tp == nexus_model::Topic::Docking));
+        }
         let may_open = self.last_open.is_none_or(|l| t - l >= OPEN_GAP);
-        if self.showing.is_none() && may_open && !held && let Some(a) = self.queue.pop_front() {
+        if self.showing.is_none() && may_open && !held && let Some((a, _)) = self.queue.pop_front() {
             self.showing = Some((a, t + OPEN_ALERT));
             self.last_open = Some(t);
         }
@@ -1120,6 +1138,8 @@ impl Rhythm {
     /// for another moment would open the island on something else.
     fn watch(&mut self, i: &Inputs, shown: Option<Moment>, t: f64) {
         let c = &i.context;
+        let first = !std::mem::replace(&mut self.seen.primed, true);
+        let mut listed_now = false;
         let mut open: Option<(Moment, f64)> = None;
         let mut offer = |moment: Moment, secs: f64| {
             let take = shown == Some(moment);
@@ -1142,6 +1162,7 @@ impl Rhythm {
             && offer(Moment::Arrival, OPEN_LIST)
         {
             self.seen.listed = Some(a.system_address);
+            listed_now = true;
         }
         match &i.sampling {
             Some(s) => {
@@ -1204,6 +1225,10 @@ impl Rhythm {
             offer(Moment::Trade, OPEN_TRADE);
         }
         self.seen.activity = Some(c.activity);
+        // The first look only takes note, except the list of planets worth mapping (shown once the system is complete).
+        if first && !listed_now {
+            open = None;
+        }
         if let Some((moment, secs)) = open {
             // At most one opening every OPEN_GAP seconds: one that comes sooner opens when the gap is over.
             let from = self.last_open.map_or(t, |l| t.max(l + OPEN_GAP));
@@ -2122,7 +2147,7 @@ mod tests {
         gs.location.star_pos = Some([0.0, 0.0, 0.0]);
         gs.nav_route = vec![hop("Leesti", 1, 0.0, "K"), hop("Uszaa", 2, 14.0, "K"), hop("Orrere", 3, 23.0, "T"), hop("Diso", 4, 30.0, "DA"), hop("Lave", 5, 40.0, "G")];
         let mining = MiningPrefs::default();
-        let src = Sources { route: None, pins: &[], mining: &mining, auto_copy: false, high_value: 1_000_000, now: 0, compass: None };
+        let src = Sources { route: None, pins: &[], mining: &mining, copied: None, high_value: 1_000_000, now: 0, compass: None };
         let j = read_jump(&gs, &src).expect("a route");
         assert_eq!(j.ahead.iter().map(|s| s.system.as_str()).collect::<Vec<_>>(), ["Orrere", "Diso"], "two after the next one");
         let card = jump_card(&j, &ctx(Activity::ChargingJump));
@@ -2213,6 +2238,7 @@ mod tests {
             complete: false,
         };
         let mut i = Inputs { context: ctx(Activity::Supercruise), arrival: Some(arrival), ..Inputs::default() };
+        prime(&mut r, &i);
         let v = r.view(&i, false, 10.0);
         assert_eq!((v.moment, v.size, v.next_change), (Some(Moment::Arrival), Size::Expanded, Some(15.0)));
         assert_eq!(r.view(&i, false, 14.9).size, Size::Expanded);
@@ -2259,6 +2285,7 @@ mod tests {
     fn sampling_says_how_far_and_opens_on_a_sample_and_when_far_enough() {
         let mut r = Rhythm::default();
         let mut i = Inputs { context: ctx(Activity::OnFootPlanet), sampling: Some(sampling(2, 52)), ..Inputs::default() };
+        prime(&mut r, &i);
         let v = r.view(&i, false, 0.0);
         assert_eq!(v.size, Size::Expanded, "a sample was taken");
         assert_eq!(r.view(&i, false, 3.0).size, Size::Compact);
@@ -2311,6 +2338,9 @@ mod tests {
         let mut r = Rhythm::default();
         let docked = Docked { station: "Jameson Memorial".into(), system: "Shinrarta Dezhra".into(), market_id: 9, exobio: 87_200_000, carto: 14_600_000, orders: Vec::new() };
         let i = Inputs { context: ctx(Activity::Docked), docked: Some(docked), ..Inputs::default() };
+        // Docked already when Elite Nexus starts (or the overlay is switched on): that's no moment, nothing opens.
+        assert_eq!(Rhythm::default().view(&i, false, 0.0).size, Size::Compact);
+        prime(&mut r, &i);
         assert_eq!(r.view(&i, false, 0.0).size, Size::Expanded);
         let v = r.view(&i, false, 6.0);
         assert_eq!((v.size, compact_words(&v)), (Size::Compact, ("Sell here".into(), "101.8 M".into())));
@@ -2416,6 +2446,61 @@ mod tests {
         assert_eq!(r.view(&i, false, 2.0).moment, Some(Moment::Trade), "no body known: the order");
     }
 
+    /// A species left unfinished on A 1, landed on A 2: the samples' positions are on another body, so no distance, "far
+    /// enough" or dial comes from them; the count still shows. Back on A 1 they do.
+    #[test]
+    fn samples_on_another_body_measure_nothing() {
+        use nexus_model::exobio::{SampleInProgress, SamplePoint};
+        let mut gs = GameState::default();
+        gs.location.system_address = 7;
+        gs.exobio.current = Some(SampleInProgress {
+            genus: "Bacterium".into(),
+            species: "Bacterium Aurasus".into(),
+            species_symbol: String::new(),
+            variant: None,
+            system_address: 7,
+            body_id: 1,
+            body_name: "Sys A 1".into(),
+            points: vec![SamplePoint { lat: 10.0, lon: 20.0, ts: nexus_journal::Timestamp(0) }],
+            stage: 1,
+            started: nexus_journal::Timestamp(0),
+            colony_range_m: Some(500),
+            value: Some(1_000_000),
+        });
+        let here = Some(Here { pos: (10.0, 20.1), radius_m: 1_000_000.0, heading: 0.0 });
+        let on = |name: &str, id: u32| Context { body: Some(nexus_model::context::BodyRef { name: name.into(), id: Some(id), system_address: 7 }), ..Context::default() };
+        let other = read_sampling(&gs, &on("Sys A 2", 2), here).expect("the sample in progress");
+        assert_eq!((other.stage, other.nearest_m, other.far_enough, other.dial.is_some()), (1, None, None, false));
+        let same = read_sampling(&gs, &on("Sys A 1", 1), here).expect("the sample in progress");
+        assert!(same.nearest_m.is_some() && same.far_enough.is_some() && same.dial.is_some());
+    }
+
+    /// The island's first look, in the same place with nothing going on: what comes after it is a moment.
+    fn prime(r: &mut Rhythm, i: &Inputs) {
+        r.view(&Inputs { context: i.context.clone(), ..Inputs::default() }, false, -10.0);
+    }
+
+    /// Alerts held while the station's menus are open come out when the menus close only while still recent; the
+    /// docking answer, which the hold is for, always does.
+    #[test]
+    fn alerts_held_for_minutes_are_dropped_but_the_docking_answer() {
+        use nexus_journal::Timestamp;
+        let mut r = Rhythm::default();
+        let mut i = Inputs { context: ctx(Activity::Docked), ..Inputs::default() };
+        i.context.focus = GuiFocus::StationServices;
+        prime(&mut r, &i);
+        r.alert(&Alert::new(Timestamp(0), AlertKind::Trade, Priority::High, "Price alert").detail("Gold 9,000 Cr"));
+        r.alert(&Alert::new(Timestamp(0), AlertKind::Navigation, Priority::Normal, "Docking granted").about(nexus_model::Topic::Docking).detail("Pad 4"));
+        assert_ne!(r.view(&i, false, 0.0).size, Size::Expanded, "held while the menus are open");
+        assert_ne!(r.view(&i, false, 300.0).size, Size::Expanded);
+        // The menus close five minutes later: the price alert is old news, the docking answer still shows.
+        i.context.focus = GuiFocus::None;
+        let v = r.view(&i, false, 301.0);
+        assert_eq!(v.moment, Some(Moment::Alert));
+        assert_eq!(v.expanded.as_ref().and_then(|e| e.rows.first()).map(|row| matches!(row, Row::Header { top, .. } if top.text == "Docking granted")), Some(true), "{v:?}");
+        assert!(r.queue.is_empty(), "the price alert was dropped");
+    }
+
     /// Feeds journal lines and companion files to a model, as the app does.
     fn model_from(lines: &[&str], route: Option<&str>) -> nexus_model::Model {
         use nexus_journal::companion::{Companion, CompanionKind};
@@ -2460,7 +2545,7 @@ mod tests {
         let gs = m.active().expect("a commander");
         let mining = MiningPrefs::default();
         fn src<'a>(route: Option<&'a PlannedRoute>, mining: &'a MiningPrefs) -> Sources<'a> {
-            Sources { route, pins: &[], mining, auto_copy: false, high_value: 1_000_000, now: 0, compass: None }
+            Sources { route, pins: &[], mining, copied: None, high_value: 1_000_000, now: 0, compass: None }
         }
         let names = |j: &Jump| j.ahead.iter().map(|s| s.system.clone()).collect::<Vec<_>>();
         let j = read_jump(gs, &src(None, &mining)).expect("a jump");
@@ -2743,6 +2828,7 @@ mod tests {
         let mut r = Rhythm::default();
         let docked = Docked { station: "A".into(), system: "S".into(), market_id: 1, exobio: 1, carto: 0, orders: Vec::new() };
         let mut i = Inputs { context: ctx(Activity::Docked), docked: Some(docked), ..Inputs::default() };
+        prime(&mut r, &i);
         assert_eq!(r.view(&i, false, 0.0).size, Size::Expanded);
         // A sample right after docking can't happen, but any second trigger within two seconds waits its turn.
         i.context.activity = Activity::OnFootPlanet;
@@ -2826,9 +2912,13 @@ mod tests {
         gs.location.star_pos = Some([0.0, 0.0, 0.0]);
         gs.nav_route = vec![hop("Leesti", 1, 0.0), hop("Uszaa", 2, 14.2), hop("Orrere", 3, 23.44)];
         let mining = MiningPrefs::default();
-        let src = Sources { route: None, pins: &[], mining: &mining, auto_copy: true, high_value: 1_000_000, now: 0, compass: None };
+        let src = Sources { route: None, pins: &[], mining: &mining, copied: Some("Uszaa"), high_value: 1_000_000, now: 0, compass: None };
         let j = read_jump(&gs, &src).expect("a route");
         assert_eq!((j.system.as_str(), j.jumps_left), ("Uszaa", Some(2)));
+        // "On your clipboard" only when that system really was copied.
+        assert!(j.on_clipboard);
+        assert!(!read_jump(&gs, &Sources { copied: None, ..src }).expect("a route").on_clipboard);
+        assert!(!read_jump(&gs, &Sources { copied: Some("Orrere"), ..src }).expect("a route").on_clipboard);
         assert_eq!(j.destination, Some(Destination { system: "Orrere".into(), tenths_ly: Some(234) }), "straight-line distance from here");
         let mut r = Rhythm::default();
         let mut i = Inputs { context: ctx(Activity::Supercruise), jump: Some(j.clone()), ..Inputs::default() };
@@ -2865,6 +2955,7 @@ mod tests {
         let mut r = Rhythm::default();
         let low = crate::compass::demo("compass-low").expect("demo");
         let mut i = Inputs { context: ctx(Activity::NearBody), compass: Some(low.clone()), ..Inputs::default() };
+        prime(&mut r, &i);
         let v = r.view(&i, false, 0.0);
         assert_eq!((v.moment, v.size), (Some(Moment::Compass), Size::Expanded));
         assert_eq!(compact_words(&v), ("Ease right 8°".into(), "12.6 km 0:41".into()));

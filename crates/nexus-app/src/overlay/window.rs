@@ -234,7 +234,7 @@ struct Key {
     pins: u64,
     route: u64,
     deposits: usize,
-    auto_copy: bool,
+    copied: u64,
     high_value: i64,
     /// The clock, while a countdown shows.
     clock: Option<i64>,
@@ -252,7 +252,7 @@ impl Key {
             // can have thousands).
             route: hash(src.route.map(|r| (r.remaining().len(), r.waypoints.len(), r.remaining().iter().take(3).map(|w| w.system.as_str()).collect::<Vec<_>>(), r.waypoints.last().map(|w| w.system.as_str())))),
             deposits: src.mining.deposits.len(),
-            auto_copy: src.auto_copy,
+            copied: hash(src.copied),
             high_value: src.high_value,
             clock: ticking.then_some(src.now),
             compass: hash(src.compass),
