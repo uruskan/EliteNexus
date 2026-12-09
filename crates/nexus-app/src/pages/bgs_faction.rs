@@ -101,7 +101,11 @@ impl View {
 /// selected; `faction-day1`: the day the faction was followed, nothing kept yet; `faction-small`: a faction in three
 /// systems; `faction-first`: nothing followed, the squadron's faction offered. `faction-map`: the tab as its map,
 /// two rivals tracked; `faction-map-war`: the map closed in on a system at war; `faction-map-day1`: the map on the
-/// day the faction was followed; `faction-map-small`: the map of the faction in three systems. Returns whether `name` is one of them.
+/// day the faction was followed; `faction-map-small`: the map of the faction in three systems. `faction-crowd`: a
+/// faction in 178 systems a day or two after it was followed, history kept but no change known over one tick, eight
+/// conflicts close together (`faction-crowd-7d`: over seven ticks, where some changes are known; `faction-map-crowd`:
+/// its map). `faction-strip`: the 316 systems with one whose change isn't known selected, in the strip under the plot.
+/// Returns whether `name` is one of them.
 pub fn open_tab(ctx: &egui::Context, name: &str) -> bool {
     let big = Shot { kind: Some(Kind::Big), load: true, now: sample::NOW, here: "Novana", faction: Some("CHIMERA"), ticks: 1, span: Span::Look, squadron: None, scroll: 0, map: false, rivals: &[] };
     let mut view = View::default();
@@ -115,6 +119,11 @@ pub fn open_tab(ctx: &egui::Context, name: &str) -> bool {
             view.selected = sample::sample(Kind::Big).0.systems.iter().find(|s| s.name == "Shivis").map(|s| s.id64);
             big
         }
+        "faction-strip" => {
+            // A system whose change isn't known, selected: its dot is in the strip under the plot.
+            view.selected = sample::sample(Kind::Big).0.systems.iter().find(|s| s.mine("CHIMERA").is_some_and(|f| f.change(1).is_none())).map(|s| s.id64);
+            big
+        }
         "faction-day1" => Shot { kind: Some(Kind::DayOne), ..big },
         "faction-small" => Shot { kind: Some(Kind::Small), here: "Aldera", faction: Some("Kestrel Concord"), ..big },
         "faction-first" => Shot { kind: None, load: false, faction: None, squadron: Some("CHIMERA"), ..big },
@@ -126,6 +135,9 @@ pub fn open_tab(ctx: &egui::Context, name: &str) -> bool {
         }
         "faction-map-day1" => Shot { kind: Some(Kind::DayOne), map: true, ..big },
         "faction-map-small" => Shot { kind: Some(Kind::Small), here: "Aldera", faction: Some("Kestrel Concord"), map: true, ..big },
+        "faction-crowd" => Shot { kind: Some(Kind::Crowd), span: Span::One, ..big },
+        "faction-crowd-7d" => Shot { kind: Some(Kind::Crowd), span: Span::Seven, ..big },
+        "faction-map-crowd" => Shot { kind: Some(Kind::Crowd), span: Span::One, map: true, ..big },
         _ => return false,
     };
     view.shot = Some(shot);
@@ -254,7 +266,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut BgsPrefs, watch: &mut FactionW
     hero(ui, &b, st, &mut view, &cx);
     widgets::page_gap(ui);
     widgets::cards_weighted(ui, &[1.8, 1.0], &[520.0, 300.0], |c| {
-        c.add(|ui| stories(ui, &b, st, &mut view, &mut action));
+        c.add(|ui| stories(ui, &b, st, &mut view, cx.now, &mut action));
         c.add(|ui| {
             system_card(ui, &b, st, &mut view, &cx, &mut action);
             if !b.go_first.is_empty() {
@@ -300,29 +312,38 @@ fn hero(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, cx: &Cx) {
         hero_words(&mut left, b, st, view, cx);
         let used = left.min_rect();
         let chart = if wide {
-            let r = Rect::from_min_max(Pos2::new(origin.x + left_w + space::S32, origin.y), Pos2::new(origin.x + avail, used.bottom().max(origin.y + 380.0)));
+            // As tall as the words beside it, and in a very wide window taller: a chart 1,600 wide and 380 high is a
+            // strip its dots line up in. A third of its width, up to half of what the window shows of the page.
+            let tall = chart_height(avail - left_w - space::S32, ui.clip_rect().height());
+            let r = Rect::from_min_max(Pos2::new(origin.x + left_w + space::S32, origin.y), Pos2::new(origin.x + avail, used.bottom().max(origin.y + tall)));
             ui.advance_cursor_after_rect(Rect::from_min_max(origin, r.max));
             r
         } else {
             ui.advance_cursor_after_rect(used);
             ui.add_space(space::S20);
-            ui.allocate_space(Vec2::new(avail, 340.0)).1
+            // Under the words in a narrow card: room for the plot and, on mixed days, the strip under it.
+            ui.allocate_space(Vec2::new(avail, 400.0)).1
         };
+        // Named whenever a name fits: where to go first and the conflicts (after the selected system and where you
+        // are). Named where there is room: where the pushing faction rose, and the biggest moves.
         let mut named: Vec<usize> = b.go_first.iter().map(|s| s.row).collect();
         named.extend(b.conflicts.iter().copied());
-        named.extend(cx.here);
         let pushing = b.pushes.first().map(|p| (p.faction, p.at.iter().map(|a| a.row).collect::<Vec<usize>>()));
-        if let Some((_, rows)) = &pushing {
-            named.extend(rows.iter().take(5).copied());
-        }
-        named.extend(b.rose.iter().take(2).copied());
-        named.extend(b.fell.iter().take(2).copied());
-        let marks = field::Marks { here: cx.here, selected: cx.selected, pushing, named, now: cx.now };
+        let mut more: Vec<usize> = pushing.as_ref().map(|(_, rows)| rows.iter().take(5).copied().collect()).unwrap_or_default();
+        more.extend(b.rose.iter().take(2).copied());
+        more.extend(b.fell.iter().take(2).copied());
+        let marks = field::Marks { here: cx.here, selected: cx.selected, pushing, named, more, now: cx.now };
         if let Some(i) = field::field(ui, chart, b, &marks).clicked {
             let id = b.rows[i].sys.id64;
             view.selected = if view.selected == Some(id) { None } else { Some(id) };
         }
     });
+}
+
+/// The briefing chart's least height beside the words, from its width and the height the window shows of the page:
+/// 380 pt, and for a chart wider than about 1,050 pt a third of its width, up to half the visible page.
+fn chart_height(width: f32, page: f32) -> f32 {
+    (width * 0.36).clamp(380.0, (page * 0.5).max(380.0))
 }
 
 fn hero_words(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, cx: &Cx) {
@@ -341,7 +362,9 @@ fn hero_words(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, cx: &C
         let thin = b.close.iter().filter(|i| b.rows[**i].lead > 0.0).count();
         figure(ui, &b.rows.len().to_string(), "Systems", pal::TEXT, "");
         figure(ui, &b.led.to_string(), "You lead", pal::TEXT, "Systems where its influence is the highest");
-        figure(ui, &wars.to_string(), if wars == 1 { "Conflict" } else { "Conflicts" }, if wars > 0 { pal::BAD_TEXT } else { pal::DIM }, "Wars, civil wars and elections running now");
+        // The same count as the Conflicts card lists: running and declared, as each system's last report has them.
+        let conflicts = b.conflicts.len();
+        figure(ui, &conflicts.to_string(), if conflicts == 1 { "Conflict" } else { "Conflicts" }, if wars > 0 { pal::BAD_TEXT } else if conflicts > 0 { pal::WARN } else { pal::DIM }, &conflicts_tip(b, wars));
         figure(ui, &thin.to_string(), "Thin leads", if thin > 0 { pal::WARN } else { pal::DIM }, "Leads within five points of the strongest other faction");
     });
     ui.add_space(space::S24);
@@ -376,6 +399,23 @@ fn hero_words(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, cx: &C
     widgets::footnote(ui, &source);
 }
 
+/// What the Conflicts figure counts: how many run and how many are only declared, and that each is as old as its
+/// system's last report.
+fn conflicts_tip(b: &Brief, wars: usize) -> String {
+    let declared = b.conflicts.len() - wars;
+    let old = b.conflicts.iter().filter(|i| !b.rows[**i].reported).count();
+    let mut s = match (wars, declared) {
+        (0, 0) => "No war, civil war or election is running or declared in any system\u{2019}s last report.".to_string(),
+        (w, 0) => format!("Wars, civil wars and elections: {w} running, as each system\u{2019}s last report has it."),
+        (0, d) => format!("Wars, civil wars and elections: {d} declared and not begun, as each system\u{2019}s last report has it."),
+        (w, d) => format!("Wars, civil wars and elections: {w} running and {d} declared, as each system\u{2019}s last report has it."),
+    };
+    if old > 0 {
+        s += &format!(" {old} of them {} from a report older than the last tick: the Conflicts card says how old.", if old == 1 { "is" } else { "are" });
+    }
+    s
+}
+
 /// One of the top card's figures: the number, and what it counts under it.
 fn figure(ui: &mut Ui, value: &str, caption: &str, ink: Color32, tip: &str) {
     let r = ui
@@ -393,7 +433,7 @@ fn figure(ui: &mut Ui, value: &str, caption: &str, ink: Color32, tip: &str) {
 // ---------------------------------------------------------------------------------------------
 // The left column: what needs you
 
-fn stories(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, action: &mut Option<Action>) {
+fn stories(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, now: i64, action: &mut Option<Action>) {
     let mut any = false;
     let gap = |ui: &mut Ui, any: &mut bool| {
         if *any {
@@ -407,7 +447,7 @@ fn stories(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, action: &
     }
     if !b.conflicts.is_empty() {
         gap(ui, &mut any);
-        conflicts_card(ui, b, view, action);
+        conflicts_card(ui, b, view, now, action);
     }
     view.scroll_here(ui, 1);
     if !b.has_history {
@@ -572,7 +612,7 @@ fn day_order(c: &FactionConflict) -> Vec<bool> {
     seq
 }
 
-fn conflicts_card(ui: &mut Ui, b: &Brief, view: &mut View, action: &mut Option<Action>) {
+fn conflicts_card(ui: &mut Ui, b: &Brief, view: &mut View, now: i64, action: &mut Option<Action>) {
     widgets::panel(ui, if b.conflicts.len() == 1 { "Conflict" } else { "Conflicts" }, "First to four days of seven. In a war only fighting counts; an election is won with missions, trade and data.", |_| {}, |ui| {
         for (n, &i) in b.conflicts.iter().enumerate() {
             if n > 0 {
@@ -582,12 +622,17 @@ fn conflicts_card(ui: &mut Ui, b: &Brief, view: &mut View, action: &mut Option<A
             }
             let r = &b.rows[i];
             let Some(c) = r.conflict else { continue };
-            conflict(ui, r, c, view, action);
+            conflict(ui, r, c, view, now, action);
         }
     });
 }
 
-fn conflict(ui: &mut Ui, r: &Row, c: &FactionConflict, view: &mut View, action: &mut Option<Action>) {
+/// How old a conflict's report is, in the words its card shows: "reported 3 h ago", "reported 3 days ago".
+fn reported_words(r: &Row, now: i64) -> String {
+    format!("reported {}{}", ago(now - r.sys.updated_unix), if r.sys.own_report { " by your journal" } else { "" })
+}
+
+fn conflict(ui: &mut Ui, r: &Row, c: &FactionConflict, view: &mut View, now: i64, action: &mut Option<Action>) {
     let active = c.status == ConflictStatus::Active;
     let word = kind_word(c);
     ui.horizontal(|ui| {
@@ -614,6 +659,9 @@ fn conflict(ui: &mut Ui, r: &Row, c: &FactionConflict, view: &mut View, action: 
                     if r.sys.distance_ly > 0.0 {
                         ui.label(role::SECONDARY.tabular().text(format!("{:.1} ly", r.sys.distance_ly)));
                     }
+                    // How old this is: a conflict is what the system's last report said, and a faction in many
+                    // systems has reports days old.
+                    ui.label(role::SECONDARY.with_color(if r.reported { pal::DIM } else { pal::WARN }).text(format!("\u{00b7} {}", reported_words(r, now)))).on_hover_text(if r.reported { "Reported since the last tick" } else { "Not reported since the last tick: this is the conflict as that report had it. It may have moved on, or ended." });
                 });
                 ui.add_space(space::S8);
                 ui.horizontal_wrapped(|ui| {
@@ -631,6 +679,10 @@ fn conflict(ui: &mut Ui, r: &Row, c: &FactionConflict, view: &mut View, action: 
                 };
                 ui.add_space(space::S4);
                 ui.add(Label::new(role::BODY.paragraph(line)).wrap());
+                if !r.reported && active {
+                    ui.add_space(space::S4);
+                    ui.add(Label::new(role::SECONDARY.with_color(pal::WARN).paragraph("That is the score in the last report. A tick has passed since, so a day may have been decided that this PC hasn\u{2019}t heard of.")).wrap());
+                }
                 let stakes = match (c.my_stake.as_deref().filter(|s| !s.is_empty()), c.their_stake.as_deref().filter(|s| !s.is_empty())) {
                     (Some(m), Some(t)) => format!("At stake: you lose {m}, they lose {t}."),
                     (Some(m), None) => format!("At stake: you lose {m}."),
@@ -1269,9 +1321,8 @@ fn map_card(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, cx: &Cx,
         let top = ui.cursor().min.y;
         title_row(ui, b, st, view);
         ui.add_space(space::S4);
-        let wars = b.conflicts.iter().filter(|i| b.rows[**i].at_war()).count();
         let thin = b.close.iter().filter(|i| b.rows[**i].lead > 0.0).count();
-        ui.add(Label::new(role::SECONDARY.paragraph(format!("{}, you lead {} \u{00b7} {} \u{00b7} {}", count(b.rows.len(), "system"), b.led, count(wars, "conflict"), count(thin, "thin lead")))).wrap());
+        ui.add(Label::new(role::SECONDARY.paragraph(format!("{}, you lead {} \u{00b7} {} \u{00b7} {}", count(b.rows.len(), "system"), b.led, count(b.conflicts.len(), "conflict"), count(thin, "thin lead")))).wrap());
         ui.add_space(space::S12);
 
         // The rivals drawn: the first two tracked that are in any of these systems, or else the faction pushing hardest.
@@ -1497,9 +1548,35 @@ mod tests {
     }
 
     #[test]
+    fn a_wide_window_gives_the_chart_height() {
+        // 1600x1000: the chart is about 750 wide and stays 380 high. A tester's 2500x1360: about 1,600 wide, and
+        // taller than a third of that would be a strip; never more than half of what the window shows.
+        assert_eq!(chart_height(750.0, 900.0), 380.0);
+        assert!((chart_height(1600.0, 1280.0) - 576.0).abs() < 0.5);
+        assert_eq!(chart_height(1600.0, 900.0), 450.0);
+        assert_eq!(chart_height(2400.0, 600.0), 380.0, "a low window never takes it under 380");
+    }
+
+    /// The Conflicts figure counts what the Conflicts card lists, running and declared, and says how many are old.
+    #[test]
+    fn the_conflicts_figure_agrees_with_its_card() {
+        let (o, _) = sample::sample(Kind::Crowd);
+        let b = Brief::new(&o, 1, &[]);
+        let wars = b.conflicts.iter().filter(|i| b.rows[**i].at_war()).count();
+        assert_eq!((b.conflicts.len(), wars), (8, 7));
+        let tip = conflicts_tip(&b, wars);
+        assert!(tip.contains("7 running and 1 declared"), "{tip}");
+        assert!(tip.contains("3 of them are from a report older than the last tick"), "{tip}");
+        let taka = b.rows.iter().find(|r| r.sys.name == "Taka").expect("Taka");
+        assert_eq!(reported_words(taka, sample::NOW), "reported 3 days ago");
+        let novana = b.rows.iter().find(|r| r.sys.name == "Novana").expect("Novana");
+        assert_eq!(reported_words(novana, sample::NOW), "reported 12 min ago by your journal");
+    }
+
+    #[test]
     fn every_screenshot_tab_has_a_sample() {
         let ctx = egui::Context::default();
-        for name in ["faction", "faction-more", "faction-table", "faction-since", "faction-7d", "faction-war", "faction-day1", "faction-small", "faction-first", "faction-map", "faction-map-war", "faction-map-day1", "faction-map-small"] {
+        for name in ["faction", "faction-more", "faction-table", "faction-since", "faction-7d", "faction-war", "faction-day1", "faction-small", "faction-first", "faction-map", "faction-map-war", "faction-map-day1", "faction-map-small", "faction-crowd", "faction-crowd-7d", "faction-map-crowd", "faction-strip"] {
             assert!(open_tab(&ctx, name), "{name}");
         }
         assert!(!open_tab(&ctx, "merits-table"));

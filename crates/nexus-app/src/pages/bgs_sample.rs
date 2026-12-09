@@ -1,5 +1,5 @@
 //! Sample factions for the Faction tab's screenshot runs (`--tab faction`, `faction-day1`, ...) and its tests: one in
-//! 316 systems and one in 3. System names as commanders' own screens show them; every figure is made up, and the same
+//! 316 systems, one in 178 as a commander's first real days showed it, and one in 3. System names as commanders' own screens show them; every figure is made up, and the same
 //! on every run.
 
 use nexus_galaxy::faction::{FactionConflict, FactionOverview, FactionStanding, FactionSystem};
@@ -13,7 +13,26 @@ pub enum Kind {
     DayOne,
     /// Three systems.
     Small,
+    /// 178 systems a day or two after the faction was followed, as a tester's first real run showed it: each system
+    /// has its last report from before (at that report's own day, a week or more back) and, where someone has been
+    /// since the tick, today's. So history exists, but no system has a report at both ends of one tick. Eight
+    /// conflicts stand within a few points of lead of each other, one of them in a report three days old.
+    Crowd,
 }
+
+/// [`Kind::Crowd`]'s conflicts: the system, the followed faction's influence there, the opponent, the days won, hours
+/// since the report, and whether it is an election and whether it has begun.
+type CrowdWar = (&'static str, f64, &'static str, (u32, u32), f64, bool, bool);
+const CROWD_WARS: [CrowdWar; 8] = [
+    ("Novana", 10.7, "Revolutionary Novana Free", (0, 0), 0.2, false, true),
+    ("Shivis", 14.8, "Uley Corporation", (2, 1), 3.0, false, true),
+    ("HIP 23913", 8.2, "Claws of the West", (1, 0), 5.0, false, true),
+    ("Taka", 9.8, "Purple Cosmos Corp", (3, 0), 80.0, false, true),
+    ("Hima", 6.9, "Hima Alliance", (2, 0), 30.0, false, true),
+    ("Negi", 12.4, "Negi Family", (0, 1), 4.0, false, true),
+    ("Bella", 16.0, "Bella Dominion", (1, 1), 2.0, true, true),
+    ("Agrippa", 18.5, "Agrippa Defence Force", (0, 0), 50.0, false, false),
+];
 
 pub const DAYS: usize = 30;
 /// The sample's "today" (a tick day) and its clock: six hours after a tick at 13:00 UTC.
@@ -111,8 +130,10 @@ pub fn sample(kind: Kind) -> (FactionOverview, &'static str) {
         Kind::Big => ("CHIMERA", "Novana", DAYS),
         Kind::DayOne => ("CHIMERA", "Novana", 0),
         Kind::Small => ("Kestrel Concord", "Aldera", DAYS),
+        Kind::Crowd => ("CHIMERA", "Novana", DAYS),
     };
-    let mut rng = Rng(if kind == Kind::Small { 3 } else { 316 });
+    let total = if kind == Kind::Crowd { 178 } else { 316 };
+    let mut rng = Rng(if kind == Kind::Small { 3 } else { total as u32 });
     let mut seeds: Vec<Seed> = Vec::new();
     if kind == Kind::Small {
         for (name, dist, inf, d1, top, top_inf, top_d, age_h, own) in [("Aldera", 0.0, 52.4, 1.3, "Aldera Gold Partners", 21.6, -0.4, 0.3, true), ("Brannoc", 7.9, 18.6, -0.6, "Brannoc Purple Dynamic", 33.0, 0.9, 26.0, false), ("Eskan", 11.4, 28.4, 1.4, "Eskan Gold Partners", 31.0, -1.2, 3.0, false)] {
@@ -120,13 +141,16 @@ pub fn sample(kind: Kind) -> (FactionOverview, &'static str) {
         }
     } else {
         for (name, dist, inf, d1, top, top_inf, top_d, age_h, own) in SCRIPT {
+            // A crowd's conflicts stand close together: each a point or two further behind the strongest other.
+            let war = CROWD_WARS.iter().position(|w| w.0 == name).filter(|_| kind == Kind::Crowd);
+            let (inf, top_inf, age_h) = war.map_or((inf, top_inf, age_h), |k| (CROWD_WARS[k].1, CROWD_WARS[k].1 + 1.5 * (k + 1) as f64, CROWD_WARS[k].4));
             seeds.push(Seed { name: name.into(), dist, me: inf, d1, top: top.into(), top_inf, top_d, age_h, own, scripted: true, vol: 0.5 });
         }
         let mut names: Vec<String> = KNOWN.iter().map(|s| s.to_string()).collect();
         let pre = ["Lyncis Sector", "Col 285 Sector", "Mel 111 Sector", "Camelopardalis Sector"];
         let letters: Vec<char> = "ABCDEFGHJKLMNPQRSTUVWXYZ".chars().collect();
         let letter = |rng: &mut Rng| letters[(rng.next() * 24.0) as usize % 24];
-        while names.len() < 316 - SCRIPT.len() {
+        while names.len() < total - SCRIPT.len() {
             let r = rng.next();
             let n = if r < 0.7 {
                 let p = pre[(rng.next() * 4.0) as usize % 4];
@@ -177,6 +201,9 @@ pub fn sample(kind: Kind) -> (FactionOverview, &'static str) {
                 let r = rng.next();
                 if d == 0 {
                     s.age_h <= 6.0
+                } else if kind == Kind::Crowd {
+                    // The one older day: the report the system had when the faction was followed, 5 to 12 days back.
+                    d == 5 + n % 8
                 } else if d > stored {
                     false
                 } else if s.scripted {
@@ -187,20 +214,27 @@ pub fn sample(kind: Kind) -> (FactionOverview, &'static str) {
             })
             .collect();
         let history = |v: &[f64]| -> Vec<Option<f64>> { v.iter().zip(&seen).map(|(v, s)| s.then_some(*v)).collect() };
+        let crowd = CROWD_WARS.iter().find(|w| w.0 == s.name).filter(|_| kind == Kind::Crowd);
         let war = match (kind, s.name.as_str()) {
             (Kind::Small, _) => None,
+            (Kind::Crowd, _) => crowd.map(|w| (w.2, w.3, vec![w.3], "Grabe Dock", "Fisher Station")),
             (_, "Shivis") => Some(("Uley Corporation", (2, 1), vec![(2, 1), (1, 1), (1, 0)], "Grabe Dock", "Fisher Station")),
             (_, "HIP 23913") => Some(("Claws of the West", (1, 1), vec![(1, 1), (0, 1)], "Hennepin Hub", "Coye Terminal")),
             _ => None,
         };
+        let (war_kind, war_status) = crowd.map_or((ConflictKind::War, ConflictStatus::Active), |w| (if w.5 { ConflictKind::Election } else { ConflictKind::War }, if w.6 { ConflictStatus::Active } else { ConflictStatus::Pending }));
+        let state = if war_kind == ConflictKind::Election { "Election" } else { "War" };
         let mut factions = vec![
             FactionStanding { name: me.into(), influence: s.me, history: history(&mine), ..Default::default() },
             FactionStanding { name: s.top.clone(), influence: s.top_inf, history: history(&theirs), ..Default::default() },
         ];
         if let Some((opponent, ..)) = &war {
-            factions[0].active_states = vec!["War".into()];
+            let states = |f: &mut FactionStanding| if war_status == ConflictStatus::Active { f.active_states = vec![state.into()] } else { f.pending_states = vec![state.into()] };
+            states(&mut factions[0]);
             let flat: Vec<f64> = vec![s.me; DAYS];
-            factions.push(FactionStanding { name: (*opponent).into(), influence: s.me, active_states: vec!["War".into()], history: history(&flat), ..Default::default() });
+            let mut other = FactionStanding { name: (*opponent).into(), influence: s.me, history: history(&flat), ..Default::default() };
+            states(&mut other);
+            factions.push(other);
         }
         let taken: f64 = factions.iter().map(|f| f.influence).sum();
         let extra = 2 + (rng.next() * 3.0) as usize;
@@ -226,7 +260,7 @@ pub fn sample(kind: Kind) -> (FactionOverview, &'static str) {
                 if stored == 0 {
                     won_history.truncate(1);
                 }
-                vec![FactionConflict { kind: ConflictKind::War, status: ConflictStatus::Active, opponent: opponent.into(), won: Some(won), my_stake: Some(mine.into()), their_stake: Some(theirs.into()), won_history }]
+                vec![FactionConflict { kind: war_kind, status: war_status, opponent: opponent.into(), won: (war_status == ConflictStatus::Active).then_some(won), my_stake: Some(mine.into()), their_stake: Some(theirs.into()), won_history }]
             })
             .unwrap_or_default();
         let population = Some(10f64.powf(5.0 + rng.next() * 4.6) as u64);
@@ -254,5 +288,12 @@ mod tests {
         let (day1, _) = sample(Kind::DayOne);
         assert!(day1.systems.iter().all(|s| s.mine("CHIMERA").is_some_and(|f| f.change(1).is_none())));
         assert_eq!(sample(Kind::Small).0.systems.len(), 3);
+        // The crowd: history is kept, yet no system has a report at both ends of one tick, as a first real run had it.
+        let (crowd, _) = sample(Kind::Crowd);
+        assert_eq!(crowd.systems.len(), 178);
+        assert_eq!(crowd.systems.iter().filter(|s| !s.conflicts.is_empty()).count(), CROWD_WARS.len());
+        assert!(crowd.systems.iter().all(|s| s.mine("CHIMERA").is_some_and(|f| f.change(1).is_none())));
+        assert!(crowd.systems.iter().any(|s| s.mine("CHIMERA").is_some_and(|f| f.history.iter().flatten().count() >= 2)));
+        assert!(crowd.systems.iter().any(|s| s.mine("CHIMERA").is_some_and(|f| f.change(7).is_some())), "over a week some are known");
     }
 }

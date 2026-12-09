@@ -259,6 +259,7 @@ pub fn legend(ui: &mut Ui, m: &MapIn) {
         Ahead,
         You,
         Stop,
+        Selected,
     }
     let b = m.b;
     let mut items: Vec<(Key, String)> = vec![(Key::Disc(true, Trend::Steady), "You lead (size: your influence)".into()), (Key::Disc(false, Trend::Steady), "Present, not leading".into())];
@@ -292,6 +293,9 @@ pub fn legend(ui: &mut Ui, m: &MapIn) {
     }
     if m.here.is_some() || known(m.you).is_some() {
         items.push((Key::You, "You are here".into()));
+    }
+    if m.selected.is_some() {
+        items.push((Key::Selected, "Selected".into()));
     }
 
     const LINE: f32 = 22.0;
@@ -334,6 +338,10 @@ pub fn legend(ui: &mut Ui, m: &MapIn) {
                 p.circle_filled(c, 4.0, pal::ACCENT);
             }
             Key::Stop => stop_mark(p, c, 1),
+            Key::Selected => {
+                p.circle_filled(c, 2.5, pal::QUIET_MARK);
+                p.circle_stroke(c, 6.0, Stroke::new(1.5, pal::TEXT));
+            }
         }
         p.galley(rect.min + *off + Vec2::new(20.0, (LINE - g.size().y) / 2.0), g.clone(), pal::DIM);
     }
@@ -455,9 +463,13 @@ pub fn map(ui: &mut Ui, size: Vec2, m: &MapIn, st: &mut MapState) -> Option<usiz
             p.circle_stroke(c, rd + 10.0, Stroke::new(1.5, pal::TEXT));
         }
     }
+    // The stops' numbers, over the discs; names keep clear of them (and of everything else in `taken`).
+    let mut taken: Vec<Rect> = Vec::new();
     for (n, &i) in m.stops.iter().enumerate() {
         if let Some((_, c)) = seen.iter().find(|(j, _)| *j == i) {
-            stop_mark(&p, *c + Vec2::new(-(rad(i) + 7.0) * 0.72, -(rad(i) + 7.0) * 0.72), n + 1);
+            let at = *c + Vec2::new(-(rad(i) + 7.0) * 0.72, -(rad(i) + 7.0) * 0.72);
+            stop_mark(&p, at, n + 1);
+            taken.push(Rect::from_center_size(at, Vec2::splat(18.0)));
         }
     }
 
@@ -468,11 +480,11 @@ pub fn map(ui: &mut Ui, size: Vec2, m: &MapIn, st: &mut MapState) -> Option<usiz
         Some((_, at)) => Some((cam.to_screen(*at), true)),
         None => you.map(|at| (cam.to_screen(at), false)),
     };
-    let mut taken: Vec<Rect> = Vec::new();
     if let Some((s, on_disc)) = you_at {
         if rect.contains(s) {
             if !on_disc {
                 galaxy_map::you_are_here(&p, s);
+                taken.push(Rect::from_center_size(s, Vec2::splat(28.0)));
             }
         } else {
             let d = s - rect.center();
@@ -497,28 +509,52 @@ pub fn map(ui: &mut Ui, size: Vec2, m: &MapIn, st: &mut MapState) -> Option<usiz
     let note_at = Pos2::new(inner.left(), inner.bottom() - note.size().y);
     taken.push(Rect::from_min_size(note_at, note.size()).expand(4.0));
 
-    // Names: what matters first with its figure, then every other system that has room, the strongest first.
+    // Names: what matters first with its figure (the selected system, the stops, where you are, the conflicts, what
+    // moved), then every other system that has room, the strongest first. The field's placement puts them: no name
+    // on another name, on a stop's number, on your mark, on a ring or on the map's own words; a name that matters may
+    // cover a plain disc where nothing else is free, any other is left out. A disc without a name still says it under
+    // the pointer.
+    const PAD: Vec2 = Vec2::new(4.0, 1.0);
+    let spot = |i: usize| seen.iter().find(|(j, _)| *j == i).map(|(_, c)| *c);
     let mut first: Vec<usize> = Vec::new();
     for i in m.selected.iter().chain(m.stops.iter()).chain(m.here.iter()).chain(b.conflicts.iter()).chain(m.named.iter()).copied() {
-        if !first.contains(&i) {
+        if !first.contains(&i) && first.len() < 16 && spot(i).is_some() {
             first.push(i);
         }
     }
     let mut rest: Vec<usize> = seen.iter().map(|(i, _)| *i).filter(|i| !first.contains(i)).collect();
     rest.sort_by(|x, y| b.rows[*y].mine.total_cmp(&b.rows[*x].mine));
-    let mut named = 0;
-    for (n, i) in first.iter().chain(rest.iter()).copied().enumerate() {
-        let Some(&(_, c)) = seen.iter().find(|(j, _)| *j == i) else { continue };
-        // With a handful in view each name carries its figure; in a crowd only what matters does, and it may cover a
-        // neighbour's disc, since it has to be read.
-        let (must, strong) = (n < first.len(), n < first.len() || seen.len() <= 12);
-        if named >= if must { 16 } else if seen.len() > 120 { 28 } else { 44 } {
-            continue;
+    // How far a disc's rings reach past it.
+    let ring = |i: usize| {
+        let conflict = b.rows[i].conflict.is_some();
+        if m.selected == Some(i) {
+            11.0
+        } else if m.here == Some(i) {
+            if conflict { 8.0 } else { 4.5 }
+        } else if conflict {
+            4.5
+        } else {
+            0.0
         }
+    };
+    struct Name {
+        row: usize,
+        at: Pos2,
+        whole: Arc<egui::Galley>,
+        /// Without its figure, for where the whole doesn't fit.
+        bare: Option<Arc<egui::Galley>>,
+    }
+    let mut names: Vec<Name> = Vec::with_capacity(seen.len());
+    let mut wants: Vec<field::Want> = Vec::with_capacity(seen.len());
+    for (n, i) in first.iter().chain(rest.iter()).copied().enumerate() {
+        let Some(at) = spot(i) else { continue };
+        // With a handful in view each name carries its figure; in a crowd only what matters does.
+        let (must, strong) = (n < first.len(), n < first.len() || seen.len() <= 12);
         let r = &b.rows[i];
+        let look = if strong { role::LABEL.semibold().with_color(pal::TEXT) } else { role::LABEL.with_color(pal::TEXT) };
         let mut job = egui::text::LayoutJob::default();
-        let name = if strong { role::LABEL.semibold().with_color(pal::TEXT) } else { role::LABEL.with_color(pal::TEXT) };
-        job.append(&short(&r.sys.name, 26), 0.0, name.format());
+        job.append(&short(&r.sys.name, 26), 0.0, look.format());
+        let bare = strong.then(|| ui.painter().layout_job(job.clone()));
         if strong {
             let what = match (r.conflict, r.change) {
                 (Some(conflict), _) => match (conflict.status, conflict.won) {
@@ -531,30 +567,24 @@ pub fn map(ui: &mut Ui, size: Vec2, m: &MapIn, st: &mut MapState) -> Option<usiz
             };
             job.append(&what, 8.0, role::LABEL.tabular().format());
         }
-        let g = ui.painter().layout_job(job);
-        let (size, off) = (g.size(), rad(i) + if marked(i) { 13.0 } else { 6.0 });
-        let spots = [
-            Pos2::new(c.x - size.x / 2.0, c.y + off),
-            Pos2::new(c.x + off, c.y - size.y / 2.0),
-            Pos2::new(c.x - off - size.x, c.y - size.y / 2.0),
-            Pos2::new(c.x - size.x / 2.0, c.y - off - size.y),
-            Pos2::new(c.x + off * 0.7, c.y + off * 0.6),
-            Pos2::new(c.x + off * 0.7, c.y - off * 0.6 - size.y),
-        ];
-        let free = spots.iter().map(|s| Rect::from_min_size(*s, size).expand2(Vec2::new(4.0, 1.0))).find(|cand| {
-            inner.contains_rect(*cand) && taken.iter().all(|t| !t.intersects(*cand)) && seen.iter().all(|(j, at)| *j == i || (must && !marked(*j)) || !cand.intersects(Rect::from_center_size(*at, Vec2::splat(2.0 * rad(*j) + 2.0))))
-        });
-        if let Some(cand) = free {
-            p.rect_filled(cand, corner::CHIP, pal::FIELD.gamma_multiply(0.86));
-            p.galley(cand.min + Vec2::new(4.0, 1.0), g, pal::TEXT);
-            taken.push(cand);
-            named += 1;
-        }
+        let whole = ui.painter().layout_job(job);
+        wants.push(field::Want { at, clear: rad(i) + ring(i) + 2.0, size: whole.size() + 2.0 * PAD, short: bare.as_ref().map(|g| g.size() + 2.0 * PAD), must });
+        names.push(Name { row: i, at, whole, bare });
+    }
+    let hard: Vec<Rect> = taken.iter().copied().chain(seen.iter().filter(|(i, _)| ring(*i) > 0.0).map(|(i, c)| Rect::from_center_size(*c, Vec2::splat(2.0 * (rad(*i) + ring(*i)))))).collect();
+    let soft: Vec<Rect> = seen.iter().map(|(i, c)| Rect::from_center_size(*c, Vec2::splat(2.0 * rad(*i)))).collect();
+    let put = field::place_labels(inner, &wants, &hard, &soft, if seen.len() > 120 { 24 } else { 40 });
+    for (name, placed) in names.iter().zip(put) {
+        let Some(placed) = placed else { continue };
+        field::leader(&p, name.at, rad(name.row) + ring(name.row), placed.rect);
+        p.rect_filled(placed.rect, corner::CHIP, pal::FIELD.gamma_multiply(0.9));
+        let g = if placed.short { name.bare.clone().unwrap_or_else(|| name.whole.clone()) } else { name.whole.clone() };
+        p.galley(placed.rect.min + PAD, g, pal::TEXT);
     }
 
-    // The note and the scale on the map's own ground, so a disc under them doesn't cut through the words.
-    p.rect_filled(Rect::from_min_size(note_at, note.size()).expand(4.0), corner::CHIP, pal::FIELD.gamma_multiply(0.86));
-    p.rect_filled(Rect::from_min_max(Pos2::new(inner.right() - 128.0, inner.bottom() - 30.0), inner.max).expand(4.0), corner::CHIP, pal::FIELD.gamma_multiply(0.86));
+    // The note and the scale on the map's own ground, solid: a disc under them is hidden, not drawn through the words.
+    p.rect_filled(Rect::from_min_size(note_at, note.size()).expand(4.0), corner::CHIP, pal::FIELD);
+    p.rect_filled(Rect::from_min_max(Pos2::new(inner.right() - 128.0, inner.bottom() - 30.0), inner.max).expand(4.0), corner::CHIP, pal::FIELD);
     p.galley(note_at, note, role::AXIS.color);
     galaxy_map::scale_bar(&p, &cam, inner);
 

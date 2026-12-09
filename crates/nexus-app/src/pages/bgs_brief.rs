@@ -63,6 +63,22 @@ pub struct Push<'a> {
     pub at: Vec<PushAt>,
 }
 
+/// What the briefing's chart draws upwards.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Up {
+    /// The followed faction's change over the period, for the systems where it is known.
+    Change,
+    /// Its influence in each system today: what can be drawn while next to no change is known.
+    Influence,
+}
+
+/// What the chart can draw upwards when `known` of `systems` have a change: the change once one system in ten has
+/// one, the influence until then (the first days after following a faction, or a period no report reaches across). A
+/// change axis over a few known systems would be an empty plot above a pile of unknown ones.
+pub fn up(known: usize, systems: usize) -> Up {
+    if known * 10 < systems.max(1) { Up::Influence } else { Up::Change }
+}
+
 /// A place to go, and why.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stop {
@@ -228,7 +244,23 @@ impl<'a> Brief<'a> {
         out
     }
 
-    /// The period in words: "One tick", "Two ticks", "7 ticks".
+    /// What the chart draws upwards for this period (see [`up`]).
+    pub fn up(&self) -> Up {
+        up(self.known, self.rows.len())
+    }
+
+    /// Why the chart draws influence and not change ([`Up::Influence`]), in a sentence.
+    pub fn no_change_words(&self) -> String {
+        let n = self.rows.len();
+        if !self.has_history {
+            "Change can\u{2019}t be drawn yet: nothing was kept before today, so it fills in after the next tick. Until then, up is your influence in each system.".into()
+        } else if self.known == 0 {
+            format!("Change can\u{2019}t be drawn for this period yet: none of the {} has a report at both ends of it. It fills in tick by tick; until then, up is your influence in each system.", count(n, "system"))
+        } else {
+            format!("Change can\u{2019}t be drawn for this period yet: only {} of the {} {} a report at both ends of it (the table lists {}). Until more do, up is your influence in each system.", self.known, count(n, "system"), if self.known == 1 { "has" } else { "have" }, if self.known == 1 { "it" } else { "them" })
+        }
+    }
+
     /// How much history is kept, in words: "up to 12 tick days for one system so far", or once it has been kept longer
     /// than the days the overview reads, for how long (the count of those days alone would stop at their number).
     pub fn kept_words(&self) -> String {
@@ -240,6 +272,7 @@ impl<'a> Brief<'a> {
         }
     }
 
+    /// The period in words: "One tick", "Two ticks", "7 ticks".
     pub fn span(&self) -> String {
         match self.ticks {
             1 => "One tick".into(),
@@ -300,6 +333,9 @@ impl<'a> Brief<'a> {
             return String::new();
         }
         let unknown = self.rows.len() - self.known;
+        if self.known == 0 {
+            return "No system has a report both before and after this period yet, so no change is known: unknown, not unchanged. Today\u{2019}s standing is what the page shows.".into();
+        }
         let mut s = format!("Of the {} with a report before and after, {} didn\u{2019}t move a point.", count(self.known, "system"), self.quiet);
         if unknown > 0 {
             s += &format!(" For {} there is no report at one end: unknown, not unchanged.", count(unknown, "system"));
@@ -382,6 +418,35 @@ mod tests {
         assert!(b.known < b.rows.len(), "some systems have no report at one end");
         assert!(b.quiet <= b.known);
         assert_eq!(b.reported, b.rows.iter().filter(|r| r.reported).count());
+    }
+
+    /// The chart draws change only once it has systems to draw it for: none, or fewer than one in ten, gives influence.
+    #[test]
+    fn next_to_no_known_change_draws_influence() {
+        assert_eq!(up(0, 178), Up::Influence);
+        assert_eq!(up(17, 178), Up::Influence, "fewer than one in ten");
+        assert_eq!(up(18, 178), Up::Change);
+        assert_eq!(up(178, 178), Up::Change);
+        assert_eq!(up(0, 3), Up::Influence);
+        assert_eq!(up(1, 3), Up::Change);
+        assert_eq!(up(0, 0), Up::Influence, "nothing to draw is never a change");
+        // The day a faction is followed, and a first real run (history kept, no report across one tick): influence,
+        // each with its own honest reason. A month of history: change.
+        let (o, _) = sample(Kind::DayOne);
+        let b = Brief::new(&o, 1, &[]);
+        assert_eq!(b.up(), Up::Influence);
+        assert!(b.no_change_words().contains("nothing was kept before today"), "{}", b.no_change_words());
+        let (o, _) = sample(Kind::Crowd);
+        let b = Brief::new(&o, 1, &[]);
+        assert!(b.has_history && b.known == 0);
+        assert_eq!(b.up(), Up::Influence);
+        assert!(b.no_change_words().contains("none of the 178 systems has a report at both ends"), "{}", b.no_change_words());
+        assert!(b.still().starts_with("No system has a report both before and after"), "{}", b.still());
+        assert_eq!(b.conflicts.len(), 8);
+        let week = Brief::new(&o, 7, &[]);
+        assert!(week.known > 0);
+        let (o, _) = sample(Kind::Big);
+        assert_eq!(Brief::new(&o, 1, &[]).up(), Up::Change);
     }
 
     #[test]
