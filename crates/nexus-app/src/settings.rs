@@ -25,7 +25,11 @@ pub struct Settings {
     pub tts_engine: crate::tts::EngineKind,
     /// Windows: the engine's id for the voice. Empty = the engine's default voice.
     pub tts_voice: String,
+    /// Read within the field's range (2 to 30 s): a hand-edited huge value would overflow a `Duration`.
+    #[serde(deserialize_with = "clamped_toast_seconds")]
     pub toast_seconds: f32,
+    /// Read within egui's own zoom range ([`UI_SCALE_RANGE`]), so a hand-edited value can't break the window.
+    #[serde(deserialize_with = "clamped_ui_scale")]
     pub ui_scale: f32,
     /// Settings › Display › Header and tabs: the header bar (Compact, the default) or the tall header (Roomy).
     pub header: HeaderSize,
@@ -374,6 +378,27 @@ fn clamped_high_value<'de, D: serde::Deserializer<'de>>(d: D) -> Result<i64, D::
     Ok(v.clamp(*HIGH_VALUE_RANGE.start(), *HIGH_VALUE_RANGE.end()))
 }
 
+/// Settings › Notifications › Banners stay for: the field's range in seconds.
+pub const TOAST_SECONDS_RANGE: std::ops::RangeInclusive<f32> = 2.0..=30.0;
+
+/// "Text and controls size" as egui's Ctrl +/− can set it (0.2 to 5).
+pub const UI_SCALE_RANGE: std::ops::RangeInclusive<f32> = 0.2..=5.0;
+
+/// A saved number kept within a range; one that isn't finite gives the default.
+fn within(v: f32, range: &std::ops::RangeInclusive<f32>, default: f32) -> f32 {
+    if v.is_finite() { v.clamp(*range.start(), *range.end()) } else { default }
+}
+
+/// [`Settings::toast_seconds`] as saved, kept within [`TOAST_SECONDS_RANGE`].
+fn clamped_toast_seconds<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f32, D::Error> {
+    Ok(within(f32::deserialize(d)?, &TOAST_SECONDS_RANGE, 7.0))
+}
+
+/// [`Settings::ui_scale`] as saved, kept within [`UI_SCALE_RANGE`].
+fn clamped_ui_scale<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f32, D::Error> {
+    Ok(within(f32::deserialize(d)?, &UI_SCALE_RANGE, 1.0))
+}
+
 /// [`Settings::tts_topics`] as saved: the entries that are true or false, whatever else the map holds.
 fn lenient_topics<'de, D: serde::Deserializer<'de>>(d: D) -> Result<std::collections::BTreeMap<String, bool>, D::Error> {
     let map: std::collections::BTreeMap<String, serde_json::Value> = match serde_json::Value::deserialize(d)? {
@@ -715,6 +740,21 @@ mod tests {
         assert_eq!(read(r#"{"high_value_threshold":-5}"#), Some(100_000));
         assert_eq!(read(r#"{"high_value_threshold":250000}"#), Some(250_000));
         assert_eq!(read(r#"{"high_value_threshold":99000000000}"#), Some(10_000_000));
+    }
+
+    /// A hand-edited banner time or size is read within range: 1e30 seconds panicked every frame as a `Duration`, and
+    /// the size goes straight to egui's zoom. A value that isn't finite gives the default.
+    #[test]
+    fn banner_time_and_size_are_read_within_range() {
+        let read = |json: &str| serde_json::from_str::<Settings>(json).map(|s| (s.toast_seconds, s.ui_scale)).ok();
+        assert_eq!(read("{}"), Some((7.0, 1.0)));
+        assert_eq!(read(r#"{"toast_seconds":1e30,"ui_scale":-3}"#), Some((30.0, 0.2)));
+        assert_eq!(read(r#"{"toast_seconds":0,"ui_scale":100}"#), Some((2.0, 5.0)));
+        assert_eq!(read(r#"{"toast_seconds":12,"ui_scale":1.25}"#), Some((12.0, 1.25)));
+        // 1e39 is past an f32: read as infinity, or refused (which features serde_json is built with decides; a
+        // refused field falls back to its default when the file loads). Either way not kept as it is.
+        assert!(matches!(read(r#"{"toast_seconds":1e39,"ui_scale":1e39}"#), None | Some((7.0, 1.0))));
+        assert_eq!((within(f32::INFINITY, &TOAST_SECONDS_RANGE, 7.0), within(f32::NAN, &UI_SCALE_RANGE, 1.0)), (7.0, 1.0));
     }
 
     /// A Critical alert can be switched off too: the commander's choice, as the row says.

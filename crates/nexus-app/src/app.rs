@@ -1608,7 +1608,8 @@ impl NexusApp {
     /// Alerts as macOS-style notification banners, top right, newest first. None over the open alert history, which
     /// lists them at its top anyway.
     fn toasts(&mut self, ctx: &egui::Context) {
-        let life = Duration::from_secs_f32(self.settings.toast_seconds.max(1.0));
+        // Clamped when read, but never a panic whatever the field holds.
+        let life = Duration::try_from_secs_f32(self.settings.toast_seconds.max(1.0)).unwrap_or(Duration::from_secs(7));
         self.toasts.retain(|t| t.born.elapsed() < life);
         if self.toasts.is_empty() || self.alert_history.is_open() {
             return;
