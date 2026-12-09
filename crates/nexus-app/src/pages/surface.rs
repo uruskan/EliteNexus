@@ -13,7 +13,7 @@ use egui_phosphor::regular as icon;
 use nexus_journal::Timestamp;
 use nexus_model::compass::parse::{parse_lines, Parsed};
 use nexus_model::compass::plan::{body_key, Place, Plan, Rule, Stop};
-use nexus_model::compass::{distance_words, Fix, Motion, Numbers, THERE_AIR_M, THERE_GROUND_M};
+use nexus_model::compass::{distance_words, Fix, Motion, Numbers, STEP_SHIP_DEG, STEP_SRV_DEG, THERE_AIR_M, THERE_GROUND_M};
 use nexus_model::{GameState, Topic};
 use std::cell::RefCell;
 
@@ -123,7 +123,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, run: &mut CompassRun, st: &mut SurfaceU
                     }
                     ui.add_space(space::S16);
                     widgets::divider(ui);
-                    add_stop(ui, gs, st, body.as_deref(), &dist, &push);
+                    add_stop(ui, gs, st, body.as_deref(), fix.map(|f| f.radius), &dist, &push);
                 });
             },
             |ui| {
@@ -156,6 +156,9 @@ pub fn show(ui: &mut Ui, gs: &GameState, run: &mut CompassRun, st: &mut SurfaceU
                                     }
                                 });
                             });
+                        }
+                        if rest.len() > 12 {
+                            ui.label(role::SECONDARY.text(format!("The 12 with a place added most recently; {} more kept.", rest.len() - 12)));
                         }
                         if picked && here.is_some() && widgets::ghost_button(ui, "Back to the body you're at").clicked() {
                             push(Action::Pick(None));
@@ -297,7 +300,8 @@ fn when(t: i64) -> String {
 }
 
 /// Add a stop: a field taking pasted coordinates, what it understood, and the formats it takes.
-fn add_stop(ui: &mut Ui, gs: &GameState, st: &mut SurfaceUi, body: Option<&str>, dist: &dyn Fn(f64, f64) -> Option<f64>, push: &dyn Fn(Action)) {
+#[allow(clippy::too_many_arguments)]
+fn add_stop(ui: &mut Ui, gs: &GameState, st: &mut SurfaceUi, body: Option<&str>, radius: Option<f64>, dist: &dyn Fn(f64, f64) -> Option<f64>, push: &dyn Fn(Action)) {
     ui.label(role::CARD_TITLE.text("Add a stop"));
     ui.add_space(space::S8);
     let parsed: Vec<Result<Parsed, String>> = if st.paste.trim().is_empty() { Vec::new() } else { parse_lines(&st.paste) };
@@ -354,15 +358,24 @@ fn add_stop(ui: &mut Ui, gs: &GameState, st: &mut SurfaceUi, body: Option<&str>,
         "Takes any of: -12.4310, 44.1265 · 12.4310° S 44.1265° E · 12°25'52\"S 44°07'35\"E · lat -12.431 lon 44.1265 · a line somebody shared, with the body's name in front (Share the plan as text writes them). Several lines add several places. A latitude over 90 or a longitude over 180 is refused, never guessed.",
     );
     ui.add_space(space::S8);
-    note(
-        ui,
-        "surface.reached",
-        &format!(
-            "A place counts as reached within {} on the ground and {} from the air: the game's position moves in steps of about 12 m in the SRV and about 490 m while flying on a body of this size, and the plan won't promise more.",
-            distance_words(THERE_GROUND_M),
-            distance_words(THERE_AIR_M)
+    note(ui, "surface.reached", &reached_note(radius));
+}
+
+/// What counts as reached, and why: the steps the game's position moves in, on this body when its radius is known.
+fn reached_note(radius: Option<f64>) -> String {
+    let steps = match radius.filter(|r| r.is_finite() && *r > 0.0) {
+        Some(r) => format!(
+            "on this body the game's position moves in steps of about {} in the SRV and about {} while flying",
+            distance_words(STEP_SRV_DEG.to_radians() * r),
+            distance_words(STEP_SHIP_DEG.to_radians() * r)
         ),
-    );
+        None => "the game's position moves in steps, larger the bigger the body and much larger while flying".to_string(),
+    };
+    format!(
+        "A place counts as reached within {} on the ground; from the air the overlay says to land once you're within {}: {steps}, and the plan won't promise more.",
+        distance_words(THERE_GROUND_M),
+        distance_words(THERE_AIR_M)
+    )
 }
 
 /// The other places Elite Nexus knows on the body: the Rhino's deposits (on the body you're on), your landings and the
@@ -414,7 +427,7 @@ fn others(ui: &mut Ui, gs: &GameState, body: &str, on_it: bool, deposits: &[Depo
         });
     }
     ui.add_space(space::S12);
-    note(ui, "surface.kept", "Kept with the body: the plan and these places are here when you come back. Elite Nexus sees landings and settlements only while it runs.");
+    note(ui, "surface.kept", "Kept with the body: the plan and these places are here when you come back. Landings and settlements come from your journals, past visits too.");
 }
 
 /// A closable explanation on a `FIELD` well; Settings › Display brings it back.
