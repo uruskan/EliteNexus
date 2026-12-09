@@ -6905,7 +6905,7 @@ fn import_card(ui: &mut Ui, svc: &mut MarketService, st: &mut MarketUi, rt: &tok
             ui,
             "market-import-what",
             "What it downloads, and how long it takes",
-            "Spansh's daily dump of every station (services, landing pads and the last known market of each), about 4.5 GB, is streamed straight into the database: nothing else is saved, and the database grows to roughly 1 GB. It takes from a few minutes to half an hour, depending on your connection. The live feed keeps running meanwhile, and newer prices from it are never overwritten.",
+            "Spansh's daily dump of every station (services, landing pads and the last known market of each), about 4.5 GB, is streamed straight into the database: nothing else is saved, but the database grows by several GB: databases with the import and the live feed's price history have reached 6 to 7 GB, so leave room on the disk it's on. It takes from a few minutes to half an hour, depending on your connection. The live feed keeps running meanwhile, and newer prices from it are never overwritten.",
         );
         widgets::block_gap(ui);
         let running = svc.import().is_some_and(|j| j.running());
