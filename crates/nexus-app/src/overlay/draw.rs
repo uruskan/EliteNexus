@@ -257,9 +257,13 @@ impl Lay {
         self.pieces(&c.lead, rect.left() + 9.0 * k, y, rect.width() - 23.0 * k - trail - 12.0 * k);
     }
 
-    /// The side capsule's width, in the island's points.
-    fn side_width(&self, s: &Side) -> f32 {
-        24.0 + (paint::glyph_width(&side_glyph(s), self.k) + self.width(&side_pieces(s)) + GAP * self.k) / self.k
+    /// The side capsule's width, in the island's points: no wider than the room the compact island `c` leaves it inside
+    /// the canvas's insets, so a long commodity ("Low Temperature Diamonds") is cut short rather than pushing the island
+    /// out of the canvas.
+    fn side_width(&self, s: &Side, c: Option<&Compact>) -> f32 {
+        let natural = 24.0 + (paint::glyph_width(&side_glyph(s), self.k) + self.width(&side_pieces(s)) + GAP * self.k) / self.k;
+        let room = WIDE - SIDE_GAP - c.map_or(196.0, |c| self.compact_width(c));
+        natural.min(room)
     }
 
     fn side(&self, s: &Side, rect: Rect) {
@@ -273,7 +277,9 @@ impl Lay {
         let g = side_glyph(s);
         let w = paint::glyph_width(&g, k);
         paint::glyph(&self.p, &g, Pos2::new(rect.left() + 10.0 * k + w / 2.0, rect.center().y), k);
-        self.pieces(&side_pieces(s), rect.left() + 10.0 * k + w + GAP * k, rect.center().y, rect.width());
+        // The text is cut short at the capsule's right padding (its width may be capped).
+        let x = rect.left() + 10.0 * k + w + GAP * k;
+        self.pieces(&side_pieces(s), x, rect.center().y, (rect.right() - 14.0 * k - x).max(0.0));
     }
 
     /// The expanded island's rows inside `rect` (its padding already taken off). When they don't all fit (VR's panel is
@@ -500,7 +506,7 @@ fn expanded_height(e: &Expanded) -> f32 {
 fn outline(lay: &Lay, view: &IslandView, size: Size, anchor: Anchor) -> Outline {
     match (size, &view.compact, &view.expanded) {
         (Size::Compact, Some(c), _) => {
-            let side = view.side.as_ref().map_or(0.0, |s| SIDE_GAP + lay.side_width(s));
+            let side = view.side.as_ref().map_or(0.0, |s| SIDE_GAP + lay.side_width(s, Some(c)));
             let shift = match anchor {
                 Anchor::Centre => -side / 2.0,
                 Anchor::Left => 0.0,
@@ -568,7 +574,7 @@ fn cut(lay: &Lay, view: &IslandView, size: Size, look: &Look) -> Cutout {
     let island = island_rect(canvas, o, look.anchor, k);
     let mut parts = vec![(island, o.r * k)];
     if let Some(side) = view.side.as_ref().filter(|_| size == Size::Compact) {
-        parts.push((Rect::from_min_size(Pos2::new(island.right() + SIDE_GAP * k, island.top()), Vec2::new(lay.side_width(side) * k, TALL * k)), TALL * k / 2.0));
+        parts.push((Rect::from_min_size(Pos2::new(island.right() + SIDE_GAP * k, island.top()), Vec2::new(lay.side_width(side, view.compact.as_ref()) * k, TALL * k)), TALL * k / 2.0));
     }
     let around = parts.iter().fold(Rect::NOTHING, |b, (r, _)| b.union(*r));
     // Whole points around it, not counting float noise (15.99998 is 16, not 15 and a sliver of black).
@@ -652,7 +658,7 @@ pub fn island(ui: &mut Ui, view: &IslandView, look: &Look, anim: &mut Anim) -> O
             if let Some(side) = &view.side {
                 let v = anim.side.sprung(t).clamp(0.0, 1.1);
                 if v > 0.01 {
-                    let w = lay.side_width(side) * k;
+                    let w = lay.side_width(side, view.compact.as_ref()) * k;
                     let left = rect.right() + SIDE_GAP * k - 40.0 * k * (1.0 - v);
                     let r = Rect::from_min_size(Pos2::new(left, rect.top()), Vec2::new(w, TALL * k));
                     let sc = 0.7 + 0.3 * v;
@@ -778,7 +784,7 @@ pub fn stage(ui: &mut Ui, name: &str, views: &(IslandView, IslandView), look: &L
             content(&Lay { p: p.with_clip_rect(rect), k, min: lay.min }, view, view.size, rect);
         }
         if let Some(side) = view.side.as_ref().filter(|_| view.size == Size::Compact) {
-            let r = Rect::from_min_size(Pos2::new(rect.right() + SIDE_GAP * k, rect.top()), Vec2::new(lay.side_width(side) * k, TALL * k));
+            let r = Rect::from_min_size(Pos2::new(rect.right() + SIDE_GAP * k, rect.top()), Vec2::new(lay.side_width(side, view.compact.as_ref()) * k, TALL * k));
             lay.side(side, r);
         }
         // See-through off: the island's own window, cut to its shape (Windows), its rectangle dashed.
@@ -903,6 +909,30 @@ mod tests {
         });
         output.drop_without_applying_deltas();
         assert_eq!(checked, 2 * super::super::DEMOS.len());
+    }
+
+    /// A long commodity pinned beside the compact island ("Buy Low Temperature Diamonds") is cut short: the pair stays
+    /// inside the canvas, whatever the anchor. Before, the island's left end went past the canvas's edge.
+    #[test]
+    fn a_long_pinned_commodity_stays_inside_the_canvas() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut view = compact_of("approach-trade");
+        let side = view.side.as_mut().expect("a side capsule");
+        side.value = "Low Temperature Diamonds".into();
+        // The widest compact island there is.
+        if let Some(c) = view.compact.as_mut() {
+            c.trail.push(Piece::Text(Span { text: "a long place name, long enough to widen it all the way".into(), style: Style::Value, tint: Tint::White }));
+        }
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for anchor in [Anchor::Centre, Anchor::Left, Anchor::Right] {
+                let look = Look { scale: 1.0, see_through: false, vr: false, anchor, locked: true };
+                let c = cutout(ui.ctx(), &view, &look).expect("shows");
+                assert_eq!(c.parts.len(), 2);
+                assert!(c.rect.min.x >= INSET - 0.5 && c.rect.max.x <= CANVAS.x - INSET + 0.5, "{anchor:?}: {:?}", c.rect);
+            }
+        });
+        output.drop_without_applying_deltas();
     }
 
     fn compact_of(name: &str) -> IslandView {
