@@ -70,8 +70,11 @@ impl AssistantService {
         });
         s.exchanges.push(Exchange { question: "Which of those bodies are still unfootfalled?".into(), answer: None, tools: Vec::new(), usage: Usage::default(), stopped: false });
         s.status = Some("Checking the planets…".into());
-        // Busy, as while a question runs (a channel nobody sends on), so the screenshot shows Stop.
-        s.rx = Some(crossbeam_channel::unbounded().1);
+        // Busy, as while a question runs (a channel nobody sends on, its sender kept so it never reads as closed), so
+        // the screenshot shows Stop.
+        let (tx, rx) = crossbeam_channel::unbounded();
+        std::mem::forget(tx);
+        s.rx = Some(rx);
         s
     }
 
@@ -164,7 +167,19 @@ impl AssistantService {
     pub fn poll(&mut self) {
         let Some(rx) = &self.rx else { return };
         let mut done = false;
-        while let Ok(e) = rx.try_recv() {
+        loop {
+            let e = match rx.try_recv() {
+                Ok(e) => e,
+                Err(crossbeam_channel::TryRecvError::Empty) => break,
+                // The thread ended without an answer (it panicked): say so, rather than "Thinking…" for good.
+                Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                    if !done && let Some(last) = self.exchanges.last_mut() {
+                        last.answer = Some(Err("The assistant stopped unexpectedly (written to nexus.log). Ask again.".into()));
+                    }
+                    done = true;
+                    break;
+                }
+            };
             match e {
                 Event::Step(Step::Thinking) => self.status = Some("Thinking…".into()),
                 Event::Step(Step::Tool(name)) => {
@@ -215,7 +230,9 @@ impl ToolHost for Guarded<'_> {
     }
 
     fn call(&self, name: &str, args: &Value) -> Result<Value, String> {
-        let result = self.tools.call(name, args);
+        // A tool that panics answers with an error, as over MCP: the question goes on.
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.tools.call(name, args)))
+            .unwrap_or_else(|_| Err(format!("{name} failed inside Elite Nexus (written to nexus.log).")));
         let planned = self.tools.routes.lock().take();
         if let Some(route) = planned
             && !self.stop.load(Ordering::Relaxed)
@@ -240,5 +257,29 @@ fn friendly(e: &AiError) -> String {
         AiError::NoModel => "No model is available for this service.".into(),
         AiError::Http(m) => format!("Can't reach the model service: {m}"),
         other => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The assistant's thread ending without an answer (a panic) is an error answer, not "Thinking…" for good.
+    #[test]
+    fn a_thread_that_ends_without_answering_is_an_error() {
+        let mut s = AssistantService::default();
+        s.exchanges.push(Exchange { question: "Where to?".into(), answer: None, tools: Vec::new(), usage: Usage::default(), stopped: false });
+        let (tx, rx) = crossbeam_channel::unbounded();
+        tx.send(Event::Step(Step::Thinking)).ok();
+        drop(tx);
+        s.rx = Some(rx);
+        s.status = Some("Thinking…".into());
+        s.poll();
+        assert!(!s.busy() && s.status.is_none());
+        assert!(matches!(&s.exchanges[0].answer, Some(Err(e)) if e.contains("stopped unexpectedly")));
+        // The demo's channel still reads as busy.
+        let mut demo = AssistantService::demo();
+        demo.poll();
+        assert!(demo.busy());
     }
 }
