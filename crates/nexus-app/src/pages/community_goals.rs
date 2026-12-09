@@ -55,10 +55,6 @@ pub enum CgAction {
     Received(u64),
 }
 
-/// A goal that ended this long ago with no reward line is more likely paid by the game or lapsed than waiting: its
-/// route button is no longer the page's main action.
-const OLD_WAIT_SECS: i64 = 14 * 86_400;
-
 const I_HAVE_IT_TIP: &str = "The game pays some goals' rewards by itself and writes no line in the journal. If the credits arrived, this takes the goal off the page.";
 
 /// "I have it": a quiet button for a goal with no reward line.
@@ -70,9 +66,10 @@ fn i_have_it(ui: &mut Ui, g: &Goal, quiet: bool, act: &mut Option<CgAction>) {
     }
 }
 
-/// Ended this long ago, or more: with no reward line, more likely paid or lapsed than waiting.
+/// Ended two weeks ago or more: with no reward line, more likely paid or lapsed than waiting. Its route button is no
+/// longer the page's main action, and no alert speaks of it.
 fn long_ended(g: &Goal, now: Timestamp) -> bool {
-    g.expiry.is_some_and(|e| now.secs_since(e) > OLD_WAIT_SECS)
+    g.long_ended(now)
 }
 
 /// What the market database says about one goal.
@@ -1007,7 +1004,7 @@ fn pit_wall(ui: &mut Ui, ctx: &Ctx, g: &Goal, asks: Option<&Asks>, held: i64, lo
             (Stage::Waiting, _) => {
                 calls.push((icon::GIFT, pal::TEXT, "It stays on this page".into(), "Until your journal shows the reward taken, or you press I have it.".into()));
                 calls.push((icon::INFO, pal::TEXT, "The game pays some rewards by itself".into(), "And writes no line for them in the journal. If the credits arrived, the reward is yours already.".into()));
-                calls.push((icon::MAP_PIN, pal::TEXT, "The voice speaks when you pass near".into(), "Within one jump of its system, once a session (Settings › Voice › Community goal reward waiting).".into()));
+                calls.push((icon::MAP_PIN, pal::TEXT, "The voice speaks when you pass near".into(), "Within one jump of its system, once a session (Settings › Voice › Community goal reward nearby).".into()));
                 calls.push((icon::CLOCK, pal::TEXT, "Don't leave it for weeks".into(), "The game keeps a reward only for a while; the journal doesn't say how long.".into()));
             }
             (_, Some(Asks::Bounties | Asks::CombatBonds)) => {

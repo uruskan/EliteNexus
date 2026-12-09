@@ -192,11 +192,20 @@ fn a_reward_waiting() {
         let waiting: Vec<u64> = cg.waiting(NOW).iter().map(|g| g.id).collect();
         assert_eq!(waiting, [801, 790]);
     }
+    {
+        // Two weeks after its end with no reward line, the game has more likely paid it: no alert passing near.
+        let here = [100.0, 0.0, 0.0];
+        let mut later = gs(&m).community_goals.clone();
+        assert_eq!(later.waiting(Timestamp(NOW.0 + 15 * 86_400)).len(), 2, "still listed on the page");
+        assert_eq!(later.reward_near(here, 20.0, Timestamp(NOW.0 + 15 * 86_400), |_| Some(here)), None);
+        assert!(later.reward_near(here, 20.0, NOW, |_| Some(here)).is_some());
+    }
     let jump = |t: i64, system: &str, addr: u64, pos: &str| line(t, "FSDJump", &format!(r#""StarSystem":"{system}", "SystemAddress":{addr}, "StarPos":{pos}, "JumpDist":11.8"#));
     let alerts = feed(&mut m, &[jump(6, "Halden", 7002, "[111.8,0.0,0.0]"), jump(5, "Kestrel Reach", 7001, "[100.0,0.0,0.0]"), jump(4, "Halden", 7002, "[111.8,0.0,0.0]")], true);
     let said: Vec<_> = alerts.iter().filter(|a| a.topic == Topic::CgReward).collect();
     assert_eq!(said.len(), 1, "{said:?}");
-    assert_eq!(said[0].title, "12.4 M Cr waiting");
+    assert_eq!(said[0].title, "12.4 M Cr: no reward line");
+    assert!(said[0].speech.as_deref().is_some_and(|s| s.contains("Unless the game has paid it")), "{:?}", said[0].speech);
     assert!(said[0].detail.starts_with("Marlowe Dock, one jump from here"), "{}", said[0].detail);
     feed(&mut m, &[line(3, "CommunityGoalReward", r#""CGID":801, "Name":"Relief Supplies for the Kestrel Reach Shipyards", "System":"Kestrel Reach", "Reward":12400000"#)], false);
     assert_eq!(gs(&m).community_goals.goals[&801].stage(NOW), Stage::Done);

@@ -265,7 +265,8 @@ impl GameState {
         });
     }
 
-    /// Arriving within a jump of a community goal's reward still to collect: said once a session per goal.
+    /// Arriving within a jump of a community goal's reward the journals show no payment of: said once a session per
+    /// goal. The game pays some rewards by itself and writes no line, so the words never say it is there for certain.
     fn reward_near(&mut self, pos: [f64; 3], ts: Timestamp, alerts: &mut Alerts) {
         // While history is read: nothing is said, so nothing is marked announced (and no search of every system visited
         // on every jump of the history).
@@ -280,12 +281,12 @@ impl GameState {
         let amount = g.last().and_then(|r| r.bonus).unwrap_or(0);
         let station = if g.station.is_empty() { g.system.clone() } else { g.station.clone() };
         let at = if ly < 0.01 { "in this system".to_string() } else { "one jump from here".to_string() };
-        let title = if amount > 0 { format!("{} Cr waiting", compact_credits(amount)) } else { "Reward waiting".to_string() };
+        let title = if amount > 0 { format!("{} Cr: no reward line", compact_credits(amount)) } else { "No reward line".to_string() };
         let detail = format!("{station}, {at}: {}", g.title);
         let speech = if amount > 0 {
-            format!("Your community goal reward, {}, is waiting at {station}, {at}.", spoken_credits(amount))
+            format!("Your journals show no payment of your community goal reward, {}. Unless the game has paid it, it is at {station}, {at}.", spoken_credits(amount))
         } else {
-            format!("Your community goal reward is waiting at {station}, {at}.")
+            format!("Your journals show no payment of your community goal reward. Unless the game has paid it, it is at {station}, {at}.")
         };
         alerts.push_with(|| Alert::new(ts, AlertKind::Missions, Priority::Normal, title).about(Topic::CgReward).detail(detail).speak(speech));
     }

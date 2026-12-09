@@ -2132,7 +2132,7 @@ pub fn demo(name: &str) -> Option<(IslandView, IslandView)> {
         // a jump away).
         "cg-vouchers" => alert_card(&Alert::new(Timestamp(now), AlertKind::Combat, Priority::High, "8.7 M Cr aboard").about(nexus_model::Topic::CgVouchers).detail("More than twice your rebuy of 4.3 M Cr · hand in at Tarn's Port")),
         "cg-ending" => alert_card(&Alert::new(Timestamp(now), AlertKind::Missions, Priority::High, "Goal ends in 38 min").about(nexus_model::Topic::CgEnding).detail("752 t aboard · hand in at Marlowe Dock, 11.8 ly")),
-        "cg-reward" => alert_card(&Alert::new(Timestamp(now), AlertKind::Missions, Priority::Normal, "6.2 M Cr waiting").about(nexus_model::Topic::CgReward).detail("Orlov Port, one jump from here: Defence of the Orlov Convoys")),
+        "cg-reward" => alert_card(&Alert::new(Timestamp(now), AlertKind::Missions, Priority::Normal, "6.2 M Cr: no reward line").about(nexus_model::Topic::CgReward).detail("Orlov Port, one jump from here: Defence of the Orlov Convoys")),
         "quiet" => {
             let minimal = IslandView { size: Size::Minimal, ..IslandView::default() };
             return Some((minimal.clone(), minimal));

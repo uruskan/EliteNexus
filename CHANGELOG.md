@@ -115,7 +115,9 @@ tried in the game.
   rewards arrive with no line in the journal, so the page says just that ("no reward line") and offers **I have it**:
   the goal then leaves the page, the voice and overlay stop calling the reward a jump away, and Ask counts it as
   done. A goal that a later reading of your goals no longer lists counts as settled (paid or lapsed; the journal
-  doesn't say which), and after two weeks with no line the route to the station is no longer the main button.
+  doesn't say which), and after two weeks with no line the route to the station is no longer the main button and the alert is silent.
+  The alert itself no longer says the reward "is waiting": it says your journals show no payment, and that the
+  reward is at the station unless the game has paid it (Settings › Voice calls it "Community goal reward nearby").
 - "Nearest full hold" is the nearest to the goal, as its table measures; pinning goods when 24 pins are already set
   says there's no room.
 - **Market.** Price alerts: "Measure it against" no longer shows the previous commodity's or side's prices while the

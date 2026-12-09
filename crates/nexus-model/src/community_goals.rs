@@ -24,6 +24,9 @@ const KILLS_KEPT: usize = 200;
 /// (one to a few weeks), so it never ends one early; it only stops one running for good.
 pub const NO_EXPIRY_ENDS_SECS: i64 = 6 * 7 * 24 * 3600;
 
+/// A goal that ended this long ago with no reward line is more likely paid by the game or lapsed than waiting.
+pub const OLD_WAIT_SECS: i64 = 14 * 86_400;
+
 /// What a goal asks commanders to bring.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Asks {
@@ -212,6 +215,11 @@ impl Goal {
             last if self.expiry.is_none() => !last.is_some_and(|r| r.tier.is_some()),
             _ => false,
         }
+    }
+
+    /// Ended [`OLD_WAIT_SECS`] ago or more: with no reward line, more likely paid by the game or lapsed than waiting.
+    pub fn long_ended(&self, now: Timestamp) -> bool {
+        self.expiry.is_some_and(|e| now.secs_since(e) > OLD_WAIT_SECS)
     }
 
     pub fn stage(&self, now: Timestamp) -> Stage {
@@ -645,10 +653,11 @@ impl CommunityGoals {
         v
     }
 
-    /// A waiting reward within `range_ly` of `pos` (the goal's system's position from `visited`), not yet announced
-    /// this session: marks it announced and returns it.
+    /// A goal with no reward line within `range_ly` of `pos` (the goal's system's position from `visited`), not yet
+    /// announced this session: marks it announced and returns it. Never one that ended long ago ([`Goal::long_ended`]):
+    /// the game has more likely paid it than not.
     pub fn reward_near(&mut self, pos: [f64; 3], range_ly: f64, now: Timestamp, where_is: impl Fn(&str) -> Option<[f64; 3]>) -> Option<(u64, f64)> {
-        let found = self.waiting(now).into_iter().filter(|g| !self.announced.contains(&g.id)).find_map(|g| {
+        let found = self.waiting(now).into_iter().filter(|g| !g.long_ended(now) && !self.announced.contains(&g.id)).find_map(|g| {
             let d = distance(pos, where_is(&g.system)?);
             (d <= range_ly).then_some((g.id, d))
         });
