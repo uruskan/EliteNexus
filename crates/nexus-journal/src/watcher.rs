@@ -253,13 +253,19 @@ fn run(cfg: WatcherConfig, tx: Sender<WatchMsg>, stop: Arc<AtomicBool>) {
         }
     }
 
-    let mut last_scan = Instant::now() - Duration::from_secs(60);
+    // Without a resume point, a journal already there at start is followed from its end (only what is written from now
+    // on is live), but one that appears later was written after the start, all of it: it is read from its first line.
+    let at_start: Option<std::collections::HashSet<PathBuf>> =
+        cfg.resume.is_none().then(|| list_journal_files(&cfg.dir).map(|files| files.into_iter().map(|f| f.path).collect()).unwrap_or_default());
+
+    // None: scan at once. (Never `Instant::now() - 60 s`: on Windows that panics in the first minute after boot.)
+    let mut last_scan: Option<Instant> = None;
     let mut others = OtherGames::default();
 
     while !stop.load(Ordering::Relaxed) {
         // 1. Newer journal file?
-        if last_scan.elapsed() >= Duration::from_millis(1000) {
-            last_scan = Instant::now();
+        if last_scan.is_none_or(|t| t.elapsed() >= Duration::from_millis(1000)) {
+            last_scan = Some(Instant::now());
             match list_journal_files(&cfg.dir) {
                 Ok(files) => {
                     // A second game: another journal growing (before any switch below, which would read it as ours).
@@ -280,7 +286,8 @@ fn run(cfg: WatcherConfig, tx: Sender<WatchMsg>, stop: Arc<AtomicBool>) {
                                 emit_lines(t, &tx, &cfg, &mut companions);
                                 others.left(&t.info.path, t.offset);
                             }
-                            let offset = if tail.is_none() && cfg.resume.is_none() { newest.size } else { 0 };
+                            let there_at_start = at_start.as_ref().is_some_and(|s| s.contains(&newest.path));
+                            let offset = if tail.is_none() && there_at_start { newest.size } else { 0 };
                             match Tail::open(newest.clone(), offset, newest_index) {
                                 Ok(t) => {
                                     let _ = tx.send(WatchMsg::FileOpened(t.info.clone()));
