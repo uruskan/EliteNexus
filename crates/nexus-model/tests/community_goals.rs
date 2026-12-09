@@ -210,6 +210,111 @@ fn a_discarded_goal_is_done() {
     assert!(gs(&m).community_goals.running(NOW).is_empty());
 }
 
+fn login(mins_ago: i64) -> String {
+    line(mins_ago, "LoadGame", r#""FID":"F9", "Commander":"Sample", "Horizons":true, "Odyssey":true, "Ship":"type9", "ShipID":3, "ShipName":"", "ShipIdent":"", "FuelLevel":32.0, "FuelCapacity":32.0, "GameMode":"Solo", "Credits":412880300, "Loan":0"#)
+}
+
+/// A round trip isn't timed across a login: the first hand-in of a session would count the hours the game was closed.
+/// The next one, all in the session, is.
+#[test]
+fn no_round_trip_across_a_login() {
+    let mut m = state("trade");
+    let laps = gs(&m).community_goals.goals[&801].laps.len();
+    let buy = |t: i64| line(t, "MarketBuy", r#""MarketID":3700000002, "Type":"powergenerators", "Type_Localised":"Power Generators", "Count":752, "BuyPrice":2310, "TotalCost":1737120"#);
+    let dock = |t: i64| line(t, "Docked", r#""StationName":"Marlowe Dock", "StationType":"Orbis", "StarSystem":"Kestrel Reach", "SystemAddress":7001, "MarketID":3700000001"#);
+    let sell = |t: i64| line(t, "MarketSell", r#""MarketID":3700000001, "Type":"powergenerators", "Type_Localised":"Power Generators", "Count":752, "SellPrice":3950, "TotalSale":2970400, "AvgPricePaid":2310"#);
+    feed(&mut m, &[login(60), buy(50), dock(35), sell(34)], false);
+    let goal = &gs(&m).community_goals.goals[&801];
+    assert_eq!(goal.laps.len(), laps, "the last hand-in before the login starts no lap");
+    assert_eq!(goal.hand_in_count(), 4, "the hand-in still counts");
+    feed(&mut m, &[buy(20), dock(6), sell(5)], false);
+    let goal = &gs(&m).community_goals.goals[&801];
+    assert_eq!(goal.laps.len(), laps + 1);
+    assert_eq!(goal.laps.last().map(|l| l.secs()), Some(29 * 60));
+}
+
+/// Two goals at one station, a trade goal and a bounty goal: each hand-in goes to both until a reading says which
+/// each counts, then each goal keeps its own.
+#[test]
+fn two_goals_at_one_station() {
+    let goal = |id: u64, title: &str, mine: i64| {
+        format!(r#"{{ "CGID":{id}, "Title":"{title}", "SystemName":"Kestrel Reach", "MarketName":"Marlowe Dock", "Expiry":"{}", "IsComplete":false, "CurrentTotal":1000000, "PlayerContribution":{mine}, "NumContributors":100, "TopTier":{{ "Name":"Tier 5", "Bonus":"" }}, "PlayerPercentileBand":100 }}"#, Timestamp(NOW.0 + 86_400).to_iso())
+    };
+    let reading = |t: i64, trade: i64, bounty: i64| line(t, "CommunityGoal", &format!(r#""CurrentGoals":[ {}, {} ]"#, goal(900, "Steel", trade), goal(901, "Pirates", bounty)));
+    let mut m = Model::default();
+    feed(
+        &mut m,
+        &[
+            line(100, "Commander", r#""FID":"F9", "Name":"Sample""#),
+            login(100),
+            line(99, "Location", r#""Docked":true, "StationName":"Marlowe Dock", "StationType":"Orbis", "MarketID":3700000001, "StarSystem":"Kestrel Reach", "SystemAddress":7001, "StarPos":[100.0,0.0,0.0], "Population":5000000"#),
+            line(98, "CommunityGoalJoin", r#""CGID":900, "Name":"Steel", "System":"Kestrel Reach""#),
+            line(98, "CommunityGoalJoin", r#""CGID":901, "Name":"Pirates", "System":"Kestrel Reach""#),
+            reading(97, 0, 0),
+            line(90, "MarketSell", r#""MarketID":3700000001, "Type":"steel", "Count":720, "SellPrice":5000, "TotalSale":3600000, "AvgPricePaid":4000"#),
+            line(89, "RedeemVoucher", r#""Type":"bounty", "Amount":20000000, "Factions":[ { "Faction":"Kestrel Alliance", "Amount":20000000 } ]"#),
+            reading(80, 720, 20_000_000),
+        ],
+        false,
+    );
+    let cg = &gs(&m).community_goals;
+    assert_eq!(cg.goals[&900].asks, Some((Asks::Commodity { symbol: "steel".into(), name: "Steel".into() }, true)));
+    assert_eq!(cg.goals[&901].asks, Some((Asks::Bounties, true)));
+    // Now each hand-in goes to the goal that counts it.
+    feed(
+        &mut m,
+        &[
+            line(70, "MarketSell", r#""MarketID":3700000001, "Type":"steel", "Count":100, "SellPrice":5000, "TotalSale":500000, "AvgPricePaid":4000"#),
+            line(69, "RedeemVoucher", r#""Type":"bounty", "Amount":1000000, "Factions":[ { "Faction":"Kestrel Alliance", "Amount":1000000 } ]"#),
+        ],
+        false,
+    );
+    let cg = &gs(&m).community_goals;
+    assert_eq!((cg.goals[&900].since_reading(), cg.goals[&900].hand_ins.len()), (100, 3));
+    assert_eq!((cg.goals[&901].since_reading(), cg.goals[&901].hand_ins.len()), (1_000_000, 3));
+}
+
+/// A goal that ended below its first tier (its reading after the end has no tier reached): nothing to collect, so it
+/// doesn't wait for a reward.
+#[test]
+fn a_goal_ended_with_nothing_to_collect_is_done() {
+    let ended = Timestamp(NOW.0 - 3600);
+    let reading = |t: i64, complete: bool| {
+        line(t, "CommunityGoal", &format!(r#""CurrentGoals":[ {{ "CGID":950, "Title":"Steel", "SystemName":"Kestrel Reach", "MarketName":"Marlowe Dock", "Expiry":"{}", "IsComplete":{complete}, "CurrentTotal":1000, "PlayerContribution":50, "NumContributors":10, "TopTier":{{ "Name":"Tier 5", "Bonus":"" }}, "PlayerPercentileBand":50 }} ]"#, ended.to_iso()))
+    };
+    let mut m = Model::default();
+    feed(&mut m, &[line(300, "Commander", r#""FID":"F9", "Name":"Sample""#), login(300), line(299, "CommunityGoalJoin", r#""CGID":950, "Name":"Steel", "System":"Kestrel Reach""#), reading(200, false)], false);
+    assert_eq!(gs(&m).community_goals.goals[&950].stage(NOW), Stage::Waiting, "ended, read only before its end: the journal can't tell");
+    feed(&mut m, &[reading(30, true)], false);
+    let cg = &gs(&m).community_goals;
+    assert_eq!(cg.goals[&950].stage(NOW), Stage::Done);
+    assert!(cg.waiting(NOW).is_empty());
+}
+
+/// A goal whose end no reading gave (only its sign-up was read) runs six weeks from the last the journal saw of it,
+/// not for good.
+#[test]
+fn a_goal_with_no_end_stops_running() {
+    let mut m = Model::default();
+    feed(&mut m, &[line(10, "Commander", r#""FID":"F9", "Name":"Sample""#), login(10), line(9, "CommunityGoalJoin", r#""CGID":960, "Name":"Steel", "System":"Kestrel Reach""#)], false);
+    let cg = &gs(&m).community_goals;
+    assert_eq!(cg.running(NOW).len(), 1);
+    assert_eq!(cg.running(Timestamp(NOW.0 + 4 * 7 * 86_400)).len(), 1, "four weeks on: still within any goal's run");
+    assert!(cg.running(Timestamp(NOW.0 + 6 * 7 * 86_400)).is_empty(), "six weeks on: over");
+}
+
+/// Passing twice the rebuy in the history read at start says nothing and marks nothing said: the next voucher in the
+/// live session warns.
+#[test]
+fn vouchers_crossed_in_the_history_still_warn_live() {
+    let mut m = state("combat");
+    let bounty = |t: i64, r: i64| line(t, "Bounty", &format!(r#""Rewards":[ {{ "Faction":"Tarn's Hollow Alliance", "Reward":{r} }} ], "Target":"python", "TotalReward":{r}"#));
+    feed(&mut m, &[bounty(6, 1_000_000), bounty(5, 900_000)], false);
+    assert!(!gs(&m).community_goals.vouchers_announced);
+    let alerts = feed(&mut m, &[bounty(3, 500_000)], true);
+    assert_eq!(alerts.iter().filter(|a| a.topic == Topic::CgVouchers).count(), 1);
+}
+
 /// Two kinds handed in at the goal's station before any reading: the page can't say what counts.
 #[test]
 fn two_kinds_handed_in_leave_the_ask_open() {

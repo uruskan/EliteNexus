@@ -238,6 +238,10 @@ impl GameState {
     /// Bounties and bonds aboard reach twice the ship's rebuy while a community goal runs: said once, until they're
     /// handed in or lost.
     fn vouchers_at_risk(&mut self, ts: Timestamp, alerts: &mut Alerts) {
+        // Nothing is said while history is read, so nothing is marked said: the live session still warns.
+        if !alerts.enabled {
+            return;
+        }
         let cg = &mut self.community_goals;
         let rebuy = self.fleet.current().map_or(0, |s| s.rebuy);
         let held = cg.vouchers.total();
@@ -257,6 +261,11 @@ impl GameState {
 
     /// Arriving within a jump of a community goal's reward still to collect: said once a session per goal.
     fn reward_near(&mut self, pos: [f64; 3], ts: Timestamp, alerts: &mut Alerts) {
+        // While history is read: nothing is said, so nothing is marked announced (and no search of every system visited
+        // on every jump of the history).
+        if !alerts.enabled {
+            return;
+        }
         let range = self.fleet.current().map_or(0.0, |s| s.max_jump_range).max(1.0);
         let visited = &self.history.visited;
         let where_is = |name: &str| visited.values().find(|v| v.name.eq_ignore_ascii_case(name)).and_then(|v| v.pos);
@@ -313,7 +322,7 @@ impl GameState {
                 self.session = Session::start(ts, l.credits);
                 self.history.credit_sample(ts, l.credits);
                 self.history.login(ts);
-                self.community_goals.on_login();
+                self.community_goals.on_login_at(ts);
                 // Logged in as: a suit means on foot, a taxi (adder_taxi, vulture_taxi…, which dropships are too) a ride,
                 // anything else aboard that ship; never crewing for another commander. (The Location that follows says
                 // OnFoot only when it's true, and older journals say nothing of taxis or crews, so the last session's
