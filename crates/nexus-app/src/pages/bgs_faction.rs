@@ -100,8 +100,8 @@ impl View {
 /// visit (`faction-more`: scrolled to the cards under the first; `faction-table`: to the table of every system). `faction-since`: three ticks after it; `faction-7d`: over seven ticks; `faction-war`: with a system at war
 /// selected; `faction-day1`: the day the faction was followed, nothing kept yet; `faction-small`: a faction in three
 /// systems; `faction-first`: nothing followed, the squadron's faction offered. `faction-map`: the tab as its map,
-/// two rivals tracked; `faction-map-war`: the map closed in on a system at war; `faction-map-small`: the map of the
-/// faction in three systems. Returns whether `name` is one of them.
+/// two rivals tracked; `faction-map-war`: the map closed in on a system at war; `faction-map-day1`: the map on the
+/// day the faction was followed; `faction-map-small`: the map of the faction in three systems. Returns whether `name` is one of them.
 pub fn open_tab(ctx: &egui::Context, name: &str) -> bool {
     let big = Shot { kind: Some(Kind::Big), load: true, now: sample::NOW, here: "Novana", faction: Some("CHIMERA"), ticks: 1, span: Span::Look, squadron: None, scroll: 0, map: false, rivals: &[] };
     let mut view = View::default();
@@ -124,6 +124,7 @@ pub fn open_tab(ctx: &egui::Context, name: &str) -> bool {
             view.map.pending = Some(map::Cmd::Focus);
             Shot { map: true, ..big }
         }
+        "faction-map-day1" => Shot { kind: Some(Kind::DayOne), map: true, ..big },
         "faction-map-small" => Shot { kind: Some(Kind::Small), here: "Aldera", faction: Some("Kestrel Concord"), map: true, ..big },
         _ => return false,
     };
@@ -311,18 +312,7 @@ fn hero(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, cx: &Cx) {
 }
 
 fn hero_words(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, cx: &Cx) {
-    ui.horizontal(|ui| {
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if widgets::ghost_button(ui, "Change").on_hover_text("Follow another faction, or stop following this one").clicked() {
-                view.picking = true;
-                view.query.clear();
-            }
-            view_switch(ui, st);
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                ui.add(Label::new(role::PAGE_TITLE.text(b.faction)).truncate());
-            });
-        });
-    });
+    title_row(ui, b, st, view);
     ui.add_space(space::S12);
     ui.add(Label::new(role::HEADING.paragraph(b.headline(cx.since_look))).wrap());
     let still = b.still();
@@ -1178,6 +1168,34 @@ fn all_systems(ui: &mut Ui, b: &Brief, view: &mut View, cx: &Cx) {
 // ---------------------------------------------------------------------------------------------
 // The map
 
+/// The top card's title row, in both views: the faction's name, Briefing or Map, and Change. The switch sits beside
+/// the name while the row holds the name whole, and on a line of its own under it when it wouldn't (a long name in a
+/// narrow card), so the switch never costs the name its letters.
+fn title_row(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View) {
+    /// The switch and Change with the gaps around them, as wide as they draw.
+    const BESIDE: f32 = 236.0;
+    let name = ui.painter().layout_no_wrap(b.faction.to_string(), role::PAGE_TITLE.font(), pal::TEXT).size().x;
+    let beside = name + BESIDE <= ui.available_width();
+    ui.horizontal(|ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if widgets::ghost_button(ui, "Change").on_hover_text("Follow another faction, or stop following this one").clicked() {
+                view.picking = true;
+                view.query.clear();
+            }
+            if beside {
+                view_switch(ui, st);
+            }
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.add(Label::new(role::PAGE_TITLE.text(b.faction)).truncate());
+            });
+        });
+    });
+    if !beside {
+        ui.add_space(space::S8);
+        view_switch(ui, st);
+    }
+}
+
 /// Briefing or Map, in a card's title row.
 fn view_switch(ui: &mut Ui, st: &mut BgsPrefs) {
     widgets::segmented(ui, &mut st.view, &[(FactionView::Briefing, "Briefing"), (FactionView::Map, "Map")]);
@@ -1215,18 +1233,7 @@ fn map_page(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, cx: &Cx,
 fn map_card(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, cx: &Cx, you: Option<[f64; 3]>) {
     widgets::card(ui, "", |ui| {
         let top = ui.cursor().min.y;
-        ui.horizontal(|ui| {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if widgets::ghost_button(ui, "Change").on_hover_text("Follow another faction, or stop following this one").clicked() {
-                    view.picking = true;
-                    view.query.clear();
-                }
-                view_switch(ui, st);
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    ui.add(Label::new(role::PAGE_TITLE.text(b.faction)).truncate());
-                });
-            });
-        });
+        title_row(ui, b, st, view);
         ui.add_space(space::S4);
         let wars = b.conflicts.iter().filter(|i| b.rows[**i].at_war()).count();
         let thin = b.close.iter().filter(|i| b.rows[**i].lead > 0.0).count();
@@ -1434,7 +1441,7 @@ mod tests {
     #[test]
     fn every_screenshot_tab_has_a_sample() {
         let ctx = egui::Context::default();
-        for name in ["faction", "faction-more", "faction-table", "faction-since", "faction-7d", "faction-war", "faction-day1", "faction-small", "faction-first", "faction-map", "faction-map-war", "faction-map-small"] {
+        for name in ["faction", "faction-more", "faction-table", "faction-since", "faction-7d", "faction-war", "faction-day1", "faction-small", "faction-first", "faction-map", "faction-map-war", "faction-map-day1", "faction-map-small"] {
             assert!(open_tab(&ctx, name), "{name}");
         }
         assert!(!open_tab(&ctx, "merits-table"));

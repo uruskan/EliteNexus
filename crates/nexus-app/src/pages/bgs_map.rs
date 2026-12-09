@@ -350,7 +350,6 @@ fn stop_mark(p: &egui::Painter, c: Pos2, n: usize) {
 pub fn map(ui: &mut Ui, size: Vec2, m: &MapIn, st: &mut MapState) -> Option<usize> {
     let b = m.b;
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
-    crate::layout_dump::mark(ui, "card_raw", rect);
     let cmd = st.pending.take();
 
     // A new faction: choose the view once. The buttons and a first show frame the whole territory.
@@ -427,7 +426,8 @@ pub fn map(ui: &mut Ui, size: Vec2, m: &MapIn, st: &mut MapState) -> Option<usiz
     let marked = |i: usize| b.rows[i].conflict.is_some() || m.here == Some(i) || m.selected == Some(i) || m.stops.contains(&i);
 
     let hovered = resp.hover_pos().and_then(|pos| seen.iter().map(|(i, c)| (*i, *c, c.distance(pos))).filter(|(i, _, d)| *d < rad(*i) + 6.0).min_by(|a, b| a.2.total_cmp(&b.2)).map(|(i, c, _)| (i, c)));
-    let clicked = if resp.clicked() { hovered.map(|(i, _)| i) } else { None };
+    // A double-click zooms in: its second click doesn't undo the selection its first one made.
+    let clicked = if resp.clicked() && !resp.double_clicked() { hovered.map(|(i, _)| i) } else { None };
 
     // The biggest first, so a small disc is never under a big one; what needs the commander on top of the rest.
     let mut order: Vec<(usize, Pos2)> = seen.clone();

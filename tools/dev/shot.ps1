@@ -65,7 +65,7 @@
 #        after the first query, so a fresh data folder needs a second run).
 #        With -Page Bgs: merits-table shows Merits by day as its table; faction shows the Faction tab with a
 #        sample faction (faction-more, faction-table, faction-since, faction-7d, faction-war, faction-day1,
-#        faction-small, faction-first, and as its map faction-map, faction-map-war, faction-map-small: see AGENTS.md;
+#        faction-small, faction-first, and as its map faction-map, faction-map-war, faction-map-day1, faction-map-small: see AGENTS.md;
 #        give them -Delay 6 for the scroll).
 #        With -Page Settings: display scrolls to the Display card (Hide explanations, Show closed texts again);
 #        voice scrolls to Voice's Speak these with its first group (Exploration) open.
