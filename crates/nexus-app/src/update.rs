@@ -683,14 +683,31 @@ impl Updater {
     /// Under the app's name in the sidebar, `indent` in: a newer version, which opens its banner again. Nothing, and no
     /// room taken, when there's none. `None`: the icon rail, where the arrow stands alone and its tooltip names the
     /// version.
-    pub fn sidebar_line(&mut self, ui: &mut Ui, prefs: &UpdatePrefs, indent: Option<f32>) {
-        let text = if let Some(v) = &self.ready {
-            format!("{} {v} ready", icon::ARROW_CIRCLE_UP)
+    /// `beside`: the room right of the version under the app's name. The line goes there when it fits (as "↑ 0.9.1" at
+    /// least), so the pages under it keep their room; a short window's list would otherwise lose its last page.
+    pub fn sidebar_line(&mut self, ui: &mut Ui, prefs: &UpdatePrefs, indent: Option<f32>, beside: Option<egui::Rect>) {
+        let (text, short) = if let Some(v) = &self.ready {
+            (format!("{} {v} ready", icon::ARROW_CIRCLE_UP), format!("{} {v} ready", icon::ARROW_CIRCLE_UP))
         } else if let Some(f) = self.offered(prefs) {
-            format!("{} {} available", icon::ARROW_CIRCLE_UP, f.version)
+            (format!("{} {} available", icon::ARROW_CIRCLE_UP, f.version), format!("{} {}", icon::ARROW_CIRCLE_UP, f.version))
         } else {
             return;
         };
+        if let (Some(_), Some(room)) = (indent, beside) {
+            let font = egui::FontId::proportional(size::CAPTION);
+            let fits = [&text, &short].into_iter().map(|t| ui.painter().layout_no_wrap(t.clone(), font.clone(), pal::ACCENT)).find(|g| g.size().x <= room.width());
+            if let Some(g) = fits {
+                let rect = egui::Rect::from_min_size(egui::pos2(room.right() - g.size().x, room.center().y - g.size().y / 2.0), g.size());
+                let resp = ui.interact(rect, ui.id().with("update-line"), egui::Sense::click());
+                let tip = format!("Elite Nexus {}: show the update banner", text.trim_start_matches(icon::ARROW_CIRCLE_UP).trim());
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &tip));
+                ui.painter().galley(rect.min, g, pal::ACCENT);
+                if resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    self.banner_closed = false;
+                }
+                return;
+            }
+        }
         let Some(indent) = indent else {
             let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), egui::Sense::click());
             let tip = format!("Elite Nexus {}: show the update banner", text.trim_start_matches(icon::ARROW_CIRCLE_UP).trim());

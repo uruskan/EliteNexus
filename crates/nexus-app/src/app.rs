@@ -659,9 +659,10 @@ impl NexusApp {
         let inner = panel.shrink2(Vec2::new(12.0, 18.0));
         let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)));
         let ui = &mut ui;
-        sidebar_app(ui, wide);
-        // A newer version, under the app's name (on the rail its icon alone); a click brings its banner back (update.rs).
-        self.update.sidebar_line(ui, &self.settings.updates, if wide { Some(SIDEBAR_NAME_X) } else { None });
+        let beside = sidebar_app(ui, wide);
+        // A newer version, beside the version under the app's name, so the pages keep their room (a line of its own when
+        // it doesn't fit there; on the rail its icon alone); a click brings its banner back (update.rs).
+        self.update.sidebar_line(ui, &self.settings.updates, if wide { Some(SIDEBAR_NAME_X) } else { None }, beside);
         // The status first and let go: the core thread locks the model, then the status.
         let (phase_live, last_live) = {
             let status = self.core.status.read();
@@ -2048,7 +2049,8 @@ const SMALL: Role = Role { weight: Weight::Regular, ..role::LABEL };
 /// How far the app's name sits from the sidebar's inner edge: the tile's 8 in, its 32 and 11 more.
 const SIDEBAR_NAME_X: f32 = 8.0 + 32.0 + 11.0;
 
-fn sidebar_app(ui: &mut Ui, wide: bool) {
+/// Returns the room right of the version on its line (full sidebar only), where a newer version is named.
+fn sidebar_app(ui: &mut Ui, wide: bool) -> Option<Rect> {
     const TILE: f32 = 32.0;
     let (row, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 2.0 + TILE + 10.0), Sense::hover());
     if !wide {
@@ -2065,9 +2067,12 @@ fn sidebar_app(ui: &mut Ui, wide: bool) {
         let top = tile.center().y - (name.size().y + version.size().y) / 2.0;
         let x = row.left() + SIDEBAR_NAME_X;
         let below = top + name.size().y;
+        let room = Rect::from_min_max(egui::pos2(x + version.size().x + 10.0, below), egui::pos2(row.right() - 4.0, below + version.size().y));
         p.galley(egui::pos2(x, top), name, pal::TEXT);
         p.galley(egui::pos2(x, below), version, pal::DIM);
+        return Some(room);
     }
+    None
 }
 
 /// The commander's foot of the sidebar: a hairline 20 under the pages, then 14 lower their initials, name and status.
