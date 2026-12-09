@@ -2251,11 +2251,14 @@ impl Relax {
 /// clicked.
 fn empty_side(ui: &mut Ui, page: &CommodityPage, side: Side, p: &MarketPrefs, have_origin: bool) -> Option<Relax> {
     let s = &page.summary;
-    let (title, any, hint, verb) = match side {
-        Side::Buy => (format!("Nobody in range sells {}", s.name), s.sellers, page.buy_hint.as_ref(), "sells"),
-        Side::Sell => (format!("Nobody in range buys {}", s.name), s.buyers, page.sell_hint.as_ref(), "buys"),
-        Side::Latest => (format!("No market in range trades {}", s.name), s.sellers + s.buyers, page.buy_hint.as_ref().or(page.sell_hint.as_ref()), "trades"),
+    let (title, any, hint) = match side {
+        Side::Buy => (format!("Nobody in range sells {}", s.name), s.sellers, page.buy_hint.as_ref()),
+        Side::Sell => (format!("Nobody in range buys {}", s.name), s.buyers, page.sell_hint.as_ref()),
+        Side::Latest => (format!("No market in range trades {}", s.name), s.sellers + s.buyers, page.buy_hint.as_ref().or(page.sell_hint.as_ref())),
     };
+    // Whether the nearest market named is a buyer: on Latest prices, the seller when there's one, else the buyer.
+    let buyer = side == Side::Sell || (side == Side::Latest && page.buy_hint.is_none());
+    let verb = if buyer { "buys" } else { "sells" };
     let mut relax = None;
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(space::S8, space::S8);
@@ -2283,7 +2286,7 @@ fn empty_side(ui: &mut Ui, page: &CommodityPage, side: Side, p: &MarketPrefs, ha
             }
             if let Some(h) = hint {
                 let r = Relax::for_hit(h, p, have_origin);
-                let qty = if h.quantity > 0 { format!(", {} {}", group(h.quantity), if side == Side::Sell { "wanted" } else { "in stock" }) } else { String::new() };
+                let qty = if h.quantity > 0 { format!(", {} {}", group(h.quantity), if buyer { "wanted" } else { "in stock" }) } else { String::new() };
                 let dist = h.distance_ly.map(|d| format!(", {d:.0} ly away")).unwrap_or_default();
                 let kind = if h.is_carrier { " (fleet carrier)" } else { "" };
                 let nearest = format!("The nearest market that {verb} it: {}{kind} in {}{dist}, {}{qty}, {} ago.", h.station, h.system, cr(h.price), age(h.updated_unix).0);
