@@ -238,6 +238,9 @@ impl Location {
                 }
             }
             ArrivalKind::Location | ArrivalKind::CarrierJump => {
+                // A new session, a respawn or a carrier's jump: the FSD's target was picked from somewhere else (a ship's
+                // own jump keeps it unless it is there: the game writes the next hop's target during the jump).
+                self.fsd_target = None;
                 self.docked = a.docked.unwrap_or(false);
                 self.on_foot = a.on_foot.unwrap_or(self.on_foot && !new_system);
                 self.in_srv = a.in_srv.unwrap_or(false);
@@ -274,6 +277,8 @@ impl Location {
     }
 
     pub fn on_docked(&mut self, d: &ev::Docked) {
+        // Docked, the jump is over or never happened (a countdown cut short writes no arrival).
+        self.hyperspace = false;
         self.docked = true;
         self.landed = false;
         self.supercruise = false;
@@ -321,6 +326,8 @@ impl Location {
     }
 
     pub fn on_supercruise_exit(&mut self, s: &ev::Supercruise) {
+        // In normal space, the jump is over or never happened (a countdown cut short writes no arrival).
+        self.hyperspace = false;
         self.supercruise = false;
         if s.body.is_some() {
             self.body = s.body.clone();
