@@ -510,6 +510,11 @@ impl NexusApp {
         if !self.alert_history.push(&a) {
             return;
         }
+        self.toast(a);
+    }
+
+    /// Shows an alert already kept in the history as a banner.
+    fn toast(&mut self, a: Alert) {
         self.toasts.push(Toast { alert: a, born: Instant::now() });
         if self.toasts.len() > 5 {
             self.toasts.remove(0);
@@ -629,15 +634,20 @@ impl NexusApp {
             incoming.extend(self.cg.ending(&self.core.model.read(), &self.settings.community_goals));
         }
         for a in incoming {
+            // A repeat within 20 seconds is left out of everything: not spoken, nor opening the island, again.
+            if !self.alert_history.push(&a) {
+                continue;
+            }
             if !self.overrides.mute && self.settings.speaks(&a)
                 && let Some(s) = &a.speech {
-                    self.speaker.say(s.clone());
+                    // A critical line is spoken however long it waits behind others; the rest only while still fresh.
+                    self.speaker.say_line(s.clone(), a.priority == Priority::Critical);
                 }
             self.overlay.alert(&a);
             if self.settings.overlay.xsoverlay && self.shot.is_none() {
                 self.xsoverlay.send(&a);
             }
-            self.notify(a);
+            self.toast(a);
         }
     }
 
@@ -1588,6 +1598,8 @@ impl NexusApp {
             self.speaker.set_volume(self.settings.tts_volume);
             self.speaker.set_voice(&self.settings.tts_voice);
             self.speaker.set_engine(self.settings.tts_engine);
+            // Voice switched off: what's waiting to be said, and the line being said, stop now.
+            self.speaker.set_enabled(self.settings.tts_enabled);
             self.sync.apply(&self.settings.accounts);
             self.shots.apply(&self.settings.screenshots);
             self.market.set_watches(&self.settings.price_watches);
