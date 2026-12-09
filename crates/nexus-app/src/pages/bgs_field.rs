@@ -155,10 +155,7 @@ pub fn field(ui: &mut Ui, rect: Rect, b: &Brief, m: &Marks) -> FieldOut {
             p.vline(px, plot.y_range(), hair);
         }
         let label = if t.abs() < 0.01 { "0".to_string() } else { format!("{}{:.0}", if t < 0.0 { "\u{2212}" } else { "+" }, t.abs()) };
-        // Under its line, but inside the card: the last one ("+40") was cut by the card's edge.
-        let g = p.layout_no_wrap(label, axis.font(), axis.color);
-        let half = g.size().x / 2.0;
-        p.galley(Pos2::new(px.clamp(rect.left() + half, rect.right() - half) - half, plot.bottom() + 6.0), g, axis.color);
+        p.text(Pos2::new(px, plot.bottom() + 6.0), Align2::CENTER_TOP, label, axis.font(), axis.color);
         t += step;
     }
     p.vline(x(0.0), plot.y_range(), Stroke::new(1.0, pal::data::BASELINE));
@@ -257,13 +254,7 @@ pub fn field(ui: &mut Ui, rect: Rect, b: &Brief, m: &Marks) -> FieldOut {
     }
 
     // Names for the few that matter, each beside its dot where nothing else is.
-    // Not over the axes' figures and words: the tick row under the plot (a name there hid two ticks), the words under
-    // it, and the figures left of it.
-    let mut taken: Vec<Rect> = vec![
-        Rect::from_min_max(Pos2::new(rect.left(), plot.bottom() + 2.0), Pos2::new(rect.right(), plot.bottom() + 22.0)),
-        Rect::from_min_max(Pos2::new(rect.left(), under - 2.0), Pos2::new(rect.right(), under + 18.0)),
-        Rect::from_min_max(Pos2::new(rect.left(), plot.top()), Pos2::new(plot.left() - 2.0, plot.bottom())),
-    ];
+    let mut taken: Vec<Rect> = Vec::new();
     let mut named: Vec<usize> = Vec::new();
     for i in m.selected.iter().chain(m.named.iter()).copied() {
         if named.contains(&i) || i >= b.rows.len() || named.len() >= 12 {
