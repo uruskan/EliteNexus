@@ -888,8 +888,26 @@ async fn get(http: &reqwest::Client, url: &str, max: usize, got: Option<&AtomicU
         return Err("the file is larger than it should be".into());
     }
     let mut out = Vec::new();
-    while let Some(chunk) = resp.chunk().await.map_err(|e| net_error(&e))? {
-        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+    let cancelled = || cancel.is_some_and(|c| c.load(Ordering::Relaxed));
+    loop {
+        // Cancel works while the connection is stalled too: the flag is looked at twice a second, not only when a
+        // chunk arrives.
+        let next = {
+            let chunk = resp.chunk();
+            tokio::pin!(chunk);
+            loop {
+                tokio::select! {
+                    r = &mut chunk => break r,
+                    _ = tokio::time::sleep(Duration::from_millis(500)) => {
+                        if cancelled() {
+                            return Err("cancelled".into());
+                        }
+                    }
+                }
+            }
+        };
+        let Some(chunk) = next.map_err(|e| net_error(&e))? else { break };
+        if cancelled() {
             return Err("cancelled".into());
         }
         out.extend_from_slice(&chunk);
@@ -1034,6 +1052,36 @@ mod tests {
         let p: UpdatePrefs = serde_json::from_str(r#"{"check":false,"skipped":"0.8.4","staged":{"version":"0.8.4","sha256":"ab"},"later":1}"#).expect("prefs");
         assert!(!p.check);
         assert_eq!(p.staged, Some(StagedPrefs { version: "0.8.4".into(), sha256: "ab".into() }));
+    }
+
+    /// A download whose connection stalls (a server on this PC sends a few bytes, then nothing): Cancel ends it at
+    /// once, not when the next chunk or the half-hour timeout comes.
+    #[test]
+    fn cancel_ends_a_stalled_download() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listener");
+        let addr = listener.local_addr().expect("address");
+        std::thread::spawn(move || {
+            if let Ok((mut s, _)) = listener.accept() {
+                let mut buf = [0u8; 2048];
+                let _ = s.read(&mut buf);
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\nabc");
+                let _ = s.flush();
+                std::thread::sleep(Duration::from_secs(30));
+            }
+        });
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+        let http = reqwest::Client::builder().no_proxy().build().expect("client");
+        let (got, cancel) = (AtomicU64::new(0), Arc::new(AtomicBool::new(false)));
+        let flag = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            flag.store(true, Ordering::Relaxed);
+        });
+        let start = Instant::now();
+        let r = rt.block_on(get(&http, &format!("http://{addr}/EliteNexus.zip"), 200_000, Some(&got), Some(&cancel)));
+        assert_eq!(r, Err("cancelled".to_string()));
+        assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
     }
 
     #[test]
