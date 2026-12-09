@@ -5729,8 +5729,16 @@ fn here_list(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, dock
     let has_market = |s: &StationInfo| s.market_updated_unix > 0;
     let mut stations: Vec<&StationInfo> = recorded.iter().filter(|s| !s.is_carrier && Some(s.market_id) != docked).collect();
     stations.sort_by(|a, b| has_market(b).cmp(&has_market(a)).then_with(|| cmp_text(&a.name, &b.name)));
-    let gone: Vec<&StationInfo> = recorded.iter().filter(|s| s.is_carrier && !listed.iter().any(|(_, c)| c.eq_ignore_ascii_case(&s.name))).collect();
-    let mut carriers: Vec<(&str, Option<&StationInfo>)> = listed.iter().map(|(name, cs)| (name.as_str(), known.get(cs))).collect();
+    // A carrier you're docked at is the list's first row already.
+    let gone: Vec<&StationInfo> = recorded.iter().filter(|s| s.is_carrier && Some(s.market_id) != docked && !listed.iter().any(|(_, c)| c.eq_ignore_ascii_case(&s.name))).collect();
+    // The game names a carrier you dock at by its ID, as it lists it.
+    let docked_name = gs.location.station.as_ref().filter(|_| docked.is_some()).map(|s| s.name.as_str());
+    let mut carriers: Vec<(&str, Option<&StationInfo>)> = listed
+        .iter()
+        .filter(|(_, cs)| !docked_name.is_some_and(|n| n.eq_ignore_ascii_case(cs)))
+        .map(|(name, cs)| (name.as_str(), known.get(cs)))
+        .filter(|(_, s)| docked.is_none() || s.map(|s| s.market_id) != docked)
+        .collect();
     carriers.sort_by(|a, b| a.1.is_some_and(has_market).cmp(&b.1.is_some_and(has_market)).reverse().then_with(|| cmp_text(a.0, b.0)));
     // The markets that can be opened here, in list order.
     let openable: Vec<u64> = stations
