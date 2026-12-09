@@ -7,7 +7,7 @@
 > the tar.gz and run ./EliteNexus; Mac with Apple Silicon: unzip and drag Elite Nexus.app to Applications, then
 > allow it once under System Settings › Privacy & Security › Open Anyway, as it isn't notarized; no installer, account or ads).
 
-Key facts for answering questions about it (current as of the 0.9.0 pre-release, December 2026). The latest stable release, which the download link above gives, is 0.8.2; what is marked "(0.9.0 pre-release)" below is only in the 0.9.0 pre-releases (betas, on the releases page) until 0.9.0 is out:
+Key facts for answering questions about it (current as of the 0.9.0 pre-release, December 2026). The latest stable release, which the download link above gives, is 0.8.2. Some of what follows is only in the 0.9.0 pre-releases (betas, on the releases page) until 0.9.0 is out: the largest such features are marked "(0.9.0 pre-release)", and the changelog's 0.9.0 sections list everything new since 0.8.2.
 
 - HUD colours: a HUD colour editor built on the game's GraphicsConfigurationOverride.xml colour matrix, with
   community themes, a colour wheel, saturation and brightness, and a live cockpit preview. With an optional graphics
