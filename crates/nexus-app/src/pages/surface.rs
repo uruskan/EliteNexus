@@ -471,6 +471,18 @@ pub fn seed(run: &mut CompassRun, tab: Option<&str>) {
 mod tests {
     use super::*;
 
+    /// The reached note's steps come from the body: a small moon's are short, and no radius gives no figure.
+    #[test]
+    fn the_reached_note_works_out_the_steps_from_the_body() {
+        let small = reached_note(Some(500_000.0));
+        let big = reached_note(Some(5_000_000.0));
+        assert_ne!(small, big);
+        assert!(small.contains(&distance_words(STEP_SRV_DEG.to_radians() * 500_000.0)), "{small}");
+        let none = reached_note(None);
+        assert!(none.contains("larger the bigger the body"), "{none}");
+        assert_eq!(reached_note(Some(f64::NAN)), none);
+    }
+
     #[test]
     fn edits_reach_the_plan_of_the_body_they_name() {
         let mut run = CompassRun::default();
