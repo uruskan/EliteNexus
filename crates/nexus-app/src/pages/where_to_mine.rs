@@ -61,6 +61,8 @@ pub struct WhereUi {
     /// What the results were searched with (a route also its stops and destination).
     near_query: Option<Query>,
     route_query: Option<(Query, u32)>,
+    /// The route's stops and their tags, made once when its result arrives (made again when a body is mined).
+    route_stops: Option<RouteStops>,
     /// Start a search on the first frame (screenshot runs: `--tab where` / `--tab where-route`).
     autorun: bool,
 }
@@ -84,6 +86,7 @@ impl Default for WhereUi {
             route: Slot::default(),
             near_query: None,
             route_query: None,
+            route_stops: None,
             autorun: false,
         }
     }
@@ -644,7 +647,9 @@ fn along_route(
     own: &[sf::GroundYield],
     action: &mut Option<Action>,
 ) {
-    st.route.tick();
+    if st.route.tick() {
+        st.route_stops = None;
+    }
     let from = gs.location.system.trim().to_string();
     let typed = st.to.trim().to_string();
     let to = if typed.is_empty() { route_end.map(str::to_string) } else { Some(typed) };
@@ -704,15 +709,22 @@ fn along_route(
         Some(Ok(found)) => {
             let Some((q, stops_asked)) = &st.route_query else { return };
             let took = st.route.took;
-            widgets::loading(ui, busy, looking, "The stops found last stay until the new ones come", |ui| route_results(ui, gs, found, q, *stops_asked, took, action));
+            widgets::loading(ui, busy, looking, "The stops found last stay until the new ones come", |ui| route_results(ui, gs, found, q, *stops_asked, took, &mut st.route_stops, action));
         }
     }
 }
 
 /// The stops found along the way: the results line, then a panel with Follow this route and the stops in order.
-fn route_results(ui: &mut Ui, gs: &GameState, found: &Found, q: &Query, stops_asked: u32, took: Option<std::time::Duration>, action: &mut Option<Action>) {
+#[allow(clippy::too_many_arguments)]
+fn route_results(ui: &mut Ui, gs: &GameState, found: &Found, q: &Query, stops_asked: u32, took: Option<std::time::Duration>, cache: &mut Option<RouteStops>, action: &mut Option<Action>) {
     let Around::Route { from, to } = &q.around else { return };
-    let stops = sf::route_stops(found, stops_asked as usize, q.material);
+    let mined = gs.mining.sites.len();
+    if cache.as_ref().is_none_or(|c| c.mined != mined) {
+        let stops = sf::route_stops(found, stops_asked as usize, q.material);
+        let tags = stops.iter().map(|s| stop_tags(gs, s, q.material)).collect();
+        *cache = Some(RouteStops { mined, stops, tags });
+    }
+    let Some(RouteStops { stops, tags, .. }) = cache.as_ref() else { return };
     let length = found.ends.map_or(0.0, |(a, b)| nexus_model::location::distance(a, b));
     if stops.is_empty() {
         widgets::card(ui, "", |ui| {
@@ -753,7 +765,7 @@ fn route_results(ui: &mut Ui, gs: &GameState, found: &Found, q: &Query, stops_as
                 .clicked();
         },
         |ui| {
-            stops_table(ui, gs, &stops, q.material, action);
+            stops_table(ui, stops, tags, action);
             widgets::block_gap(ui);
             footnote(
                 ui,
@@ -766,7 +778,7 @@ fn route_results(ui: &mut Ui, gs: &GameState, found: &Found, q: &Query, stops_as
     );
     if follow {
         let to_pos = found.ends.map(|(_, b)| b);
-        *action = Some(Action::Follow(sf::route_plan(&stops, gs.location.star_pos, to, to_pos, tours::jump_range(gs))));
+        *action = Some(Action::Follow(sf::route_plan(stops, gs.location.star_pos, to, to_pos, tours::jump_range(gs))));
     }
 }
 
@@ -812,9 +824,17 @@ fn stop_height(ctx: &egui::Context, bodies: &[Vec<(String, Color32)>], more: boo
     tags + BODY_GAP * bodies.len().saturating_sub(1) as f32 + if more { BODY_GAP + role::SECONDARY.line } else { 0.0 }
 }
 
-fn stops_table(ui: &mut Ui, gs: &GameState, stops: &[RouteStop], material: Option<&str>, action: &mut Option<Action>) {
+/// A route's stops with each one's bodies as tags ([`stop_tags`]), kept between frames: the result holds up to 2,000
+/// bodies, too many to sort and format again every frame.
+struct RouteStops {
+    /// How many sites the commander had mined when the tags were made (they mark the bodies mined).
+    mined: usize,
+    stops: Vec<RouteStop>,
+    tags: Vec<Vec<Vec<(String, Color32)>>>,
+}
+
+fn stops_table(ui: &mut Ui, stops: &[RouteStop], tags: &[Vec<Vec<(String, Color32)>>], action: &mut Option<Action>) {
     let ctx = ui.ctx().clone();
-    let tags: Vec<Vec<Vec<(String, Color32)>>> = stops.iter().map(|s| stop_tags(gs, s, material)).collect();
     widgets::table(ui, "where-stops", |t| {
         t.vscroll(false)
             .column(Column::exact(32.0))
@@ -834,7 +854,7 @@ fn stops_table(ui: &mut Ui, gs: &GameState, stops: &[RouteStop], material: Optio
             })
             .body(|body| {
                 let width = body.widths().get(4).copied().unwrap_or(240.0) - TAGS_LEAD;
-                let heights: Vec<f32> = stops.iter().zip(&tags).map(|(s, t)| (stop_height(&ctx, t, s.bodies.len() > STOP_BODIES, width) + 2.0 * space::S12).max(ROW)).collect();
+                let heights: Vec<f32> = stops.iter().zip(tags).map(|(s, t)| (stop_height(&ctx, t, s.bodies.len() > STOP_BODIES, width) + 2.0 * space::S12).max(ROW)).collect();
                 body.heterogeneous_rows(heights.into_iter(), |mut row| {
                     let i = row.index();
                     let s = &stops[i];
