@@ -14,6 +14,26 @@ the summary it opens with (the lines before its first group), with a link to the
   keeps a regular window so VR window pickers (such as WayVR) can mirror it, and `--no-layer-shell` switches
   layer-shell off. GNOME still needs XWayland for the overlay. Tried on KDE Plasma so far; with more than one screen, the desktop picks the screen.
 
+### Changed
+
+For the game's Law & Disorder update (game 4.5, 9 December 2026). Written from the update's notes and the first
+community descriptions of its journal; not yet checked against a journal from a 4.5 session.
+
+- **BGS & Powerplay**: crimes count again with a 4.5 journal, once for each faction the crime is recorded with.
+  Earlier journals count as before.
+- **Logbook › Ledger**: fines and bounties paid in 4.5 are under "fines and bounties paid", once even if the game
+  also writes the older payment line. Confirmed crimes and payoffs show in the activity feed.
+- **Market database**: the new criminal security levels show as Low, Medium and High Criminal, not as Low, Medium
+  and High security.
+- **Statistics**: the four smuggling figures the game no longer writes keep their last value, marked "to game 4.5,
+  no longer counted", so the career total doesn't fall. The new Crime figures read with their units.
+- **Combat**: How to fight legally, the banner for the system you are in and the assistant describe the rules after
+  Law & Disorder.
+- **Market › Services** and the assistant no longer offer Interstellar Factors, which left the game.
+- A ship newer than this version is taken to need a large pad in searches, so no station listed is too small for it
+  (it was taken to fit a small pad), and the Market hint says so.
+- The Copperhead's new modules show by their names in the game, and its armour by its grade.
+
 ### Fixed
 
 A code audit of everything since 0.8.2, before the test in the game. Found by reading and by test runs; not yet
