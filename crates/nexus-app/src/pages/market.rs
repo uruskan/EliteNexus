@@ -2167,7 +2167,8 @@ fn commodity_card(ui: &mut Ui, page: &CommodityPage, p: &MarketPrefs, have_origi
         widgets::Figure::new(&average, "Galactic average").zero(s.average.is_none()).tip(avg_tip),
         widgets::Figure::new(&cheap, &cheap_label).zero(cheapest.is_none()),
         widgets::Figure::new(&sale, &sale_label).zero(best.is_none()),
-        widgets::Figure::new(&markets, "Markets selling · buying").zero(s.sellers + s.buyers == 0).tip(&markets_tip),
+        // The whole database's count, beside two figures within range: the label says so.
+        widgets::Figure::new(&markets, "Markets selling · buying anywhere").zero(s.sellers + s.buyers == 0).tip(&markets_tip),
     ];
     let mut facts = Vec::new();
     if let Some(v) = s.lowest_buy {
