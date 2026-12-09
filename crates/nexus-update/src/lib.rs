@@ -55,9 +55,10 @@ pub fn changelog_at(tag: &str) -> String {
 }
 
 /// The release tags in the releases' feed (`releases.atom`), as its entries link to them (`…/releases/tag/v0.9.0`).
+/// Only this repository's: a release's notes may link to another project's release.
 pub fn feed_tags(feed: &str) -> Vec<String> {
     let mut tags: Vec<String> = Vec::new();
-    for part in feed.split("/releases/tag/").skip(1) {
+    for part in feed.split(&format!("github.com/{REPO}/releases/tag/")).skip(1) {
         let tag: String = part.chars().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+')).collect();
         if !tag.is_empty() && !tags.contains(&tag) {
             tags.push(tag);
@@ -91,6 +92,14 @@ mod tests {
         let (v, tag) = newest_tag(&tags).expect("newest");
         assert_eq!((v.to_string().as_str(), tag.as_str()), ("0.9.0-beta.1", "v0.9.0-beta.1"));
         assert!(newest_tag(&feed_tags("<feed/>")).is_none());
+    }
+
+    /// A release's notes (in the feed as escaped HTML) linking to another project's release never give its tag.
+    #[test]
+    fn tags_of_other_repositories_are_not_ours() {
+        let feed = r#"<feed><entry><link href="https://github.com/uruskan/EliteNexus/releases/tag/v0.9.0-beta.7"/>
+<content type="html">&lt;a href="https://github.com/someone/tool/releases/tag/9.9.9"&gt;their tool&lt;/a&gt; &lt;a href="https://github.com/noturuskan/EliteNexus/releases/tag/v10.0.0"&gt;a fork&lt;/a&gt;</content></entry></feed>"#;
+        assert_eq!(feed_tags(feed), ["v0.9.0-beta.7"]);
     }
 
     #[test]
