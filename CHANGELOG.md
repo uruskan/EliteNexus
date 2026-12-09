@@ -6,6 +6,8 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+## [0.9.0-beta.6] - 2026-12-09
+
 ### Changed
 
 - **The support card has a button for supporters.** "Already a supporter? Send your commander name" sits under
