@@ -281,6 +281,12 @@ impl GalaxyDb {
         following::overview(&*self.inner.pool.get()?, q)
     }
 
+    /// The systems `faction` is known to be in only by name, with no influence figure (from Spansh's factions dump, which
+    /// gives none and dates nothing), by name. [`Self::faction_overview`] leaves them out instead of showing 0 %.
+    pub fn faction_without_figures(&self, faction: &str) -> Result<Vec<String>> {
+        following::without_figures(&*self.inner.pool.get()?, faction)
+    }
+
     /// Blocks until everything queued before this call is committed.
     pub fn flush(&self) -> Result<()> {
         let (tx, rx) = crossbeam_channel::bounded(1);

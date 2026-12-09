@@ -126,8 +126,9 @@ CREATE INDEX IF NOT EXISTS system_factions_faction ON system_factions(faction);
 
 -- A followed faction's past (BGS & Powerplay › Faction, `GalaxyDb::follow_factions`): every faction of a system that
 -- holds a followed one, at each tick day it was reported, the last report of that day. Systems without a followed
--- faction store nothing, which keeps this to a few thousand rows a month instead of every populated system's every
--- report. day: tick days since 1970 (`faction::tick_day`); influence 0..=1 as in system_factions; updated: the report
+-- faction store nothing: a row a day for each faction of each such system, so about 7 x 30 = 200 rows a month for every
+-- system a followed faction or rival is in (some 66,000 a month for a faction in 316 systems, near 900,000 at the
+-- 400-day prune), instead of every populated system's every report. day: tick days since 1970 (`faction::tick_day`); influence 0..=1 as in system_factions; updated: the report
 -- (unix seconds); own: it came from the commander's own journal. Kept for 400 days.
 CREATE TABLE IF NOT EXISTS faction_history (
     system_id64 INTEGER NOT NULL,
