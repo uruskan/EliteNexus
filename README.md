@@ -204,8 +204,10 @@ else's report, idea or help. Thank you, commanders.
 * **Smallfishnz**: the window vanishing, which is why there is a crash log.
 * **NetworX**: the BGS tick hour resetting, the merits earned in each system, trade routes from the station you're
   docked at, Where to mine for the Rhino, a taxi's fuel shown as the ship's, Operations' ships named by a symbol,
-  the overlay keeping a pinned order in view, the Rhino's hold, the planets worth mapping after the FSS, and
-  choosing which alerts are spoken.
+  the overlay keeping a pinned order in view, the Rhino's hold, the planets worth mapping after the FSS,
+  choosing which alerts are spoken, Station's hidden Demand column, lists that stuttered, the on-foot materials and
+  every rare good.
+* **Winblows**: the freeze that led to the database opening in the background and the freeze line in the log.
 * **BigOldChicken**: searching outfitting for a module, and **Jo Bangles**: the first impressions.
 
 **Community knowledge Elite Nexus is built on**

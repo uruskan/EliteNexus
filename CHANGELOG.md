@@ -6,41 +6,6 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
-### Added
-
-- **A freeze leaves a line in nexus.log** (reported by Winblows on the Frontier Forums). When the window hasn't
-  finished drawing for five seconds, nexus.log says so, with the page it was on, once per freeze, so a report of a
-  freeze can be traced. How long the start took to the first frame is there too.
-
-### Fixed
-
-- **Long lists scroll smoothly again** (reported by NetworX on the Frontier Forums). Logbook › Activity and
-  Exobiology's unsold samples lay out only the rows in view, as Activity did before 0.9.0: every frame laid out all of
-  them, up to 300 lines in the Activity and a thousand samples after a long expedition.
-- **The window opens at once, however big the market database** (reported by Winblows on the Frontier Forums). The
-  database opens in the background: with a 6.4 GB one on a cold disk the window drew nothing for 27 seconds in one
-  test (122 seconds in another), and now draws in about a second. Until the database is open, the pages that need it
-  say it's still starting.
-- **Market › Find commodity › Rare Goods › Every rare good** (asked for by NetworX on the Frontier Forums): every
-  rare good one by one at its home station, with its system, how far it is from you, and the last price and stock
-  reported there however old, or "No report" where the database has none. Rare Goods now sits at the top of the
-  search field's list, where it's seen.
-- **Market › Station: Demand no longer hides** (NetworX on the Frontier Forums). A market now shows only the columns
-  its goods fill: no empty Buy and Stock under Sell here or at a carrier that only buys, no empty Avg where no good
-  has a galactic average. As a market narrows, long commodity names end in "…" before a column goes, and Demand,
-  then Stock, stay longer than Avg. In a small window with the list of markets open, the filters above the markets
-  take another row instead of pushing them past the window's edge, where Demand was cut off.
-- **Market › Station** no longer sorts and filters every open market again on each frame: it does so when the
-  prices, the filters or the sort change, which keeps scrolling smooth with several markets open.
-- Engineering › Materials has an **On foot** view beside Ship: the goods, assets and data in your ship locker with the
-  same filter, each with what it's needed for in the suit and weapon upgrades, modifications and engineer referrals
-  Elite Nexus knows, and what your backpack carries. Asked for by NetworX on the Frontier Forums.
-- **Supporters skip the support card's wait.** If you sponsor on GitHub or bought a coffee, send your commander name
-  with the card's **Send your commander name** link (or the website's Thanks page): it opens a short issue form on
-  GitHub. That issue is public; to stay private, write your commander name in a private coffee message instead. Names
-  go into `data/supporters.txt`, a public list built into the app: a commander on it gets Close on the card at once,
-  from the next release after the name was added. Elite Nexus asks no server who you are.
-
 ## [0.9.0-beta.5] - 2026-12-09
 
 **Four new things to try, and uploads that keep two commanders apart.** All of it is new since beta 4 and little of
@@ -54,6 +19,10 @@ it has been flown: tell us what breaks.
   foot.
 - **Switch between commanders**: with two commanders in your journals, the name at the sidebar's foot picks whose
   pages you see.
+- **Asked for on the forums**: Engineering › Materials lists what your ship locker holds (On foot), Find
+  commodity lists every rare good at its home station, and Market › Station no longer hides Demand.
+- **Smoother**: the window opens at once however big the market database, long lists scroll smoothly again, and
+  a freeze leaves a line in the log.
 - **Fixes**: with two commanders, one could upload into the other's EDSM or Inara account; on Linux under Wayland
   the overlay now knows which window is in front.
 
@@ -107,6 +76,21 @@ it has been flown: tell us what breaks.
 - **Linux: "copy next system" on Wayland** (GitHub pull request #36 by fernandofig): after a jump the next system now
   reaches the clipboard on desktops that offer Wayland's data-control protocol (KDE Plasma, and wlroots desktops such
   as Sway and Hyprland), even with the game in front. Elsewhere it goes through XWayland as before.
+- **A freeze leaves a line in nexus.log** (reported by Winblows on the Frontier Forums). When the window hasn't
+  finished drawing for five seconds, nexus.log says so, with the page it was on, once per freeze, so a report of a
+  freeze can be traced. How long the start took to the first frame is there too.
+- **Market › Find commodity › Rare Goods › Every rare good** (asked for by NetworX on the Frontier Forums): every
+  rare good one by one at its home station, with its system, how far it is from you, and the last price and stock
+  reported there however old, or "No report" where the database has none. Rare Goods now sits at the top of the
+  search field's list, where it's seen.
+- Engineering › Materials has an **On foot** view beside Ship: the goods, assets and data in your ship locker with the
+  same filter, each with what it's needed for in the suit and weapon upgrades, modifications and engineer referrals
+  Elite Nexus knows, and what your backpack carries. Asked for by NetworX on the Frontier Forums.
+- **Supporters skip the support card's wait.** If you sponsor on GitHub or bought a coffee, send your commander name
+  with the card's **Send your commander name** link (or the website's Thanks page): it opens a short issue form on
+  GitHub. That issue is public; to stay private, write your commander name in a private coffee message instead. Names
+  go into `data/supporters.txt`, a public list built into the app: a commander on it gets Close on the card at once,
+  from the next release after the name was added. Elite Nexus asks no server who you are.
 
 ### Changed
 
@@ -148,6 +132,20 @@ it has been flown: tell us what breaks.
   uploaded from those files (EDSM gets cargo as the journal states it, EDDN no market, outfitting or shipyard), and
   `Status.json` changes nothing uploads depend on. Accounts & sync says so while it lasts. A later journal part that
   doesn't follow its own `Continued` line is treated as a new session, never as the previous file's commander.
+- **Long lists scroll smoothly again** (reported by NetworX on the Frontier Forums). Logbook › Activity and
+  Exobiology's unsold samples lay out only the rows in view, as Activity did before 0.9.0: every frame laid out all of
+  them, up to 300 lines in the Activity and a thousand samples after a long expedition.
+- **The window opens at once, however big the market database** (reported by Winblows on the Frontier Forums). The
+  database opens in the background: with a 6.4 GB one on a cold disk the window drew nothing for 27 seconds in one
+  test (122 seconds in another), and now draws in about a second. Until the database is open, the pages that need it
+  say it's still starting.
+- **Market › Station: Demand no longer hides** (NetworX on the Frontier Forums). A market now shows only the columns
+  its goods fill: no empty Buy and Stock under Sell here or at a carrier that only buys, no empty Avg where no good
+  has a galactic average. As a market narrows, long commodity names end in "…" before a column goes, and Demand,
+  then Stock, stay longer than Avg. In a small window with the list of markets open, the filters above the markets
+  take another row instead of pushing them past the window's edge, where Demand was cut off.
+- **Market › Station** no longer sorts and filters every open market again on each frame: it does so when the
+  prices, the filters or the sort change, which keeps scrolling smooth with several markets open.
 
 ## [0.9.0-beta.4] - 2026-12-06
 

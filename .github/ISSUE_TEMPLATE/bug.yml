@@ -1,0 +1,34 @@
+name: Bug report
+description: Something in Elite Nexus is wrong, missing or broken.
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: The page and tab, what you did, what you saw. A screenshot helps.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Elite Nexus version
+      description: Settings > About shows it.
+      placeholder: 0.9.0-beta.5
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: System
+      options:
+        - Windows
+        - Linux (Proton or Wine)
+        - macOS
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log or journal lines (optional)
+      description: The end of nexus.log from the nexus-data folder, or the journal line the app read wrongly. Remove anything you don't want public.
+      render: text
