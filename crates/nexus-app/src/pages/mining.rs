@@ -1345,7 +1345,18 @@ fn radar_list(ui: &mut Ui, v: &RadarView, rows: usize, prefs: &mut MiningPrefs) 
                     };
                     let place = nexus_model::compass::plan::Place { name, lat: m.pos.0, lon: m.pos.1, from: m.label.clone(), added: nexus_journal::Timestamp::now().0 };
                     widgets::right(ui, |ui| {
-                        ui.push_id(("guide", &m.label, m.number), |ui| crate::compass::guide_button(ui, &v.body, Some(v.system_address), place));
+                        ui.push_id(("guide", &m.label, m.number), |ui| {
+                            if m.kind == MarkKind::Ship {
+                                // A ship stop, as the compass adds after the third sample: the trip says Ship, and the two are one stop.
+                                let resp = widgets::button(ui, "Guide").on_hover_text("The overlay calls the way back to your ship (Navigation › Surface keeps it with the body)");
+                                if resp.clicked() {
+                                    let stop = nexus_model::compass::plan::Stop { ship: true, ..nexus_model::compass::plan::Stop::at(place) };
+                                    crate::compass::request(ui.ctx(), crate::compass::GuideRequest { body: v.body.clone(), system_address: Some(v.system_address), stop });
+                                }
+                            } else {
+                                crate::compass::guide_button(ui, &v.body, Some(v.system_address), place);
+                            }
+                        });
                     });
                 });
             });

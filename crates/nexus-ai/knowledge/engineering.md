@@ -14,7 +14,7 @@ Three kinds, each with grades 1 (very common) to 5 (very rare):
 Material storage is limited per grade (grade 1 holds the most).
 
 ## Material traders
-Raw, manufactured and encoded material traders at stations exchange materials of their kind: trading up one grade costs six of the lower grade; trading down one grade gives three of the lower grade; trading sideways within the same kind costs extra. Elite Nexus computes the exact trades for a wishlist (Engineering > Planner) and the market tools find the nearest trader of each kind.
+Raw, manufactured and encoded material traders at stations exchange materials of their kind: trading up one grade costs six of the lower grade; trading down one grade gives three of the lower grade; trading sideways within the same kind costs extra. Elite Nexus computes the exact trades for a wishlist (Engineering > Blueprint planner) and the market tools find the nearest trader of each kind.
 
 ## Technology brokers
 Human and Guardian technology brokers unlock special modules and weapons in exchange for materials and commodities (Guardian modules need Guardian materials from Guardian sites).

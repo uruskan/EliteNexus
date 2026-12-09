@@ -280,7 +280,7 @@ fn career_tab(ui: &mut Ui, gs: &GameState) {
         });
         cs.add(|ui| tile(ui, "Wealth", &short_credits(c.int("Bank_Account", "Current_Wealth")), "Your credits and what you own, as the game counts it"));
         cs.add(|ui| {
-            let per = if jumps > 0.0 { format!("{} jumps · {:.1} ly a jump", group_digits(jumps as i64), ly / jumps) } else { String::new() };
+            let per = if jumps > 0.0 { format!("{} · {:.1} ly a jump", plural(jumps as usize, "jump", "jumps"), ly / jumps) } else { String::new() };
             tile(ui, "Distance jumped", &career::show(ly, Unit::Ly), &per);
         });
         cs.add(|ui| {
@@ -772,6 +772,9 @@ impl Period {
     }
 }
 
+/// A date that never breaks across lines ("04 Nov 2026", with no-break spaces).
+const ONE_DATE: &str = "%d\u{a0}%b\u{a0}%Y";
+
 /// Why a period holds none of something: the journals don't reach it, or the commander didn't play in it. None when
 /// they did play in it, and there was simply none of that.
 fn why_empty(gs: &GameState, w: Window) -> Option<String> {
@@ -781,9 +784,9 @@ fn why_empty(gs: &GameState, w: Window) -> Option<String> {
         None => Some("Elite Nexus hasn't read a journal of yours yet.".into()),
         Some(f) if f >= w.end => Some("Your journals start after it.".into()),
         _ if played => None,
-        Some(f) if f > w.start => Some(format!("Your journals start on {}: earlier days aren't covered.", f.to_local_string("%d %b %Y"))),
+        Some(f) if f > w.start => Some(format!("Your journals start on {}: earlier days aren't covered.", f.to_local_string(ONE_DATE))),
         _ => Some(match h.play.iter().rev().find(|p| p.start < w.start) {
-            Some(p) => format!("You didn't play in it: your last session before it was on {}.", p.start.to_local_string("%d %b %Y")),
+            Some(p) => format!("You didn't play in it: your last session before it was on {}.", p.start.to_local_string(ONE_DATE)),
             None => "You didn't play in it.".into(),
         }),
     }
@@ -1442,6 +1445,8 @@ fn ships_tab(ui: &mut Ui, gs: &GameState) {
     let summaries = cached(ui, "ships", (&gs.cmdr.fid, &gs.cmdr.name, days, window.start, now.0 / 10), || nexus_model::ships::per_ship(gs, window));
     let rows: Vec<ShipRow> = summaries.iter().cloned().map(|s| ship_row(gs, s)).collect();
     if rows.iter().all(|r| r.s.ship.is_none()) {
+        // As far under the period row as the tiles would be.
+        widgets::page_gap(ui);
         let why = why_empty(gs, window).unwrap_or_else(|| "Your journals don't show you in one of your ships in it.".into());
         widgets::empty(ui, icon::ROCKET_LAUNCH, &format!("No ship flown in {span}"), &why);
         return;

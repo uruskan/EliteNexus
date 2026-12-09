@@ -74,6 +74,9 @@ pub struct Stats {
     /// DSS-mapped, and the target genus isn't there.
     pub mapped_without: usize,
     pub populated: usize,
+    /// Why the populated systems couldn't be checked (Spansh's systems search failed): the planets in them are then
+    /// listed as if the systems were empty.
+    pub population_unchecked: Option<String>,
     /// Your journal or live EDDN data say someone set foot there.
     pub footfalled: usize,
     /// The precise rules rule the species out.
@@ -260,7 +263,13 @@ pub async fn find(spansh: &Spansh, q: &Query, footfalled: impl Fn(&str) -> bool)
                 Verdict::Candidate(e, c) => found.push((b, e, c)),
             }
         }
-        let populated = populated_systems(spansh, &found).await;
+        let populated = match populated_systems(spansh, &found).await {
+            Ok(p) => p,
+            Err(e) => {
+                stats.population_unchecked.get_or_insert(e);
+                Default::default()
+            }
+        };
         for (b, evidence, chance) in found {
             if b.system_id64.is_some_and(|id| populated.contains(&id)) {
                 stats.populated += 1;
@@ -285,18 +294,17 @@ pub async fn find(spansh: &Spansh, q: &Query, footfalled: impl Fn(&str) -> bool)
 }
 
 /// Populated systems never pay the bonus: one systems search answers for a whole page.
-async fn populated_systems(spansh: &Spansh, found: &[(BodyRecord, Evidence, f32)]) -> std::collections::HashSet<u64> {
+async fn populated_systems(spansh: &Spansh, found: &[(BodyRecord, Evidence, f32)]) -> Result<std::collections::HashSet<u64>, String> {
     let mut ids: Vec<u64> = found.iter().filter_map(|(b, _, _)| b.system_id64).collect();
     ids.sort_unstable();
     ids.dedup();
     let mut populated = std::collections::HashSet::new();
     if !ids.is_empty() {
         let req = SearchRequest::new().filter("id64", filter::any_of(ids.iter().map(u64::to_string))).size(nexus_spansh::search::MAX_PAGE_SIZE);
-        if let Ok(res) = spansh.search_systems(&req).await {
-            populated.extend(res.results.iter().filter(|s| s.population.unwrap_or(0) > 0).map(|s| s.id64));
-        }
+        let res = spansh.search_systems(&req).await.map_err(|e| e.to_string())?;
+        populated.extend(res.results.iter().filter(|s| s.population.unwrap_or(0) > 0).map(|s| s.id64));
     }
-    populated
+    Ok(populated)
 }
 
 fn candidate(b: BodyRecord, evidence: Evidence, chance: f32, species: &Species) -> Candidate {

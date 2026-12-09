@@ -410,7 +410,14 @@ fn funnel(ui: &mut Ui, found: &Found) {
         ("Mapped, no samples", mapped, format!("were mapped by someone ({genus} confirmed) but have no samples on record: the bonus may be gone")),
         ("Samples on record", s.sampled, "have samples on record: someone has probably claimed the bonus".into()),
         ("Mapped without it", s.mapped_without, format!("were mapped and {genus} isn't there")),
-        ("Populated", s.populated, "are in populated systems, where there's no bonus".into()),
+        (
+            "Populated",
+            s.populated,
+            match &s.population_unchecked {
+                None => "are in populated systems, where there's no bonus".into(),
+                Some(e) => format!("are in populated systems, where there's no bonus. Not all were checked, as Spansh's systems search failed ({e}): planets in populated systems may be listed as if their systems were empty"),
+            },
+        ),
     ];
     if s.footfalled > 0 {
         parts.push(("Landed on", s.footfalled, "were landed on, according to your journal or EDDN".into()));
@@ -558,7 +565,7 @@ fn bonus_tour(gs: &GameState, species: &str, list: &[&Candidate]) -> PlannedRout
             value: c.value_first_logged.max(0) as u64,
         })
         .collect();
-    let summary = format!("{} planets · {species} · up to {} if first logged", list.len(), short_credits(total));
+    let summary = format!("{} · {species} · up to {} if first logged", count(list.len(), "planet", "planets"), short_credits(total));
     tours::tour_through("Bonus hunt", summary, gs.location.star_pos, tours::jump_range(gs), stops)
 }
 
@@ -580,7 +587,7 @@ fn known_species(ui: &mut Ui, gs: &GameState, st: &mut ExobioUi, spansh: &nexus_
         f.field("Stops", "Spansh plans up to 2,000 systems.", |ui| {
             widgets::whole_field(ui, &mut k.systems, limits::SYSTEMS, widgets::Steps::Through(&STOPS), "");
         });
-        f.field("Planets worth at least", "", |ui| {
+        f.field("Planets worth at least", "Up to 200 M Cr: Elite Nexus's own cap, not Spansh's, as hardly any planet's species are worth more.", |ui| {
             let mut m = k.min_value as f64 / 1e6;
             if widgets::number_field(ui, &mut m, 0.0..=200.0, widgets::Steps::Through(&WORTH), 1, " M Cr").changed() {
                 k.min_value = (m * 1e6).round() as u64;
@@ -606,7 +613,7 @@ fn known_species(ui: &mut Ui, gs: &GameState, st: &mut ExobioUi, spansh: &nexus_
         Some(Err(e)) => widgets::loading(ui, busy, looking, "", |ui| widgets::banner(ui, Tone::Warn, "The search failed.", e)),
         Some(Ok(t)) if t.is_empty() => widgets::loading(ui, busy, looking, "", |ui| {
             widgets::card(ui, "", |ui| {
-                empty(ui, icon::PLANT, &format!("No species on record within {} ly", group(t.radius as usize)), "Spansh found no planets with logged species worth this much, even with the search widened. Lower the value, or search from somewhere else.");
+                empty(ui, icon::PLANT, &format!("No species on record within {} ly", group(t.radius as usize)), &format!("Spansh found no planets with logged species worth this much{}. Lower the value, or search from somewhere else.", if t.widened_from.is_some() { ", even with the search widened" } else { "" }));
             });
         }),
         Some(Ok(t)) => widgets::loading(ui, busy, looking, "The route found last stays until the new one comes", |ui| action = known_results(ui, t)),
@@ -1044,10 +1051,8 @@ fn radar(ui: &mut Ui, cur: &SampleInProgress, me: (f64, f64), radius_m: f64, hea
     let max_d = pts.iter().map(|(x, y)| (x * x + y * y).sqrt() + range).fold(range * 1.5, f64::max);
     let scale = r_px as f64 / max_d;
     // rings every colony range
-    let mut ring = range;
-    while ring < max_d {
-        p.circle_stroke(c, (ring * scale) as f32, Stroke::new(1.0, pal::BORDER.gamma_multiply(0.6)));
-        ring += range;
+    for k in 1..=ring_count(range, max_d, r_px) {
+        p.circle_stroke(c, (k as f64 * range * scale) as f32, Stroke::new(1.0, pal::BORDER.gamma_multiply(0.6)));
     }
     let h = heading_deg.to_radians();
     let to_screen = |(x, y): (f64, f64)| -> Pos2 {
@@ -1070,6 +1075,21 @@ fn radar(ui: &mut Ui, cur: &SampleInProgress, me: (f64, f64), radius_m: f64, hea
     let tri = [c + Vec2::new(0.0, -9.0), c + Vec2::new(6.0, 7.0), c + Vec2::new(-6.0, 7.0)];
     p.add(egui::Shape::convex_polygon(tri.to_vec(), pal::ACCENT, Stroke::NONE));
     p.text(rect.left_top() + Vec2::new(6.0, 4.0), egui::Align2::LEFT_TOP, format!("{:.0} m", max_d), role::LABEL.font(), pal::DIM);
+}
+
+/// The most rings the radar draws: with a sample far away (taken off and flown round the planet) one a colony range
+/// would be tens of thousands of circles a frame.
+const MAX_RINGS: usize = 40;
+/// Rings closer together than this on screen merge into a blur: none are drawn then.
+const MIN_RING_GAP_PX: f64 = 3.0;
+
+/// How many rings, one a colony range from you outwards, the radar draws when its edge is `max_d` metres away and
+/// `r_px` points from its centre: the nearest ones, none when they'd be too close together to tell apart.
+fn ring_count(range: f64, max_d: f64, r_px: f32) -> usize {
+    if !(range > 0.0 && max_d.is_finite() && max_d > range) || range * r_px as f64 / max_d < MIN_RING_GAP_PX {
+        return 0;
+    }
+    (((max_d / range).ceil() as usize).saturating_sub(1)).min(MAX_RINGS)
 }
 
 /// The bodies in this system with life: what you analysed, what you're sampling and what's likely there.
@@ -1282,6 +1302,21 @@ mod tests {
         assert!(unlisted_note(&[a, b]).0.starts_with(&format!("The game logged 2 sales between {} and {} without", day(a), day(b))));
         assert_eq!(clear_question(1), "Clear this sample from the list?");
         assert_eq!(clear_question(74), "Clear these 74 samples from the list?");
+    }
+
+    #[test]
+    fn the_radar_draws_a_bounded_number_of_rings() {
+        // A sample 250 m away at a 100 m range: the edge at 350 m, rings at 100, 200 and 300 m, as before.
+        assert_eq!(ring_count(100.0, 250.0 + 100.0, 152.0), 3);
+        assert_eq!(ring_count(100.0, 400.0, 152.0), 3);
+        // A sample 500 km away (flown round the planet after taking off): no rings, not thousands.
+        assert_eq!(ring_count(100.0, 500_000.0 + 100.0, 152.0), 0);
+        // Many rings still far enough apart to see: the nearest MAX_RINGS.
+        assert_eq!(ring_count(20.0, 1_000.0, 152.0), MAX_RINGS);
+        // Nonsense in, no rings out (a zero range used to loop for ever).
+        assert_eq!(ring_count(0.0, 400.0, 152.0), 0);
+        assert_eq!(ring_count(100.0, f64::NAN, 152.0), 0);
+        assert_eq!(ring_count(100.0, f64::INFINITY, 152.0), 0);
     }
 
     #[test]

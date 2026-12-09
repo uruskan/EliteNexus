@@ -908,8 +908,17 @@ fn planner_form(ui: &mut Ui, gs: &GameState, st: &mut NavUi, carrier: Option<Car
                 Some(k) => {
                     let c = gs.carrier_of(k);
                     let squadron = if k == CarrierKind::Squadron { " Planned as a squadron carrier: 60,000 t capacity and 15,000 t mass, Spansh's figures." } else { "" };
-                    let when = if c.stats_updated.is_zero() { String::new() } else { format!(", as carrier management last showed them ({})", widgets::ago(c.stats_updated)) };
-                    format!("Plans {}'s jumps with its tritium ({} t in the tank) and cargo ({} t){when}.{squadron}", crate::pages::carrier::carrier_name(k, c), c.fuel, c.space.cargo)
+                    let name = crate::pages::carrier::carrier_name(k, c);
+                    let capacity = if k == CarrierKind::Squadron { 60_000 } else { 25_000 };
+                    match (carrier_load(c, capacity), c.space_at) {
+                        (Some(l), Some(at)) => format!(
+                            "Plans {name}'s jumps with the space it uses ({} t: services, cargo and packs, all of which weigh) and the tritium in its tank ({} t), as carrier management last showed them ({}). Tritium in its market isn't counted, as the journal can't tell how much of it went into the tank: Spansh adds stops to restock where it runs short.{squadron}",
+                            widgets::grouped(f64::from(l.used), 0),
+                            l.tank,
+                            widgets::ago(at)
+                        ),
+                        _ => format!("Carrier management hasn't been opened for {name} yet, so Spansh plans it as an empty carrier and works out the tritium it needs. Open carrier management in the game to plan with what it carries.{squadron}"),
+                    }
                 }
                 None => "No carrier of yours in the journal: Spansh works out the tritium an empty fleet carrier needs.".into(),
             },
@@ -941,10 +950,14 @@ fn planner_form(ui: &mut Ui, gs: &GameState, st: &mut NavUi, carrier: Option<Car
         match make_request(gs, st, carrier, spansh) {
             Some(fut) => st.job.run_async(ui.ctx(), rt, fut),
             None => {
+                let to = if st.planner == Planner::Carrier { &st.carrier_to } else { &st.to };
                 let why = if st.planner == Planner::Exact && !loadout {
                     "The exact plotter needs your ship's loadout, which the game writes to its journal when you fly the ship. Until then, use Neutron."
-                } else {
+                } else if to.trim().is_empty() {
                     "Type a destination system first."
+                } else {
+                    // The destination is there: what's missing is where to start.
+                    "Elite Nexus doesn't know where you are yet: type the system to start from in From."
                 };
                 st.job.last = Some(Err(why.into()));
             }
@@ -1110,11 +1123,7 @@ fn carrier_card(ui: &mut Ui, gs: &GameState, st: &mut NavUi, kind: Option<Carrie
             let squadron = if kind == CarrierKind::Squadron { " Other members may have moved it since: its place updates when the game next reports it." } else { "" };
             // Said with what carrier management showed, as it was; here rather than in the footer, which a narrow card cuts short.
             let idle = if !c.stats_updated.is_zero() && c.jump_timer(now).is_none() && kind == CarrierKind::Personal { " No jump scheduled." } else { "" };
-            let whereabouts = match (here, away) {
-                (true, _) => format!("You're in {sys} too.{known}{idle}{squadron}"),
-                (false, Some(d)) => format!("{} ly from you (you're in {}).{known}{idle}{squadron}", widgets::grouped(d, 1), gs.location.system),
-                (false, None) => format!("You're in {}.{known}{idle}{squadron}", gs.location.system),
-            };
+            let whereabouts = whereabouts(&sys, &gs.location.system, here, away, &format!("{known}{idle}{squadron}"));
             para(ui, &whereabouts);
             if let Some((line, colr)) = crate::pages::carrier::jump_timer_line(c, now) {
                 // Red text reads in its text tone.
@@ -1703,20 +1712,20 @@ fn route_figures(ui: &mut Ui, gs: &GameState, shown: &Shown, planned: Option<&Pl
     add(format!("{} ly", widgets::grouped(total, 1)), if shown.in_game { "To go" } else { "Distance" }, distance_tip, total <= 0.0);
     match kind {
         "Neutron" => {
-            add(format!("{jumps} jumps"), "To fly, boosts included", "Spansh's estimate of the jumps between waypoints, with the boosted ones".into(), jumps == 0);
-            add(format!("{neutrons} boosts"), "Neutron stars", "Waypoints at a neutron star: supercharge there for a longer jump".into(), neutrons == 0);
-            add(format!("{} legs", shown.stops.len().saturating_sub(1)), "Waypoint to waypoint", String::new(), false);
+            add(count(jumps as u64, "jump"), "To fly, boosts included", "Spansh's estimate of the jumps between waypoints, with the boosted ones".into(), jumps == 0);
+            add(count(neutrons as u64, "boost"), "Neutron stars", "Waypoints at a neutron star: supercharge there for a longer jump".into(), neutrons == 0);
+            add(count(shown.stops.len().saturating_sub(1) as u64, "leg"), "Waypoint to waypoint", String::new(), false);
         }
         "Exact" => {
-            add(format!("{jumps} jumps"), "To fly", String::new(), jumps == 0);
-            add(format!("{refuels} stops"), "To scoop fuel", "Stars to refuel at, as Spansh planned them for your tank".into(), refuels == 0);
-            add(format!("{neutrons} boosts"), "Neutron stars", "Neutron stars to supercharge at on the way".into(), neutrons == 0);
+            add(count(jumps as u64, "jump"), "To fly", String::new(), jumps == 0);
+            add(count(refuels as u64, "stop"), "To scoop fuel", "Stars to refuel at, as Spansh planned them for your tank".into(), refuels == 0);
+            add(count(neutrons as u64, "boost"), "Neutron stars", "Neutron stars to supercharge at on the way".into(), neutrons == 0);
             if let Some(t) = planned.and_then(|p| p.fuel) {
                 add(format!("{} t", widgets::grouped(t, 1)), "Fuel used", "All the fuel the route burns, as Spansh worked it out from your loadout".into(), t <= 0.0);
             }
         }
         "Carrier" | "Squadron carrier" => {
-            add(format!("{jumps} jumps"), "Carrier jumps", String::new(), jumps == 0);
+            add(count(jumps as u64, "jump"), "Carrier jumps", String::new(), jumps == 0);
             if let Some(t) = planned.and_then(|p| p.fuel) {
                 add(format!("{} t", widgets::grouped(t, 0)), "Tritium", "The tritium the jumps burn, as Spansh worked it out".into(), t <= 0.0);
             }
@@ -1727,13 +1736,13 @@ fn route_figures(ui: &mut Ui, gs: &GameState, shown: &Shown, planned: Option<&Pl
             }
         }
         "In-game" => {
-            add(format!("{jumps} jumps"), "To fly", String::new(), jumps == 0);
+            add(count(jumps as u64, "jump"), "To fly", String::new(), jumps == 0);
             add(format!("{scoopable} of {count_stops}"), "Scoopable stars", "Stars on the route you can scoop fuel from (K, G, B, F, O, A and M)".into(), scoopable == 0);
             add(neutrons.to_string(), "Neutron stars", "Neutron stars on the route: their jets supercharge the frame shift drive, and they're dangerous to fly through".into(), neutrons == 0);
         }
         _ => {
-            add(format!("{count_stops} stops"), "On the tour", String::new(), count_stops == 0);
-            add(format!("{jumps} jumps"), "To fly, about", "Estimated from the distance between stops and the jump range it was planned with".into(), jumps == 0);
+            add(count(count_stops as u64, "stop"), "On the tour", String::new(), count_stops == 0);
+            add(count(jumps as u64, "jump"), "To fly, about", "Estimated from the distance between stops and the jump range it was planned with".into(), jumps == 0);
             if value > 0 {
                 add(format!("{} Cr", nexus_data::names::compact_credits(value as i64)), "On offer, about", "What the stops' bodies are worth, as their planner estimated".into(), false);
             }
@@ -2284,6 +2293,39 @@ pub(crate) fn neutron_summary(waypoints: usize, jumps: u32, neutrons: usize, boo
     format!("{} · {} · {}{at}", count(waypoints as u64, "waypoint"), count(u64::from(jumps), "jump"), count(neutrons as u64, "neutron boost"))
 }
 
+/// Where the carrier is against you, then `rest`: with no location of yours known, no "You're in ." with nothing in it.
+fn whereabouts(sys: &str, you: &str, here: bool, away: Option<f64>, rest: &str) -> String {
+    let rest = rest.trim_start();
+    let line = match (here && !you.is_empty(), away, you.is_empty()) {
+        (true, _, _) => format!("You're in {sys} too."),
+        (false, Some(d), false) => format!("{} ly from you (you're in {you}).", widgets::grouped(d, 1)),
+        (false, Some(d), true) => format!("{} ly from you.", widgets::grouped(d, 1)),
+        (false, None, false) => format!("You're in {you}."),
+        (false, None, true) => String::new(),
+    };
+    [line.as_str(), rest].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" ")
+}
+
+/// What a carrier's jumps are planned with: what Spansh's fleet carrier form asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CarrierLoad {
+    /// Space in use as carrier management shows it (services, cargo, reserved space, packs), with the cargo the
+    /// journal saw move since: Spansh's "used capacity", which weighs on every jump.
+    used: u32,
+    /// Tritium in the tank. Tritium in the carrier's market is planned as none: the journal doesn't say how much of what
+    /// went into the hold was then put in the tank, so its count would plan with tritium that may not be there.
+    tank: u32,
+}
+
+/// The carrier's load for a route plan; `None` before carrier management reported its space (a carrier just bought, a
+/// squadron carrier never opened): Spansh then works out the tritium an empty carrier needs.
+fn carrier_load(c: &nexus_model::carrier::Carrier, capacity: u32) -> Option<CarrierLoad> {
+    let at = c.space_at?;
+    let since: i64 = c.hold_moves.iter().filter(|m| m.ts > at).map(|m| m.delta).sum();
+    let used = (c.space.total_capacity - c.space.free_space + since).clamp(0, i64::from(capacity)) as u32;
+    Some(CarrierLoad { used, tank: c.fuel.clamp(0, 1000) as u32 })
+}
+
 type PlanFuture = std::pin::Pin<Box<dyn std::future::Future<Output = Result<PlannedRoute, String>> + Send>>;
 
 /// `carrier` is the carrier the fleet carrier planner plans for, if the commander has one.
@@ -2347,13 +2389,17 @@ fn make_request(gs: &GameState, st: &NavUi, carrier: Option<CarrierKind>, spansh
             }))
         }
         Planner::Carrier => {
-            // With the picked carrier's tritium and cargo; without a carrier, Spansh works out the tritium needed.
+            // With the picked carrier's used space and tritium as carrier management last showed them; before it was
+            // opened, or without a carrier, Spansh works out the tritium needed.
             let (req, how) = match carrier {
                 Some(k) => {
                     let c = gs.carrier_of(k);
                     let req = if k == CarrierKind::Squadron { CarrierRouteRequest::squadron(from.as_str(), [to.as_str()]) } else { CarrierRouteRequest::new(from.as_str(), [to.as_str()]) };
-                    let how = format!("Plotted for {} with {} t of tritium and {} t of cargo", crate::pages::carrier::carrier_name(k, c), c.fuel, c.space.cargo);
-                    (req.capacity_used(c.space.cargo.max(0) as u32).fuel_loaded(c.fuel.max(0) as u32, 0), how)
+                    let name = crate::pages::carrier::carrier_name(k, c);
+                    match carrier_load(c, req.capacity) {
+                        Some(l) => (req.capacity_used(l.used).fuel_loaded(l.tank, 0), format!("Plotted for {name} with {} t of its space used and {} t of tritium in the tank, none in its market", widgets::grouped(f64::from(l.used), 0), l.tank)),
+                        None => (req, format!("Plotted for {name} as an empty carrier: Spansh worked out the tritium it needs")),
+                    }
                 }
                 None => (CarrierRouteRequest::new(from.as_str(), [to.as_str()]), "Plotted for an empty fleet carrier".to_string()),
             };
@@ -2372,6 +2418,35 @@ fn make_request(gs: &GameState, st: &NavUi, carrier: Option<CarrierKind>, spansh
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_carrier_card_never_says_youre_in_nowhere() {
+        assert_eq!(whereabouts("Orrere", "Leesti", false, None, " No jump scheduled."), "You're in Leesti. No jump scheduled.");
+        assert_eq!(whereabouts("Orrere", "", false, None, " No jump scheduled."), "No jump scheduled.");
+        assert_eq!(whereabouts("Orrere", "", false, None, ""), "");
+        assert_eq!(whereabouts("Orrere", "Orrere", true, None, ""), "You're in Orrere too.");
+        assert_eq!(whereabouts("Orrere", "Leesti", false, Some(12.0), ""), "12.0 ly from you (you're in Leesti).");
+    }
+
+    #[test]
+    fn a_carrier_is_planned_with_the_space_it_uses_and_its_tritium() {
+        use nexus_model::carrier::Carrier;
+        // Carrier management never opened (a squadron carrier, a new journal folder): Spansh works the tritium out.
+        let mut c = Carrier { fuel: 0, ..Carrier::default() };
+        assert_eq!(carrier_load(&c, 25_000), None);
+        // Services 6,500 t, cargo 2,000 t, packs 500 t: all of it weighs, not the cargo alone.
+        c.space = nexus_journal::events::CarrierSpaceUsage { total_capacity: 25_000, crew: 6_500, cargo: 2_000, cargo_space_reserved: 0, ship_packs: 300, module_packs: 200, free_space: 16_000 };
+        c.space_at = Some(Timestamp(100));
+        c.fuel = 800;
+        // Tritium sold to its market after carrier management was read weighs too; goods moved before it are in its total.
+        c.on_market_trade("Tritium", Some("Tritium"), 50, Timestamp(50));
+        c.on_market_trade("Tritium", Some("Tritium"), 120, Timestamp(200));
+        assert_eq!(carrier_load(&c, 25_000), Some(CarrierLoad { used: 9_120, tank: 800 }));
+        // What Spansh refuses is clamped: no more than the capacity, a tank of 1,000 t at most.
+        c.space.free_space = -5_000;
+        c.fuel = 1_200;
+        assert_eq!(carrier_load(&c, 25_000).map(|l| (l.used, l.tank)), Some((25_000, 1_000)));
+    }
 
     #[test]
     fn a_field_follows_until_something_else_is_typed() {

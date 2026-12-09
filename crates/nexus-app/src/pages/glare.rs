@@ -49,7 +49,7 @@ impl GlareUi {
     fn apply(&mut self, file: &mut Option<Result<OverrideFile, String>>) {
         let Some(Ok(f)) = file.as_mut() else { return };
         let target = self.edit.normalized(&self.defaults);
-        self.status = Some(match tone::write(f.text.as_deref(), &target).and_then(|t| f.write(t)) {
+        self.status = Some(match f.edit(|text| tone::write(text, &target)) {
             Ok(()) => {
                 self.current = Ok(target);
                 self.edit = target;

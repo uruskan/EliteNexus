@@ -55,7 +55,8 @@ impl Tour {
     pub fn planned(&self, kind: &'static str) -> PlannedRoute {
         let waypoints: Vec<Waypoint> = self.route.waypoints().iter().map(from_spansh).collect();
         let stops = self.route.systems.iter().filter(|s| !s.bodies.is_empty()).count();
-        let summary = format!("{stops} systems · {} bodies · ~{} Cr", self.route.body_count(), compact_credits(self.route.total_value() as i64));
+        let plural = |n: usize, one: &str, many: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {many}") };
+        let summary = format!("{} · {} · ~{} Cr", plural(stops, "system", "systems"), plural(self.route.body_count(), "body", "bodies"), compact_credits(self.route.total_value() as i64));
         PlannedRoute::new(kind, summary, self.web_url.clone(), waypoints)
     }
 }

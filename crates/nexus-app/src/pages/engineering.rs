@@ -1122,20 +1122,34 @@ fn shopping_list(ui: &mut Ui, gs: &GameState, st: &mut EngineeringUi, inv: &Hash
                     });
             });
         }
-        if !plan.unresolved.is_empty() {
+        let unresolved = still_to_find(&plan.unresolved);
+        if !unresolved.is_empty() {
             widgets::divider(ui);
             ui.label(role::CARD_TITLE.text("Still to find"));
             ui.add_space(space::S4);
+            let over_cap = unresolved.iter().any(|u| u.over_cap > 0);
             widgets::table(ui, "eng-unresolved", |t| {
-                t.vscroll(false).column(widgets::flex_column(140.0)).column(Column::exact(90.0)).body(|body| {
-                    body.rows(LINE_ROW_H, plan.unresolved.len(), |mut row| {
-                        let Some(u) = plan.unresolved.get(row.index()) else { return };
+                let mut t = t.vscroll(false).column(widgets::flex_column(140.0)).column(Column::exact(90.0));
+                if over_cap {
+                    t = t.column(widgets::flex_column(160.0));
+                }
+                t.body(|body| {
+                    body.rows(LINE_ROW_H, unresolved.len(), |mut row| {
+                        let Some(u) = unresolved.get(row.index()) else { return };
                         row.col(|ui| {
                             ui.add(Label::new(role::BODY.text(item_name(&u.symbol))).truncate());
                         });
                         row.col(|ui| {
                             widgets::td_num(ui, role::BODY.with_color(pal::WARN).text(format!("{} more", u.qty)));
                         });
+                        if over_cap {
+                            row.col(|ui| {
+                                if let Some(why) = cap_note(u) {
+                                    ui.add_space(space::S12);
+                                    ui.add(Label::new(role::SECONDARY.text(why.0)).truncate()).on_hover_text(why.1);
+                                }
+                            });
+                        }
                     });
                 });
             });
@@ -1150,6 +1164,46 @@ fn shopping_list(ui: &mut Ui, gs: &GameState, st: &mut EngineeringUi, inv: &Hash
         ui.scroll_to_rect(panel.response.rect, Some(Align::BOTTOM));
     }
     goto
+}
+
+/// A material the trades leave short, once however many reasons the plan gives for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct StillToFind {
+    symbol: String,
+    /// Tonnes or units still to find, in all.
+    qty: u32,
+    /// Of `qty`, how many are more than its storage cap lets you hold at once.
+    over_cap: u32,
+}
+
+/// The plan's shortfalls with one row a material: a need above the storage cap comes back as two (what trades couldn't
+/// cover, and the part above the cap), which listed the material twice.
+fn still_to_find(unresolved: &[nexus_data::trader::Unresolved]) -> Vec<StillToFind> {
+    let mut out: Vec<StillToFind> = Vec::new();
+    for u in unresolved {
+        let i = match out.iter().position(|s| s.symbol == u.symbol) {
+            Some(i) => i,
+            None => {
+                out.push(StillToFind { symbol: u.symbol.clone(), qty: 0, over_cap: 0 });
+                out.len() - 1
+            }
+        };
+        out[i].qty = out[i].qty.saturating_add(u.qty);
+        if u.reason == nexus_data::trader::UnresolvedReason::ExceedsCap {
+            out[i].over_cap = out[i].over_cap.saturating_add(u.qty);
+        }
+    }
+    out
+}
+
+/// Why part of a material can't be had at once: what the row says, and its tooltip.
+fn cap_note(u: &StillToFind) -> Option<(String, String)> {
+    if u.over_cap == 0 {
+        return None;
+    }
+    let cap = nexus_data::materials::material(&u.symbol).map_or(0, |m| m.cap());
+    let line = if cap > 0 { format!("{} over the {cap} you can hold", u.over_cap) } else { format!("{} over what you can hold", u.over_cap) };
+    Some((line, "The wishlist needs more of this than its storage cap lets you hold at once: engineer in batches, collecting more between them.".into()))
 }
 
 /// Opens "where to get it" on the first raw material of `need` you're short of, or else the first of anything (the
@@ -1343,8 +1397,14 @@ impl OnFootUses {
     }
 }
 
-/// Every on-foot material the recipes Elite Nexus knows ask for, by lower-case symbol, with what for.
-fn on_foot_uses() -> HashMap<String, OnFootUses> {
+/// Every on-foot material the recipes Elite Nexus knows ask for, by lower-case symbol, with what for: made once, from
+/// data that never changes while the app runs.
+fn on_foot_uses() -> &'static HashMap<String, OnFootUses> {
+    static USES: std::sync::OnceLock<HashMap<String, OnFootUses>> = std::sync::OnceLock::new();
+    USES.get_or_init(build_on_foot_uses)
+}
+
+fn build_on_foot_uses() -> HashMap<String, OnFootUses> {
     fn entry<'a>(uses: &'a mut HashMap<String, OnFootUses>, symbol: &str) -> &'a mut OnFootUses {
         uses.entry(symbol.to_ascii_lowercase()).or_default()
     }
@@ -2014,6 +2074,20 @@ fn recipe_table(ui: &mut Ui, id: &str, rows: &[Recipe<'_>], have: &dyn Fn(&str) 
 mod tests {
     use super::*;
     use nexus_model::commander::EngineerStatus;
+
+    /// A need above the storage cap is one row in Still to find, saying the cap is why part of it can't be had at once.
+    #[test]
+    fn a_need_above_the_cap_is_listed_once() {
+        let need = vec![("dataminedwake".to_string(), 120u32)];
+        let inv: HashMap<String, i64> = [("dataminedwake".to_string(), 90)].into_iter().collect();
+        let plan = plan_shopping_with(&need, &inv, &ShoppingOptions::default());
+        assert!(plan.unresolved.iter().filter(|u| u.symbol == "dataminedwake").count() >= 2, "{:?}", plan.unresolved);
+        let rows = still_to_find(&plan.unresolved);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].over_cap, 20);
+        assert_eq!(rows[0].qty, plan.unresolved.iter().map(|u| u.qty).sum::<u32>());
+        assert_eq!(cap_note(&rows[0]).map(|n| n.0).as_deref(), Some("20 over the 100 you can hold"));
+    }
 
     /// A wishlist saved before each grade had its own rolls keeps its plan; a new item keeps its rolls and module count.
     #[test]

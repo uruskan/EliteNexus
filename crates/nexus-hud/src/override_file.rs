@@ -33,11 +33,7 @@ impl OverrideFile {
     /// Reads `FILE_NAME` in `dir`. A missing file is not an error.
     pub fn load(dir: &Path) -> Result<Self, HudError> {
         let path = dir.join(FILE_NAME);
-        match std::fs::read(&path) {
-            Ok(bytes) => Ok(OverrideFile { text: Some(String::from_utf8_lossy(&bytes).into_owned()), path }),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(OverrideFile { path, text: None }),
-            Err(source) => Err(HudError::Read { path, source }),
-        }
+        Ok(OverrideFile { text: read_text(&path)?, path })
     }
 
     /// The matrix the game will use: `None` for the standard colours.
@@ -54,13 +50,20 @@ impl OverrideFile {
 
     /// Writes `matrix` (`None` = back to the standard colours).
     pub fn save(&mut self, matrix: Option<&HudMatrix>) -> Result<(), HudError> {
-        let new = with_matrix(self.text.as_deref(), matrix)?;
+        self.edit(|text| with_matrix(text, matrix))
+    }
+
+    /// Edits the file as it is on disk now (see [`with_matrix`], [`with_value`]): `edit` gets the text read again just
+    /// before writing, so a change another tool or the commander made since [`OverrideFile::load`] stays. Copies the
+    /// file found on disk aside first, once; replaces the file atomically.
+    pub fn edit(&mut self, edit: impl FnOnce(Option<&str>) -> Result<String, HudError>) -> Result<(), HudError> {
+        self.text = read_text(&self.path)?;
+        let new = edit(self.text.as_deref())?;
         self.write(new)
     }
 
-    /// Replaces the file with `new`, the current text edited (see [`with_matrix`], [`with_value`]).
-    /// Copies the commander's original file aside first, once; replaces the file atomically.
-    pub fn write(&mut self, new: String) -> Result<(), HudError> {
+    /// Replaces the file with `new`, the text read last edited. Copies the file on disk aside first, once.
+    fn write(&mut self, new: String) -> Result<(), HudError> {
         if self.text.as_deref().unwrap_or("") == new {
             return Ok(());
         }
@@ -72,7 +75,7 @@ impl OverrideFile {
             std::fs::create_dir_all(dir).map_err(werr(dir))?;
         }
         let backup = self.backup_path();
-        if self.text.is_some() && !backup.exists() {
+        if self.path.is_file() && !backup.exists() {
             std::fs::copy(&self.path, &backup).map_err(werr(&backup))?;
         }
         let tmp = self.path.with_extension("xml.elite-nexus-tmp");
@@ -81,6 +84,15 @@ impl OverrideFile {
         tracing::info!(path = %self.path.display(), "graphics override written");
         self.text = Some(new);
         Ok(())
+    }
+}
+
+/// The file's text, `None` when there is no file.
+fn read_text(path: &Path) -> Result<Option<String>, HudError> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(String::from_utf8_lossy(&bytes).into_owned())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(HudError::Read { path: path.to_path_buf(), source }),
     }
 }
 
@@ -513,6 +525,63 @@ mod tests {
         let mut f = OverrideFile::load(&fresh).unwrap();
         f.save(Some(&BLUE)).unwrap();
         assert!(fresh.join(FILE_NAME).exists() && !fresh.join(BACKUP_NAME).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An empty folder of its own for one test (tests share a process).
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("nexus-hud-test-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_change_made_on_disk_after_loading_stays() {
+        let dir = scratch("changed");
+        std::fs::write(dir.join(FILE_NAME), "<GraphicsConfig />\n").unwrap();
+        let mut f = OverrideFile::load(&dir).unwrap();
+        // Another tool (or a hand edit) changes the file while the page is open.
+        let theirs = "<GraphicsConfig>\n\t<GalaxyMap>\n\t\t<StarFieldNum>4000</StarFieldNum>\n\t</GalaxyMap>\n</GraphicsConfig>\n";
+        std::fs::write(dir.join(FILE_NAME), theirs).unwrap();
+        f.save(Some(&BLUE)).unwrap();
+        let now = std::fs::read_to_string(dir.join(FILE_NAME)).unwrap();
+        assert!(now.contains("<StarFieldNum>4000</StarFieldNum>"), "{now}");
+        assert_eq!(read_matrix(&now).unwrap(), Some(BLUE));
+        // The backup is the file as it was on disk before Elite Nexus first wrote it.
+        assert_eq!(std::fs::read_to_string(dir.join(BACKUP_NAME)).unwrap(), theirs);
+        // Glare's values go through the same path.
+        std::fs::write(dir.join(FILE_NAME), now.replace("4000", "5000")).unwrap();
+        f.edit(|t| with_value(t, &["HDRNode_Reference", "GlareCompensation"], Some("1.0"))).unwrap();
+        let now = std::fs::read_to_string(dir.join(FILE_NAME)).unwrap();
+        assert!(now.contains("<StarFieldNum>5000</StarFieldNum>") && now.contains("<GlareCompensation>1.0</GlareCompensation>"), "{now}");
+        assert_eq!(read_matrix(&now).unwrap(), Some(BLUE));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_created_after_loading_is_kept_and_backed_up() {
+        let dir = scratch("created");
+        let mut f = OverrideFile::load(&dir).unwrap();
+        assert!(f.text.is_none());
+        let theirs = "<GraphicsConfig>\n\t<GalaxyMap>\n\t\t<StarFieldNum>4000</StarFieldNum>\n\t</GalaxyMap>\n</GraphicsConfig>\n";
+        std::fs::write(dir.join(FILE_NAME), theirs).unwrap();
+        f.save(Some(&BLUE)).unwrap();
+        let now = std::fs::read_to_string(dir.join(FILE_NAME)).unwrap();
+        assert!(now.contains("<StarFieldNum>4000</StarFieldNum>"), "{now}");
+        assert_eq!(std::fs::read_to_string(dir.join(BACKUP_NAME)).unwrap(), theirs);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_broken_on_disk_after_loading_is_not_rewritten() {
+        let dir = scratch("broken");
+        std::fs::write(dir.join(FILE_NAME), "<GraphicsConfig />\n").unwrap();
+        let mut f = OverrideFile::load(&dir).unwrap();
+        std::fs::write(dir.join(FILE_NAME), "<GraphicsConfig><GUIColour>").unwrap();
+        assert!(matches!(f.save(Some(&BLUE)), Err(HudError::Xml(_))));
+        assert_eq!(std::fs::read_to_string(dir.join(FILE_NAME)).unwrap(), "<GraphicsConfig><GUIColour>");
+        assert!(!dir.join(BACKUP_NAME).exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

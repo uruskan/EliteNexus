@@ -288,7 +288,8 @@ fn counting(period: Period, since: Timestamp, first: Option<Timestamp>) -> Strin
     match (period, first) {
         (Period::All, Some(first)) => format!("Counting all your journals (first activity {})", first.to_local_string("%d %b %Y")),
         (Period::All, None) => "Counting all your journals".into(),
-        _ => format!("Counting from {}", since.to_local_string("%d %b %H:%M")),
+        // Your own clock, with the UTC the tick hour is set in beside it.
+        _ => format!("Counting from {} your time ({} UTC)", since.to_local_string("%d %b %H:%M"), since.to_chrono().format("%H:%M")),
     }
 }
 
@@ -393,6 +394,6 @@ mod tests {
         assert_eq!(counting(Period::All, Timestamp::ZERO, None), "Counting all your journals");
         // The other periods start at their own time.
         let tick = Timestamp::parse("2026-11-03T13:00:00Z").unwrap();
-        assert_eq!(counting(Period::SinceTick, tick, Some(first)), format!("Counting from {}", tick.to_local_string("%d %b %H:%M")));
+        assert_eq!(counting(Period::SinceTick, tick, Some(first)), format!("Counting from {} your time ({} UTC)", tick.to_local_string("%d %b %H:%M"), tick.to_chrono().format("%H:%M")));
     }
 }
