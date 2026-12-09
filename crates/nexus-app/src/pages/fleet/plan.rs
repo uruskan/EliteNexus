@@ -1230,7 +1230,8 @@ fn top_row(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &Hull, plan: &Pla
         } else {
             "Nothing to buy yet: the card says so. Change a part and this finds the stations that sell it."
         };
-        let buy = if buying { widgets::button(ui, &labels[3]) } else { widgets::primary_button(ui, &labels[3]) };
+        // One primary action a view: while the name to save under is asked, its Save is it.
+        let buy = if buying || st.save_name.is_some() { widgets::button(ui, &labels[3]) } else { widgets::primary_button(ui, &labels[3]) };
         if buy.on_hover_text(buy_tip).clicked() {
             // With something to buy the search starts at once, as one click always did; the card lists what it is.
             if to_buy {
