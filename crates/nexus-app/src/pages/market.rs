@@ -528,7 +528,8 @@ pub struct MarketUi {
     sell_key: (i64, i64, u64, u64, u64),
     /// The rule being composed in "Price alerts", and the prices it's measured against (with what they were found for).
     new_watch: PriceWatch,
-    alert_ref: Slot<Result<AlertRef, String>>,
+    /// The answer with the key it was asked for ([`alert_ref_key`]): shown only while that is still the rule's key.
+    alert_ref: Slot<(String, Result<AlertRef, String>)>,
     alert_ref_key: Option<String>,
     abn: Slot<Res<Deal>>,
     /// The pins' markets as the database has them now, refreshed every half minute and on arrival.
@@ -7201,11 +7202,11 @@ pub struct AlertRef {
 /// the best price in its range now, with its filters (prices up to 72 h old).
 fn alert_reference(gs: &GameState, db: &GalaxyDb, ctx: &egui::Context, st: &mut MarketUi) {
     let w = &st.new_watch;
-    let key = format!("{:?}", (w.commodity.trim().to_lowercase(), w.sell, w.max_ly.round() as i64, w.min_pad, w.carriers, w.min_qty, gs.location.system_address));
+    let key = alert_ref_key(w, gs);
     if st.alert_ref_key.as_deref() == Some(key.as_str()) || st.alert_ref.busy() {
         return;
     }
-    st.alert_ref_key = Some(key);
+    st.alert_ref_key = Some(key.clone());
     let (db, origin) = (db.clone(), gs.location.star_pos);
     let q = CommodityQuery {
         commodity: w.commodity.trim().to_string(),
@@ -7221,10 +7222,24 @@ fn alert_reference(gs: &GameState, db: &GalaxyDb, ctx: &egui::Context, st: &mut 
         sort: Sort::BestPrice,
     };
     st.alert_ref.run(ctx, move || {
-        let average = db.commodity_summary(&q.commodity, q.max_age_hours).map_err(|e| e.to_string())?.and_then(|s| s.average);
-        let best = db.search_commodity(&q).map_err(|e| e.to_string())?.into_iter().next();
-        Ok(AlertRef { average, best })
+        let found = (|| {
+            let average = db.commodity_summary(&q.commodity, q.max_age_hours).map_err(|e| e.to_string())?.and_then(|s| s.average);
+            let best = db.search_commodity(&q).map_err(|e| e.to_string())?.into_iter().next();
+            Ok(AlertRef { average, best })
+        })();
+        (key, found)
     });
+}
+
+/// What the new alert's reference prices depend on: its commodity, side, range, pad, carriers, quantity and the system.
+fn alert_ref_key(w: &PriceWatch, gs: &GameState) -> String {
+    format!("{:?}", (w.commodity.trim().to_lowercase(), w.sell, w.max_ly.round() as i64, w.min_pad, w.carriers, w.min_qty, gs.location.system_address))
+}
+
+/// The reference prices to show: only an answer asked for `key`, the rule as it stands. While a changed rule's prices
+/// load, the last answer belongs to another commodity or side, and a click on it would set a wrong price.
+fn alert_ref_current<'a>(last: Option<&'a (String, Result<AlertRef, String>)>, key: &str) -> Option<&'a AlertRef> {
+    last.filter(|(k, _)| k == key).and_then(|(_, r)| r.as_ref().ok())
 }
 
 /// The new alert's "Measure it against" field: its galactic average and the best price in its range now, each a
@@ -7325,7 +7340,7 @@ fn alerts_tab(ui: &mut Ui, gs: &GameState, svc: &MarketService, db: &GalaxyDb, s
             f.field("Include", "Fleet carriers' orders: their owners set the prices, and they move.", |ui| {
                 widgets::chip_toggle(ui, &mut w.carriers, "Fleet carriers");
             });
-            if let Some(Ok(r)) = reference.as_ref().filter(|_| known) {
+            if let Some(r) = alert_ref_current(reference.as_ref(), &alert_ref_key(w, gs)).filter(|_| known) {
                 f.field("Measure it against", "Click one to make it the alert's price.", |ui| set = alert_reference_buttons(ui, w, r));
             }
             f.action(|ui| {
@@ -7482,6 +7497,24 @@ mod tests {
         assert_eq!(cap_fact(150, 200, "nearest first", false), "");
         let tip = show_tip(200);
         assert!(tip.contains("first 200") && tip.contains("\"200+\"") && tip.contains("Show 100 more") && tip.contains("quick"), "{tip}");
+    }
+
+    /// Price alerts' "Measure it against" shows only prices found for the rule as it stands: while Painite's load, the
+    /// answer found for Tritium (or for the other side) isn't offered, so a click can't set another good's price.
+    #[test]
+    fn alert_reference_is_shown_only_for_its_own_rule() {
+        let gs = GameState::default();
+        let mut w = PriceWatch { commodity: "Tritium".into(), sell: true, ..Default::default() };
+        let tritium = alert_ref_key(&w, &gs);
+        let last = (tritium.clone(), Ok(AlertRef { average: Some(48_000), best: None }));
+        assert_eq!(alert_ref_current(Some(&last), &tritium).and_then(|r| r.average), Some(48_000));
+        w.commodity = "Painite".into();
+        assert!(alert_ref_current(Some(&last), &alert_ref_key(&w, &gs)).is_none(), "another commodity's prices");
+        w.commodity = "Tritium".into();
+        w.sell = false;
+        assert!(alert_ref_current(Some(&last), &alert_ref_key(&w, &gs)).is_none(), "the other side's prices");
+        let failed: (String, Result<AlertRef, String>) = (tritium.clone(), Err("locked".into()));
+        assert!(alert_ref_current(Some(&failed), &tritium).is_none());
     }
 
     /// A station's line in the Station tab's list keeps how old its prices are, however long its name and kind
