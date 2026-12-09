@@ -529,7 +529,10 @@ impl Uplink {
         // Only a check for a known owner names a commander, and so waits for the journals to give one.
         let owner_known = inara_owner.as_ref().is_some_and(|o| o.cmdr.is_some());
         UplinkStatus {
-            eddn: s.eddn.counters.snapshot(cfg.eddn_enabled(), s.eddn.queue.lock().len()),
+            eddn: ServiceStatus {
+                test_schemas: cfg.eddn_enabled().then(|| cfg.eddn_test_schemas()).flatten(),
+                ..s.eddn.counters.snapshot(cfg.eddn_enabled(), s.eddn.queue.lock().len())
+            },
             edsm: ServiceStatus { owner: s.key_owner(KeyService::Edsm), ..edsm },
             inara: ServiceStatus {
                 account: s.inara_account.lock().clone(),

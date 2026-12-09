@@ -419,6 +419,24 @@ fn beta_clients_only_use_test_schemas_and_skip_journal_sync() {
     }
 }
 
+/// The status says when every EDDN message goes to the test schemas (which nobody reads), and why: a pre-release build
+/// always, whatever Test mode says; else Test mode.
+#[test]
+fn eddn_status_says_when_messages_go_to_the_test_schemas() {
+    use crate::status::TestSchemas;
+    let release = |test_mode| UplinkConfig { eddn: true, eddn_test_mode: test_mode, software_version: "1.0.0".into(), ..UplinkConfig::default() };
+    assert_eq!(release(false).eddn_test_schemas(), None);
+    assert_eq!(release(true).eddn_test_schemas(), Some(TestSchemas::TestMode));
+    let beta = UplinkConfig { software_version: "1.0.0-beta.1".into(), ..release(false) };
+    assert_eq!(beta.eddn_test_schemas(), Some(TestSchemas::PreRelease));
+    assert_eq!(UplinkConfig { eddn_test_mode: true, ..beta.clone() }.eddn_test_schemas(), Some(TestSchemas::PreRelease));
+    let h = Harness::new(beta.clone(), RecordingTransport::simulated());
+    assert_eq!(h.uplink().status().eddn.test_schemas, Some(TestSchemas::PreRelease));
+    h.uplink().set_config(UplinkConfig { eddn: false, ..beta });
+    assert_eq!(h.uplink().status().eddn.test_schemas, None, "EDDN off: nothing to say");
+    assert_eq!(h.uplink().status().edsm.test_schemas, None);
+}
+
 #[test]
 fn multicrew_is_never_uploaded() {
     let cfg = UplinkConfig { eddn: true, edsm: edsm_cfg().edsm, ..UplinkConfig::default() };

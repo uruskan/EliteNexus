@@ -41,6 +41,19 @@ pub struct ServiceStatus {
     pub skipped_cmdr: Option<String>,
     /// Events that waited for the user to say whose key it is and expired first (kept 7 days), apart from `failed`.
     pub held_expired: u64,
+    /// EDDN only, while it is on: every message goes to EDDN's test schemas, which no listener reads, so nothing sent
+    /// reaches anyone; and why (None: they go to the live schemas, but for a beta game client's).
+    pub test_schemas: Option<TestSchemas>,
+}
+
+/// Why EDDN messages go to its test schemas ([`ServiceStatus::test_schemas`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum TestSchemas {
+    /// This is a pre-release build of Elite Nexus (its version has a `-`, such as `0.9.0-beta.7`): its messages always
+    /// go to the test schemas, whatever the Test mode switch says.
+    PreRelease,
+    /// The user switched Test mode on.
+    TestMode,
 }
 
 /// Which commander an EDSM account or Inara key uploads for (see `owner.rs` for the rules).
