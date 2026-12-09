@@ -2,14 +2,17 @@
 //! in a sentence what changed and draws every system on one field; under it, each thing that needs the commander gets
 //! a card of its own (a faction pushing in several systems at once is one card, not a row per system), beside where
 //! the ship is, where to go first and how much of this is known at all. The table of every system closes the page.
+//! Map, beside Briefing in the top card, shows the same systems where they are in space instead (`bgs_map.rs`), with
+//! the same card for the selected system and the same table.
 //!
 //! What it shows comes from the galaxy database: the commander's own journal and, if they listen to it, EDDN. A system
 //! nobody reported on a tick has no figure for that tick, and the page says "unknown", never "unchanged".
 
 use crate::faction_watch::FactionWatch;
-use crate::pages::bgs::{BgsPrefs, Span};
+use crate::pages::bgs::{BgsPrefs, FactionView, Span};
 use crate::pages::bgs_brief::{Brief, CLOSE, EXPANSION, LOW, MOVE, Push, RETREAT, Row, count, kind_word};
 use crate::pages::bgs_field::{self as field, RIVAL, ago, signed};
+use crate::pages::bgs_map as map;
 use crate::pages::bgs_sample::{self as sample, Kind};
 use crate::theme::{pal, role, space};
 use crate::widgets;
@@ -50,6 +53,8 @@ struct View {
     picking: bool,
     query: String,
     shot: Option<Shot>,
+    /// The map's view (Map).
+    map: map::MapState,
 }
 
 /// A screenshot run's sample: its own clock and ship, and a faction never saved.
@@ -65,6 +70,9 @@ struct Shot {
     squadron: Option<&'static str>,
     /// Scrolled to this part of the page: 1 = the cards under the first, 2 = the table of every system.
     scroll: u8,
+    /// As the map, and the rivals tracked for it.
+    map: bool,
+    rivals: &'static [&'static str],
 }
 
 impl View {
@@ -91,9 +99,11 @@ impl View {
 /// `--tab faction` (a screenshot run): the tab with a sample faction in 316 systems, as one tick after the last
 /// visit (`faction-more`: scrolled to the cards under the first; `faction-table`: to the table of every system). `faction-since`: three ticks after it; `faction-7d`: over seven ticks; `faction-war`: with a system at war
 /// selected; `faction-day1`: the day the faction was followed, nothing kept yet; `faction-small`: a faction in three
-/// systems; `faction-first`: nothing followed, the squadron's faction offered. Returns whether `name` is one of them.
+/// systems; `faction-first`: nothing followed, the squadron's faction offered. `faction-map`: the tab as its map,
+/// two rivals tracked; `faction-map-war`: the map closed in on a system at war; `faction-map-day1`: the map on the
+/// day the faction was followed; `faction-map-small`: the map of the faction in three systems. Returns whether `name` is one of them.
 pub fn open_tab(ctx: &egui::Context, name: &str) -> bool {
-    let big = Shot { kind: Some(Kind::Big), load: true, now: sample::NOW, here: "Novana", faction: Some("CHIMERA"), ticks: 1, span: Span::Look, squadron: None, scroll: 0 };
+    let big = Shot { kind: Some(Kind::Big), load: true, now: sample::NOW, here: "Novana", faction: Some("CHIMERA"), ticks: 1, span: Span::Look, squadron: None, scroll: 0, map: false, rivals: &[] };
     let mut view = View::default();
     let shot = match name {
         "faction" => big,
@@ -108,6 +118,14 @@ pub fn open_tab(ctx: &egui::Context, name: &str) -> bool {
         "faction-day1" => Shot { kind: Some(Kind::DayOne), ..big },
         "faction-small" => Shot { kind: Some(Kind::Small), here: "Aldera", faction: Some("Kestrel Concord"), ..big },
         "faction-first" => Shot { kind: None, load: false, faction: None, squadron: Some("CHIMERA"), ..big },
+        "faction-map" => Shot { map: true, rivals: &["Caballeros de Sion", "CROSS Corp"], ..big },
+        "faction-map-war" => {
+            view.selected = sample::sample(Kind::Big).0.systems.iter().find(|s| s.name == "Shivis").map(|s| s.id64);
+            view.map.pending = Some(map::Cmd::Focus);
+            Shot { map: true, ..big }
+        }
+        "faction-map-day1" => Shot { kind: Some(Kind::DayOne), map: true, ..big },
+        "faction-map-small" => Shot { kind: Some(Kind::Small), here: "Aldera", faction: Some("Kestrel Concord"), map: true, ..big },
         _ => return false,
     };
     view.shot = Some(shot);
@@ -128,6 +146,8 @@ struct Cx<'a> {
     selected: Option<usize>,
     here_name: &'a str,
     since_look: bool,
+    /// The tab shows its map: the cards beside it speak of the map, not of the field.
+    map: bool,
 }
 
 pub fn show(ui: &mut Ui, gs: &GameState, st: &mut BgsPrefs, watch: &mut FactionWatch) -> Option<Action> {
@@ -141,7 +161,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut BgsPrefs, watch: &mut FactionW
                 watch.set_sample(Arc::new(sample::sample(kind).0));
                 shot.load = false;
             }
-            scratch = BgsPrefs { faction: shot.faction.map(str::to_string), span: shot.span, rivals: Vec::new(), tick_hour_utc: 13, ..st.clone() };
+            scratch = BgsPrefs { faction: shot.faction.map(str::to_string), span: shot.span, rivals: shot.rivals.iter().map(|r| (*r).to_string()).collect(), tick_hour_utc: 13, view: if shot.map { FactionView::Map } else { FactionView::Briefing }, map_rivals: true, ..st.clone() };
             &mut scratch
         }
         None => st,
@@ -205,8 +225,16 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut BgsPrefs, watch: &mut FactionW
         selected: view.selected.and_then(|id| b.rows.iter().position(|r| r.sys.id64 == id)),
         here_name: &here_name,
         since_look,
+        map: st.view == FactionView::Map,
     };
     let mut action = None;
+    if cx.map {
+        // Where the ship is: the game's own word, or in a screenshot run the sample's system.
+        let you = if view.shot.is_some() { cx.here.and_then(|h| b.rows[h].sys.pos) } else { gs.location.star_pos };
+        map_page(ui, &b, st, &mut view, &cx, you, &mut action);
+        view.store(&ctx);
+        return action;
+    }
 
     view.scroll_here(ui, 0);
     hero(ui, &b, st, &mut view, &cx);
@@ -284,17 +312,7 @@ fn hero(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, cx: &Cx) {
 }
 
 fn hero_words(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, cx: &Cx) {
-    ui.horizontal(|ui| {
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if widgets::ghost_button(ui, "Change").on_hover_text("Follow another faction, or stop following this one").clicked() {
-                view.picking = true;
-                view.query.clear();
-            }
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                ui.add(Label::new(role::PAGE_TITLE.text(b.faction)).truncate());
-            });
-        });
-    });
+    title_row(ui, b, st, view);
     ui.add_space(space::S12);
     ui.add(Label::new(role::HEADING.paragraph(b.headline(cx.since_look))).wrap());
     let still = b.still();
@@ -801,7 +819,7 @@ fn system_card(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, cx: &
             } else {
                 ui.label(role::HEADING.text(cx.here_name));
                 ui.add_space(space::S4);
-                ui.add(Label::new(role::SECONDARY.paragraph(format!("{} isn\u{2019}t in this system, as far as this PC knows. Click a dot on the field or a row of the table to see a system here.", b.faction))).wrap());
+                ui.add(Label::new(role::SECONDARY.paragraph(format!("{} isn\u{2019}t in this system, as far as this PC knows. Click a {} or a row of the table to see a system here.", b.faction, if cx.map { "system on the map" } else { "dot on the field" }))).wrap());
             }
             if let Some(near) = b.rows.first() {
                 ui.add_space(space::S12);
@@ -1148,6 +1166,156 @@ fn all_systems(ui: &mut Ui, b: &Brief, view: &mut View, cx: &Cx) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// The map
+
+/// The top card's title row, in both views: the faction's name, Briefing or Map, and Change. The switch sits beside
+/// the name while the row holds the name whole, and on a line of its own under it when it wouldn't (a long name in a
+/// narrow card), so the switch never costs the name its letters.
+fn title_row(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View) {
+    /// The switch and Change with the gaps around them, as wide as they draw.
+    const BESIDE: f32 = 236.0;
+    let name = ui.painter().layout_no_wrap(b.faction.to_string(), role::PAGE_TITLE.font(), pal::TEXT).size().x;
+    let beside = name + BESIDE <= ui.available_width();
+    ui.horizontal(|ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if widgets::ghost_button(ui, "Change").on_hover_text("Follow another faction, or stop following this one").clicked() {
+                view.picking = true;
+                view.query.clear();
+            }
+            if beside {
+                view_switch(ui, st);
+            }
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.add(Label::new(role::PAGE_TITLE.text(b.faction)).truncate());
+            });
+        });
+    });
+    if !beside {
+        ui.add_space(space::S8);
+        view_switch(ui, st);
+    }
+}
+
+/// Briefing or Map, in a card's title row.
+fn view_switch(ui: &mut Ui, st: &mut BgsPrefs) {
+    widgets::segmented(ui, &mut st.view, &[(FactionView::Briefing, "Briefing"), (FactionView::Map, "Map")]);
+}
+
+/// The tab as its map: the territory beside the selected system (the briefing's own card), where to go first and the
+/// systems the map can't place; under them how much is known, and the table, which is the map's table view.
+fn map_page(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, cx: &Cx, you: Option<[f64; 3]>, action: &mut Option<Action>) {
+    let off = map::unplaced(b);
+    view.scroll_here(ui, 0);
+    widgets::cards_weighted(ui, &[2.3, 1.0], &[560.0, 300.0], |c| {
+        c.add(|ui| map_card(ui, b, st, view, cx, you));
+        c.add(|ui| {
+            system_card(ui, b, st, view, cx, action);
+            if !off.is_empty() {
+                widgets::page_gap(ui);
+                off_map(ui, b, &off, view);
+            }
+        });
+    });
+    widgets::page_gap(ui);
+    if b.go_first.is_empty() {
+        coverage(ui, b, st, cx);
+    } else {
+        widgets::cards_weighted(ui, &[1.0, 1.5], &[360.0, 520.0], |c| {
+            c.add(|ui| go_first(ui, b, view, cx, action));
+            c.add(|ui| coverage(ui, b, st, cx));
+        });
+    }
+    widgets::page_gap(ui);
+    view.scroll_here(ui, 2);
+    all_systems(ui, b, view, cx);
+}
+
+fn map_card(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, cx: &Cx, you: Option<[f64; 3]>) {
+    widgets::card(ui, "", |ui| {
+        let top = ui.cursor().min.y;
+        title_row(ui, b, st, view);
+        ui.add_space(space::S4);
+        let wars = b.conflicts.iter().filter(|i| b.rows[**i].at_war()).count();
+        let thin = b.close.iter().filter(|i| b.rows[**i].lead > 0.0).count();
+        ui.add(Label::new(role::SECONDARY.paragraph(format!("{}, you lead {} \u{00b7} {} \u{00b7} {}", count(b.rows.len(), "system"), b.led, count(wars, "conflict"), count(thin, "thin lead")))).wrap());
+        ui.add_space(space::S12);
+
+        // The rivals drawn: the first two tracked that are in any of these systems, or else the faction pushing hardest.
+        let present = |name: &str| b.rows.iter().any(|r| r.sys.factions.iter().any(|f| f.name.eq_ignore_ascii_case(name)));
+        let mut rivals: Vec<String> = st.rivals.iter().filter(|r| present(r)).take(map::RIVAL_INKS.len()).cloned().collect();
+        let tracked = !rivals.is_empty();
+        if !tracked {
+            rivals.extend(b.pushes.first().map(|p| p.faction.to_string()));
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = space::S16;
+            if b.has_history {
+                widgets::segmented(ui, &mut st.span, &[(Span::Look, "Since you looked"), (Span::One, "Last tick"), (Span::Three, "3 ticks"), (Span::Seven, "7 ticks")]);
+            } else {
+                ui.label(role::SECONDARY.text("Changes appear after the next tick: until then a disc shows today\u{2019}s standing."));
+            }
+            if !rivals.is_empty() {
+                widgets::toggle(ui, &mut st.map_rivals, "Rivals").on_hover_text(if tracked {
+                    "A dot on every system a rival you track is in: the first two you track, so their colours stay apart. Track a faction with the button beside it in a system\u{2019}s card."
+                } else {
+                    "A dot on every system the faction pushing hardest on you is in. Track a faction as a rival (the button beside it in a system\u{2019}s card) to draw that one instead."
+                });
+            }
+        });
+        ui.add_space(space::S12);
+
+        let shown: Vec<&str> = if st.map_rivals { rivals.iter().map(String::as_str).collect() } else { Vec::new() };
+        let stops: Vec<usize> = b.go_first.iter().map(|s| s.row).collect();
+        let mut named: Vec<usize> = b.pushes.first().map(|p| p.at.iter().take(5).map(|a| a.row).collect()).unwrap_or_default();
+        named.extend(b.fell.iter().take(3).copied());
+        named.extend(b.rose.iter().take(3).copied());
+        let input = map::MapIn { b, here: cx.here, you, selected: cx.selected, rivals: &shown, stops: &stops, named: &named, now: cx.now };
+        map::legend(ui, &input);
+        ui.add_space(space::S8);
+
+        // The map takes what the window leaves under the header and this card's own rows, so all of it is in view at once.
+        // (the rows above it, the note under it and the card's own padding come off the page's visible height).
+        let height = (ui.clip_rect().height() - (ui.cursor().min.y - top) - 2.0 * space::S20 - space::S8 - 24.0 - space::S16).clamp(340.0, 900.0);
+        let (origin, width) = (ui.cursor().min, ui.available_width());
+        if let Some(i) = map::map(ui, Vec2::new(width, height), &input, &mut view.map) {
+            let id = b.rows[i].sys.id64;
+            view.selected = if view.selected == Some(id) { None } else { Some(id) };
+        }
+        // Its buttons, over its top right corner.
+        const BUTTON: f32 = 36.0;
+        let bar = Rect::from_min_size(Pos2::new(origin.x + width - space::S8 - 3.0 * BUTTON, origin.y + space::S8), Vec2::new(3.0 * BUTTON, BUTTON));
+        ui.painter().rect_filled(bar, crate::theme::corner::CONTROL, pal::CARD);
+        let mut over = ui.new_child(egui::UiBuilder::new().id_salt("bgs-map-buttons").max_rect(bar).layout(Layout::left_to_right(Align::Center)));
+        over.spacing_mut().item_spacing.x = 0.0;
+        for (glyph, tip, cmd) in [(icon::MINUS, "Zoom out", map::Cmd::Out), (icon::PLUS, "Zoom in", map::Cmd::In), (icon::CORNERS_OUT, "Back to the whole territory", map::Cmd::Whole)] {
+            if widgets::icon_button(&mut over, glyph, tip).clicked() {
+                view.map.pending = Some(cmd);
+                ui.ctx().request_repaint();
+            }
+        }
+        ui.add_space(space::S8);
+        widgets::footnote(ui, "Drag to move, scroll to zoom, click a system for its factions. The map is flat: the distances in the cards and the table are the real ones.");
+    });
+}
+
+/// The systems the map can't draw: known by name, not by place.
+fn off_map(ui: &mut Ui, b: &Brief, rows: &[usize], view: &mut View) {
+    const MOST: usize = 10;
+    widgets::card(ui, &format!("Not on the map ({})", rows.len()), |ui| {
+        ui.add(Label::new(role::SECONDARY.paragraph("This PC knows these systems by name but not where they are, so the map can\u{2019}t place them. Their figures are in the table.")).wrap());
+        ui.add_space(space::S8);
+        for &i in rows.iter().take(MOST) {
+            let strong = view.selected == Some(b.rows[i].sys.id64);
+            ui.horizontal(|ui| name_cell(ui, &b.rows[i], view, strong));
+        }
+        if rows.len() > MOST {
+            ui.add_space(space::S4);
+            ui.label(role::SECONDARY.text(format!("And {} more, in the table.", rows.len() - MOST)));
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------------------------
 // Choosing a faction
 
 fn picker(ui: &mut Ui, st: &mut BgsPrefs, view: &mut View, watch: &mut FactionWatch, squadron: Option<&str>, now: i64) {
@@ -1273,7 +1441,7 @@ mod tests {
     #[test]
     fn every_screenshot_tab_has_a_sample() {
         let ctx = egui::Context::default();
-        for name in ["faction", "faction-more", "faction-table", "faction-since", "faction-7d", "faction-war", "faction-day1", "faction-small", "faction-first"] {
+        for name in ["faction", "faction-more", "faction-table", "faction-since", "faction-7d", "faction-war", "faction-day1", "faction-small", "faction-first", "faction-map", "faction-map-war", "faction-map-day1", "faction-map-small"] {
             assert!(open_tab(&ctx, name), "{name}");
         }
         assert!(!open_tab(&ctx, "merits-table"));

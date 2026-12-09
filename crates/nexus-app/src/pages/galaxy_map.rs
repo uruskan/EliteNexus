@@ -190,18 +190,20 @@ impl Default for MapUi {
     }
 }
 
-struct Camera {
-    rect: Rect,
-    center: [f64; 2],
-    scale: f64,
+/// A flat map's view: the screen rectangle, the world point at its middle and the scale (points per light year).
+/// BGS & Powerplay > Faction's map uses it too.
+pub(crate) struct Camera {
+    pub(crate) rect: Rect,
+    pub(crate) center: [f64; 2],
+    pub(crate) scale: f64,
 }
 
 impl Camera {
-    fn to_screen(&self, p: [f64; 2]) -> Pos2 {
+    pub(crate) fn to_screen(&self, p: [f64; 2]) -> Pos2 {
         let c = self.rect.center();
         pos2(c.x + ((p[0] - self.center[0]) * self.scale) as f32, c.y - ((p[1] - self.center[1]) * self.scale) as f32)
     }
-    fn to_world(&self, s: Pos2) -> [f64; 2] {
+    pub(crate) fn to_world(&self, s: Pos2) -> [f64; 2] {
         let c = self.rect.center();
         [self.center[0] + f64::from(s.x - c.x) / self.scale, self.center[1] - f64::from(s.y - c.y) / self.scale]
     }
@@ -577,6 +579,20 @@ const FRAME_BOTTOM: f32 = 136.0;
 
 /// Camera that fits `pts` into `rect`, clear of what floats over the map.
 fn fit(pts: &[[f64; 2]], rect: Rect) -> Option<([f64; 2], f64)> {
+    fit_within(pts, rect, Frame { side: FRAME_SIDE, top: FRAME_TOP, bottom: FRAME_BOTTOM }, 60.0, (MIN_SCALE, MAX_SCALE))
+}
+
+/// The room a map keeps clear at its edges when it frames something, in points.
+#[derive(Clone, Copy)]
+pub(crate) struct Frame {
+    pub(crate) side: f32,
+    pub(crate) top: f32,
+    pub(crate) bottom: f32,
+}
+
+/// The camera (centre, scale) that fits `pts` into `rect` clear of `frame`: never closer than `least` light years
+/// across, the scale within `scales`. `None` without points.
+pub(crate) fn fit_within(pts: &[[f64; 2]], rect: Rect, frame: Frame, least: f64, scales: (f64, f64)) -> Option<([f64; 2], f64)> {
     let first = pts.first()?;
     let (mut x0, mut x1, mut z0, mut z1) = (first[0], first[0], first[1], first[1]);
     for p in pts {
@@ -585,13 +601,13 @@ fn fit(pts: &[[f64; 2]], rect: Rect) -> Option<([f64; 2], f64)> {
         z0 = z0.min(p[1]);
         z1 = z1.max(p[1]);
     }
-    let w = (x1 - x0).max(60.0);
-    let h = (z1 - z0).max(60.0);
-    let room = Vec2::new((rect.width() - 2.0 * FRAME_SIDE).max(60.0), (rect.height() - FRAME_TOP - FRAME_BOTTOM).max(60.0));
-    let s = (f64::from(room.x) / w).min(f64::from(room.y) / h).clamp(MIN_SCALE, MAX_SCALE);
+    let w = (x1 - x0).max(least);
+    let h = (z1 - z0).max(least);
+    let room = Vec2::new((rect.width() - 2.0 * frame.side).max(60.0), (rect.height() - frame.top - frame.bottom).max(60.0));
+    let s = (f64::from(room.x) / w).min(f64::from(room.y) / h).clamp(scales.0, scales.1);
     // The room's middle is above the map's (more is covered at the bottom): the camera looks that much further south,
     // so the points' middle lands in the room's.
-    let below = f64::from((FRAME_TOP - FRAME_BOTTOM) / 2.0);
+    let below = f64::from((frame.top - frame.bottom) / 2.0);
     Some(([(x0 + x1) / 2.0, (z0 + z1) / 2.0 + below / s], s))
 }
 
@@ -618,7 +634,7 @@ fn nearest<'a>(picks: &'a [Pick], cam: &Camera, at: Pos2, reach: f32) -> Option<
 }
 
 /// Faint grid at 1 / 10 / 100 / 1000 ly steps once the galaxy image runs out of detail.
-fn grid(p: &egui::Painter, cam: &Camera) {
+pub(crate) fn grid(p: &egui::Painter, cam: &Camera) {
     if cam.scale < 0.02 {
         return;
     }
@@ -646,7 +662,7 @@ fn grid(p: &egui::Painter, cam: &Camera) {
 }
 
 /// Where you are: the accent's dot in a light ring, on a soft halo (static: no idle repaints).
-fn you_are_here(p: &egui::Painter, s: Pos2) {
+pub(crate) fn you_are_here(p: &egui::Painter, s: Pos2) {
     p.circle_filled(s, 18.0, pal::ACCENT.gamma_multiply(0.16));
     p.circle_filled(s + vec2(0.0, 1.0), 9.0, pal::ISLAND.gamma_multiply(0.3));
     p.circle_filled(s, 8.5, pal::TEXT);
@@ -705,7 +721,7 @@ fn tooltip(p: &egui::Painter, shadow: egui::Shadow, bounds: Rect, s: Pos2, pick:
 }
 
 /// Distance scale, bottom right.
-fn scale_bar(p: &egui::Painter, cam: &Camera, inner: Rect) {
+pub(crate) fn scale_bar(p: &egui::Painter, cam: &Camera, inner: Rect) {
     let target = 110.0 / cam.scale;
     let pow = 10f64.powf(target.log10().floor());
     let step = [1.0, 2.0, 5.0].iter().map(|m| m * pow).rfind(|s| *s <= target).unwrap_or(pow);

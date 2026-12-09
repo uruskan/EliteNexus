@@ -6,6 +6,17 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+### Added
+
+- **BGS & Powerplay › Faction has a map** (asked for by Falcon911 in GitHub discussion #29). **Map**, beside
+  **Briefing** in the top card, draws your faction's systems where they are in space: a disc per system, its size
+  your influence there, filled where you lead, green or red where you rose or fell over the period you chose, dashed
+  grey where that change isn't known. Conflicts have a red ring, the Go first stops their numbers, you are the orange
+  mark, and **Rivals** puts a dot on every system a rival you track is in. Drag, scroll to zoom, click a system to
+  select it everywhere; names show where they fit. The map says which way it looks (from above unless your systems
+  spread wider seen from a side) and lists the systems whose coordinates this PC doesn't know. The briefing stays as
+  it was, and stays the default.
+
 ## [0.9.0-beta.6] - 2026-12-09
 
 ### Changed
