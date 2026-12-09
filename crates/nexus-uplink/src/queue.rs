@@ -73,8 +73,14 @@ impl<T: Serialize + DeserializeOwned> DiskQueue<T> {
     fn load(&mut self, path: &Path) {
         let Ok(file) = File::open(path) else { return };
         let mut bad = 0usize;
-        for line in BufReader::new(file).lines() {
+        // Line by line as bytes: a line cut in the middle of a character (a crash while it was written) is skipped
+        // like any other unreadable record, and the records after it still count.
+        for line in BufReader::new(file).split(b'\n') {
             let Ok(line) = line else { break };
+            let Ok(line) = String::from_utf8(line) else {
+                bad += 1;
+                continue;
+            };
             if line.trim().is_empty() {
                 continue;
             }
@@ -116,8 +122,17 @@ impl<T: Serialize + DeserializeOwned> DiskQueue<T> {
             std::fs::rename(&tmp, &path)
         })();
         if let Err(e) = written {
-            tracing::warn!(file = %path.display(), %e, "uplink: cannot write queue file, queue is memory-only");
             let _ = std::fs::remove_file(&tmp);
+            // The log as it was is still whole: go on appending to it, so that what is sent or dropped from now on is
+            // recorded there too, and isn't read back and sent again at the next start. Tried again once as many dead
+            // records have gathered.
+            if let Ok(f) = OpenOptions::new().append(true).open(&path) {
+                tracing::warn!(file = %path.display(), %e, "uplink: cannot rewrite queue file, appending to it as it is");
+                self.log = Some(BufWriter::new(f));
+                self.dead_records = 0;
+                return;
+            }
+            tracing::warn!(file = %path.display(), %e, "uplink: cannot write queue file, queue is memory-only");
             self.path = None;
             return;
         }
@@ -236,7 +251,10 @@ impl<T: Serialize + DeserializeOwned> DiskQueue<T> {
 
     pub fn clear(&mut self) -> usize {
         let n = self.items.len();
-        self.items.clear();
+        // Recorded one by one first: should the file not be rewritten below, they still never come back.
+        for e in std::mem::take(&mut self.items) {
+            self.append(RecordRef::Del { id: e.id });
+        }
         self.dead_records += n * 2;
         self.compact();
         n
@@ -292,6 +310,49 @@ pub(crate) mod tests {
         // compacted on open: exactly one record per live item
         let text = std::fs::read_to_string(&path).unwrap();
         assert_eq!(text.lines().count(), 2);
+    }
+
+    /// A line cut in the middle of a character (a crash while it was written) is skipped; the records after it count.
+    #[test]
+    fn a_line_of_broken_utf8_skips_only_itself() {
+        let dir = TempDir::new("queue-utf8");
+        let path = dir.0.join("q.jsonl");
+        let mut bytes = b"{\"op\":\"add\",\"id\":1,\"item\":\"a\"}\n{\"op\":\"add\",\"id\":2,\"item\":\"Cl\xC3".to_vec();
+        bytes.extend_from_slice(b"{\"op\":\"add\",\"id\":3,\"item\":\"b\"}\n\xFF\xFE\n{\"op\":\"add\",\"id\":4,\"item\":\"c\"}\n{\"op\":\"del\",\"id\":1}\n");
+        std::fs::write(&path, bytes).unwrap();
+        let q: DiskQueue<String> = DiskQueue::open(path, 100);
+        let items: Vec<_> = q.iter().map(|e| e.item.clone()).collect();
+        assert_eq!(items, vec!["c".to_string()], "the cut line took the record on it, nothing after");
+    }
+
+    /// The file can't be rewritten (another program holds it, the disk is full): what is sent or dropped from then on
+    /// is still recorded, so nothing comes back at the next start to be sent twice.
+    #[test]
+    fn a_failed_compaction_never_brings_back_what_went() {
+        let dir = TempDir::new("queue-compact");
+        let path = dir.0.join("q.jsonl");
+        let mut q: DiskQueue<String> = DiskQueue::open(path.clone(), 1000);
+        for i in 0..40 {
+            q.push(format!("item {i}"));
+        }
+        // A folder where the rewrite's temporary file goes: every rewrite fails.
+        std::fs::create_dir_all(path.with_extension("tmp")).unwrap();
+        let ids: Vec<u64> = q.iter().map(|e| e.id).collect();
+        for id in &ids[..36] {
+            q.remove(*id);
+        }
+        q.push("new".into());
+        let left: Vec<String> = q.iter().map(|e| e.item.clone()).collect();
+        assert_eq!(left.len(), 5);
+        drop(q);
+        let again: DiskQueue<String> = DiskQueue::open(path.clone(), 1000);
+        assert_eq!(again.iter().map(|e| e.item.clone()).collect::<Vec<_>>(), left);
+        // And a cleared queue stays cleared.
+        drop(again);
+        let mut q: DiskQueue<String> = DiskQueue::open(path.clone(), 1000);
+        q.clear();
+        drop(q);
+        assert!(DiskQueue::<String>::open(path, 1000).is_empty());
     }
 
     #[test]
