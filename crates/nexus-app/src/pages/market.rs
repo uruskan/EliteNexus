@@ -404,8 +404,14 @@ type Res<T> = Result<Vec<T>, String>;
 /// The database's carriers by callsign (those the game listed here), and every station and carrier it places in this
 /// system.
 type HereView = (FxHashMap<String, StationInfo>, Vec<StationInfo>);
-/// Abnormal-price filters: mode, ratio ×100, radius, age, carriers, pad.
-type AbnKey = (TradeMode, u64, Option<u64>, u64, bool, Option<char>);
+/// Abnormal-price filters: mode, ratio ×100, radius, age, carriers, pad; and the system the distances are from and the
+/// hold the results are ranked for, so a jump or a ship swap scans again.
+type AbnKey = (TradeMode, u64, Option<u64>, u64, bool, Option<char>, u64, i64);
+
+/// What an abnormal-prices scan depends on ([`AbnKey`]).
+fn abn_key(p: &MarketPrefs, system: u64, cargo: i64) -> AbnKey {
+    (p.abn_mode, (p.abn_ratio * 100.0) as u64, p.abn_radius.map(|r| r as u64), p.abn_age_h as u64, p.abn_carriers, p.min_pad, system, cargo)
+}
 
 /// Everything on a commodity's page.
 pub struct CommodityPage {
@@ -3183,7 +3189,7 @@ fn abnormal_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, h
     }
     price_index_banner(ui, db);
     let p = &st.prefs;
-    let key = (p.abn_mode, (p.abn_ratio * 100.0) as u64, p.abn_radius.map(|r| r as u64), p.abn_age_h as u64, p.abn_carriers, p.min_pad);
+    let key = abn_key(p, gs.location.system_address, cargo);
     // A distance needs to know where you are; the whole galaxy doesn't.
     let placed = p.abn_radius.is_none() || origin.is_some();
     if st.abn_key != Some(key) && !st.abn.busy() && placed {
@@ -7932,6 +7938,17 @@ mod tests {
         assert!(!route_pins_full(&p, &r));
         pin_route(&mut p, &r);
         assert_eq!((p.pins.len(), route_unpinned(&p, &r)), (MAX_PINS, 0));
+    }
+
+    /// Abnormal prices scans again after a jump (its distances and radius are from where you are) and after a ship swap
+    /// (its order is for one hold).
+    #[test]
+    fn abnormal_prices_scan_again_after_a_jump_or_a_ship_swap() {
+        let p = MarketPrefs::default();
+        let here = abn_key(&p, 1, 100);
+        assert_eq!(here, abn_key(&p, 1, 100));
+        assert_ne!(here, abn_key(&p, 2, 100), "a jump");
+        assert_ne!(here, abn_key(&p, 1, 720), "another hold");
     }
 
     /// Trade routes' cargo space follows the ship's hold until the commander sets one; older settings have none.
