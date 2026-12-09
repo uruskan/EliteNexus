@@ -80,15 +80,51 @@ impl<T: Send + 'static> Slot<T> {
         self.job = Some(Job::spawn_async(ctx, rt, fut));
     }
 
-    /// Call every frame; returns true when a new result just arrived.
+    /// Call every frame; returns true when a new result just arrived. A job that ended without one (its thread or task
+    /// panicked; crash.log has it) is let go: the slot is no longer busy, keeps the result it had, and can run again,
+    /// rather than showing its spinner for the rest of the run.
     pub fn tick(&mut self) -> bool {
-        if let Some(job) = self.job.as_mut()
-            && let Some(v) = job.poll() {
+        let Some(job) = self.job.as_mut() else { return false };
+        match job.rx.try_recv() {
+            Ok(v) => {
                 self.took = Some(job.elapsed());
                 self.last = Some(v);
                 self.job = None;
-                return true;
+                true
             }
-        false
+            Err(TryRecvError::Disconnected) => {
+                tracing::warn!("a background job ended without a result");
+                self.took = Some(job.elapsed());
+                self.job = None;
+                false
+            }
+            Err(TryRecvError::Empty) => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A job whose thread panics stops being busy: before, the slot waited for it for the rest of the run, its spinner
+    /// drawing every frame and the search never running again.
+    #[test]
+    fn a_job_that_panics_stops_being_busy() {
+        let mut slot: Slot<Result<u32, String>> = Slot { last: Some(Ok(1)), ..Slot::default() };
+        slot.run(&egui::Context::default(), || -> Result<u32, String> { std::panic::resume_unwind(Box::new("boom")) });
+        let start = Instant::now();
+        while slot.busy() && start.elapsed() < Duration::from_secs(5) {
+            assert!(!slot.tick());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!slot.busy());
+        assert_eq!(slot.last, Some(Ok(1)));
+        // And it runs again.
+        slot.run(&egui::Context::default(), || Ok(2));
+        while !slot.tick() && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(slot.last, Some(Ok(2)));
     }
 }
