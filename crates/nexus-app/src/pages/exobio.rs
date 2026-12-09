@@ -1044,10 +1044,8 @@ fn radar(ui: &mut Ui, cur: &SampleInProgress, me: (f64, f64), radius_m: f64, hea
     let max_d = pts.iter().map(|(x, y)| (x * x + y * y).sqrt() + range).fold(range * 1.5, f64::max);
     let scale = r_px as f64 / max_d;
     // rings every colony range
-    let mut ring = range;
-    while ring < max_d {
-        p.circle_stroke(c, (ring * scale) as f32, Stroke::new(1.0, pal::BORDER.gamma_multiply(0.6)));
-        ring += range;
+    for k in 1..=ring_count(range, max_d, r_px) {
+        p.circle_stroke(c, (k as f64 * range * scale) as f32, Stroke::new(1.0, pal::BORDER.gamma_multiply(0.6)));
     }
     let h = heading_deg.to_radians();
     let to_screen = |(x, y): (f64, f64)| -> Pos2 {
@@ -1070,6 +1068,21 @@ fn radar(ui: &mut Ui, cur: &SampleInProgress, me: (f64, f64), radius_m: f64, hea
     let tri = [c + Vec2::new(0.0, -9.0), c + Vec2::new(6.0, 7.0), c + Vec2::new(-6.0, 7.0)];
     p.add(egui::Shape::convex_polygon(tri.to_vec(), pal::ACCENT, Stroke::NONE));
     p.text(rect.left_top() + Vec2::new(6.0, 4.0), egui::Align2::LEFT_TOP, format!("{:.0} m", max_d), role::LABEL.font(), pal::DIM);
+}
+
+/// The most rings the radar draws: with a sample far away (taken off and flown round the planet) one a colony range
+/// would be tens of thousands of circles a frame.
+const MAX_RINGS: usize = 40;
+/// Rings closer together than this on screen merge into a blur: none are drawn then.
+const MIN_RING_GAP_PX: f64 = 3.0;
+
+/// How many rings, one a colony range from you outwards, the radar draws when its edge is `max_d` metres away and
+/// `r_px` points from its centre: the nearest ones, none when they'd be too close together to tell apart.
+fn ring_count(range: f64, max_d: f64, r_px: f32) -> usize {
+    if !(range > 0.0 && max_d.is_finite() && max_d > range) || range * r_px as f64 / max_d < MIN_RING_GAP_PX {
+        return 0;
+    }
+    (((max_d / range).ceil() as usize).saturating_sub(1)).min(MAX_RINGS)
 }
 
 /// The bodies in this system with life: what you analysed, what you're sampling and what's likely there.
@@ -1282,6 +1295,21 @@ mod tests {
         assert!(unlisted_note(&[a, b]).0.starts_with(&format!("The game logged 2 sales between {} and {} without", day(a), day(b))));
         assert_eq!(clear_question(1), "Clear this sample from the list?");
         assert_eq!(clear_question(74), "Clear these 74 samples from the list?");
+    }
+
+    #[test]
+    fn the_radar_draws_a_bounded_number_of_rings() {
+        // A sample 250 m away at a 100 m range: the edge at 350 m, rings at 100, 200 and 300 m, as before.
+        assert_eq!(ring_count(100.0, 250.0 + 100.0, 152.0), 3);
+        assert_eq!(ring_count(100.0, 400.0, 152.0), 3);
+        // A sample 500 km away (flown round the planet after taking off): no rings, not thousands.
+        assert_eq!(ring_count(100.0, 500_000.0 + 100.0, 152.0), 0);
+        // Many rings still far enough apart to see: the nearest MAX_RINGS.
+        assert_eq!(ring_count(20.0, 1_000.0, 152.0), MAX_RINGS);
+        // Nonsense in, no rings out (a zero range used to loop for ever).
+        assert_eq!(ring_count(0.0, 400.0, 152.0), 0);
+        assert_eq!(ring_count(100.0, f64::NAN, 152.0), 0);
+        assert_eq!(ring_count(100.0, f64::INFINITY, 152.0), 0);
     }
 
     #[test]
