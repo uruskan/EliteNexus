@@ -995,8 +995,14 @@ impl Exploration {
         self.sold_total += earnings;
         self.sales.push(DataSale { ts, systems: systems.len(), earnings });
         let mut matched = 0;
+        // Looked up once per known system (tens of thousands for an explorer), under the model's write lock.
+        let sold: std::collections::HashSet<String> = systems.iter().map(|n| n.to_ascii_lowercase()).collect();
+        let mut name = String::new();
         for s in self.systems.values_mut() {
-            if systems.iter().any(|n| n.eq_ignore_ascii_case(&s.name)) {
+            name.clear();
+            name.push_str(&s.name);
+            name.make_ascii_lowercase();
+            if sold.contains(&name) {
                 for b in s.bodies.values_mut() {
                     // A mapping held went with it; one lost with the ship before didn't.
                     b.map_sold |= b.mapped && b.unsold;
@@ -1208,6 +1214,17 @@ mod tests {
     fn signal(ex: &mut Exploration, json: &str, ts: i64) {
         let f: ev::FSSSignalDiscovered = serde_json::from_str(json).expect("signal");
         ex.on_fss_signal(&f, "Orrere", Timestamp(ts));
+    }
+
+    /// A sale matches the systems it lists by name in any case, and only those.
+    #[test]
+    fn a_sale_marks_the_systems_it_lists() {
+        let mut ex = Exploration::default();
+        ex.enter_system(1, "Orrere", None, Timestamp(10));
+        ex.enter_system(2, "Leesti", None, Timestamp(20));
+        ex.enter_system(3, "Lave", None, Timestamp(30));
+        assert_eq!(ex.on_sell(&["ORRERE".into(), "lave".into(), "Nowhere".into()], 1000, Timestamp(40)), 2);
+        assert_eq!([1, 2, 3].map(|a| ex.systems[&a].sold), [true, false, true]);
     }
 
     /// Lines as the game wrote them (Orrere, November 2026), and an unidentified source seen twice.

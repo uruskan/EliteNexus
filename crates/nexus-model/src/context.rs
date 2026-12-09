@@ -355,6 +355,53 @@ mod tests {
         assert!(!m.active().expect("commander").location.hyperspace);
     }
 
+    /// A hyperspace StartJump with no arrival after it (a countdown cut short, issue #35's "Jumping to" that stayed):
+    /// dropping to normal space, docking, landing or nearing a body ends it.
+    #[test]
+    fn a_jump_with_no_arrival_ends_in_normal_space() {
+        const START: &str = r#"{ "timestamp":"2026-10-25T10:11:00Z", "event":"StartJump", "JumpType":"Hyperspace", "StarSystem":"Beta", "SystemAddress":200, "StarClass":"K" }"#;
+        for after in [
+            r#"{ "timestamp":"2026-10-25T10:12:00Z", "event":"SupercruiseExit", "StarSystem":"Alpha", "SystemAddress":100, "Body":"Alpha", "BodyID":0, "BodyType":"Star" }"#,
+            r#"{ "timestamp":"2026-10-25T10:12:00Z", "event":"ApproachBody", "StarSystem":"Alpha", "SystemAddress":100, "Body":"Alpha 1", "BodyID":1 }"#,
+            r#"{ "timestamp":"2026-10-25T10:12:00Z", "event":"Touchdown", "PlayerControlled":true, "Latitude":1.0, "Longitude":2.0, "NearestDestination":"", "StarSystem":"Alpha", "SystemAddress":100, "Body":"Alpha 1", "BodyID":1, "OnStation":false, "OnPlanet":true }"#,
+            r#"{ "timestamp":"2026-10-25T10:12:00Z", "event":"Docked", "StationName":"Hub", "StationType":"Coriolis", "StarSystem":"Alpha", "SystemAddress":100, "MarketID":1, "StationServices":[ "dock" ], "DistFromStarLS":10.0 }"#,
+        ] {
+            let mut m = logged_in();
+            feed(&mut m, &[START]);
+            assert!(m.active().expect("commander").location.hyperspace);
+            feed(&mut m, &[after]);
+            let gs = m.active().expect("commander");
+            assert!(!gs.location.hyperspace, "{after}");
+            assert_eq!(gs.jumping_to(), None, "{after}");
+        }
+    }
+
+    /// The FSD's target: kept through a jump to another hop (the game writes the next hop's target during the jump),
+    /// gone when the route is cleared, at a new session and after a carrier's jump.
+    #[test]
+    fn the_fsd_target_goes_with_the_route() {
+        const TARGET: &str = r#"{ "timestamp":"2026-10-25T10:10:00Z", "event":"FSDTarget", "Name":"Gamma", "SystemAddress":300, "StarClass":"K", "RemainingJumpsInRoute":4 }"#;
+        let target = |m: &Model| m.active().expect("commander").location.fsd_target.as_ref().map(|t| t.name.clone());
+        let mut m = logged_in();
+        feed(&mut m, &[
+            TARGET,
+            r#"{ "timestamp":"2026-10-25T10:11:30Z", "event":"FSDJump", "StarSystem":"Beta", "SystemAddress":200, "StarPos":[10.0,0.0,0.0], "Population":0, "JumpDist":10.0, "FuelUsed":1.0, "FuelLevel":63.0 }"#,
+        ]);
+        assert_eq!(target(&m).as_deref(), Some("Gamma"), "jumped to another hop");
+        feed(&mut m, &[r#"{ "timestamp":"2026-10-25T10:12:00Z", "event":"NavRouteClear", "Route":[] }"#]);
+        assert_eq!(target(&m), None, "route cleared");
+        for after in [
+            r#"{ "timestamp":"2026-10-25T10:13:00Z", "event":"LoadGame", "FID":"F1", "Commander":"Test", "Ship":"Python", "ShipID":1, "Credits":1000, "Loan":0 }"#,
+            r#"{ "timestamp":"2026-10-25T10:13:00Z", "event":"Location", "Docked":false, "StarSystem":"Beta", "SystemAddress":200, "StarPos":[10.0,0.0,0.0], "Population":0, "Body":"Beta", "BodyID":0, "BodyType":"Star" }"#,
+            r#"{ "timestamp":"2026-10-25T10:13:00Z", "event":"CarrierJump", "Docked":true, "StationName":"KFK-L3V", "StationType":"FleetCarrier", "MarketID":3716323840, "StarSystem":"Delta", "SystemAddress":400, "StarPos":[20.0,0.0,0.0], "Population":0, "Body":"Delta", "BodyID":0, "BodyType":"Star" }"#,
+        ] {
+            feed(&mut m, &[TARGET]);
+            assert_eq!(target(&m).as_deref(), Some("Gamma"));
+            feed(&mut m, &[after]);
+            assert_eq!(target(&m), None, "{after}");
+        }
+    }
+
     #[test]
     fn srv_rhino_nomad_and_on_foot() {
         let mut m = logged_in();

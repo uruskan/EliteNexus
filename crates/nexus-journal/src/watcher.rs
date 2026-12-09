@@ -138,6 +138,15 @@ struct Tail {
 impl Tail {
     fn open(info: JournalFile, offset: u64, file_index: u32) -> std::io::Result<Self> {
         let file = File::open(&info.path)?;
+        // An offset past the end can't be where an earlier read stopped: starting over from 0 (as `read_lines` does for
+        // a file cut short) would hand every line already read on as live, so start at the end.
+        let len = file.metadata()?.len();
+        let offset = if offset > len {
+            tracing::warn!(file = %info.path.display(), offset, len, "resume offset past the journal's end; following it from its end");
+            len
+        } else {
+            offset
+        };
         Ok(Tail { info, file, offset, pending: Vec::new(), file_index })
     }
 
@@ -163,9 +172,13 @@ impl Tail {
         let mut line_start = 0usize;
         while let Some(nl) = self.pending[line_start..].iter().position(|&b| b == b'\n') {
             let end = line_start + nl;
-            let line = String::from_utf8_lossy(&self.pending[line_start..end]).trim_end_matches('\r').to_string();
+            let decoded = String::from_utf8_lossy(&self.pending[line_start..end]);
+            let decoded = decoded.trim_end_matches('\r');
+            // A byte order mark (a journal saved by an editor) would fail serde's parse of the whole line.
+            let line = decoded.trim_start_matches('\u{feff}');
+            let lead = (decoded.len() - line.len()) as u64;
             if !line.trim().is_empty() {
-                out.push((start_of_pending + line_start as u64, line));
+                out.push((start_of_pending + line_start as u64 + lead, line.to_string()));
             }
             line_start = end + 1;
         }
@@ -253,13 +266,19 @@ fn run(cfg: WatcherConfig, tx: Sender<WatchMsg>, stop: Arc<AtomicBool>) {
         }
     }
 
-    let mut last_scan = Instant::now() - Duration::from_secs(60);
+    // Without a resume point, a journal already there at start is followed from its end (only what is written from now
+    // on is live), but one that appears later was written after the start, all of it: it is read from its first line.
+    let at_start: Option<std::collections::HashSet<PathBuf>> =
+        cfg.resume.is_none().then(|| list_journal_files(&cfg.dir).map(|files| files.into_iter().map(|f| f.path).collect()).unwrap_or_default());
+
+    // None: scan at once. (Never `Instant::now() - 60 s`: on Windows that panics in the first minute after boot.)
+    let mut last_scan: Option<Instant> = None;
     let mut others = OtherGames::default();
 
     while !stop.load(Ordering::Relaxed) {
         // 1. Newer journal file?
-        if last_scan.elapsed() >= Duration::from_millis(1000) {
-            last_scan = Instant::now();
+        if last_scan.is_none_or(|t| t.elapsed() >= Duration::from_millis(1000)) {
+            last_scan = Some(Instant::now());
             match list_journal_files(&cfg.dir) {
                 Ok(files) => {
                     // A second game: another journal growing (before any switch below, which would read it as ours).
@@ -280,7 +299,8 @@ fn run(cfg: WatcherConfig, tx: Sender<WatchMsg>, stop: Arc<AtomicBool>) {
                                 emit_lines(t, &tx, &cfg, &mut companions);
                                 others.left(&t.info.path, t.offset);
                             }
-                            let offset = if tail.is_none() && cfg.resume.is_none() { newest.size } else { 0 };
+                            let there_at_start = at_start.as_ref().is_some_and(|s| s.contains(&newest.path));
+                            let offset = if tail.is_none() && there_at_start { newest.size } else { 0 };
                             match Tail::open(newest.clone(), offset, newest_index) {
                                 Ok(t) => {
                                     let _ = tx.send(WatchMsg::FileOpened(t.info.clone()));
@@ -371,6 +391,96 @@ mod tests {
         assert_eq!(lines.len(), 1);
         assert!(lines[0]["received_ms"].as_i64().is_some_and(|ms| ms > 0));
         assert_eq!(lines[0]["status"]["Latitude"].as_f64(), Some(-12.43));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("nexus-watch-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        dir
+    }
+
+    /// The names of the journal events that arrive within `wait`, stopping once `want` have.
+    fn events_within(rx: &crossbeam_channel::Receiver<WatchMsg>, want: usize, wait: Duration) -> Vec<String> {
+        let until = Instant::now() + wait;
+        let mut names = Vec::new();
+        while names.len() < want
+            && let Some(left) = until.checked_duration_since(Instant::now())
+        {
+            match rx.recv_timeout(left) {
+                Ok(WatchMsg::Event(e)) => names.push(e.raw.name.to_string()),
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        names
+    }
+
+    const LINES: &str = concat!(
+        r#"{ "timestamp":"2026-12-08T10:00:00Z", "event":"Fileheader", "part":1, "language":"English/UK", "Odyssey":true, "gameversion":"4.0", "build":"r1" }"#, "\n",
+        r#"{ "timestamp":"2026-12-08T10:00:05Z", "event":"Commander", "FID":"F1", "Name":"Jameson" }"#, "\n",
+        r#"{ "timestamp":"2026-12-08T10:00:06Z", "event":"LoadGame", "FID":"F1", "Commander":"Jameson" }"#, "\n",
+    );
+
+    /// No journal when the watcher started (a new install, a new Wine prefix): the first one the game makes is read from
+    /// its first line, every line of it written after the start.
+    #[test]
+    fn a_journal_that_appears_after_the_start_is_read_whole() {
+        let dir = temp_dir("appears");
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let cfg = WatcherConfig { poll: Duration::from_millis(10), emit_initial_companions: false, ..WatcherConfig::new(dir.clone()) };
+        let mut w = Watcher::spawn(cfg, tx).expect("spawn");
+        std::thread::sleep(Duration::from_millis(100));
+        std::fs::write(dir.join("Journal.2026-12-08T100000.01.log"), LINES).expect("write");
+        let names = events_within(&rx, 3, Duration::from_secs(10));
+        w.stop();
+        assert_eq!(names, ["Fileheader", "Commander", "LoadGame"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A resume point past the journal's end (an offset counted wrong) never hands the file's lines on again as live:
+    /// the watcher follows the file from its end, and what the game writes next still arrives.
+    #[test]
+    fn a_resume_point_past_the_end_reads_nothing_old() {
+        let dir = temp_dir("past-end");
+        let path = dir.join("Journal.2026-12-08T100000.01.log");
+        std::fs::write(&path, LINES).expect("write");
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let resume = Some((path.clone(), LINES.len() as u64 + 40));
+        let cfg = WatcherConfig { poll: Duration::from_millis(10), emit_initial_companions: false, resume, ..WatcherConfig::new(dir.clone()) };
+        let mut w = Watcher::spawn(cfg, tx).expect("spawn");
+        assert!(events_within(&rx, 1, Duration::from_millis(500)).is_empty(), "nothing already read comes again");
+        {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new().append(true).open(&path).expect("open");
+            writeln!(f, r#"{{ "timestamp":"2026-12-08T10:01:00Z", "event":"Music", "MusicTrack":"NoTrack" }}"#).expect("append");
+        }
+        let names = events_within(&rx, 1, Duration::from_secs(10));
+        w.stop();
+        assert_eq!(names, ["Music"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The history load's resume point in a journal holding a byte that isn't UTF-8 is the file's end: the watcher
+    /// resuming there sends nothing again.
+    #[test]
+    fn resuming_after_a_byte_that_isnt_utf8_sends_nothing_again() {
+        let dir = temp_dir("bad-byte");
+        let path = dir.join("Journal.2026-12-08T100000.01.log");
+        let mut bytes = LINES.as_bytes().to_vec();
+        bytes.extend_from_slice(br#"{ "timestamp":"2026-12-08T10:00:07Z", "event":"ReceiveText", "From":"x"#);
+        bytes.extend_from_slice(&[0xC3, 0x28, 0xFF]);
+        bytes.extend_from_slice(b"\", \"Message\":\"hi\", \"Channel\":\"local\" }\n");
+        std::fs::write(&path, &bytes).expect("write");
+        let fe = crate::reader::read_journal_file(&path, 0).expect("read");
+        assert_eq!(fe.consumed, bytes.len() as u64);
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let cfg = WatcherConfig { poll: Duration::from_millis(10), emit_initial_companions: false, resume: Some((path, fe.consumed)), ..WatcherConfig::new(dir.clone()) };
+        let mut w = Watcher::spawn(cfg, tx).expect("spawn");
+        let names = events_within(&rx, 1, Duration::from_millis(500));
+        w.stop();
+        assert!(names.is_empty(), "{names:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

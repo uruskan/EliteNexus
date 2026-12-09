@@ -20,6 +20,9 @@ const READINGS_KEPT: usize = 200;
 const HAND_INS_KEPT: usize = 500;
 /// Kills kept for the voucher list, the newest.
 const KILLS_KEPT: usize = 200;
+/// A goal no reading gave an end to ends this long after the journal last saw it: six weeks, longer than goals run
+/// (one to a few weeks), so it never ends one early; it only stops one running for good.
+pub const NO_EXPIRY_ENDS_SECS: i64 = 6 * 7 * 24 * 3600;
 
 /// What a goal asks commanders to bring.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -180,9 +183,28 @@ impl Goal {
         self.readings.last()
     }
 
-    /// Ended: its expiry passed, or the last reading says so.
+    /// Ended: its expiry passed, or the last reading says so. A goal whose end no reading gave (only its sign-up was
+    /// read, or its reading didn't parse) counts as ended [`NO_EXPIRY_ENDS_SECS`] after the last the journal saw of it.
     pub fn ended(&self, now: Timestamp) -> bool {
-        self.expiry.is_some_and(|e| now >= e) || self.last().is_some_and(|r| r.complete)
+        self.expiry.is_some_and(|e| now >= e)
+            || self.last().is_some_and(|r| r.complete)
+            || (self.expiry.is_none() && self.last_seen().is_some_and(|t| now.secs_since(t) >= NO_EXPIRY_ENDS_SECS))
+    }
+
+    /// The last the journal saw of it: its sign-up, a reading or a hand-in.
+    fn last_seen(&self) -> Option<Timestamp> {
+        [self.joined, self.last().map(|r| r.ts), self.hand_ins.last().map(|h| h.ts)].into_iter().flatten().max()
+    }
+
+    /// Ended with nothing to collect: a reading at or after its end with no tier reached (the game writes `TierReached`
+    /// and `Bonus` once the first tier is) or a bonus of 0.
+    /// A goal whose end no reading gave (ended by [`NO_EXPIRY_ENDS_SECS`]) has a reward only if a reading showed a tier.
+    pub fn nothing_to_collect(&self) -> bool {
+        match self.last() {
+            Some(r) if r.complete || self.expiry.is_some_and(|e| r.ts >= e) => r.tier.is_none() || r.bonus == Some(0),
+            last if self.expiry.is_none() => !last.is_some_and(|r| r.tier.is_some()),
+            _ => false,
+        }
     }
 
     pub fn stage(&self, now: Timestamp) -> Stage {
@@ -190,7 +212,7 @@ impl Goal {
             Stage::Done
         } else if !self.ended(now) {
             Stage::Running
-        } else if self.contributed() > 0 {
+        } else if self.contributed() > 0 && !self.nothing_to_collect() {
             Stage::Waiting
         } else {
             Stage::Done
@@ -410,6 +432,8 @@ pub struct CommunityGoals {
     pub announced: BTreeSet<u64>,
     /// The vouchers were announced as twice the rebuy, until handed in or lost.
     pub vouchers_announced: bool,
+    /// The last login: no round trip is timed across it (the game was closed in between, for all the journal knows).
+    pub last_login: Option<Timestamp>,
 }
 
 /// Where the commander is docked, for hand-ins.
@@ -458,11 +482,21 @@ impl CommunityGoals {
         goal.reward = Some((ts, e.reward.unwrap_or(0)));
     }
 
-    /// The running goal whose station this is.
-    fn goal_at(&mut self, at: &At<'_>, ts: Timestamp) -> Option<&mut Goal> {
-        self.goals.values_mut().find(|g| {
-            g.discarded.is_none() && !g.ended(ts) && !g.station.is_empty() && g.station.eq_ignore_ascii_case(at.station) && g.system.eq_ignore_ascii_case(at.system)
-        })
+    /// The running goals at this station that a hand-in of `asks` goes to: those a reading showed count it, else every one
+    /// whose ask no reading confirmed yet (two goals can share a station, a trade goal and a bounty goal; each one's next
+    /// reading tells which hand-ins it counted).
+    fn goals_at(&mut self, at: &At<'_>, ts: Timestamp, asks: &Asks) -> Vec<&mut Goal> {
+        let here: Vec<&mut Goal> = self
+            .goals
+            .values_mut()
+            .filter(|g| g.discarded.is_none() && !g.ended(ts) && !g.station.is_empty() && g.station.eq_ignore_ascii_case(at.station) && g.system.eq_ignore_ascii_case(at.system))
+            .collect();
+        let sure = |g: &Goal| g.asks.as_ref().filter(|(_, sure)| *sure).map(|(a, _)| a.clone());
+        if here.iter().any(|g| sure(g).as_ref() == Some(asks)) {
+            here.into_iter().filter(|g| sure(g).as_ref() == Some(asks)).collect()
+        } else {
+            here.into_iter().filter(|g| sure(g).is_none()).collect()
+        }
     }
 
     pub fn on_buy(&mut self, b: &ev::MarketBuy, ts: Timestamp, station: &str) {
@@ -475,19 +509,25 @@ impl CommunityGoals {
         let symbol = nexus_journal::companion::commodity_symbol(&s.kind);
         let name = s.kind_localised.clone().unwrap_or_else(|| nexus_data::names::humanize_symbol(&s.kind));
         let bought = self.bought.get(&symbol).cloned();
-        let goal = self.goal_at(at, ts)?;
+        let login = self.last_login;
         let asks = Asks::Commodity { symbol, name };
-        // A lap: from the last hand-in of this commodity to this one, with a purchase of it between.
-        if let Some(prev) = goal.hand_ins.iter().rev().find(|h| h.asks == asks).map(|h| h.ts)
-            && let Some((bts, where_, price)) = bought.filter(|(bts, _, _)| *bts > prev)
-        {
-            goal.laps.push(Lap { start: prev, end: ts, tonnes: s.count, bought: Some(bts), bought_at: Some(where_), buy_price: Some(price), sell_price: s.sell_price });
-            if goal.laps.len() > HAND_INS_KEPT {
-                goal.laps.remove(0);
+        let mut first = None;
+        for goal in self.goals_at(at, ts, &asks) {
+            // A lap: from the last hand-in of this commodity to this one, with a purchase of it between, all in this
+            // session (a lap across a login would count the hours the game was closed).
+            if let Some(prev) = goal.hand_ins.iter().rev().find(|h| h.asks == asks).map(|h| h.ts)
+                && login.is_none_or(|l| prev >= l)
+                && let Some((bts, where_, price)) = bought.clone().filter(|(bts, _, _)| *bts > prev)
+            {
+                goal.laps.push(Lap { start: prev, end: ts, tonnes: s.count, bought: Some(bts), bought_at: Some(where_), buy_price: Some(price), sell_price: s.sell_price });
+                if goal.laps.len() > HAND_INS_KEPT {
+                    goal.laps.remove(0);
+                }
             }
+            goal.hand_in(ts, asks.clone(), s.count);
+            first = first.or(Some(goal.id));
         }
-        goal.hand_in(ts, asks, s.count);
-        Some(goal.id)
+        first
     }
 
     pub fn on_redeem(&mut self, r: &ev::RedeemVoucher, ts: Timestamp, at: Option<&At<'_>>) {
@@ -496,10 +536,10 @@ impl CommunityGoals {
             "combatbond" => Some(Asks::CombatBonds),
             _ => None,
         };
-        if let (Some(asks), Some(at)) = (asks, at)
-            && let Some(goal) = self.goal_at(at, ts)
-        {
-            goal.hand_in(ts, asks, r.amount);
+        if let (Some(asks), Some(at)) = (asks, at) {
+            for goal in self.goals_at(at, ts, &asks) {
+                goal.hand_in(ts, asks.clone(), r.amount);
+            }
         }
         self.vouchers.on_redeem(r);
         if self.vouchers.total() == 0 {
@@ -510,9 +550,10 @@ impl CommunityGoals {
     pub fn on_exploration_sale(&mut self, credits: i64, ts: Timestamp, at: Option<&At<'_>>) {
         if let Some(at) = at
             && credits > 0
-            && let Some(goal) = self.goal_at(at, ts)
         {
-            goal.hand_in(ts, Asks::ExplorationData, credits);
+            for goal in self.goals_at(at, ts, &Asks::ExplorationData) {
+                goal.hand_in(ts, Asks::ExplorationData, credits);
+            }
         }
     }
 
@@ -533,6 +574,12 @@ impl CommunityGoals {
     /// A new session: a waiting reward may be announced again.
     pub fn on_login(&mut self) {
         self.announced.clear();
+    }
+
+    /// A new session at `ts` ([`on_login`](Self::on_login)); round trips are timed from here on.
+    pub fn on_login_at(&mut self, ts: Timestamp) {
+        self.on_login();
+        self.last_login = Some(ts);
     }
 
     /// Running goals, the one that ends first first.

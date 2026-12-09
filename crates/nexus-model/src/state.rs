@@ -238,6 +238,10 @@ impl GameState {
     /// Bounties and bonds aboard reach twice the ship's rebuy while a community goal runs: said once, until they're
     /// handed in or lost.
     fn vouchers_at_risk(&mut self, ts: Timestamp, alerts: &mut Alerts) {
+        // Nothing is said while history is read, so nothing is marked said: the live session still warns.
+        if !alerts.enabled {
+            return;
+        }
         let cg = &mut self.community_goals;
         let rebuy = self.fleet.current().map_or(0, |s| s.rebuy);
         let held = cg.vouchers.total();
@@ -257,6 +261,11 @@ impl GameState {
 
     /// Arriving within a jump of a community goal's reward still to collect: said once a session per goal.
     fn reward_near(&mut self, pos: [f64; 3], ts: Timestamp, alerts: &mut Alerts) {
+        // While history is read: nothing is said, so nothing is marked announced (and no search of every system visited
+        // on every jump of the history).
+        if !alerts.enabled {
+            return;
+        }
         let range = self.fleet.current().map_or(0.0, |s| s.max_jump_range).max(1.0);
         let visited = &self.history.visited;
         let where_is = |name: &str| visited.values().find(|v| v.name.eq_ignore_ascii_case(name)).and_then(|v| v.pos);
@@ -313,7 +322,7 @@ impl GameState {
                 self.session = Session::start(ts, l.credits);
                 self.history.credit_sample(ts, l.credits);
                 self.history.login(ts);
-                self.community_goals.on_login();
+                self.community_goals.on_login_at(ts);
                 // Logged in as: a suit means on foot, a taxi (adder_taxi, vulture_taxi…, which dropships are too) a ride,
                 // anything else aboard that ship; never crewing for another commander. (The Location that follows says
                 // OnFoot only when it's true, and older journals say nothing of taxis or crews, so the last session's
@@ -326,6 +335,8 @@ impl GameState {
                 self.location.ride = None;
                 self.location.multicrew = false;
                 self.location.crewing = false;
+                // The last session's target isn't written again at login.
+                self.location.fsd_target = None;
                 self.game_closed = false;
                 self.at_main_menu = false;
                 let mode = l.game_mode.as_deref().map(|m| format!(" ({m})")).unwrap_or_default();
@@ -568,6 +579,8 @@ impl GameState {
             }
             Event::DockingCancelled(_) | Event::DockingTimeout(_) => self.location.docking = None,
             Event::ApproachBody(b) => {
+                // Near a body, not in hyperspace: a jump that wrote StartJump but no arrival is over.
+                self.location.hyperspace = false;
                 self.location.body = Some(b.body.clone());
                 self.location.body_id = Some(b.body_id);
                 self.location.body_type = Some("Planet".into());
@@ -578,6 +591,7 @@ impl GameState {
                 self.mining.leave_body();
             }
             Event::Touchdown(t) => {
+                self.location.hyperspace = false;
                 self.location.landed = true;
                 self.location.body = Some(t.body.clone());
                 self.location.body_id = Some(t.body_id);
@@ -687,7 +701,11 @@ impl GameState {
             }
             Event::LaunchFighter(f) if f.player_controlled.unwrap_or(false) => self.location.in_fighter = true,
             Event::DockFighter(_) | Event::FighterDestroyed(_) => self.location.in_fighter = false,
-            Event::NavRouteClear(_) => self.nav_route.clear(),
+            // The route cleared in the galaxy map: its next hop is no longer the FSD's target.
+            Event::NavRouteClear(_) => {
+                self.nav_route.clear();
+                self.location.fsd_target = None;
+            }
             Event::FuelScoop(f) if !self.location.riding() => self.fleet.fuel_main = f.total,
             Event::RefuelAll(r) | Event::RefuelPartial(r) => {
                 self.money(ts, LedgerCategory::Fuel, -r.cost, format!("{:.1} t fuel", r.amount));
@@ -1461,6 +1479,14 @@ impl GameState {
     }
 
     fn on_body_signals(&mut self, b: &ev::BodySignals, dss: bool, ts: Timestamp, alerts: &mut Alerts) {
+        // Filed as scans are (`filed_scan`): a line naming no system is the system the commander is in.
+        let here;
+        let b = if b.system_address == 0 && self.location.system_address != 0 {
+            here = ev::BodySignals { system_address: self.location.system_address, ..b.clone() };
+            &here
+        } else {
+            b
+        };
         self.exploration.on_body_signals(b, dss, ts);
         let bio = b.signals.iter().find(|s| s.kind.to_ascii_lowercase().contains("biological")).map(|s| s.count).unwrap_or(0);
         if bio == 0 {

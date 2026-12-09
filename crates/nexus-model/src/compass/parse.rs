@@ -133,6 +133,13 @@ struct Value {
 
 /// Latitude and longitude from text, or why not.
 pub fn coords(s: &str) -> Result<(f64, f64), String> {
+    // "-12,43": one number written with a decimal comma, not latitude -12 and longitude 43.
+    let bare = s.trim().trim_start_matches(['-', '+', '−']);
+    if let Some((a, b)) = bare.split_once(',')
+        && [a, b].iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+    {
+        return Err("A decimal comma isn't read: write the number with a point (-12.43), or a space after the comma between latitude and longitude".into());
+    }
     let mut values: Vec<Value> = Vec::new();
     let (mut hemi, mut label): (Option<char>, Option<bool>) = (None, None);
     for t in tokens(s) {
@@ -258,6 +265,10 @@ mod tests {
         assert!(coords("12 N, 44 S").is_err());
         // A body's name with digits in front of the numbers: it must go before a |.
         assert!(coords("Col 285 Sector -12.43, 44.12").is_err());
+        // One number with a decimal comma isn't a latitude and a longitude.
+        assert!(coords("-12,43").unwrap_err().contains("decimal comma"));
+        assert!(coords("12,43").unwrap_err().contains("decimal comma"));
+        assert_eq!(ll("12, 43"), (12.0, 43.0), "a space after the comma: two numbers");
     }
 
     #[test]

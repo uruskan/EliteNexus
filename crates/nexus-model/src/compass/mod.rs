@@ -502,7 +502,9 @@ impl Phase {
         }
         let has = st.has(flags::HAS_LAT_LONG);
         Some(if st.on_foot() {
-            if !has {
+            // A position counts on foot even without the flag: no recording says the game sets it there (the
+            // exobiology radar reads the latitude and longitude alone).
+            if !has && st.lat_lon().is_none() {
                 return None;
             }
             Phase::Foot
@@ -746,6 +748,10 @@ mod tests {
         assert_eq!(Phase::of(&st(ship | flags::HAS_LAT_LONG | flags::LANDED, 0)), Some(Phase::Landed));
         assert_eq!(Phase::of(&st(flags::IN_SRV | flags::HAS_LAT_LONG, 0)), Some(Phase::Srv));
         assert_eq!(Phase::of(&st(flags::HAS_LAT_LONG, flags2::ON_FOOT | flags2::ON_FOOT_ON_PLANET)), Some(Phase::Foot));
+        // On foot with a position but not the flag (no recording says the game sets it there): on foot all the same.
+        let foot = Status { latitude: Some(-12.4), longitude: Some(44.1), ..st(0, flags2::ON_FOOT | flags2::ON_FOOT_ON_PLANET) };
+        assert_eq!(Phase::of(&foot), Some(Phase::Foot));
+        assert_eq!(Phase::of(&st(0, flags2::ON_FOOT | flags2::ON_FOOT_ON_PLANET)), None, "no position at all");
         assert_eq!(Phase::of(&st(flags::HAS_LAT_LONG | ship, flags2::IN_TAXI)), Some(Phase::Passenger));
         assert_eq!(Phase::of(&st(ship | flags::DOCKED, 0)), None);
         assert_eq!(Phase::of(&st(0, 0)), None);
