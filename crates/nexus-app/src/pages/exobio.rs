@@ -410,7 +410,14 @@ fn funnel(ui: &mut Ui, found: &Found) {
         ("Mapped, no samples", mapped, format!("were mapped by someone ({genus} confirmed) but have no samples on record: the bonus may be gone")),
         ("Samples on record", s.sampled, "have samples on record: someone has probably claimed the bonus".into()),
         ("Mapped without it", s.mapped_without, format!("were mapped and {genus} isn't there")),
-        ("Populated", s.populated, "are in populated systems, where there's no bonus".into()),
+        (
+            "Populated",
+            s.populated,
+            match &s.population_unchecked {
+                None => "are in populated systems, where there's no bonus".into(),
+                Some(e) => format!("are in populated systems, where there's no bonus. Not all were checked, as Spansh's systems search failed ({e}): planets in populated systems may be listed as if their systems were empty"),
+            },
+        ),
     ];
     if s.footfalled > 0 {
         parts.push(("Landed on", s.footfalled, "were landed on, according to your journal or EDDN".into()));
