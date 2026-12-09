@@ -1189,7 +1189,8 @@ fn admin_card(ui: &mut Ui, gs: &GameState, st: &mut NavUi, kind: Option<CarrierK
     }
     let start = ui.cursor().min;
     let width = ui.available_width();
-    widgets::card(ui, ADMIN, |ui| {
+    // In sentence case as every card title; ADMIN stays Spansh's name for the service.
+    widgets::card(ui, "Fleet carrier administration", |ui| {
         if let Some(c) = carrier {
             let label = format!("Near {}", crate::pages::carrier::carrier_name(kind.unwrap_or_default(), c));
             widgets::segmented(ui, &mut st.admin.near, &[(Near::Carrier, label.as_str()), (Near::Me, "Near me")]);

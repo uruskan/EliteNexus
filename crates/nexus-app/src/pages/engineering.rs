@@ -1312,8 +1312,23 @@ fn material_table(ui: &mut Ui, i: usize, items: &[(String, u8, i64)]) {
         lines.push(MaterialLine::Item(j));
     }
     let heights: Vec<f32> = lines.iter().map(|l| if matches!(l, MaterialLine::Grade(_)) { 36.0 } else { 32.0 }).collect();
+    // The count column as wide as its widest figure ("Near cap · 250" and the meter, or "Up to 300"), not a fixed 150
+    // that cut long names 80 to 100 pt before their count.
+    let count_w = {
+        let p = ui.painter();
+        let figure = items
+            .iter()
+            .map(|(_, grade, n)| {
+                let cap = nexus_data::materials::cap(*grade);
+                let word = if *n > 0 && cap > 0 && i64::from(cap) <= *n { "Full · " } else if *n > 0 && fill(*grade, *n) >= NEAR_CAP { "Near cap · " } else { "" };
+                p.layout_no_wrap(format!("{word}{n}"), role::SECONDARY.tabular().font(), pal::TEXT).size().x + if cap > 0 { 48.0 + space::S8 } else { 0.0 }
+            })
+            .fold(0.0_f32, f32::max);
+        let heading = items.iter().map(|(_, g, _)| p.layout_no_wrap(format!("Up to {}", nexus_data::materials::cap(*g)), role::LABEL.tabular().font(), pal::TEXT).size().x).fold(0.0_f32, f32::max);
+        (figure.max(heading) + space::S4).ceil()
+    };
     widgets::table(ui, &format!("eng-materials-{i}"), |t| {
-        t.vscroll(false).column(widgets::flex_column(120.0)).column(Column::exact(150.0)).body(|body| {
+        t.vscroll(false).column(widgets::flex_column(120.0)).column(Column::exact(count_w)).body(|body| {
             body.heterogeneous_rows(heights.into_iter(), |mut row| {
                 match lines.get(row.index()) {
                     Some(MaterialLine::Grade(g)) => {
@@ -1676,7 +1691,7 @@ fn engineers(ui: &mut Ui, gs: &GameState, st: &mut EngineeringUi) {
 
 /// The Engineers table's columns: engineer (over their system), how far (over their base), your standing, and the
 /// least the next step takes.
-const ENGINEER_COLUMNS: [f32; 4] = [200.0, 150.0, 150.0, 180.0];
+const ENGINEER_COLUMNS: [f32; 4] = [236.0, 124.0, 150.0, 180.0];
 /// The narrowest the Engineers panel fits: its columns, the spacing between them and the card's padding.
 const ENGINEERS_TABLE: f32 = ENGINEER_COLUMNS[0] + ENGINEER_COLUMNS[1] + ENGINEER_COLUMNS[2] + ENGINEER_COLUMNS[3] + 3.0 * 8.0 + 2.0 * space::CARD_PAD;
 
@@ -2026,9 +2041,13 @@ fn recipe_table(ui: &mut Ui, id: &str, rows: &[Recipe<'_>], have: &dyn Fn(&str) 
         })
         .collect();
     let ctx = ui.ctx().clone();
+    // As wide as the longest name ("Reduced Tool Battery Consumption" was cut at 200), leaving the tags their 150.
+    let room = (ui.available_width() - 150.0 - ui.spacing().item_spacing.x).max(200.0);
+    let name_w = rows.iter().map(|r| ui.painter().layout_no_wrap(r.name.clone(), NAME.font(), pal::TEXT).size().x).fold(0.0_f32, f32::max);
+    let name_w = (name_w + space::S4).ceil().clamp(200.0, room.min(300.0));
     widgets::table(ui, id, |t| {
         t.vscroll(false)
-            .column(Column::exact(200.0).clip(true))
+            .column(Column::exact(name_w).clip(true))
             .column(widgets::flex_column(150.0))
             .header(HEAD_H, |mut h| {
                 h.col(|ui| widgets::th(ui, "Recipe"));

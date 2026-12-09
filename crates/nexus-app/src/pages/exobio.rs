@@ -839,7 +839,8 @@ fn unsold(ui: &mut Ui, bio: &ExoBio, confirm: &mut bool) -> Option<Timestamp> {
     widgets::card(ui, "Unsold Vista Genomics data", |ui| {
         if bio.unsold.is_empty() {
             *confirm = false;
-            let title = if bio.cleared.is_some() { "Nothing unsold since you cleared this list." } else { "Everything sold." };
+            // No full stop, as the empty states beside it; "Nothing unsold" holds for a commander who analysed nothing yet.
+            let title = if bio.cleared.is_some() { "Nothing unsold since you cleared this list" } else { "Nothing unsold" };
             empty(ui, icon::FLASK, title, "Each species you analyse waits here, with what it should pay, until you sell it at Vista Genomics.");
             widgets::block_gap(ui);
             widgets::card_bottom(ui, |ui| {
@@ -1426,12 +1427,12 @@ mod tests {
         card.bio.clear(Timestamp(300));
         card.draw(Vec::new());
         assert!(card.buttons().is_empty());
-        assert!(card.shows("Nothing unsold since you cleared this list."), "{:?}", card.texts);
+        assert!(card.shows("Nothing unsold since you cleared this list"), "{:?}", card.texts);
 
         // No unlisted sale: Clear list is there all the same, without the note.
         let card = Card::new(ExoBio { unsold: vec![record("Stratum Tectonicas", 100)], ..Default::default() });
         assert_eq!(card.buttons(), ["Clear list"]);
         assert!(!card.shows("The game logged"));
-        assert!(Card::new(ExoBio::default()).shows("Everything sold."));
+        assert!(Card::new(ExoBio::default()).shows("Nothing unsold"));
     }
 }

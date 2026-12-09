@@ -349,13 +349,19 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut MapUi, route: &[Waypoint]) -> 
     p.rect_filled(rect, corner::CARD, SPACE);
     crate::layout_dump::mark(ui, "card_raw", rect);
     if let Some(tex) = &st.texture {
-        let a = cam.to_world(rect.min);
-        let b = cam.to_world(rect.max);
-        let u = |x: f64| ((x - GX.0) / (GX.1 - GX.0)) as f32;
-        let v = |z: f64| ((GZ.1 - z) / (GZ.1 - GZ.0)) as f32;
-        let uv = Rect::from_min_max(pos2(u(a[0]), v(a[1])), pos2(u(b[0]), v(b[1])));
-        // White leaves the texture's own colours as they are.
-        p.add(egui::epaint::RectShape::filled(rect, corner::CARD, Color32::WHITE).with_texture(tex.id(), uv));
+        // Only where the image reaches: past its edge the sampler repeats the edge's pixels, which drew a lighter
+        // strip above and below the disc in the whole-galaxy view.
+        let image = Rect::from_two_pos(cam.to_screen([GX.0, GZ.1]), cam.to_screen([GX.1, GZ.0]));
+        let shown = rect.intersect(image);
+        if shown.is_positive() {
+            let a = cam.to_world(shown.min);
+            let b = cam.to_world(shown.max);
+            let u = |x: f64| ((x - GX.0) / (GX.1 - GX.0)) as f32;
+            let v = |z: f64| ((GZ.1 - z) / (GZ.1 - GZ.0)) as f32;
+            let uv = Rect::from_min_max(pos2(u(a[0]), v(a[1])), pos2(u(b[0]), v(b[1])));
+            // White leaves the texture's own colours as they are.
+            p.add(egui::epaint::RectShape::filled(shown, corner::CARD, Color32::WHITE).with_texture(tex.id(), uv));
+        }
     }
     grid(&p, &cam);
 

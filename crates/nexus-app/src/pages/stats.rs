@@ -845,7 +845,7 @@ fn activity_tab(ui: &mut Ui, gs: &GameState) {
     let p = cached(ui, "period", (&gs.cmdr.fid, &gs.cmdr.name, days, start, now.0 / 10), || Period::compute(gs, window, compare));
     // Worked out again every ten seconds at most, and at once when the balance moves.
     let b = cached(ui, "balance", (&gs.cmdr.fid, &gs.cmdr.name, days, start, now.0 / 10, h.credit_samples.len(), gs.cmdr.credits), || {
-        balance(&credit_steps(&h.credit_samples, start.0, now.0, gs.cmdr.credits), start.0, now.0)
+        balance(&credit_steps(&h.credit_samples, start.0, now.0, gs.cmdr.credits, gs.last_event.0), start.0, now.0)
     });
     let s = &p.now;
     let span = span_words(days);
@@ -1004,7 +1004,11 @@ fn balance_body(ui: &mut Ui, b: &Balance, log: &std::cell::Cell<bool>, table: &s
             let i = n - 1 - r;
             let v = at(i).unwrap_or_default();
             let before = if i == 0 { Some(b.opening) } else { at(i - 1) };
-            let change = before.map_or(String::new(), |p| format!("{}{}", if v > p { "+" } else { "" }, compact_credits((v - p).round() as i64)));
+            // A true minus sign, as the tile above writes it (not compact_credits' hyphen).
+            let change = before.map_or(String::new(), |p| {
+                let d = (v - p).round() as i64;
+                format!("{}{}", if d > 0 { "+" } else if d < 0 { "\u{2212}" } else { "" }, compact_credits(d.abs()))
+            });
             vec![LocalDays::label(b.days[i], "%d %b %Y"), group_digits(v.round() as i64), change]
         };
         charts::table(ui, "stats-balance", &["Day", "Balance, Cr", "Change, Cr"], n, &row, height);
@@ -1782,11 +1786,16 @@ fn all_tab(ui: &mut Ui, gs: &GameState) {
 // The balance chart's axis
 
 /// The balance as a step line over [`start`, `now`], as (unix seconds, credits): it starts at the balance held when
-/// the period began (the last sample before it) and runs to today at `current`.
-pub(crate) fn credit_steps(samples: &[(Timestamp, i64)], start: i64, now: i64, current: i64) -> Vec<(i64, i64)> {
+/// the period began (the last sample before it) and runs to today at `current`. The balance the game last gave
+/// (`current`) is booked at `current_at`, the last event read, not at `now`: a change after the last sample happened
+/// then, and booking it today showed a change on a day you didn't play.
+pub(crate) fn credit_steps(samples: &[(Timestamp, i64)], start: i64, now: i64, current: i64, current_at: i64) -> Vec<(i64, i64)> {
     let mut pts: Vec<(i64, i64)> = Vec::new();
     let before = samples.iter().rev().find(|(t, _)| t.0 < start).map(|(_, v)| *v);
+    // The last event read came before the period: the balance the game gave then is the one the period began with.
+    let before = if current_at < start { before.map(|_| current) } else { before };
     let mut last = before;
+    let mut last_t = start;
     if let Some(v) = before {
         pts.push((start, v));
     }
@@ -1796,12 +1805,15 @@ pub(crate) fn credit_steps(samples: &[(Timestamp, i64)], start: i64, now: i64, c
         }
         pts.push((t.0, *v));
         last = Some(*v);
+        last_t = t.0;
     }
     if let Some(prev) = last {
-        pts.push((now, prev));
         if prev != current {
-            pts.push((now, current));
+            let at = current_at.clamp(last_t, now);
+            pts.push((at, prev));
+            pts.push((at, current));
         }
+        pts.push((now, current));
     }
     pts
 }
@@ -1832,15 +1844,23 @@ mod tests {
         let d = 86_400;
         let samples = [(Timestamp(10 * d), 100), (Timestamp(20 * d), 300), (Timestamp(25 * d), 200)];
         // From day 15: starts at the balance held then (100), steps at days 20 and 25, runs to today.
-        let pts = credit_steps(&samples, 15 * d, 30 * d, 250);
+        // The balance the game last gave (250) is booked on the day of the last event read (26), not today (30).
+        let pts = credit_steps(&samples, 15 * d, 30 * d, 250, 26 * d);
         let days: Vec<(i64, i64)> = pts.iter().map(|&(t, v)| (t / d, v)).collect();
-        assert_eq!(days, vec![(15, 100), (20, 100), (20, 300), (25, 300), (25, 200), (30, 200), (30, 250)]);
+        assert_eq!(days, vec![(15, 100), (20, 100), (20, 300), (25, 300), (25, 200), (26, 200), (26, 250), (30, 250)]);
         // All time: from the first sample.
-        let pts = credit_steps(&samples, 10 * d, 30 * d, 200);
+        let pts = credit_steps(&samples, 10 * d, 30 * d, 200, 30 * d);
         assert_eq!(pts.first(), Some(&(10 * d, 100)));
         assert_eq!(pts.last(), Some(&(30 * d, 200)));
+        // An event time before the last sample books it with that sample, never before it.
+        let pts = credit_steps(&samples, 15 * d, 30 * d, 250, 22 * d);
+        assert_eq!(pts[pts.len() - 3..].iter().map(|&(t, v)| (t / d, v)).collect::<Vec<_>>(), vec![(25, 200), (25, 250), (30, 250)]);
+        // Nothing played in the period (the last event on day 26, the period from day 28): the period opens at the
+        // balance the game gave last, flat, with no change booked today.
+        let pts = credit_steps(&samples, 28 * d, 30 * d, 250, 26 * d);
+        assert_eq!(pts, vec![(28 * d, 250), (30 * d, 250)]);
         // Nothing before or in the period: nothing to draw.
-        assert!(credit_steps(&[], 0, 30 * d, 5).is_empty());
+        assert!(credit_steps(&[], 0, 30 * d, 5, 0).is_empty());
     }
 
     #[test]

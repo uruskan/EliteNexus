@@ -284,8 +284,10 @@ pub fn show(ui: &mut Ui, rect: Rect, gs: &GameState, st: &mut PlanUi, hull: &'st
         let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(foot).layout(Layout::left_to_right(Align::Center)));
         let kind = plan.module_in(slot).and_then(|f| fitting::module(&f.item)).map(|m| kind_name(m).to_lowercase()).unwrap_or_default();
         let n = like.len();
-        let long = format!("Same on the other {n} {kind}{}", if n > 1 { "s" } else { "" });
-        let text = if ui.painter().layout_no_wrap(long.clone(), role::BODY.font(), pal::TEXT).size().x + 30.0 <= foot.width() { long } else { format!("Same on the other {n}") };
+        // "Same on the other hull reinforcement package", "Same on the other 3 …s"; short, "Same on the other one".
+        let long = if n == 1 { format!("Same on the other {kind}") } else { format!("Same on the other {n} {kind}s") };
+        let short = if n == 1 { "Same on the other one".to_string() } else { format!("Same on the other {n}") };
+        let text = if !kind.is_empty() && ui.painter().layout_no_wrap(long.clone(), role::BODY.font(), pal::TEXT).size().x + 30.0 <= foot.width() { long } else { short };
         let r = widgets::button(&mut ui, &text).on_hover_text("Plans this blueprint, grade, roll and experimental effect for the other modules of this kind too. Values typed in for this one aren't copied.");
         let all = || {
             let mut p = plan.clone();
@@ -803,6 +805,51 @@ fn engineering(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, slot: &str, grp: &s
     edit
 }
 
+/// [`widgets::choice_row`] when the name and the value fit on its line; else the name gets the row's whole width and
+/// the value goes on a line under it ("Mirrored Surface Composite" and "Military Grade Composite" cut to "Mirrore…"
+/// and "Military G…" couldn't be told apart).
+fn name_first_row(ui: &mut Ui, selected: bool, name: &str, value: (&str, Color32)) -> egui::Response {
+    let p = ui.painter().clone();
+    let name_w = p.layout_no_wrap(name.to_owned(), role::BODY.semibold().font(), pal::TEXT).size().x;
+    let value_w = p.layout_no_wrap(value.0.to_owned(), role::SECONDARY.tabular().font(), value.1).size().x;
+    let tick_w = if selected { p.layout_no_wrap(icon::CHECK.to_owned(), role::BODY.font(), pal::DIM).size().x + space::S8 } else { 0.0 };
+    let avail = ui.available_width();
+    if name_w + value_w + tick_w + space::S8 + 2.0 * space::S12 <= avail {
+        return widgets::choice_row(ui, selected, name, value);
+    }
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(avail, 50.0), egui::Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, ui.is_enabled(), selected, name));
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter_at(rect);
+        let fill = if selected { pal::ACCENT_BG } else if resp.hovered() { pal::CONTROL } else { pal::CARD_HI };
+        p.rect_filled(rect, crate::theme::corner::CALLOUT, fill);
+        if selected {
+            p.rect_stroke(rect, crate::theme::corner::CALLOUT, egui::Stroke::new(2.0, pal::ACCENT), egui::StrokeKind::Inside);
+        }
+        let mut right = rect.right() - space::S12;
+        if selected {
+            let g = p.layout_no_wrap(icon::CHECK.to_owned(), role::BODY.font(), pal::DIM);
+            right -= g.size().x;
+            p.galley(egui::pos2(right, rect.center().y - g.size().y / 2.0), g, pal::DIM);
+            right -= space::S8;
+        }
+        let width = (right - rect.left() - space::S12).max(20.0);
+        let mut job = egui::text::LayoutJob::single_section(name.to_owned(), role::BODY.semibold().format());
+        job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+        let top = p.layout_job(job);
+        let mut job = egui::text::LayoutJob::single_section(value.0.to_owned(), egui::TextFormat { color: value.1, ..role::SECONDARY.tabular().format() });
+        job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+        let under = p.layout_job(job);
+        let y = rect.center().y - (top.size().y + 2.0 + under.size().y) / 2.0;
+        let x = rect.left() + space::S12;
+        let h = top.size().y;
+        p.galley(egui::pos2(x, y), top, pal::TEXT);
+        p.galley(egui::pos2(x, y + h + 2.0), under, value.1);
+    }
+    resp
+}
+
 /// The bulkheads' card: each alloy the hull takes as a row saying what it adds, then their engineering.
 fn armour(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &'static Hull, plan: &Plan) {
     let current = hull.bulkheads.iter().find(|b| b.symbol == plan.bulkheads).or_else(|| hull.bulkheads.first());
@@ -818,7 +865,7 @@ fn armour(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &'static Hull, pla
             let make = || with_bulkheads(start.as_ref(), plan, &b.symbol);
             let gain = if on { ("fitted".to_string(), pal::DIM) } else { say(&st.gains.gain(&format!("{ARMOUR}|{}", b.symbol), "bh", make), "\u{2013}") };
             let value = format!("{} · {}", gain.0, short_credits(b.cost as i64));
-            let r = widgets::choice_row(ui, on, &b.name, (&value, gain.1)).on_hover_text(format!("+{:.0} % armour · {:.0} t · {}", b.hullboost * 100.0, b.mass, short_credits(b.cost as i64)));
+            let r = name_first_row(ui, on, &b.name, (&value, gain.1)).on_hover_text(format!("+{:.0} % armour · {:.0} t · {}", b.hullboost * 100.0, b.mass, short_credits(b.cost as i64)));
             if r.hovered() && !on {
                 st.hover = Some(make());
             }
@@ -848,7 +895,7 @@ fn changes(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &'static Hull, pl
         slots.insert(0, ARMOUR);
     }
     if slots.is_empty() {
-        head(ui, "Nothing changed yet", "Tap any part of the ship.", None);
+        head(ui, "Nothing changed yet", "Click any part of the ship.", None);
     } else {
         head(ui, "What you changed", &format!("Against {marks_label}"), None);
     }

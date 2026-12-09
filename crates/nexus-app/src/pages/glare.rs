@@ -124,8 +124,9 @@ fn controls(ui: &mut Ui, st: &mut GlareUi, file: &mut Option<Result<OverrideFile
         }
         widgets::divider(ui);
         apply_bar(ui, st, file, playing);
+        widgets::block_gap(ui);
+        footnote(ui, "Changes the whole picture, not only the cockpit: space, stations and planets too.");
     });
-    footnote(ui, "Changes the whole picture, not only the cockpit: space, stations and planets too.");
 }
 
 /// What the file holds now, and Apply / Undo.
@@ -187,12 +188,14 @@ fn explain(ui: &mut Ui, defaults_from: Option<&str>) {
                 "Bloom, in the game's Graphics options, sets how much bright lights glow; Off removes that glow altogether.",
             ],
         );
+        // Where the figures come from, at the foot of the card it qualifies (not loose under it).
+        let from = match defaults_from {
+            Some(p) => format!("The game's own values are read from {p}."),
+            None => "The game's install wasn't found, so the values the game shipped with in 4.4 are shown as its own.".to_string(),
+        };
+        widgets::block_gap(ui);
+        footnote(ui, &from);
     });
-    let from = match defaults_from {
-        Some(p) => format!("The game's own values are read from {p}."),
-        None => "The game's install wasn't found, so the values the game shipped with in 4.4 are shown as its own.".to_string(),
-    };
-    footnote(ui, &from);
 }
 
 /// "glare 1.0", "standard ACES curve", "auto-exposure targets 0.6, 0.54, 0.9": each a tag of its own.

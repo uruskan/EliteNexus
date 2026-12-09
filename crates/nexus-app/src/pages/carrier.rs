@@ -519,9 +519,23 @@ fn covered_for(kind: CarrierKind, c: &Carrier) -> Option<(String, String)> {
         ));
         "≥"
     };
+    if balance < 0 {
+        tip = tip.replacen(&format!("pays the upkeep for {weeks:.1} weeks"), "is below zero: the carrier is in debt and the balance covers no upkeep", 1);
+    }
+    Some((covered_label(sign, weeks, balance), tip))
+}
+
+/// The Covered for figure: "In debt" below a zero balance, "< 1 week" under a week, else whole weeks after `sign`.
+fn covered_label(sign: &str, weeks: f64, balance: i64) -> String {
+    if balance < 0 {
+        return "In debt".into();
+    }
+    if weeks < 1.0 {
+        return "< 1 week".into();
+    }
     let whole = weeks.floor() as i64;
     let unit = if whole == 1 { "week" } else { "weeks" };
-    Some((format!("{sign} {} {unit}", group_digits(whole)), tip))
+    format!("{sign} {} {unit}", group_digits(whole))
 }
 
 /// The carrier's money: its balance, what's free to spend and what's held back, how long the balance covers the
@@ -545,7 +559,7 @@ fn finance_card(ui: &mut Ui, kind: CarrierKind, c: &Carrier) {
         widgets::figure_row(ui, &figures);
         if let Some(p) = f.reserve_percent {
             widgets::block_gap(ui);
-            widgets::kv_list(ui, [("Reserve", RichText::new(format!("{p:.0}% of the balance")))]);
+            widgets::kv_list(ui, [("Reserve", RichText::new(format!("{p:.0}\u{a0}% of the balance")))]);
         }
         let rates = tariffs(c);
         if !rates.is_empty() {
@@ -564,7 +578,7 @@ fn finance_card(ui: &mut Ui, kind: CarrierKind, c: &Carrier) {
     });
 }
 
-/// The tariffs set on the carrier's services, as carrier management reported them: ("Refuel", "0%").
+/// The tariffs set on the carrier's services, as carrier management reported them: ("Refuel", "0 %").
 fn tariffs(c: &Carrier) -> Vec<(&'static str, String)> {
     let f = &c.finance;
     [
@@ -576,7 +590,7 @@ fn tariffs(c: &Carrier) -> Vec<(&'static str, String)> {
         ("Pioneer supplies", f.tax_rate_pioneersupplies),
     ]
     .into_iter()
-    .filter_map(|(name, rate)| rate.map(|r| (name, format!("{r:.0}%"))))
+    .filter_map(|(name, rate)| rate.map(|r| (name, format!("{r:.0}\u{a0}%"))))
     .collect()
 }
 
@@ -614,7 +628,8 @@ fn orders_panel(ui: &mut Ui, kind: CarrierKind, c: &Carrier) {
     let squadron = kind == CarrierKind::Squadron;
     let n = c.trade_orders.len();
     let note = match n {
-        0 => "None in your journal".to_string(),
+        // Said once, by the panel's own line under it.
+        0 => "From your journals".to_string(),
         1 => "1 order, as you set it".to_string(),
         n => format!("{n} orders, as you set them"),
     };
@@ -777,7 +792,8 @@ fn cargo_panel(ui: &mut Ui, kind: CarrierKind, c: &Carrier, fix: &mut HoldCorrec
     let lines = c.hold(Some(fix));
     let total: i64 = lines.iter().map(|l| l.count).sum();
     let note = match lines.len() {
-        0 => "Nothing in your journals yet".to_string(),
+        // Said once, by the panel's own line under it.
+        0 => "As your journals tell".to_string(),
         1 => format!("{} t of 1 commodity, as your journals tell", group_digits(total)),
         n => format!("{} t of {n} commodities, as your journals tell", group_digits(total)),
     };
@@ -970,7 +986,8 @@ fn history_panel(ui: &mut Ui, kind: CarrierKind, c: &Carrier, now: Timestamp) {
     let squadron = kind == CarrierKind::Squadron;
     let n = c.jumps.len();
     let note = match n {
-        0 => "None in your journal yet".to_string(),
+        // Said once, by the panel's own line under it.
+        0 => "From your journals".to_string(),
         1 => "1 jump in your journal".to_string(),
         n if n > HISTORY => format!("{} jumps in your journal; the last {HISTORY} here, newest first", group_digits(n as i64)),
         n => format!("{n} jumps in your journal, newest first"),
@@ -1012,4 +1029,17 @@ fn history_panel(ui: &mut Ui, kind: CarrierKind, c: &Carrier, now: Timestamp) {
             widgets::footnote(ui, "Jumps seen in your journal: ones you scheduled or rode along, and moves the game reported.");
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::covered_label;
+
+    #[test]
+    fn covered_for_says_debt_and_under_a_week() {
+        assert_eq!(covered_label("≈", 0.0, -5_000_000), "In debt");
+        assert_eq!(covered_label("≈", 0.4, 2_000_000), "< 1 week");
+        assert_eq!(covered_label("≈", 1.5, 9_000_000), "≈ 1 week");
+        assert_eq!(covered_label("≥", 96.2, 900_000_000), "≥ 96 weeks");
+    }
 }

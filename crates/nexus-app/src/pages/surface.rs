@@ -136,7 +136,15 @@ pub fn show(ui: &mut Ui, gs: &GameState, run: &mut CompassRun, st: &mut SurfaceU
                     widgets::card(ui, "Share the plan as text", |ui| {
                         note(ui, "surface.share", "One line per place; pasted into Add a stop it becomes the same plan. Rules (the next sample) aren't places, so they aren't in it.");
                         let text = p.share();
-                        widgets::mono_well(ui, |ui| ui.add(Label::new(role::MONO.text(&text)).wrap()));
+                        // One place a line, never broken inside one (a wrapped line read as two places): it scrolls
+                        // sideways instead.
+                        widgets::mono_well(ui, |ui| {
+                            // Its bar shows that the lines go on (the theme's bars hide until hovered).
+                            let scroll = &mut ui.spacing_mut().scroll;
+                            scroll.dormant_handle_opacity = 0.5;
+                            scroll.floating_allocated_width = scroll.bar_width + space::S4;
+                            egui::ScrollArea::horizontal().id_salt("surface-share").show(ui, |ui| ui.add(Label::new(role::MONO.text(&text)).extend())).inner
+                        });
                         ui.add_space(space::S8);
                         widgets::copy_button(ui, &text);
                     });

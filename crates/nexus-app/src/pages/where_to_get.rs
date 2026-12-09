@@ -161,7 +161,20 @@ impl WhereToGet {
                 self.key = Some(key);
                 self.search(ui.ctx(), src, &wanted, origin, pad);
             }
-            let scope = scope(&wanted, pad);
+            let local = match &self.local.last {
+                Some(Ok(l)) => Some(l),
+                _ => None,
+            };
+            let found = Found {
+                traders: local.map(|l| l.traders.len()),
+                planets: match &self.planets.last {
+                    Some(Ok(p)) => Some(p.list.len()),
+                    _ => None,
+                },
+                markets: local.map(|l| l.markets.len()),
+                rings: local.map(|l| l.hotspots.len()),
+            };
+            let scope = scope(&wanted, pad, found);
             if !scope.is_empty() {
                 ui.add(egui::Label::new(role::SECONDARY.paragraph(scope)).wrap());
             }
@@ -274,7 +287,7 @@ impl WhereToGet {
                             if p.list.is_empty() {
                                 notes.push(format!("Spansh knows no landable planet with {} within {PLANETS_LY:.0} ly.", m.name));
                             } else if p.matched > p.list.len() as u64 {
-                                notes.push(format!("{} of {} landable planets with it.", p.list.len(), group(p.matched)));
+                                notes.push(format!("{} of the {} landable planets within {PLANETS_LY:.0} ly that Spansh knows have it.", p.list.len(), group(p.matched)));
                             }
                         }
                         Some(Err(e)) => notes.push(format!("Spansh didn't answer: {e}")),
@@ -411,19 +424,41 @@ fn head(ui: &mut Ui, wanted: &Wanted) -> bool {
 
 /// What the panel looks for, and how far, in a sentence: the limits it searches within (stations with a pad your ship
 /// fits, when it's known).
-fn scope(wanted: &Wanted, pad: Option<char>) -> String {
+/// `found`: how many of each the searches gave, once they've answered, so the sentence counts what the table shows
+/// (it said "the 2 nearest traders" over one).
+fn scope(wanted: &Wanted, pad: Option<char>, found: Found) -> String {
     let with = if pad.is_some() { " with a pad your ship fits" } else { "" };
-    match wanted {
-        Wanted::Material(m) if m.tradeable && m.kind == MaterialKind::Raw => {
-            format!("The {TRADERS} nearest raw material traders{with}, and the {PLANETS} landable planets within {PLANETS_LY:.0} ly richest in it.")
-        }
-        Wanted::Material(m) if m.tradeable => format!("The {TRADERS} nearest {} material traders{with}.", m.kind.label().to_lowercase()),
-        Wanted::Material(m) if m.kind == MaterialKind::Raw => format!("The {PLANETS} landable planets within {PLANETS_LY:.0} ly richest in it."),
-        Wanted::Commodity(_) => {
-            format!("The {MARKETS} nearest markets that sold it in the last {MARKET_AGE_H:.0} hours{with}, and the {RINGS} nearest rings with hotspots for it.")
-        }
+    // "the 2 nearest …s", "the nearest …" for one; the limit until the search answers, or when it found none.
+    let nearest = |n: Option<usize>, max: usize, what: &str| match n.filter(|n| *n > 0).unwrap_or(max).min(max) {
+        1 => format!("the nearest {what}"),
+        k => format!("the {k} nearest {what}s"),
+    };
+    let planets = match found.planets.filter(|n| *n > 0).unwrap_or(PLANETS as usize).min(PLANETS as usize) {
+        1 => format!("the landable planet within {PLANETS_LY:.0} ly richest in it"),
+        k => format!("the {k} landable planets within {PLANETS_LY:.0} ly richest in it"),
+    };
+    let sentence = match wanted {
+        Wanted::Material(m) if m.tradeable && m.kind == MaterialKind::Raw => format!("{}{with}, and {planets}.", nearest(found.traders, TRADERS, "raw material trader")),
+        Wanted::Material(m) if m.tradeable => format!("{}{with}.", nearest(found.traders, TRADERS, &format!("{} material trader", m.kind.label().to_lowercase()))),
+        Wanted::Material(m) if m.kind == MaterialKind::Raw => format!("{planets}."),
+        Wanted::Commodity(_) => format!(
+            "{} that sold it in the last {MARKET_AGE_H:.0} hours{with}, and {} with hotspots for it.",
+            nearest(found.markets, MARKETS, "market"),
+            nearest(found.rings, RINGS, "ring")
+        ),
         _ => String::new(),
-    }
+    };
+    let mut c = sentence.chars();
+    c.next().map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
+}
+
+/// How many places of each kind the searches found; None until one has answered.
+#[derive(Debug, Clone, Copy, Default)]
+struct Found {
+    traders: Option<usize>,
+    planets: Option<usize>,
+    markets: Option<usize>,
+    rings: Option<usize>,
 }
 
 fn pad_name(p: char) -> &'static str {
@@ -763,9 +798,14 @@ mod tests {
         assert_eq!(no_market("Gold", Some('L')), "No market Elite Nexus knows sold Gold in the last 72 hours (with a pad your ship fits).");
         assert_eq!(no_market("Gold", None), "No market Elite Nexus knows sold Gold in the last 72 hours.");
         let po = Wanted::of("polonium");
-        assert_eq!(scope(&po, Some('M')), "The 2 nearest raw material traders with a pad your ship fits, and the 3 landable planets within 100 ly richest in it.");
-        assert_eq!(scope(&Wanted::of("guardian_sentinel_wreckagecomponents"), None), "");
-        assert!(scope(&Wanted::of("gold"), None).starts_with("The 3 nearest markets that sold it in the last 72 hours, and"));
+        assert_eq!(scope(&po, Some('M'), Found::default()), "The 2 nearest raw material traders with a pad your ship fits, and the 3 landable planets within 100 ly richest in it.");
+        assert_eq!(scope(&Wanted::of("guardian_sentinel_wreckagecomponents"), None, Found::default()), "");
+        assert!(scope(&Wanted::of("gold"), None, Found::default()).starts_with("The 3 nearest markets that sold it in the last 72 hours, and"));
+        // It counts what the table shows: one trader found isn't "the 2 nearest".
+        let one = Found { traders: Some(1), planets: Some(3), ..Found::default() };
+        assert_eq!(scope(&po, None, one), "The nearest raw material trader, and the 3 landable planets within 100 ly richest in it.");
+        let gold = Found { markets: Some(2), rings: Some(1), ..Found::default() };
+        assert_eq!(scope(&Wanted::of("gold"), None, gold), "The 2 nearest markets that sold it in the last 72 hours, and the nearest ring with hotspots for it.");
     }
 
     /// A carrier's docking access as its tag: open, owner only, or unknown when never reported.

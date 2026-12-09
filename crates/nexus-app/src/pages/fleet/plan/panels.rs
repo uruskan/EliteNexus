@@ -192,7 +192,7 @@ pub fn overview(ui: &mut Ui, hull: &Hull, plan: &Plan, f: &Figures, before: Opti
             None => tile(ui, "Shields", "None", true, None, compared, &["No shield generator fitted, or it's switched off".into()]),
         });
         c.add(|ui| {
-            tile(ui, "Armour", &format!("{:.0}", f.armour), false, diff(f.armour, before.map(|b| b.armour), 0, true, ""), compared, &[
+            tile(ui, "Armour", &widgets::grouped(f.armour, 0), false, diff(f.armour, before.map(|b| b.armour), 0, true, ""), compared, &[
                 res_line(&f.hull_res, false),
                 if f.module_protection > 0.0 { format!("Modules protected {:.0} %", f.module_protection * 100.0) } else { format!("Hardness {:.0}", hull.hardness) },
             ]);
@@ -339,12 +339,12 @@ fn shields_card(ui: &mut Ui, f: &Figures, s: &Shield) {
     card(ui, "Shields", |ui| {
         let (strength, regen, broken) = (format!("{:.0} MJ", s.strength), format!("{:.1} MJ/s", s.regen), format!("{:.1} MJ/s", s.broken_regen));
         widgets::figure_row(ui, &[Figure::new(&strength, "Strength"), Figure::new(&regen, "Regenerates"), Figure::new(&broken, "While broken")]);
-        let mut parts = vec![format!("generator {:.0}", s.generator)];
+        let mut parts = vec![format!("generator {} MJ", widgets::grouped(s.generator, 0))];
         if s.boosters > 0.0 {
-            parts.push(format!("boosters {:.0}", s.boosters));
+            parts.push(format!("boosters {} MJ", widgets::grouped(s.boosters, 0)));
         }
         if s.addition > 0.0 {
-            parts.push(format!("Guardian reinforcement {:.0}", s.addition));
+            parts.push(format!("Guardian reinforcement {} MJ", widgets::grouped(s.addition, 0)));
         }
         if s.cells > 0.0 {
             parts.push(format!("and {:.0} MJ of shield cells", s.cells));
@@ -367,7 +367,7 @@ fn shields_card(ui: &mut Ui, f: &Figures, s: &Shield) {
 
 fn armour_card(ui: &mut Ui, f: &Figures) {
     card(ui, "Armour", |ui| {
-        let (armour, hardness, kept) = (format!("{:.0}", f.armour), format!("{:.0}", f.hardness), format!("{:.0} %", f.module_protection * 100.0));
+        let (armour, hardness, kept) = (widgets::grouped(f.armour, 0), format!("{:.0}", f.hardness), format!("{:.0} %", f.module_protection * 100.0));
         let mut figures = vec![Figure::new(&armour, "Hull points"), Figure::new(&hardness, "Hardness")];
         if f.module_protection > 0.0 {
             figures.push(Figure::new(&kept, "Modules protected"));
@@ -509,9 +509,9 @@ pub fn weapons(ui: &mut Ui, f: &Figures, target: &mut String, chosen: Option<(&s
                         let falls = if w.range <= 0.0 {
                             String::new()
                         } else if w.falloff < w.range {
-                            format!("Full damage to {:.0} m, then less and less to {:.0} m", w.falloff, w.range)
+                            format!("Full damage to {} m, then less and less to {} m", widgets::grouped(w.falloff, 0), widgets::grouped(w.range, 0))
                         } else {
-                            format!("Full damage to {:.0} m", w.range)
+                            format!("Full damage to {} m", widgets::grouped(w.range, 0))
                         };
                         row.col(|ui| {
                             let under = if narrow && w.range > 0.0 { format!("{} · {:.0}\u{a0}m", w.dist.describe(), w.range) } else { w.dist.describe() };
@@ -539,7 +539,7 @@ pub fn weapons(ui: &mut Ui, f: &Figures, target: &mut String, chosen: Option<(&s
                             });
                             row.col(|ui| {
                                 if w.range > 0.0 {
-                                    two(ui, format!("{:.0}\u{a0}m", w.range), format!("full to {:.0}\u{a0}m", w.falloff)).on_hover_text(falls.clone());
+                                    two(ui, format!("{}\u{a0}m", widgets::grouped(w.range, 0)), format!("full to {}\u{a0}m", widgets::grouped(w.falloff, 0))).on_hover_text(falls.clone());
                                 } else {
                                     widgets::td_num(ui, "—");
                                 }
@@ -550,7 +550,7 @@ pub fn weapons(ui: &mut Ui, f: &Figures, target: &mut String, chosen: Option<(&s
                             let reload = if w.reload > 0.0 { format!(" · {}\u{a0}reload", seconds(w.reload)) } else { String::new() };
                             let whole = format!("Clip {:.0}, reserve {:.0}{}{}", w.clip, w.ammo, w.time_to_empty.map(|t| format!(": {} of firing", widgets::duration(t.round() as i64))).unwrap_or_default(), if w.reload > 0.0 { format!(", reloading in {}", seconds(w.reload)) } else { String::new() });
                             let r = match w.time_to_empty {
-                                Some(t) => two(ui, format!("{:.0} + {:.0}", w.clip, w.ammo), format!("{}{reload}", widgets::duration(t.round() as i64))),
+                                Some(t) => two(ui, format!("{} + {}", widgets::grouped(w.clip, 0), widgets::grouped(w.ammo, 0)), format!("{}{reload}", widgets::duration(t.round() as i64))),
                                 None if w.clip > 0.0 => two(ui, "Unlimited".into(), format!("clip {:.0}{reload}", w.clip)),
                                 None => widgets::td_num(ui, "Unlimited"),
                             };
@@ -679,7 +679,8 @@ pub fn power(ui: &mut Ui, plan: &Plan, f: &Figures) -> Option<PowerEdit> {
                         });
                         row.col(|ui| {
                             // The share in words beside the meter: its colour says it's close or over, the figure how far.
-                            let pct = format!("{:.0} %", g.deployed / plant * 100.0);
+                            let word = if over { " · over" } else if g.deployed / plant > 0.9 { " · near the limit" } else { "" };
+                            let pct = format!("{:.0} %{word}", g.deployed / plant * 100.0);
                             widgets::bar(ui, (g.deployed / plant).min(1.0) as f32, fill, 6.0, Some(&pct));
                         });
                         row.col(|ui| {
@@ -855,8 +856,9 @@ pub fn travel(ui: &mut Ui, f: &Figures) {
                 note(ui, role::SECONDARY, &format!("At {} engine pips, with what's carried", pips_text(eng)));
                 widgets::block_gap(ui);
                 // Its top speed at each number of engine pips, the pips across: narrow columns, so all five fit a card
-                // as narrow as a row of cards makes it.
-                let each = ((ui.available_width() - 44.0) / 5.0 - ui.spacing().item_spacing.x).clamp(30.0, 44.0);
+                // as narrow as a row of cards makes it (at 1,000 pt a floor of 30 pushed the card 6 pt past its column;
+                // three digits need 24).
+                let each = ((ui.available_width() - 44.0) / 5.0 - ui.spacing().item_spacing.x).clamp(24.0, 44.0);
                 widgets::table(ui, "plan-speed-pips", |t| {
                     let mut t = t.vscroll(false).column(widgets::flex_column(36.0));
                     for _ in 0..5 {
