@@ -2002,6 +2002,19 @@ fn carrier_hold_from_an_unknown_start() {
     assert_eq!(c.hold_check(None).gap(), Some(0));
 }
 
+/// Body signals in a line naming no system (old journals) are filed under the system the commander is in, as scans are.
+#[test]
+fn body_signals_without_a_system_go_to_the_system_youre_in() {
+    let mut m = Model::default();
+    feed(&mut m, LOGIN);
+    let here = m.active().unwrap().location.system_address;
+    assert_ne!(here, 0);
+    feed(&mut m, &[r#"{ "timestamp":"2026-10-01T10:20:00Z", "event":"SAASignalsFound", "BodyName":"Alpha 1", "BodyID":1, "Signals":[ { "Type":"$SAA_SignalType_Biological;", "Type_Localised":"Biological", "Count":2 } ] }"#]);
+    let ex = &m.active().unwrap().exploration;
+    assert!(ex.systems.get(&0).is_none(), "nothing under address 0");
+    assert!(ex.systems.get(&here).and_then(|s| s.bodies.get(&1)).is_some(), "the body in the system you're in");
+}
+
 /// A correction made right after "Start from empty", or after carrier management showed an empty hold, with no journal
 /// line in between (the game closed or idle): it carries the same stamp as the empty hold, and still counts.
 #[test]

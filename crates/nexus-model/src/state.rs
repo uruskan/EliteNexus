@@ -1479,6 +1479,14 @@ impl GameState {
     }
 
     fn on_body_signals(&mut self, b: &ev::BodySignals, dss: bool, ts: Timestamp, alerts: &mut Alerts) {
+        // Filed as scans are (`filed_scan`): a line naming no system is the system the commander is in.
+        let here;
+        let b = if b.system_address == 0 && self.location.system_address != 0 {
+            here = ev::BodySignals { system_address: self.location.system_address, ..b.clone() };
+            &here
+        } else {
+            b
+        };
         self.exploration.on_body_signals(b, dss, ts);
         let bio = b.signals.iter().find(|s| s.kind.to_ascii_lowercase().contains("biological")).map(|s| s.count).unwrap_or(0);
         if bio == 0 {
