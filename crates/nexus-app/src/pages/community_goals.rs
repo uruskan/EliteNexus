@@ -534,8 +534,8 @@ fn out_there(ui: &mut Ui, ctx: &Ctx, g: &Goal, asks: Option<&Asks>, certainty: C
                     let stock: i64 = l.sellers.iter().map(|h| h.quantity).sum();
                     big(ui, &tonnes(stock));
                     para(ui, format!("{name} within one jump of {}, at {} stations your ship can land at.", g.station, l.sellers.len()));
-                    if let Some(h) = l.sellers.iter().find(|h| h.quantity >= hold) {
-                        rich(ui, &[("Nearest full hold: ", false), (&h.station, true), (&format!(", {}", tonnes(h.quantity)), false)]);
+                    if let Some(h) = nearest_full_hold(&l.sellers, hold) {
+                        rich(ui, &[("Nearest full hold to the goal: ", false), (&h.station, true), (&format!(", {}", tonnes(h.quantity)), false)]);
                     }
                     let holds = stock / hold;
                     widgets::card_bottom(ui, |ui| {
@@ -572,6 +572,12 @@ fn out_there(ui: &mut Ui, ctx: &Ctx, g: &Goal, asks: Option<&Asks>, certainty: C
             para(ui, "The journal doesn't say what a goal asks for, and the market database has no price at its station that stands out. Your first hand-in tells the page.");
         }
     }
+}
+
+/// The seller nearest the goal's station (the distance the sellers table shows) with a full hold in stock, whatever
+/// order the list came in.
+fn nearest_full_hold(sellers: &[CommodityHit], hold: i64) -> Option<&CommodityHit> {
+    sellers.iter().filter(|h| h.quantity >= hold).min_by(|a, b| a.distance_ly.unwrap_or(f64::MAX).total_cmp(&b.distance_ly.unwrap_or(f64::MAX)))
 }
 
 fn jumps_words(ly: Option<f64>) -> String {
@@ -998,7 +1004,7 @@ fn pit_wall(ui: &mut Ui, ctx: &Ctx, g: &Goal, asks: Option<&Asks>, held: i64, lo
                     let hour = profit * 3600 / avg.max(60);
                     calls.push((icon::TIMER, pal::TEXT, format!("Your hour: {} of profit", widgets::short_credits(hour)), format!("{} a hold of {}, {} a round trip (timed over your last {n}).", widgets::short_credits(profit), tonnes(tonnes_lap), left_words(avg))));
                 }
-                if let Some(h) = look.and_then(|l| l.sellers.first()) {
+                if let Some(h) = look.and_then(|l| nearest_full_hold(&l.sellers, hold(gs).max(1)).or(l.sellers.first())) {
                     let holds = h.quantity / hold(gs).max(1);
                     calls.push((icon::STOREFRONT, pal::TEXT, format!("{}: {} holds there", h.station, group_digits(holds)), format!("{} in stock, seen {}. The database keeps one stock figure per station, so the page can't tell how fast it falls.", tonnes(h.quantity), age_words(now.0 - h.updated_unix))));
                 }
@@ -1250,7 +1256,8 @@ fn none_joined(ui: &mut Ui, gs: &GameState, waiting: &[&Goal], now: Timestamp, a
                 }
                 None => {
                     big(ui, "0 Cr");
-                    para(ui, "No reward waiting: every goal in your journals is collected.");
+                    let any = !gs.community_goals.earlier(now).is_empty();
+                    para(ui, if any { "No reward waiting: every goal in your journals is collected." } else { "No reward waiting." });
                 }
             },
         });
@@ -1298,10 +1305,10 @@ fn earlier_panel(ui: &mut Ui, gs: &GameState, now: Timestamp) {
     let mut all: Vec<&Goal> = cg.waiting(now).into_iter().chain(cg.earlier(now)).collect();
     all.sort_by_key(|g| std::cmp::Reverse(g.expiry.unwrap_or(Timestamp(0))));
     let total: i64 = all.iter().filter_map(|g| g.reward.map(|r| r.1)).sum();
-    let note = format!("From your journals: {} goals, {} in rewards collected.", all.len(), widgets::short_credits(total));
+    let note = if all.is_empty() { "From your journals.".to_string() } else { format!("From your journals: {} goals, {} in rewards collected.", all.len(), widgets::short_credits(total)) };
     widgets::panel(ui, "Your earlier goals", &note, |_| {}, |ui| {
         if all.is_empty() {
-            para(ui, "None in your journals yet.");
+            widgets::empty(ui, icon::FLAG, "No ended goals yet", "A goal you signed up to is listed here once it ends.");
             return;
         }
         widgets::table(ui, "cg-earlier", |t| {
@@ -1326,24 +1333,29 @@ fn earlier_panel(ui: &mut Ui, gs: &GameState, now: Timestamp) {
                                 });
                             });
                             row.col(|ui| {
-                                ui.label(role::BODY.text(g.last().and_then(|r| r.band_words()).unwrap_or_else(|| "—".into())));
+                                // Top-aligned like the two-line cells beside it, not centred under their first line.
+                                ui.vertical(|ui| {
+                                    ui.label(role::BODY.text(g.last().and_then(|r| r.band_words()).unwrap_or_else(|| "—".into())));
+                                });
                             });
                             row.col(|ui| {
-                                widgets::right(ui, |ui| {
-                                    ui.vertical(|ui| {
-                                        ui.spacing_mut().item_spacing.y = 2.0;
-                                        match g.reward {
-                                            Some((ts, r)) => {
-                                                ui.label(role::BODY.tabular().text(widgets::short_credits(r)));
-                                                ui.label(PARA.text(format!("collected {}", ts.to_local_string("%-d %b"))));
-                                            }
-                                            None => {
-                                                let b = g.last().and_then(|r| r.bonus).unwrap_or(0);
-                                                ui.label(role::BODY.tabular().with_color(pal::ACCENT).text(widgets::short_credits(b)));
-                                                ui.label(PARA.text("not collected"));
-                                            }
+                                ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+                                    ui.spacing_mut().item_spacing.y = 2.0;
+                                    match g.reward {
+                                        Some((ts, r)) => {
+                                            ui.label(role::BODY.tabular().text(widgets::short_credits(r)));
+                                            ui.label(PARA.text(format!("collected {}", ts.to_local_string("%-d %b"))));
                                         }
-                                    });
+                                        None if g.nothing_to_collect() => {
+                                            ui.label(role::BODY.with_color(pal::DIM).text("—"));
+                                            ui.label(PARA.text("nothing to collect"));
+                                        }
+                                        None => {
+                                            let b = g.last().and_then(|r| r.bonus).unwrap_or(0);
+                                            ui.label(role::BODY.tabular().with_color(pal::ACCENT).text(widgets::short_credits(b)));
+                                            ui.label(PARA.text("not collected"));
+                                        }
+                                    }
                                 });
                             });
                         });
@@ -1426,11 +1438,13 @@ fn sample_look(now: Timestamp) -> Look {
     Look {
         market: None,
         guess: Some(("powergenerators".into(), "Power Generators".into(), 3_950, 1_013)),
+        // Nearest first, as the database answers; the nearest has less than a hold, so the hold the sample commander
+        // buys comes from Halden Ring.
         sellers: vec![
+            hit("Brandt Works", "Brandt", 6.1, 610.0, 'L', 2_270, 640, 180),
             hit("Halden Ring", "Halden", 11.8, 86.0, 'L', 2_310, 17_650, 9),
             hit("Vey Orbital", "Vey", 14.2, 1_900.0, 'L', 2_480, 41_200, 22),
             hit("Anders Hub", "Anders", 19.6, 240.0, 'L', 2_390, 52_800, 60),
-            hit("Brandt Works", "Brandt", 6.1, 610.0, 'L', 2_270, 3_100, 180),
         ],
         prices: vec![PricePoint { ts_unix: now.0 - 4 * day, buy: 0, sell: 4_100 }, PricePoint { ts_unix: now.0 - day, buy: 0, sell: 3_950 }],
         goal_price: Some((3_950, now.0 - 12 * 60)),
@@ -1441,6 +1455,16 @@ fn sample_look(now: Timestamp) -> Look {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nearest_full_hold_is_by_distance_not_list_order() {
+        let mut sellers = sample_look(Timestamp(1_800_000_000)).sellers;
+        assert_eq!(nearest_full_hold(&sellers, 752).map(|h| h.station.as_str()), Some("Halden Ring"), "Brandt Works is nearer but holds less than a hold");
+        sellers[0].quantity = 3_100;
+        sellers.reverse();
+        assert_eq!(nearest_full_hold(&sellers, 752).map(|h| h.station.as_str()), Some("Brandt Works"), "the nearest, wherever it sits in the list");
+        assert!(nearest_full_hold(&sellers, 1_000_000).is_none());
+    }
 
     #[test]
     fn ending_alert_once_with_cargo_aboard() {
