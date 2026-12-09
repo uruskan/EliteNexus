@@ -1899,7 +1899,13 @@ fn commodity_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, 
     let p = &st.prefs;
     let name = &page.summary.name;
     let range = if origin.is_some() { format!(" within {} ly", group(p.max_dist.round() as i64)) } else { String::new() };
-    let sorted = TableSort::load(ui, if side == Side::Latest { LATEST_TABLE } else { HITS_TABLE }).column.is_some();
+    let named = page.summary.symbol.is_empty();
+    let sorted = match side {
+        Side::Latest => drawn_sort(TableSort::load(ui, LATEST_TABLE), LATEST_COMMODITY, named),
+        _ => drawn_sort(TableSort::load(ui, HITS_TABLE), HITS_COMMODITY, named),
+    }
+    .column
+    .is_some();
     let order = match (side, p.sort) {
         (Side::Latest, _) | (_, Sort::Freshest) => "newest price first",
         (_, Sort::Nearest) => "nearest first",
@@ -2296,6 +2302,18 @@ fn empty_side(ui: &mut Ui, page: &CommodityPage, side: Side, p: &MarketPrefs, ha
     relax
 }
 
+/// The Commodity column of Find commodity's Where to buy / Where to sell table and of its Latest prices table: drawn
+/// only on the Rare Goods page, whose rows name their rare good.
+const HITS_COMMODITY: u8 = 6;
+const LATEST_COMMODITY: u8 = 7;
+
+/// A table's stored sort as it applies to the columns drawn: one by `named_col` while that column isn't drawn (`named`
+/// false: a single commodity, after sorting the Rare Goods page by Commodity) is no sort, as no heading shows it or
+/// can undo it.
+fn drawn_sort(sort: TableSort, named_col: u8, named: bool) -> TableSort {
+    if !named && sort.column == Some(named_col) { TableSort::default() } else { sort }
+}
+
 /// A commodity's (symbol, name) with the pins to compare against, and whether it's the Rare Goods page, whose rows
 /// each name their rare good.
 type PinCtx<'a> = ((&'a str, &'a str), &'a MarketPrefs, bool);
@@ -2341,7 +2359,7 @@ fn hits_table(ui: &mut Ui, id: &str, hits: &[CommodityHit], mode: TradeMode, ave
     let name_w = if many { (flex * 0.36).max(120.0) } else { 0.0 };
     let station_w = (flex - name_w).max(140.0);
     let mut action = None;
-    let mut sort = TableSort::load(ui, id);
+    let mut sort = drawn_sort(TableSort::load(ui, id), HITS_COMMODITY, many);
     // Its own id for each set of columns.
     let layout = format!("{id}/{}{}{}", if pad { "pad" } else { "nopad" }, if vs { "/vs" } else { "" }, if many { "/named" } else { "" });
     widgets::table(ui, &layout, |mut t| {
@@ -2368,7 +2386,7 @@ fn hits_table(ui: &mut Ui, id: &str, hits: &[CommodityHit], mode: TradeMode, ave
                 h.col(|_| {});
             }
             if many {
-                h.col(|ui| widgets::th_sort(ui, "Commodity", 6, &mut sort, id, false));
+                h.col(|ui| widgets::th_sort(ui, "Commodity", HITS_COMMODITY, &mut sort, id, false));
             }
             h.col(|ui| widgets::right(ui, |ui| widgets::th_sort(ui, if buying { "Buy for, Cr" } else { "Sell for, Cr" }, 0, &mut sort, id, !buying)));
             if vs {
@@ -2491,7 +2509,7 @@ fn latest_table(ui: &mut Ui, quotes: &[CommodityQuote], average: Option<i64>, se
     let name_w = if name_rows { (flex * 0.36).max(120.0) } else { 0.0 };
     let station_w = (flex - name_w).max(140.0);
     let mut action = None;
-    let mut sort = TableSort::load(ui, TABLE);
+    let mut sort = drawn_sort(TableSort::load(ui, TABLE), LATEST_COMMODITY, name_rows);
     let layout = format!("{TABLE}/{}{}", if wide { "wide" } else { "narrow" }, if name_rows { "/named" } else { "" });
     widgets::table(ui, &layout, |t| {
         let mut t = rows_scroll(t.sense(egui::Sense::click()), rows).column(Column::exact(32.0));
@@ -2512,7 +2530,7 @@ fn latest_table(ui: &mut Ui, quotes: &[CommodityQuote], average: Option<i64>, se
         let t = t.header(HEAD_H, |mut h| {
             h.col(|_| {});
             if name_rows {
-                h.col(|ui| widgets::th_sort(ui, "Commodity", 7, &mut sort, TABLE, false));
+                h.col(|ui| widgets::th_sort(ui, "Commodity", LATEST_COMMODITY, &mut sort, TABLE, false));
             }
             h.col(|ui| widgets::th_sort(ui, "Station", 0, &mut sort, TABLE, false));
             h.col(|ui| widgets::right(ui, |ui| widgets::th_sort(ui, "Buy for, Cr", 1, &mut sort, TABLE, false)));
@@ -8034,6 +8052,17 @@ mod tests {
         assert!(trip_push(&mut trip, "GOOD0".into(), "Good 0".into()), "on the list already");
         assert!(!trip_push(&mut trip, "gold".into(), "Gold".into()));
         assert_eq!(trip.len(), finder::TRIP_GOODS);
+    }
+
+    /// Sorting the Rare Goods page by Commodity, then opening a single commodity (no Commodity column): no sort, so the
+    /// line under the filters states the order again; the Rare Goods page keeps it.
+    #[test]
+    fn a_sort_by_a_column_not_drawn_is_no_sort() {
+        let by = TableSort { column: Some(HITS_COMMODITY), descending: false };
+        assert_eq!(drawn_sort(by, HITS_COMMODITY, false), TableSort::default());
+        assert_eq!(drawn_sort(by, HITS_COMMODITY, true), by);
+        let price = TableSort { column: Some(0), descending: true };
+        assert_eq!(drawn_sort(price, HITS_COMMODITY, false), price);
     }
 
     /// A trade run's first stop is a stop, not the route's start: Navigation reads a first waypoint of 0 jumps as where
