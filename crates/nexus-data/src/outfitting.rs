@@ -279,6 +279,9 @@ pub fn display_name(symbol: &str) -> String {
     if let Some(name) = cosmetic_name(&sym) {
         return name.to_string();
     }
+    if let Some((_, name)) = NEWER_THAN_TABLE.iter().find(|(s, _)| *s == sym) {
+        return (*name).to_string();
+    }
     // Variant suffixes the CSV does not carry, e.g. `explorer_nx_armour_grade1_default`.
     let mut base = sym.as_str();
     while let Some((head, _)) = base.rsplit_once('_') {
@@ -290,7 +293,71 @@ pub fn display_name(symbol: &str) -> String {
         }
         base = head;
     }
-    prettify_module(&sym)
+    if let Some(name) = unknown_hull_armour(&sym) {
+        return name;
+    }
+    prettify_module(cased_symbol(symbol))
+}
+
+/// Modules of the Law & Disorder update (game 4.5) that the FDevIDs table doesn't list yet, by the lower-case symbol
+/// the journal writes, with the game's names. Drop a row once the table has it.
+const NEWER_THAN_TABLE: &[(&str, &str)] = &[
+    ("hpt_scanjammer", "0F Scanner Scrambler"),
+    ("hpt_manifestscanneutraliser", "0E Manifest Scan Neutraliser"),
+    ("hpt_fsddestabiliserminelauncher_fixed_small", "1I Fixed FSD Destabiliser Mine Launcher"),
+    ("hpt_fsddestabiliserminelauncher_fixed_medium", "2I Fixed FSD Destabiliser Mine Launcher"),
+    ("hpt_fsddestabiliserminelauncher_fixed_large", "3I Fixed FSD Destabiliser Mine Launcher"),
+    ("int_silentrunning_mkii_size2_class3", "2F Emissions Sink Stabiliser"),
+    ("int_largecargorack_size5_class1", "5D Mk II Cargo Rack"),
+];
+
+/// Bulkheads of a hull newer than the module table (`mediumsmuggler01_armour_grade1`): the grade's usual name and the
+/// hull's, as the table names every other hull's ("Lightweight Alloy (Copperhead)").
+fn unknown_hull_armour(sym: &str) -> Option<String> {
+    let (hull, rest) = sym.split_once("_armour_")?;
+    let grade = match rest.split('_').next().unwrap_or_default() {
+        "grade1" => "Lightweight Alloy",
+        "grade2" => "Reinforced Alloy",
+        "grade3" => "Military Grade Composite",
+        "mirrored" => "Mirrored Surface Composite",
+        "reactive" => "Reactive Surface Composite",
+        _ => return None,
+    };
+    Some(format!("{grade} ({})", crate::ships::ship_name(hull)))
+}
+
+/// The symbol as the journal wrote it, case kept (`$`, `;` and a `_name` suffix dropped), so a name made from it keeps
+/// the game's word breaks: `Hpt_ScanJammer` reads "Scan Jammer", not "Scanjammer".
+fn cased_symbol(raw: &str) -> &str {
+    let s = raw.trim();
+    let s = s.strip_prefix('$').unwrap_or(s);
+    let s = s.strip_suffix(';').unwrap_or(s);
+    match s.len().checked_sub(5) {
+        Some(i) if s.is_char_boundary(i) && s[i..].eq_ignore_ascii_case("_name") => &s[..i],
+        _ => s,
+    }
+}
+
+/// A symbol's word in readable pieces, at the game's own capitals: `ScanJammer` → "Scan Jammer", `MkII` → "Mk II",
+/// `FSDDestabiliserMineLauncher` → "FSD Destabiliser Mine Launcher"; a lower-case word gets its first letter capital.
+fn symbol_words(t: &str) -> String {
+    let chars: Vec<char> = t.chars().collect();
+    let mut out = String::with_capacity(t.len() + 4);
+    for (i, &c) in chars.iter().enumerate() {
+        if i > 0 && c.is_uppercase() {
+            let prev = chars[i - 1];
+            let next_lower = chars.get(i + 1).is_some_and(|n| n.is_lowercase());
+            if prev.is_lowercase() || prev.is_ascii_digit() || (prev.is_uppercase() && next_lower) {
+                out.push(' ');
+            }
+        }
+        if i == 0 {
+            out.extend(c.to_uppercase());
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 fn cosmetic_name(sym: &str) -> Option<&'static str> {
@@ -326,14 +393,19 @@ fn cosmetic_name(sym: &str) -> Option<&'static str> {
     })
 }
 
-/// Generic fallback: `int_newthing_size4_class2` → `"4D Newthing"`, `hpt_foo_fixed_large` → `"3? Fixed Foo"`.
+/// Generic fallback: `int_newthing_size4_class2` → `"4D Newthing"`, `hpt_foo_fixed_large` → `"3? Fixed Foo"`. `sym` keeps
+/// the journal's case, so its capitals split the words. The class number is read as the usual rating (1 E to 5 A),
+/// which some modules don't follow: a guess for a module the table doesn't know.
 fn prettify_module(sym: &str) -> String {
-    let body = sym.strip_prefix("int_").or_else(|| sym.strip_prefix("hpt_")).unwrap_or(sym);
+    let lower = sym.to_ascii_lowercase();
+    let body = if lower.starts_with("int_") || lower.starts_with("hpt_") { &sym[4..] } else { sym };
     let mut size: Option<u8> = None;
     let mut class: Option<u8> = None;
     let mut mount: Option<Mount> = None;
     let mut words: Vec<String> = Vec::new();
-    for t in body.split('_').filter(|t| !t.is_empty()) {
+    for word in body.split('_').filter(|t| !t.is_empty()) {
+        let t = word.to_ascii_lowercase();
+        let t = t.as_str();
         if let Some(n) = t.strip_prefix("size").and_then(|n| n.parse().ok()) {
             size = Some(n);
         } else if let Some(n) = t.strip_prefix("class").and_then(|n| n.parse().ok()) {
@@ -343,7 +415,7 @@ fn prettify_module(sym: &str) -> String {
         } else if let Some(n) = hardpoint_size_of(t) {
             size = Some(n);
         } else if t != "tiny" {
-            words.push(crate::names::split_camel(t));
+            words.push(symbol_words(word));
         }
     }
     let rating = class.and_then(|c| match c {
@@ -573,6 +645,19 @@ mod tests {
         assert_eq!(display_name("modularcargobaydoorfdl"), "Cargo Hatch");
         assert_eq!(display_name("paintjob_krait_mkii_lrpo_azure"), "Paint Job");
         assert_eq!(display_name("int_newthing_size4_class2"), "4D Newthing");
+        // Modules of the Law & Disorder update (game 4.5), newer than the table, as the journal writes them (lower case)
+        // and as other sources spell them.
+        assert_eq!(display_name("hpt_scanjammer"), "0F Scanner Scrambler");
+        assert_eq!(display_name("Hpt_ScanJammer"), "0F Scanner Scrambler");
+        assert_eq!(display_name("hpt_fsddestabiliserminelauncher_fixed_medium"), "2I Fixed FSD Destabiliser Mine Launcher");
+        assert_eq!(display_name("$int_silentrunning_mkii_size2_class3_name;"), "2F Emissions Sink Stabiliser");
+        assert_eq!(display_name("int_largecargorack_size5_class1"), "5D Mk II Cargo Rack");
+        // Any other unknown module: a mixed-case symbol splits at its capitals, a lower-case one can't.
+        assert_eq!(display_name("Hpt_NewThing_MkII_Fixed_Small"), "1? Fixed New Thing Mk II");
+        assert_eq!(display_name("hpt_newthing_fixed_small"), "1? Fixed Newthing");
+        // A hull newer than the table: its bulkheads by grade and the hull's name.
+        assert_eq!(display_name("MediumSmuggler01_Armour_Grade1"), "Lightweight Alloy (Copperhead)");
+        assert_eq!(display_name("mediumsmuggler01_armour_reactive"), "Reactive Surface Composite (Copperhead)");
         let a = module("Krait_MkII_Armour_Grade3").unwrap();
         assert_eq!((a.ship.as_deref(), a.size, a.rating), (Some("krait_mkii"), 1, 'I'));
         let mc = module("hpt_multicannon_gimbal_huge").unwrap();

@@ -335,12 +335,18 @@ fn id_text(v: &Value) -> Option<String> {
 }
 
 /// The journal's symbol for a coriolis-data hull (`cid` is its id there): by its FDevIDs id, else by its name
-/// (coriolis-data has the Corsair's and the Caspian Explorer's ids one off), else its id when that's the symbol.
+/// (coriolis-data has the Corsair's and the Caspian Explorer's ids one off), else its id when that's the symbol. A hull
+/// FDevIDs doesn't list yet (the Copperhead, when coriolis-data has it first) is found in the hand-written ship table,
+/// by name or by id, so its figures aren't dropped.
 fn journal_symbol(cid: &str, v: &Value) -> Option<String> {
     let by_id = v.get("edID").and_then(Value::as_u64).and_then(crate::ships::ship_by_id);
     let name = v.pointer("/properties/name").and_then(Value::as_str).unwrap_or_default();
     let by_name = || crate::ships::all().iter().find(|s| s.name.eq_ignore_ascii_case(name.trim()));
-    by_id.or_else(by_name).or_else(|| crate::ships::ship(cid)).map(|s| s.symbol.clone())
+    by_id
+        .or_else(by_name)
+        .or_else(|| crate::ships::ship(cid))
+        .map(|s| s.symbol.clone())
+        .or_else(|| crate::ships::hand_hull(name).or_else(|| crate::ships::hand_hull(cid)).map(str::to_string))
 }
 
 fn load() -> Table {
@@ -1493,6 +1499,17 @@ pub fn figures_with(plan: &Plan, setup: &Setup) -> Option<Figures> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A hull coriolis-data carries before FDevIDs does (its id unknown to FDevIDs) still gets its journal symbol, from
+    /// the hand-written ship table, so the planner keeps its figures.
+    #[test]
+    fn a_hull_fdevids_lacks_keeps_its_figures() {
+        let v = serde_json::json!({ "edID": 999_999_999u64, "properties": { "name": "Copperhead" } });
+        assert_eq!(journal_symbol("copperhead", &v).as_deref(), Some("mediumsmuggler01"));
+        let by_id = serde_json::json!({ "properties": { "name": "" } });
+        assert_eq!(journal_symbol("mediumsmuggler01", &by_id).as_deref(), Some("mediumsmuggler01"));
+        assert_eq!(journal_symbol("no_such_hull", &by_id), None);
+    }
 
     /// An unengineered Kestrel Mk II, as a commander's journal Loadout had it on 2026-11-04, with the game's own
     /// figures for it: UnladenMass 323.100006, MaxJumpRange 19.642370, FuelCapacity 16 (+0.61 reserve), CargoCapacity 4.

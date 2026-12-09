@@ -309,6 +309,7 @@ impl NexusTools {
             },
             "ship": ship.map(|s| json!({
                 "type": s.type_name, "name": s.name, "landing_pad": finder::ship_pad(gs).map(String::from),
+                "landing_pad_note": (!finder::ship_pad_known(gs)).then_some("This version of Elite Nexus doesn't know this ship's landing pad (a ship newer than it); searches assume a large pad, so they may leave out stations it could use."),
                 "cargo_capacity_t": s.cargo_capacity, "cargo_used_t": gs.inventory.cargo.total(),
                 "max_jump_range_ly": r1(s.max_jump_range), "fuel_t": r1(gs.fleet.fuel_main), "fuel_capacity_t": s.fuel_main_capacity,
                 "rebuy": s.rebuy,
