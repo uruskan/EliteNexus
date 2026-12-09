@@ -1026,6 +1026,41 @@ fn a_later_part_after_another_commanders_journal_is_nobodys() {
     assert!(edsm_posts(&reqs).iter().all(|(_, evs)| !Value::Array(evs.clone()).to_string().contains("Part Two")));
 }
 
+/// The app's core restarted on another journal folder (or the same one read again) while Jameson had been playing:
+/// the folder's commander, Alt Account, is mid-session, so their first lines come with no `Fileheader` or `LoadGame`
+/// before them, and only the app's context says whose they are. They go as Alt Account's, never as Jameson's: EDDN
+/// names Alt Account, and Jameson's EDSM account gets nothing of theirs.
+#[test]
+fn after_a_reset_the_next_lines_are_never_the_last_commanders() {
+    let mut h = Harness::new(UplinkConfig { edsm: edsm_cfg().edsm, ..eddn_cfg() }, RecordingTransport::simulated());
+    h.two_commanders();
+    h.session();
+    h.uplink().flush();
+    assert!(h.wait_for(|r| edsm_logins(r) == ["Jameson"] && eddn_bodies(r).iter().any(|m| m["message"]["event"] == "FSDJump")));
+
+    h.uplink().reset_session();
+    let alt = UploadContext {
+        cmdr: "Alt Account".into(),
+        fid: "F2".into(),
+        game_version: "4.4.1.1".into(),
+        game_build: "r332841/r0 ".into(),
+        horizons: Some(true),
+        odyssey: Some(true),
+        ..h.tracker.context().clone()
+    };
+    h.uplink().on_event(&live_event(FSDJUMP, Timestamp::now()), &alt);
+    h.uplink().flush();
+    let jumps_by = |r: &[HttpRequest], who: &str| eddn_bodies(r).iter().filter(|m| m["message"]["event"] == "FSDJump" && m["header"]["uploaderID"] == who).count();
+    assert!(h.wait_for(|r| jumps_by(r, "Alt Account") == 1), "the jump goes to EDDN as Alt Account's: {:?}", eddn_bodies(&h.transport.requests()));
+    h.edsm_status(|s| s.skipped_cmdr.as_deref() == Some("Alt Account") && s.queued == 0);
+    h.settle();
+    let reqs = h.transport.requests();
+    assert_eq!(jumps_by(&reqs, "Jameson"), 1, "only Jameson's own jump went as his");
+    let edsm_jumps: usize = edsm_posts(&reqs).iter().map(|(_, evs)| evs.iter().filter(|e| e["event"] == "FSDJump").count()).sum();
+    assert_eq!(edsm_jumps, 1, "Jameson's EDSM account got his own jump only");
+}
+
+
 /// Events that waited for a choice and expired are counted apart from failures.
 #[test]
 fn held_events_that_expire_are_not_failures() {

@@ -23,6 +23,8 @@ pub struct SyncService {
     inara_due: bool,
     /// How many commanders the uplink was last told of (None: not yet, the journals are still being read).
     told: Option<usize>,
+    /// A core was followed before: the next one's lines may be another commander's (see `attach`).
+    attached: bool,
 }
 
 /// The commanders the journals hold, for the uplink to tell whose EDSM account and Inara key is whose.
@@ -49,14 +51,14 @@ impl SyncService {
         let cfg = config(acc);
         let uplink = Arc::new(Uplink::new(cfg.clone(), data_dir, rt));
         let inara_due = cfg.inara_enabled();
-        let mut sync = SyncService { uplink: Some(uplink), applied: cfg, inara_due, told: None };
+        let mut sync = SyncService { uplink: Some(uplink), applied: cfg, inara_due, told: None, attached: false };
         sync.attach(core);
         sync
     }
 
     /// No uploads at all (screenshot / replay runs).
     pub fn disabled() -> SyncService {
-        SyncService { uplink: None, applied: UplinkConfig::default(), inara_due: false, told: None }
+        SyncService { uplink: None, applied: UplinkConfig::default(), inara_due: false, told: None, attached: false }
     }
 
     /// Call every frame: once the journal history has been read, tells the uplink which commanders it holds (again
@@ -106,7 +108,10 @@ impl SyncService {
         if let Some(u) = &self.uplink {
             // A restarted core reads the journals again: tell the uplink once they are.
             self.told = None;
-            forward(core.subscribe(), core.model.clone(), u.clone());
+            // Another journal folder (or the same read again): its first lines may be another commander's, mid-session,
+            // with nothing before them that says so. The uplink forgets the session it followed before they come.
+            let reset = std::mem::replace(&mut self.attached, true);
+            forward(core.subscribe(), core.model.clone(), u.clone(), reset);
         }
     }
 
@@ -163,11 +168,17 @@ fn current_session(core: &Core) -> Vec<RawEvent> {
         .collect()
 }
 
-fn forward(rx: Receiver<LiveMsg>, model: Arc<RwLock<Model>>, uplink: Arc<Uplink>) {
+/// With `reset`, the uplink forgets the session it followed before this core's first live message: sent from here, not
+/// when the core starts, so that it comes after anything the previous core's forwarder was still handing over (the
+/// first live message follows the journal history's load, long after the old core stopped).
+fn forward(rx: Receiver<LiveMsg>, model: Arc<RwLock<Model>>, uplink: Arc<Uplink>, mut reset: bool) {
     let spawned = std::thread::Builder::new().name("nexus-sync".into()).spawn(move || {
         let mut told = None;
         // Watcher order is preserved (EDSM swaps Cargo/ShipLocker events for their companion files).
         for msg in rx {
+            if std::mem::take(&mut reset) {
+                uplink.reset_session();
+            }
             // Live events come after the history is read: the model holds every commander. The uplink hears of them
             // before the first event and of a new one before its first event, so it never has to guess (`tick` also
             // tells it, for when the game isn't running).
@@ -324,7 +335,7 @@ mod tests {
             }
         };
         until("the journals to be read", 30, &|| matches!(core.status.read().phase, Phase::Live));
-        forward(core.subscribe(), core.model.clone(), uplink.clone());
+        forward(core.subscribe(), core.model.clone(), uplink.clone(), false);
 
         // Alt Account's game is still writing: its journal grows. The watcher's first look only notes the sizes, and when
         // that look comes isn't known here: the game writes a line every so often until it is seen.

@@ -147,6 +147,8 @@ enum Input {
     Config(Box<UplinkConfig>),
     /// A second game is writing its own journal (see [`Uplink::set_two_games`]).
     TwoGames(bool),
+    /// The journals are followed afresh (see [`Uplink::reset_session`]).
+    Reset,
     Flush,
     Stop,
 }
@@ -613,6 +615,15 @@ impl Uplink {
         let _ = self.tx.send(Input::InaraSnapshot(session, Box::new(ctx.clone())));
     }
 
+    /// The journals are followed afresh (the app's core restarted: another journal folder, or the same one read again).
+    /// The next lines may be another commander's, mid-session, with no `Fileheader` or `LoadGame` before them: what the
+    /// uplink learnt from the lines before is forgotten, so they go as the app's context says (its model's commander),
+    /// never as the commander seen before. An `FSSSignalDiscovered` run still open is closed first, as the commander it
+    /// was seen by; an EDSM event waiting for its companion file and station data waiting for the undocking are dropped.
+    pub fn reset_session(&self) {
+        let _ = self.tx.send(Input::Reset);
+    }
+
     /// Closes pending batches and sends everything queued as soon as each service's rate
     /// limit allows (e.g. when the game shuts down or the app exits).
     pub fn flush(&self) {
@@ -744,6 +755,7 @@ impl Processor {
                 clear_disabled_queues(&self.shared, &self.cfg);
             }
             Input::TwoGames(live) => self.set_two_games(live),
+            Input::Reset => self.reset(),
             Input::InaraSnapshot(events, ctx) => self.inara_snapshot(&events, &ctx),
             Input::Flush => {
                 self.release_stub();
@@ -897,6 +909,23 @@ impl Processor {
             self.session.clear_status();
             self.release_stub();
         }
+    }
+
+    /// The journals are followed afresh (see [`Uplink::reset_session`]): everything learnt from the lines before goes.
+    fn reset(&mut self) {
+        // An open FSSSignalDiscovered run closes as the commander who saw it.
+        let msgs = self.eddn.flush(&self.session, &self.last_ctx);
+        self.queue_eddn(msgs, Timestamp::now());
+        self.stub = None;
+        self.held.clear();
+        self.session = Session::new();
+        self.eddn = EddnBuilder::new(eddn_options(&self.cfg));
+        self.inara = InaraMapper::new();
+        self.journal = crate::context::ContextTracker::new();
+        self.last_ctx = UploadContext::default();
+        // The new core's watcher starts with one game and says when a second one writes.
+        self.two_games = false;
+        self.shared.two_games.store(false, Ordering::Relaxed);
     }
 
     /// EDSM's transient fields: the app's context, but while two games run the station from the journal alone.
