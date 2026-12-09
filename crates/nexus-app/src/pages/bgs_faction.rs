@@ -148,6 +148,8 @@ struct Cx<'a> {
     since_look: bool,
     /// The tab shows its map: the cards beside it speak of the map, not of the field.
     map: bool,
+    /// Where the ship is, is known: distances mean something.
+    placed: bool,
 }
 
 pub fn show(ui: &mut Ui, gs: &GameState, st: &mut BgsPrefs, watch: &mut FactionWatch) -> Option<Action> {
@@ -179,6 +181,8 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut BgsPrefs, watch: &mut FactionW
     }
     let Some(o) = watch.overview().cloned().filter(|o| o.faction.eq_ignore_ascii_case(&faction)) else {
         match watch.error() {
+            // Opening isn't a failure: the database is on its way (about a minute on a cold disk).
+            Some(e) if crate::market::db_opening() => widgets::empty(ui, icon::SCALES, &format!("Finding {faction}\u{2026}"), e),
             Some(e) => widgets::banner(ui, widgets::Tone::Danger, "The galaxy database couldn\u{2019}t be read", e),
             None if watch.loading() => widgets::empty(ui, icon::SCALES, &format!("Finding {faction}\u{2026}"), "Reading every system it is in from the galaxy database on this PC."),
             None => widgets::empty(ui, icon::SCALES, &format!("Waiting for {faction}"), "The galaxy database on this PC hasn\u{2019}t answered yet."),
@@ -226,6 +230,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut BgsPrefs, watch: &mut FactionW
         here_name: &here_name,
         since_look,
         map: st.view == FactionView::Map,
+        placed: view.shot.is_some() || gs.location.star_pos.is_some(),
     };
     let mut action = None;
     if cx.map {
@@ -355,7 +360,7 @@ fn hero_words(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, cx: &C
     });
     ui.add_space(space::S12);
     let source = if b.has_history {
-        format!("From your journal and from EDDN, as far as this PC has heard. Up to {} kept for a system.", count(b.kept_days, "tick day"))
+        format!("From your journal and from EDDN, as far as this PC has heard. Kept: {}.", b.kept_words())
     } else {
         "From your journal and from EDDN, as far as this PC has heard. No system has two tick days kept yet.".to_string()
     };
@@ -823,9 +828,9 @@ fn system_card(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, cx: &
             }
             if let Some(near) = b.rows.first() {
                 ui.add_space(space::S12);
-                ui.label(role::LABEL.text("Its nearest system"));
+                ui.label(role::LABEL.text(if cx.placed { "Its nearest system" } else { "One of its systems" }));
                 widgets::system_name(ui, &near.sys.name, role::PANEL_TITLE);
-                ui.label(role::SECONDARY.tabular().text(format!("{:.1} ly", near.sys.distance_ly)));
+                ui.label(role::SECONDARY.tabular().text(distance_text(distance(near, cx))));
                 ui.add_space(space::S8);
                 if widgets::button(ui, "Plot route").clicked() {
                     *action = Some(Action::PlotTo(near.sys.name.clone()));
@@ -1021,19 +1026,29 @@ fn coverage(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, cx: &Cx) {
             tick(ui, st);
         }
         ui.add_space(space::S12);
-        let kept = b.kept_days;
+        let kept = b.kept_words();
         widgets::explain(
             ui,
             "bgs.faction.source",
             "Where these figures come from",
             &format!(
-                "Every figure here is a report of the game\u{2019}s own numbers: from your journal when you arrive in a system, and from other commanders through EDDN while Elite Nexus runs and listens to it (Accounts & sync). Nothing is uploaded for this page.\n\nFrom the day you follow a faction, Elite Nexus keeps the last report of each tick day for every system the faction is in (up to {kept} for one system so far). A tick nobody reported has no figure. A change is only shown where both ends of the period were reported.\n\nThe game doesn\u{2019}t say when its tick ran: the hour is yours to set, and a report that arrives just before the real tick is counted for the day it arrived in."
+                "Every figure here is a report of the game\u{2019}s own numbers: from your journal when you arrive in a system, and from other commanders through EDDN while Elite Nexus runs and listens to it (Accounts & sync). Nothing is uploaded for this page.\n\nFrom the day you follow a faction, Elite Nexus keeps the last report of each tick day for every system the faction is in ({kept}). A tick nobody reported has no figure. A change is only shown where both ends of the period were reported.\n\nThe game doesn\u{2019}t say when its tick ran: the hour is yours to set, and a report that arrives just before the real tick is counted for the day it arrived in."
             ),
         );
     });
 }
 // ---------------------------------------------------------------------------------------------
 // Every system
+
+/// How far a system is from the ship: None when its place or the ship's isn't known (the database then says 0).
+fn distance(r: &Row, cx: &Cx) -> Option<f64> {
+    (cx.placed && r.sys.pos.is_some()).then_some(r.sys.distance_ly)
+}
+
+/// "12.3 ly", or a dash for a distance not known: never a made-up "0.0 ly".
+fn distance_text(d: Option<f64>) -> String {
+    d.map_or_else(|| "\u{2014}".to_string(), |d| format!("{d:.1} ly"))
+}
 
 fn all_systems(ui: &mut Ui, b: &Brief, view: &mut View, cx: &Cx) {
     const TABLE: &str = "bgs-faction-all";
@@ -1049,7 +1064,7 @@ fn all_systems(ui: &mut Ui, b: &Brief, view: &mut View, cx: &Cx) {
     let rows: Vec<&Row> = b.rows.iter().filter(|r| passes(r) && (needle.is_empty() || r.sys.name.to_lowercase().contains(&needle) || r.sys.factions.iter().any(|f| f.name.to_lowercase().contains(&needle)))).collect();
     let order = sort.order(&rows, |a, b, col| match col {
         0 => widgets::cmp_text(&a.sys.name, &b.sys.name),
-        1 => a.sys.distance_ly.total_cmp(&b.sys.distance_ly),
+        1 => distance(a, cx).unwrap_or(f64::INFINITY).total_cmp(&distance(b, cx).unwrap_or(f64::INFINITY)),
         2 => a.mine.total_cmp(&b.mine),
         3 => widgets::cmp_opt(a.change, b.change),
         4 => a.lead.total_cmp(&b.lead),
@@ -1124,7 +1139,7 @@ fn all_systems(ui: &mut Ui, b: &Brief, view: &mut View, cx: &Cx) {
                             });
                             if wide {
                                 row.col(|ui| {
-                                    widgets::td_num(ui, role::BODY.with_color(pal::DIM).text(if cx.here.is_some_and(|h| std::ptr::eq(&b.rows[h], r)) { "Here".to_string() } else { format!("{:.1} ly", r.sys.distance_ly) }));
+                                    widgets::td_num(ui, role::BODY.with_color(pal::DIM).text(if cx.here.is_some_and(|h| std::ptr::eq(&b.rows[h], r)) { "Here".to_string() } else { distance_text(distance(r, cx)) }));
                                 });
                             }
                             row.col(|ui| {
@@ -1424,6 +1439,19 @@ mod tests {
         // A tick nobody reported between two that were.
         let c = FactionConflict { won: Some((3, 1)), won_history: vec![Some((3, 1)), None, Some((1, 1))], ..Default::default() };
         assert_eq!(day_order(&c).len(), 4);
+    }
+
+    /// A distance not known reads as a dash, and sorts after every known one.
+    #[test]
+    fn unknown_distances_are_a_dash_not_zero() {
+        let (o, _) = sample::sample(Kind::Big);
+        let b = Brief::new(&o, 1, &[]);
+        let r = &b.rows[0];
+        let cx = |placed| Cx { now: 0, here: None, selected: None, here_name: "", since_look: false, map: false, placed };
+        assert_eq!(distance(r, &cx(false)), None);
+        assert_eq!(distance_text(None), "\u{2014}");
+        assert_eq!(distance(r, &cx(true)).is_some(), r.sys.pos.is_some());
+        assert_eq!(distance_text(Some(12.34)), "12.3 ly");
     }
 
     #[test]

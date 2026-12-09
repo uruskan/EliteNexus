@@ -78,8 +78,10 @@ pub struct Brief<'a> {
     pub ticks: usize,
     /// Whether any system has two kept tick days: without that nothing can be said to have changed (day one).
     pub has_history: bool,
-    /// The most tick days kept for the followed faction in any one system.
+    /// The most tick days kept for the followed faction in any one system, of the days the overview reads.
     pub kept_days: usize,
+    /// Tick days since its first kept history, today included (0: none kept), however many the overview reads.
+    pub history_days: usize,
     /// Every system, nearest first (the overview's order).
     pub rows: Vec<Row<'a>>,
     /// Rows with an active or pending conflict, active first, then nearest.
@@ -170,6 +172,7 @@ impl<'a> Brief<'a> {
             ticks,
             has_history,
             kept_days,
+            history_days: o.history_since.map_or(0, |since| usize::try_from(o.today - since + 1).unwrap_or(0)),
             led: rows.iter().filter(|r| r.lead > 0.0).count(),
             reported: rows.iter().filter(|r| r.reported).count(),
             rows,
@@ -226,6 +229,17 @@ impl<'a> Brief<'a> {
     }
 
     /// The period in words: "One tick", "Two ticks", "7 ticks".
+    /// How much history is kept, in words: "up to 12 tick days for one system so far", or once it has been kept longer
+    /// than the days the overview reads, for how long (the count of those days alone would stop at their number).
+    pub fn kept_words(&self) -> String {
+        let read = self.rows.iter().filter_map(|r| r.sys.mine(self.faction)).map(|f| f.history.len()).max().unwrap_or(0);
+        if read > 0 && self.kept_days >= read && self.history_days > read {
+            format!("{} for this faction so far, of which this page reads the last {read}", count(self.history_days, "tick day"))
+        } else {
+            format!("up to {} for one system so far", count(self.kept_days, "tick day"))
+        }
+    }
+
     pub fn span(&self) -> String {
         match self.ticks {
             1 => "One tick".into(),
@@ -397,6 +411,26 @@ mod tests {
         assert_eq!(b.known, 0);
         assert!(b.headline(true).starts_with("CHIMERA today: you lead "), "{}", b.headline(true));
         assert!(b.still().is_empty());
+    }
+
+    /// Kept longer than the days the overview reads, the history says for how long, not just the days read.
+    #[test]
+    fn history_past_the_days_read_says_how_long() {
+        let (mut o, _) = sample(Kind::Big);
+        for sys in &mut o.systems {
+            for f in &mut sys.factions {
+                let v = f.influence;
+                f.history.iter_mut().for_each(|h| *h = Some(v));
+            }
+        }
+        let read = o.systems[0].factions[0].history.len();
+        o.history_since = Some(o.today - 99);
+        let b = Brief::new(&o, 1, &[]);
+        assert_eq!((b.kept_days, b.history_days), (read, 100));
+        assert!(b.kept_words().starts_with("100 tick days for this faction so far"), "{}", b.kept_words());
+        // Within the days read, the most kept for one system, as before.
+        o.history_since = Some(o.today - 3);
+        assert!(Brief::new(&o, 1, &[]).kept_words().starts_with("up to "));
     }
 
     #[test]
