@@ -296,11 +296,24 @@ fn a_goal_ended_with_nothing_to_collect_is_done() {
 #[test]
 fn a_goal_with_no_end_stops_running() {
     let mut m = Model::default();
-    feed(&mut m, &[line(10, "Commander", r#""FID":"F9", "Name":"Sample""#), login(10), line(9, "CommunityGoalJoin", r#""CGID":960, "Name":"Steel", "System":"Kestrel Reach""#)], false);
+    feed(
+        &mut m,
+        &[
+            line(10, "Commander", r#""FID":"F9", "Name":"Sample""#),
+            login(10),
+            line(9, "Location", r#""Docked":true, "StationName":"Marlowe Dock", "StationType":"Orbis", "MarketID":3700000001, "StarSystem":"Kestrel Reach", "SystemAddress":7001, "StarPos":[100.0,0.0,0.0], "Population":5000000"#),
+            line(9, "CommunityGoalJoin", r#""CGID":960, "Name":"Steel", "System":"Kestrel Reach""#),
+            line(8, "MarketSell", r#""MarketID":3700000001, "Type":"steel", "Count":100, "SellPrice":5000, "TotalSale":500000, "AvgPricePaid":4000"#),
+        ],
+        false,
+    );
     let cg = &gs(&m).community_goals;
     assert_eq!(cg.running(NOW).len(), 1);
+    assert_eq!(cg.goals[&960].contributed(), 100, "a hand-in, no reading");
     assert_eq!(cg.running(Timestamp(NOW.0 + 4 * 7 * 86_400)).len(), 1, "four weeks on: still within any goal's run");
-    assert!(cg.running(Timestamp(NOW.0 + 6 * 7 * 86_400)).is_empty(), "six weeks on: over");
+    let later = Timestamp(NOW.0 + 6 * 7 * 86_400);
+    assert!(cg.running(later).is_empty(), "six weeks on: over");
+    assert!(cg.waiting(later).is_empty(), "and no reading showed a tier: no reward waits");
 }
 
 /// Passing twice the rebuy in the history read at start says nothing and marks nothing said: the next voucher in the

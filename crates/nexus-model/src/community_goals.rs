@@ -198,8 +198,13 @@ impl Goal {
 
     /// Ended with nothing to collect: a reading at or after its end with no tier reached (the game writes `TierReached`
     /// and `Bonus` once the first tier is) or a bonus of 0.
+    /// A goal whose end no reading gave (ended by [`NO_EXPIRY_ENDS_SECS`]) has a reward only if a reading showed a tier.
     pub fn nothing_to_collect(&self) -> bool {
-        self.last().is_some_and(|r| (r.complete || self.expiry.is_some_and(|e| r.ts >= e)) && (r.tier.is_none() || r.bonus == Some(0)))
+        match self.last() {
+            Some(r) if r.complete || self.expiry.is_some_and(|e| r.ts >= e) => r.tier.is_none() || r.bonus == Some(0),
+            last if self.expiry.is_none() => !last.is_some_and(|r| r.tier.is_some()),
+            _ => false,
+        }
     }
 
     pub fn stage(&self, now: Timestamp) -> Stage {
