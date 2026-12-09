@@ -20,6 +20,8 @@ const HITS: usize = 20;
 
 const NO_DATABASE: &str = "The galaxy database isn't open: Market › Database says why.";
 const OPENING: &str = "The galaxy database is still opening: the faction shows once it's open.";
+/// Why a load or search that ended without an answer (its thread panicked) has nothing.
+const LOST: &str = "it stopped unexpectedly; crash.log in the data folder says why";
 
 /// What an overview answers.
 #[derive(Debug, Clone, PartialEq)]
@@ -135,8 +137,10 @@ impl FactionWatch {
             return;
         }
         let Some((Some(faction), _, tick_hour)) = self.followed.clone() else { return };
+        // A load whose thread panicked answers with an error for what was asked, so it's tried again on time.
+        let lost = || (self.asked.as_ref().map_or_else(|| Asked { faction: faction.clone(), origin, today: 0 }, |(a, _)| a.clone()), Err(LOST.to_string()));
         if let Some(job) = self.load.as_mut()
-            && let Some((asked, result)) = job.poll()
+            && let Some((asked, result)) = job.poll_or(lost)
         {
             self.load = None;
             if asked.faction == faction {
@@ -201,8 +205,10 @@ impl FactionWatch {
     /// Call every frame while the picker shows, with its text: searches once the text has stood still a moment, one
     /// search at a time, the latest text last. An empty text clears the list.
     pub fn search(&mut self, ctx: &egui::Context, text: &str) {
+        // A search whose thread panicked answers for the text it was likely given, with why there's nothing.
+        let lost = || (self.typed.as_ref().map(|(t, _)| t.clone()).unwrap_or_default(), Err(LOST.to_string()));
         if let Some(job) = self.search_job.as_mut()
-            && let Some((searched, result)) = job.poll()
+            && let Some((searched, result)) = job.poll_or(lost)
         {
             self.search_job = None;
             self.search_error = result.as_ref().err().cloned();

@@ -79,9 +79,10 @@ impl Picker {
         self.job.is_some()
     }
 
-    /// The folder picked, in the frame the picker closes with one.
+    /// The folder picked, in the frame the picker closes with one. A picker whose thread panicked counts as closed with
+    /// none, so its button works again.
     pub fn poll(&mut self) -> Option<PathBuf> {
-        let picked = self.job.as_mut()?.poll()?;
+        let picked = self.job.as_mut()?.poll_or(|| None)?;
         self.job = None;
         picked
     }

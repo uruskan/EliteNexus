@@ -289,11 +289,12 @@ impl MarketService {
     /// The last database counters; asking counts them again on a worker thread every [`STATS_EVERY`] at most.
     pub fn db_stats(&mut self) -> Option<&DbStats> {
         if let Some(job) = self.stats_job.as_mut() {
-            if let Some(s) = job.poll() {
+            // A count whose thread died keeps the last figures, and the next is asked for on time.
+            if let Some(s) = job.poll_or(|| None) {
                 self.stats_job = None;
                 self.stats = s.or(self.stats.take());
             } else if job.elapsed() > Duration::from_secs(120) {
-                // Never answered (the thread died): count again.
+                // Never answered (stuck): count again.
                 self.stats_job = None;
             }
         }

@@ -32,6 +32,32 @@ const RETRY: Duration = Duration::from_secs(3600);
 const PROGRAM: &str = if cfg!(windows) { "EliteNexus.exe" } else { "EliteNexus" };
 /// main.rs writes why the swap at exit failed here; the next start says so.
 const SWAP_ERROR: &str = "update-error.txt";
+/// Why a check, download or changelog that ended without an answer (its task panicked) failed.
+const LOST: &str = "it stopped unexpectedly; crash.log in the data folder says why";
+
+/// An error as a sentence of its own: a capital first, a full stop last ("no connection to GitHub" and "The download
+/// isn't the file the release signed, so nothing was changed." both come back).
+fn sentence(e: &str) -> String {
+    let e = e.trim();
+    let mut c = e.chars();
+    let mut s = c.next().map(|f| f.to_uppercase().chain(c).collect::<String>()).unwrap_or_default();
+    if !s.is_empty() && !s.ends_with(['.', '!', '?']) {
+        s.push('.');
+    }
+    s
+}
+
+/// An error after a colon: no capital on a plain "The" or "A", no full stop of its own.
+fn clause(e: &str) -> String {
+    let e = e.trim().trim_end_matches('.');
+    match e.split_once(' ') {
+        Some(("The" | "A", _)) => {
+            let mut c = e.chars();
+            c.next().map(|f| f.to_lowercase().chain(c).collect()).unwrap_or_default()
+        }
+        _ => e.to_string(),
+    }
+}
 
 /// Settings › About › Updates (settings.json `updates`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -316,7 +342,7 @@ impl Updater {
         self.playing = playing;
         let now = Instant::now();
         let mut changed = false;
-        if let Some(result) = self.check.as_mut().and_then(Job::poll) {
+        if let Some(result) = self.check.as_mut().and_then(|j| j.poll_or(|| Err(LOST.into()))) {
             self.check = None;
             match result {
                 Ok(found) => {
@@ -349,7 +375,7 @@ impl Updater {
             self.start_check(ctx);
         }
         if let Some(d) = self.download.as_mut() {
-            if let Some(result) = d.job.poll() {
+            if let Some(result) = d.job.poll_or(|| Err(LOST.into())) {
                 let version = d.version.clone();
                 let cancelled = d.cancel.load(Ordering::Relaxed);
                 self.download = None;
@@ -378,7 +404,7 @@ impl Updater {
             }
         }
         if let Notes::Loading(job) = &mut self.notes
-            && let Some(r) = job.poll()
+            && let Some(r) = job.poll_or(|| Err(LOST.into()))
         {
             self.notes = match r {
                 Ok(s) => Notes::Ready(s),
@@ -494,7 +520,7 @@ impl Updater {
             // A yellow banner has no close (docs/DESIGN.md › Banner): it stays until Try again, or until the release page
             // is opened to update by hand.
             let (mut again, mut page) = (false, false);
-            let detail = format!("{e} Elite Nexus {cur} keeps running as it was.");
+            let detail = format!("{} Elite Nexus {cur} keeps running as it was.", sentence(&e));
             banner(
                 ui,
                 Tone::Warn,
@@ -813,7 +839,7 @@ impl Updater {
             return format!("{v} is downloaded and checked: it's put in place when you close Elite Nexus.");
         }
         if let Some(e) = &self.failed {
-            return format!("The last update didn't work. {e}");
+            return format!("The last update didn't work: {}.", clause(e));
         }
         if let Some(f) = &self.found {
             let skipped = if prefs.skipped == f.version.to_string() { " (you skipped it)" } else { "" };
@@ -1114,6 +1140,18 @@ mod tests {
         // A release build's changelog names its own version; a build between releases has "Unreleased" on top.
         let cur = Version::current().to_string();
         assert!(CHANGELOG.contains(&format!("## [{cur}]")) || CHANGELOG.contains("## Unreleased"), "CHANGELOG.md for {cur}");
+    }
+
+    #[test]
+    fn errors_read_as_a_sentence_or_after_a_colon() {
+        // Audit 2026-12-09: About read "didn't work: The download…", and a network error ran into the banner's next
+        // sentence with no full stop.
+        let signed = "The download isn't the file the release signed, so nothing was changed.";
+        assert_eq!(sentence(signed), signed);
+        assert_eq!(sentence("no connection to GitHub (offline?)"), "No connection to GitHub (offline?).");
+        assert_eq!(clause(signed), "the download isn't the file the release signed, so nothing was changed");
+        assert_eq!(clause("GitHub didn't answer in time"), "GitHub didn't answer in time");
+        assert_eq!(sentence(LOST), "It stopped unexpectedly; crash.log in the data folder says why.");
     }
 
     #[test]
