@@ -16,8 +16,7 @@ impl ActiveEventLoop {
 
     #[inline]
     pub fn primary_monitor(&self) -> Option<MonitorHandle> {
-        // There's no primary monitor on Wayland.
-        None
+        self.available_monitors().next()
     }
 }
 

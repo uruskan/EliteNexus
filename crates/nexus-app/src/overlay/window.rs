@@ -169,6 +169,8 @@ struct Sent {
     passthrough: Option<bool>,
     /// Its size (points).
     size: Option<Vec2>,
+    /// Opened as a Wayland `wlr-layer-shell` surface (rather than a regular window).
+    layer_shell: bool,
 }
 
 /// What the overlay asks of the main window.
@@ -210,6 +212,10 @@ pub struct Overlay {
     epoch: Instant,
     /// The window renderer was set up for see-through windows at start.
     see_through: bool,
+    /// Wayland: whether `wlr-layer-shell` may be used for the overlay (`--no-layer-shell` switches this off).
+    layer_shell: bool,
+    /// Wayland: skip one `show()` frame so eframe drops the old viewport before recreating it with a different shell kind.
+    reopen_next_frame: bool,
     /// Off in screenshot runs: nothing may pop up over the game.
     allowed: bool,
     /// `--overlay <moment>`: sample content, compact and expanded in turn.
@@ -267,10 +273,17 @@ pub fn place(anchor: Anchor, monitor: Rect, canvas: Vec2) -> Pos2 {
     Pos2::new(x.round(), monitor.top().round())
 }
 
+/// Window level for the overlay viewport: on native Wayland, VR mode and `--no-layer-shell` use `Normal` so
+/// winit keeps them as regular `xdg_toplevel` windows (visible to VR window pickers like WayVR) instead of
+/// `wlr-layer-shell` surfaces. Other platforms always use `AlwaysOnTop`.
+fn window_level_for_overlay(native_wayland: bool, layer_shell: bool, vr: bool) -> WindowLevel {
+    if native_wayland && (vr || !layer_shell) { WindowLevel::Normal } else { WindowLevel::AlwaysOnTop }
+}
+
 impl Overlay {
     /// `see_through`: the renderer was set up for it at start (and nothing ruled it out: [`NoSeeThrough`]). `allowed`:
-    /// off in screenshot runs. `demo`: the `--overlay` moment.
-    pub fn new(see_through: bool, allowed: bool, demo: Option<(IslandView, IslandView)>) -> Self {
+    /// off in screenshot runs. `layer_shell`: false under `--no-layer-shell`. `demo`: the `--overlay` moment.
+    pub fn new(see_through: bool, allowed: bool, layer_shell: bool, demo: Option<(IslandView, IslandView)>) -> Self {
         let see_through = see_through && NoSeeThrough::found().is_none();
         Overlay {
             id: ViewportId::from_hash_of("elite-nexus-overlay"),
@@ -291,6 +304,8 @@ impl Overlay {
             cutout: None,
             epoch: Instant::now(),
             see_through,
+            layer_shell,
+            reopen_next_frame: false,
             allowed,
             demo,
         }
@@ -327,6 +342,13 @@ impl Overlay {
             self.rhythm = Rhythm::default();
             return req;
         }
+        let want_layer_shell = platform::is_native_wayland() && self.layer_shell && !prefs.vr;
+        if platform::is_native_wayland() && self.sent.open && self.sent.layer_shell != want_layer_shell {
+            self.close();
+            self.reopen_next_frame = true;
+            ctx.request_repaint();
+            return req;
+        }
         let t = self.clock();
         // The overlay's window was closed from outside (Alt+F4 while unlocked): the overlay is off.
         let closed = self.shared.lock().closed;
@@ -341,12 +363,12 @@ impl Overlay {
         }
         if self.asked.is_none_or(|a| t - a >= 0.5) {
             self.asked = Some(t);
-            let own_focused = ctx.input(|i| i.raw.viewports.values().any(|v| v.focused == Some(true) && v.minimized != Some(true)));
+            let own_focused = ctx.input(|i| i.raw.viewports.get(&ViewportId::ROOT).is_some_and(|v| v.focused == Some(true) && v.minimized != Some(true)));
             match self.desktop.game_in_front(own_focused, live) {
                 Some(front) => self.in_front = Some(front),
                 // On Wayland without an XWayland game window, None means a native Wayland window (possibly the game)
                 // has the focus, rather than a brief Alt+Tab gap: clear a Some(false) left by an XWayland window.
-                None if platform::wayland_session() => self.in_front = None,
+                None if platform::is_wayland_session() => self.in_front = None,
                 None => {}
             }
         }
@@ -384,6 +406,7 @@ impl Overlay {
             let (pos, size, offset) = self.frame(ctx, prefs, &look);
             if self.sent.size != Some(size) {
                 ctx.send_viewport_cmd_to(self.id, ViewportCommand::InnerSize(size));
+                ctx.request_repaint_of(self.id);
                 self.sent.size = Some(size);
             }
             if let Some(pos) = pos {
@@ -435,6 +458,7 @@ impl Overlay {
             ctx.request_repaint_of(self.id);
         } else if !show && self.sent.visible == Some(true) {
             ctx.send_viewport_cmd_to(self.id, ViewportCommand::Visible(false));
+            ctx.request_repaint_of(self.id);
             self.sent.visible = Some(false);
             s.hidden = true;
         }
@@ -442,6 +466,7 @@ impl Overlay {
         // Click-through only after it has shown and painted since.
         if self.sent.shown_at.is_some_and(|at| painted > at) && self.sent.passthrough != Some(prefs.locked) {
             ctx.send_viewport_cmd_to(self.id, ViewportCommand::MousePassthrough(prefs.locked));
+            ctx.request_repaint_of(self.id);
             self.sent.passthrough = Some(prefs.locked);
         }
         if self.sent.visible.is_some() {
@@ -519,6 +544,7 @@ impl Overlay {
     fn put(&mut self, ctx: &Context, pos: Pos2, offset: Vec2) {
         if self.placed.is_none_or(|(p, _, _)| p != pos) {
             ctx.send_viewport_cmd_to(self.id, ViewportCommand::OuterPosition(pos));
+            ctx.request_repaint_of(self.id);
             self.placed = Some((pos, self.clock(), offset));
         }
     }
@@ -562,7 +588,14 @@ impl Overlay {
         if !self.on(prefs) {
             return;
         }
+        if self.reopen_next_frame {
+            self.reopen_next_frame = false;
+            ctx.request_repaint();
+            return;
+        }
         let look = self.look(prefs);
+        let native_wayland = platform::is_native_wayland();
+        let want_layer_shell = native_wayland && self.layer_shell && !look.vr;
         // See-through off: the island's own window, where the island would be in the canvas.
         let (pos, size, offset) = self.frame(ctx, prefs, &look);
         let mut builder = ViewportBuilder::default()
@@ -570,7 +603,7 @@ impl Overlay {
             .with_decorations(false)
             .with_resizable(false)
             .with_transparent(look.see_through && !look.vr)
-            .with_window_level(WindowLevel::AlwaysOnTop)
+            .with_window_level(window_level_for_overlay(native_wayland, self.layer_shell, look.vr))
             .with_active(false)
             .with_taskbar(false)
             .with_has_shadow(false)
@@ -587,6 +620,7 @@ impl Overlay {
             // Created hidden; it shows once it has painted.
             builder = builder.with_visible(false);
             self.sent.open = true;
+            self.sent.layer_shell = want_layer_shell;
             self.sent.size = Some(size);
             ctx.request_repaint_of(self.id);
         }
@@ -657,5 +691,14 @@ mod tests {
         assert!(p.enabled && p.locked, "locked unless unlocked");
         assert_eq!((p.anchor, p.scale, p.see_through), (Anchor::Right, 1.5, false));
         assert_eq!(serde_json::from_str::<OverlayPrefs>("{}").expect("empty"), OverlayPrefs::default());
+    }
+
+    #[test]
+    fn window_level_keeps_vr_and_no_layer_shell_out_of_layer_shell_on_wayland() {
+        assert_eq!(window_level_for_overlay(true, true, false), WindowLevel::AlwaysOnTop);
+        assert_eq!(window_level_for_overlay(true, true, true), WindowLevel::Normal);
+        assert_eq!(window_level_for_overlay(true, false, false), WindowLevel::Normal);
+        assert_eq!(window_level_for_overlay(false, false, false), WindowLevel::AlwaysOnTop);
+        assert_eq!(window_level_for_overlay(false, true, true), WindowLevel::AlwaysOnTop);
     }
 }

@@ -36,13 +36,13 @@ impl Desktop {
         }
         #[cfg(target_os = "linux")]
         {
-            let native_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+            let native_wayland = is_native_wayland();
             if native_wayland && own_focused {
                 return Some(true);
             }
             // Natively on Wayland the connection is to XWayland, which can exit while Elite Nexus runs: `open` then
             // needs a libX11 that can survive that (see `x11::Conn::open`).
-            let answer = self.x11.get_or_insert_with(|| x11::Conn::open(native_wayland)).as_ref()?.game_in_front(wayland_session(), game_running, own_focused);
+            let answer = self.x11.get_or_insert_with(|| x11::Conn::open(native_wayland)).as_ref()?.game_in_front(is_wayland_session(), game_running, own_focused);
             if x11::lost() {
                 // XWayland went away: the connection is let go without XCloseDisplay (nothing more goes to a dead
                 // server) and never reopened, since opening one can start XWayland again on demand. From here on the
@@ -135,10 +135,22 @@ impl Desktop {
 }
 
 /// Whether Elite Nexus runs inside a Wayland desktop session (natively or through XWayland).
-pub fn wayland_session() -> bool {
+pub fn is_wayland_session() -> bool {
     #[cfg(target_os = "linux")]
     {
-        std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()) || std::env::var("XDG_SESSION_TYPE").is_ok_and(|s| s.eq_ignore_ascii_case("wayland"))
+        is_native_wayland() || std::env::var("XDG_SESSION_TYPE").is_ok_and(|s| s.eq_ignore_ascii_case("wayland"))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
+/// Whether Elite Nexus is running as a native Wayland client (`$WAYLAND_DISPLAY` set).
+pub fn is_native_wayland() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -152,7 +164,7 @@ pub fn wayland_session() -> bool {
 /// see-through out.
 #[cfg(target_os = "linux")]
 pub fn composited() -> bool {
-    wayland_session() || x11::Conn::open(false).is_none_or(|c| c.composited())
+    is_wayland_session() || x11::Conn::open(false).is_none_or(|c| c.composited())
 }
 
 /// Windows: cuts `window` (from [`Desktop::window`]) to `parts`, rounded rectangles in its client area's physical

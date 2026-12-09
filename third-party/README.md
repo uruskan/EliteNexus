@@ -9,3 +9,6 @@ probe passes the structure size to RtlGetVersion.
 Upstream fix: https://github.com/rust-windowing/winit/pull/4341
 Adaptation for 0.30: https://github.com/rust-windowing/winit/pull/4637
 Remove the Cargo patch when a compatible upstream release includes the fix.
+
+Local Wayland patches in `src/platform_impl/linux/wayland/`:
+- `wlr-layer-shell` (`zwlr_layer_shell_v1`) support for undecorated `AlwaysOnTop` overlay windows (`state.rs`, `window/`, `seat/pointer/`, `output.rs`), falling back to standard `xdg_toplevel` when the compositor does not advertise the protocol or when the app requests a normal window level.
