@@ -3860,7 +3860,9 @@ fn plan_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, heigh
             },
         );
         f.field("For your ship", "The run fits this hold and these credits, at stations with this pad, with prices up to Find commodity's age limit.", |ui| {
-            value_label(ui, &format!("{} pad · {} t, {} t free · {}", pad.unwrap_or('L'), capacity, (capacity - cargo_used).max(0), short_credits(gs.cmdr.credits)));
+            // No ship known: the run takes any pad, and says so.
+            let pad = pad.map_or_else(|| "Any pad".to_string(), |p| format!("{p} pad"));
+            value_label(ui, &format!("{pad} · {} t, {} t free · {}", capacity, (capacity - cargo_used).max(0), short_credits(gs.cmdr.credits)));
         });
         f.action(|ui| again = widgets::icon_action(ui, icon::ARROWS_CLOCKWISE, "Plan again with the latest prices and stock").clicked());
     });
