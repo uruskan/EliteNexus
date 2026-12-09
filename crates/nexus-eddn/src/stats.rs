@@ -208,12 +208,18 @@ impl EddnStats {
 
     /// Messages received in the last 60 seconds.
     pub fn messages_per_minute(&self) -> u64 {
-        let now = now_ms() / 1000;
+        self.messages_per_minute_at(now_ms())
+    }
+
+    /// Messages received in the 60 seconds up to `now_ms`. Seconds after it (recorded before the clock was set back)
+    /// don't count.
+    fn messages_per_minute_at(&self, now_ms: i64) -> u64 {
+        let now = now_ms / 1000;
         let inner = self.inner.lock();
         inner
             .per_second
             .iter()
-            .filter(|(s, _)| *s > now - 60)
+            .filter(|(s, _)| *s > now - 60 && *s <= now)
             .map(|(_, n)| u64::from(*n))
             .sum()
     }
@@ -319,6 +325,13 @@ impl EddnStats {
         self.silent_drops.store(0, Ordering::Relaxed);
     }
 
+    /// The watchdog ended a connection after its timeout of silence. One that had `carried` frames went dead (the PC
+    /// slept, the network changed, the relay restarted): broken, not the stream going silent. Only one that never
+    /// carried anything says the stream is silent.
+    pub(crate) fn watchdog(&self, carried: bool) {
+        if carried { self.broken() } else { self.silent_drop() }
+    }
+
     /// One accepted message of `schema`.
     pub(crate) fn message(&self, schema: &str, at_ms: i64, headline: Option<String>) {
         self.total.fetch_add(1, Ordering::Relaxed);
@@ -376,6 +389,18 @@ mod tests {
         assert_eq!(s.snapshot().connects, 2);
     }
 
+    /// The clock set back half an hour: what arrived before counts no more in the rate.
+    #[test]
+    fn the_rate_leaves_out_seconds_after_now() {
+        let s = EddnStats::new(1);
+        for i in 0..5 {
+            s.message("journal/1", T0 + 1000 * i, None);
+        }
+        assert_eq!(s.messages_per_minute_at(T0 + 5_000), 5);
+        s.message("journal/1", T0 - 1_800_000, None);
+        assert_eq!(s.messages_per_minute_at(T0 - 1_800_000 + 500), 1);
+    }
+
     const T0: i64 = 1_800_000_000_000;
 
     /// Connected at `connected_ms`, the last frame at `last_frame_ms`, listening since T0.
@@ -395,24 +420,55 @@ mod tests {
         assert_eq!(at(T0 + 135_000), FeedState::Quiet { since_unix_ms: T0 + 10_000, heard: true });
     }
 
-    /// A silence that lasts: the watchdog ends a connection every two minutes and connects again at once. From the
-    /// first quiet on, it never reads as live, before or after each reconnection.
+    /// A silence that lasts: the watchdog ends a connection every two minutes and connects again at once. The first
+    /// connection it ends had carried frames, so it may have gone stale: the next one gets its moment, then reads quiet.
+    /// From then on (each connection it ends carried nothing) it never reads as live, before or after each reconnection.
     #[test]
     fn a_long_silence_stays_quiet_through_the_watchdog() {
+        let s = EddnStats::new(1);
         let last = T0 + 10_000;
-        let mut drops = 0;
+        s.set_connected_at(true, T0);
+        s.frame(last);
         let mut connected = T0;
-        for _ in 0..3 {
+        let mut carried = true;
+        for round in 0..3 {
             // The watchdog: 120 s after the last frame or connection, then 5 s of backoff.
             let dropped = connected.max(last) + 120_000;
-            drops += 1;
-            let between = Counters { connected: false, ..up(connected, last, drops) };
-            assert!(matches!(feed_state(between, dropped + 1_000), FeedState::Connecting { again: true }));
+            s.watchdog(std::mem::take(&mut carried));
+            s.set_connected_at(false, dropped);
+            assert!(matches!(s.feed_at(dropped + 1_000), FeedState::Connecting { again: true }));
             connected = dropped + 5_000;
-            for now in [connected, connected + 1, connected + FRESH_SILENT_MS / 2, connected + 119_000] {
-                assert_eq!(feed_state(up(connected, last, drops), now), FeedState::Quiet { since_unix_ms: last, heard: true }, "at {}", now - T0);
+            s.set_connected_at(true, connected);
+            let quiet = FeedState::Quiet { since_unix_ms: last, heard: true };
+            if round == 0 {
+                for now in [connected, connected + 1, connected + FRESH_SILENT_MS - 1] {
+                    assert_eq!(s.feed_at(now), FeedState::Live, "a stale connection, ended: at {}", now - T0);
+                }
+                assert_eq!(s.feed_at(connected + FRESH_SILENT_MS), quiet);
+            } else {
+                for now in [connected, connected + 1, connected + FRESH_SILENT_MS / 2, connected + 119_000] {
+                    assert_eq!(s.feed_at(now), quiet, "at {}", now - T0);
+                }
             }
         }
+    }
+
+    /// The PC slept (or the network changed): the connection that carried frames went dead, the watchdog ended it and
+    /// connecting again worked. Not quiet while the relay's first frame on the new connection is on its way.
+    #[test]
+    fn a_stale_connection_ended_is_not_quiet() {
+        let s = EddnStats::new(1);
+        s.set_connected_at(true, T0);
+        s.frame(T0 + 5_000);
+        s.watchdog(true);
+        s.set_connected(false);
+        s.set_connected_at(true, T0 + 130_000);
+        assert_eq!(s.feed_at(T0 + 130_200), FeedState::Live);
+        // One that never carried anything is the stream's silence.
+        s.watchdog(false);
+        s.set_connected(false);
+        s.set_connected_at(true, T0 + 260_000);
+        assert!(matches!(s.feed_at(T0 + 260_200), FeedState::Quiet { .. }));
     }
 
     /// A run that has just started and connected, nothing arrived yet: live (the rate reads 0/min), never quiet, until
