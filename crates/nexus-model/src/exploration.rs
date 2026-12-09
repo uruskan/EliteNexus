@@ -997,8 +997,12 @@ impl Exploration {
         let mut matched = 0;
         // Looked up once per known system (tens of thousands for an explorer), under the model's write lock.
         let sold: std::collections::HashSet<String> = systems.iter().map(|n| n.to_ascii_lowercase()).collect();
+        let mut name = String::new();
         for s in self.systems.values_mut() {
-            if sold.contains(&s.name.to_ascii_lowercase()) {
+            name.clear();
+            name.push_str(&s.name);
+            name.make_ascii_lowercase();
+            if sold.contains(&name) {
                 for b in s.bodies.values_mut() {
                     // A mapping held went with it; one lost with the ship before didn't.
                     b.map_sold |= b.mapped && b.unsold;

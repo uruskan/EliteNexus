@@ -2011,7 +2011,7 @@ fn body_signals_without_a_system_go_to_the_system_youre_in() {
     assert_ne!(here, 0);
     feed(&mut m, &[r#"{ "timestamp":"2026-10-01T10:20:00Z", "event":"SAASignalsFound", "BodyName":"Alpha 1", "BodyID":1, "Signals":[ { "Type":"$SAA_SignalType_Biological;", "Type_Localised":"Biological", "Count":2 } ] }"#]);
     let ex = &m.active().unwrap().exploration;
-    assert!(ex.systems.get(&0).is_none(), "nothing under address 0");
+    assert!(!ex.systems.contains_key(&0), "nothing under address 0");
     assert!(ex.systems.get(&here).and_then(|s| s.bodies.get(&1)).is_some(), "the body in the system you're in");
 }
 

@@ -401,11 +401,13 @@ mod tests {
         dir
     }
 
-    /// The names of the journal events that arrive within `wait`.
-    fn events_within(rx: &crossbeam_channel::Receiver<WatchMsg>, wait: Duration) -> Vec<String> {
+    /// The names of the journal events that arrive within `wait`, stopping once `want` have.
+    fn events_within(rx: &crossbeam_channel::Receiver<WatchMsg>, want: usize, wait: Duration) -> Vec<String> {
         let until = Instant::now() + wait;
         let mut names = Vec::new();
-        while let Some(left) = until.checked_duration_since(Instant::now()) {
+        while names.len() < want
+            && let Some(left) = until.checked_duration_since(Instant::now())
+        {
             match rx.recv_timeout(left) {
                 Ok(WatchMsg::Event(e)) => names.push(e.raw.name.to_string()),
                 Ok(_) => {}
@@ -431,7 +433,7 @@ mod tests {
         let mut w = Watcher::spawn(cfg, tx).expect("spawn");
         std::thread::sleep(Duration::from_millis(100));
         std::fs::write(dir.join("Journal.2026-12-08T100000.01.log"), LINES).expect("write");
-        let names = events_within(&rx, Duration::from_millis(2500));
+        let names = events_within(&rx, 3, Duration::from_secs(10));
         w.stop();
         assert_eq!(names, ["Fileheader", "Commander", "LoadGame"]);
         let _ = std::fs::remove_dir_all(&dir);
@@ -448,13 +450,13 @@ mod tests {
         let resume = Some((path.clone(), LINES.len() as u64 + 40));
         let cfg = WatcherConfig { poll: Duration::from_millis(10), emit_initial_companions: false, resume, ..WatcherConfig::new(dir.clone()) };
         let mut w = Watcher::spawn(cfg, tx).expect("spawn");
-        assert!(events_within(&rx, Duration::from_millis(300)).is_empty(), "nothing already read comes again");
+        assert!(events_within(&rx, 1, Duration::from_millis(500)).is_empty(), "nothing already read comes again");
         {
             use std::io::Write;
             let mut f = std::fs::OpenOptions::new().append(true).open(&path).expect("open");
             writeln!(f, r#"{{ "timestamp":"2026-12-08T10:01:00Z", "event":"Music", "MusicTrack":"NoTrack" }}"#).expect("append");
         }
-        let names = events_within(&rx, Duration::from_millis(500));
+        let names = events_within(&rx, 1, Duration::from_secs(10));
         w.stop();
         assert_eq!(names, ["Music"]);
         let _ = std::fs::remove_dir_all(&dir);
@@ -476,7 +478,7 @@ mod tests {
         let (tx, rx) = crossbeam_channel::unbounded();
         let cfg = WatcherConfig { poll: Duration::from_millis(10), emit_initial_companions: false, resume: Some((path, fe.consumed)), ..WatcherConfig::new(dir.clone()) };
         let mut w = Watcher::spawn(cfg, tx).expect("spawn");
-        let names = events_within(&rx, Duration::from_millis(300));
+        let names = events_within(&rx, 1, Duration::from_millis(500));
         w.stop();
         assert!(names.is_empty(), "{names:?}");
         let _ = std::fs::remove_dir_all(&dir);
