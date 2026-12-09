@@ -1662,7 +1662,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, svc: &mut MarketService, st: &mut Marke
     body.set_clip_rect(body_rect.intersect(body.clip_rect()));
     let ui = &mut body;
     let Some(db) = svc.db.clone() else {
-        empty(ui, icon::DATABASE, "Market database unavailable", svc.db_error.as_deref().unwrap_or("Starting…"));
+        no_database(ui, svc);
         return false;
     };
     let ctx = ui.ctx().clone();
@@ -2074,6 +2074,17 @@ fn commodity_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, 
         st.detail_key = None;
     }
     nav
+}
+
+/// The page in place of its lists without the market database: still opening (it shows itself once open), or why it
+/// couldn't be opened.
+fn no_database(ui: &mut Ui, svc: &MarketService) {
+    if svc.db_error.is_none() && crate::market::db_opening() {
+        empty(ui, icon::DATABASE, "Opening the market database", "The markets show here once it's open: a big database on a slow disk can take a minute after the PC starts.");
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+    } else {
+        empty(ui, icon::DATABASE, "Market database unavailable", svc.db_error.as_deref().unwrap_or("It couldn't be opened."));
+    }
 }
 
 /// A card holding only an empty state, where a table card goes: before there's a table to show.
@@ -5017,7 +5028,7 @@ pub fn show_hotspots(ui: &mut Ui, gs: &GameState, svc: &MarketService, st: &mut 
     st.hotspot_prices.tick();
     st.pins_live.tick();
     let Some(db) = svc.db.clone() else {
-        empty(ui, icon::DATABASE, "Market database unavailable", svc.db_error.as_deref().unwrap_or("Starting…"));
+        no_database(ui, svc);
         return false;
     };
     refresh_pins(&ui.ctx().clone(), gs, &db, st);
