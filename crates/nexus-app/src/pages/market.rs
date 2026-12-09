@@ -2682,13 +2682,19 @@ fn homes_order(homes: &[nexus_galaxy::RareHome], away: &[Option<f64>], sort: Tab
     let price = |h: &nexus_galaxy::RareHome| some(h.row.as_ref().filter(|r| r.buy > 0).map(|r| r.buy as f64));
     let stock = |h: &nexus_galaxy::RareHome| some(h.row.as_ref().map(|r| r.stock as f64));
     let updated = |h: &nexus_galaxy::RareHome| some(h.row.as_ref().map(|r| r.updated_unix as f64));
-    let station = |h: &nexus_galaxy::RareHome| h.station.as_ref().map_or("", |s| s.name.as_str()).to_owned();
+    // A good without a station: last whichever way (the order is reversed for descending).
+    let station = |x: &nexus_galaxy::RareHome, y: &nexus_galaxy::RareHome| match (&x.station, &y.station) {
+        (Some(a), Some(b)) => cmp_text(&a.name, &b.name),
+        (None, None) => std::cmp::Ordering::Equal,
+        (None, Some(_)) => if desc { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater },
+        (Some(_), None) => if desc { std::cmp::Ordering::Greater } else { std::cmp::Ordering::Less },
+    };
     let rows: Vec<usize> = base;
     let ordered = sort.order(&rows, |&a, &b, c| {
         let (x, y) = (&homes[a], &homes[b]);
         match c {
             0 => cmp_text(&x.name, &y.name),
-            1 => cmp_text(&station(x), &station(y)),
+            1 => station(x, y),
             2 => cmp_opt(some(away[a]), some(away[b])),
             3 => cmp_opt(price(x), price(y)),
             4 => cmp_opt(stock(x), stock(y)),
@@ -7805,6 +7811,38 @@ mod tests {
         assert_eq!(homes_order(&homes, &away, by(3, false)), vec![2, 0, 1, 3]);
         assert_eq!(homes_order(&homes, &away, by(3, true)), vec![0, 2, 1, 3]);
         assert_eq!(homes_order(&homes, &away, by(0, false)), vec![0, 2, 3, 1]);
+        // By home station: a good whose station the database doesn't know comes last either way.
+        let at = |name: &str| nexus_galaxy::StationInfo {
+            market_id: 1,
+            name: name.into(),
+            station_type: None,
+            system: String::new(),
+            system_id64: None,
+            pos: None,
+            dist_ls: None,
+            max_pad: None,
+            is_carrier: false,
+            is_planetary: false,
+            is_odyssey_settlement: false,
+            services: Services::NONE,
+            material_trader: None,
+            tech_broker: None,
+            economy: None,
+            second_economy: None,
+            faction: None,
+            faction_state: None,
+            government: None,
+            allegiance: None,
+            carrier_docking_access: None,
+            updated_unix: 0,
+            market_updated_unix: 0,
+            commodity_count: 0,
+        };
+        let mut placed = homes.clone();
+        placed[0].station = Some(at("Zeta Port"));
+        placed[2].station = Some(at("Alpha Port"));
+        assert_eq!(homes_order(&placed, &away, by(1, false)), vec![2, 0, 1, 3]);
+        assert_eq!(homes_order(&placed, &away, by(1, true)), vec![0, 2, 1, 3]);
         // Retired goods aren't listed, as in the search field's count.
         assert!(home_listed(&homes[0]));
         assert!(!home_listed(&home("Galactic Travel Guide", "Salvage", None)));
