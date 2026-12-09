@@ -134,7 +134,9 @@ impl RecentFilters {
 #[derive(Default)]
 pub struct ExplorationUi {
     pub tab: Tab,
-    pub selected_body: Option<u32>,
+    /// The body whose details are open, by its system's address and its id in that system (a body id alone would open
+    /// another body after a jump).
+    pub selected_body: Option<(u64, u32)>,
     /// Show this system instead of the current one (from the unsold list).
     pub system: Option<u64>,
     pub history: HistoryFilter,
@@ -801,6 +803,12 @@ fn systems_table(ui: &mut Ui, id: &str, list: &[&SystemScan], st: &mut Explorati
     });
 }
 
+/// The id of the body picked, when it's in the system at `address`: one picked in another system (the one before a
+/// jump) isn't.
+fn selected_in(selected: Option<(u64, u32)>, address: u64) -> Option<u32> {
+    selected.filter(|(a, _)| *a == address).map(|(_, id)| id)
+}
+
 /// Width of a body's details beside the bodies table.
 const DETAIL_W: f32 = 360.0;
 /// Room for the bodies table at its narrowest with a body's details beside it; less, and the details go above it (at
@@ -820,7 +828,7 @@ fn system_view(ui: &mut Ui, gs: &GameState, sys: &SystemScan, st: &mut Explorati
     // System-map order: walk the parent chain root-first so moons follow their planet.
     bodies.sort_by_cached_key(|b| tree_key(b));
     if std::mem::take(&mut st.pick_best) {
-        st.selected_body = bodies.iter().max_by_key(|b| worth(b)).map(|b| b.id);
+        st.selected_body = bodies.iter().max_by_key(|b| worth(b)).map(|b| (sys.address, b.id));
         st.reveal = st.selected_body.is_some();
     }
     let away = browsing(gs, sys, st);
@@ -856,7 +864,7 @@ fn system_view(ui: &mut Ui, gs: &GameState, sys: &SystemScan, st: &mut Explorati
     }
     widgets::page_gap(ui);
 
-    let selected = st.selected_body.and_then(|id| sys.bodies.get(&id)).filter(|b| !recent || bodies.iter().any(|row| row.id == b.id));
+    let selected = selected_in(st.selected_body, sys.address).and_then(|id| sys.bodies.get(&id)).filter(|b| !recent || bodies.iter().any(|row| row.id == b.id));
     match selected {
         // Wide windows: the table with the body's details beside it, kept in view as the page scrolls past the
         // table (never below its end); narrow: details first, scrolled into view when a body is picked.
@@ -1455,7 +1463,7 @@ fn body_table(ui: &mut Ui, sys: &SystemScan, bodies: &[&Body], st: &mut Explorat
                 body.heterogeneous_rows(heights.into_iter(), |mut row| {
                     let i = row.index();
                     let b = bodies[i];
-                    row.set_selected(st.selected_body == Some(b.id));
+                    row.set_selected(st.selected_body == Some((sys.address, b.id)));
                     let gravity = b.gravity_g().map(|g| format!("{g:.2} g"));
                     let temp = b.temperature_k.map(|k| format!("{} K", widgets::grouped(k, 0)));
                     row.col(|ui| {
@@ -1502,7 +1510,8 @@ fn body_table(ui: &mut Ui, sys: &SystemScan, bodies: &[&Body], st: &mut Explorat
                         widgets::badge_wrap_tips(ui, tags[i].iter().map(|(s, c, tip)| (s.as_str(), *c, tip.as_str())));
                     });
                     if row.response().clicked() {
-                        st.selected_body = if st.selected_body == Some(b.id) { None } else { Some(b.id) };
+                        let key = (sys.address, b.id);
+                        st.selected_body = if st.selected_body == Some(key) { None } else { Some(key) };
                         st.reveal = st.selected_body.is_some();
                     }
                 });
@@ -1833,7 +1842,7 @@ fn codex(ui: &mut Ui, gs: &GameState, st: &mut ExplorationUi) {
         && let Some(sys) = gs.exploration.systems.values().find(|s| s.name == c.system)
     {
         st.system = Some(sys.address);
-        st.selected_body = c.body_id;
+        st.selected_body = c.body_id.map(|id| (sys.address, id));
         st.reveal = c.body_id.is_some();
         st.tab = Tab::Current;
     }
@@ -1944,6 +1953,15 @@ mod tests {
         assert_eq!(split_callsign("X9X-9X9"), None, "a callsign alone has no name before it");
         assert_eq!(split_callsign("THE ABC-DEF CREW"), None);
         assert_eq!(split_callsign("h.m.c.s hosereh TZM-66X"), Some(("h.m.c.s hosereh", "TZM-66X")));
+    }
+
+    #[test]
+    fn a_body_picked_stays_in_its_system() {
+        let picked = Some((1001, 7));
+        assert_eq!(selected_in(picked, 1001), Some(7));
+        // After a jump the system shown is another: body 7 there is another body, and isn't opened.
+        assert_eq!(selected_in(picked, 2002), None);
+        assert_eq!(selected_in(None, 1001), None);
     }
 
     #[test]
