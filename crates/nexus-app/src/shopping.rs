@@ -654,6 +654,12 @@ pub async fn find(spansh: &Spansh, q: &Search) -> Result<Outcome, String> {
     }
     let Some(first) = first_stop(nearest_with_outfitting(spansh, q).await?) else { return Ok(out) };
     let missing: Vec<usize> = all.iter().copied().filter(|&i| !first.sells(i)).collect();
+    if missing.is_empty() {
+        // One of the nearest stations sells everything, though Spansh's name filters missed it (its names can differ): a search
+        // for "all the rest" would ask for nothing and offer any station near it.
+        out.one_stop = vec![first];
+        return Ok(out);
+    }
     let from = first.pos.map(|[x, y, z]| Reference::Coords(Coords::new(x, y, z))).unwrap_or_else(|| Reference::System(first.system.clone()));
     let mut scratch = Stats::default();
     out.second = sellers(spansh, q, &from, &missing, 1, PAGES, &mut scratch).await?.into_iter().next();
