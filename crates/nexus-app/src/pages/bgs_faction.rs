@@ -101,7 +101,10 @@ impl View {
 /// selected; `faction-day1`: the day the faction was followed, nothing kept yet; `faction-small`: a faction in three
 /// systems; `faction-first`: nothing followed, the squadron's faction offered. `faction-map`: the tab as its map,
 /// two rivals tracked; `faction-map-war`: the map closed in on a system at war; `faction-map-day1`: the map on the
-/// day the faction was followed; `faction-map-small`: the map of the faction in three systems. Returns whether `name` is one of them.
+/// day the faction was followed; `faction-map-small`: the map of the faction in three systems. `faction-crowd`: a
+/// faction in 178 systems a day or two after it was followed, history kept but no change known over one tick, eight
+/// conflicts close together (`faction-crowd-7d`: over seven ticks, where some changes are known; `faction-map-crowd`:
+/// its map). Returns whether `name` is one of them.
 pub fn open_tab(ctx: &egui::Context, name: &str) -> bool {
     let big = Shot { kind: Some(Kind::Big), load: true, now: sample::NOW, here: "Novana", faction: Some("CHIMERA"), ticks: 1, span: Span::Look, squadron: None, scroll: 0, map: false, rivals: &[] };
     let mut view = View::default();
@@ -126,6 +129,9 @@ pub fn open_tab(ctx: &egui::Context, name: &str) -> bool {
         }
         "faction-map-day1" => Shot { kind: Some(Kind::DayOne), map: true, ..big },
         "faction-map-small" => Shot { kind: Some(Kind::Small), here: "Aldera", faction: Some("Kestrel Concord"), map: true, ..big },
+        "faction-crowd" => Shot { kind: Some(Kind::Crowd), span: Span::One, ..big },
+        "faction-crowd-7d" => Shot { kind: Some(Kind::Crowd), span: Span::Seven, ..big },
+        "faction-map-crowd" => Shot { kind: Some(Kind::Crowd), span: Span::One, map: true, ..big },
         _ => return false,
     };
     view.shot = Some(shot);
@@ -1469,7 +1475,7 @@ mod tests {
     #[test]
     fn every_screenshot_tab_has_a_sample() {
         let ctx = egui::Context::default();
-        for name in ["faction", "faction-more", "faction-table", "faction-since", "faction-7d", "faction-war", "faction-day1", "faction-small", "faction-first", "faction-map", "faction-map-war", "faction-map-day1", "faction-map-small"] {
+        for name in ["faction", "faction-more", "faction-table", "faction-since", "faction-7d", "faction-war", "faction-day1", "faction-small", "faction-first", "faction-map", "faction-map-war", "faction-map-day1", "faction-map-small", "faction-crowd", "faction-crowd-7d", "faction-map-crowd"] {
             assert!(open_tab(&ctx, name), "{name}");
         }
         assert!(!open_tab(&ctx, "merits-table"));
