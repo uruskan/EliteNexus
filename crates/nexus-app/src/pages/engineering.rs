@@ -1397,8 +1397,14 @@ impl OnFootUses {
     }
 }
 
-/// Every on-foot material the recipes Elite Nexus knows ask for, by lower-case symbol, with what for.
-fn on_foot_uses() -> HashMap<String, OnFootUses> {
+/// Every on-foot material the recipes Elite Nexus knows ask for, by lower-case symbol, with what for: made once, from
+/// data that never changes while the app runs.
+fn on_foot_uses() -> &'static HashMap<String, OnFootUses> {
+    static USES: std::sync::OnceLock<HashMap<String, OnFootUses>> = std::sync::OnceLock::new();
+    USES.get_or_init(build_on_foot_uses)
+}
+
+fn build_on_foot_uses() -> HashMap<String, OnFootUses> {
     fn entry<'a>(uses: &'a mut HashMap<String, OnFootUses>, symbol: &str) -> &'a mut OnFootUses {
         uses.entry(symbol.to_ascii_lowercase()).or_default()
     }
