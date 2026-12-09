@@ -2478,19 +2478,120 @@ pub struct VoucherFaction {
     pub amount: i64,
 }
 
+/// `null` reads as the type's default (an empty list), so an explicit `"Jurisdictions":null` doesn't lose the event.
+fn null_as_default<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
+}
+
+/// A crime. Before the Law & Disorder update (game 4.5) it named one `Faction` with its `Fine` or `Bounty`; since
+/// then it lists `Jurisdictions`, the factions and Powers the crime is recorded with, and the old three keys are gone.
+/// Both shapes parse. The new one comes from community schema work done during the beta, not yet from a live journal.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct CommitCrime {
     #[serde(rename = "CrimeType")]
     pub crime_type: String,
+    /// Before 4.5 only.
     #[serde(rename = "Faction")]
     pub faction: String,
     #[serde(rename = "Victim")]
     pub victim: Option<String>,
+    /// Before 4.5 only.
     #[serde(rename = "Fine")]
     pub fine: Option<i64>,
+    /// Before 4.5 only.
     #[serde(rename = "Bounty")]
     pub bounty: Option<i64>,
+    /// Since 4.5.
+    #[serde(rename = "Jurisdictions", deserialize_with = "null_as_default")]
+    pub jurisdictions: Vec<CrimeJurisdiction>,
+}
+
+impl CommitCrime {
+    /// The factions the crime is recorded with: the `Faction`-type jurisdictions of a 4.5 line, else the old `Faction`
+    /// (also when a line lists jurisdictions but no faction among them). Powers are left out: they aren't factions of
+    /// the BGS.
+    pub fn factions(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = Vec::new();
+        for j in self.jurisdictions.iter().filter(|j| j.is_faction()) {
+            if !out.contains(&j.name.as_str()) {
+                out.push(&j.name);
+            }
+        }
+        if out.is_empty() && !self.faction.is_empty() {
+            out.push(&self.faction);
+        }
+        out
+    }
+}
+
+/// One authority in a 4.5 crime event's `Jurisdictions`: a minor faction (`Type` "Faction") or a Power (`Type`
+/// "Power"). Each event fills its own amounts: `CommitCrime` its `Bounty`, `CrimeBountyPayoff` its `Bounty`, `Fine` and
+/// `CrimeTier`, `CrimeConfirm` its `ConfirmedBounty` and `ConfirmedFine`. Ids, `Confirmed` and `Hostile` aren't read, so
+/// a type the beta schema got wrong there can't lose the event.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct CrimeJurisdiction {
+    #[serde(rename = "Type")]
+    pub kind: String,
+    #[serde(rename = "Name")]
+    pub name: String,
+    #[serde(rename = "Bounty")]
+    pub bounty: Option<i64>,
+    #[serde(rename = "Fine")]
+    pub fine: Option<i64>,
+    #[serde(rename = "ConfirmedBounty")]
+    pub confirmed_bounty: Option<i64>,
+    #[serde(rename = "ConfirmedFine")]
+    pub confirmed_fine: Option<i64>,
+    #[serde(rename = "CrimeTier")]
+    pub crime_tier: Option<i64>,
+}
+
+impl CrimeJurisdiction {
+    /// A minor faction, not a Power.
+    pub fn is_faction(&self) -> bool {
+        self.kind.eq_ignore_ascii_case("Faction") && !self.name.trim().is_empty()
+    }
+}
+
+/// `CrimeBountyPayoff` (game 4.5): bounties and fines paid off, per jurisdiction.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct CrimeBountyPayoff {
+    /// "All debt of the tier across jurisdictions" rather than the local debt only; the beta schema types it as a
+    /// number, so it's kept as written.
+    #[serde(rename = "WasGlobalPayoff")]
+    pub was_global_payoff: serde_json::Value,
+    #[serde(rename = "Jurisdictions", deserialize_with = "null_as_default")]
+    pub jurisdictions: Vec<CrimeJurisdiction>,
+}
+
+impl CrimeBountyPayoff {
+    /// Credits paid: every jurisdiction's bounty and fine.
+    pub fn total(&self) -> i64 {
+        self.jurisdictions.iter().map(|j| j.bounty.unwrap_or(0).max(0) + j.fine.unwrap_or(0).max(0)).sum()
+    }
+}
+
+/// `CrimeConfirm` (game 4.5): a crime the authorities have confirmed, with the bounty and fine it now carries, per
+/// jurisdiction. A debt, not a payment.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct CrimeConfirm {
+    #[serde(rename = "Jurisdictions", deserialize_with = "null_as_default")]
+    pub jurisdictions: Vec<CrimeJurisdiction>,
+}
+
+impl CrimeConfirm {
+    /// Bounty and fine confirmed, in all.
+    pub fn total(&self) -> i64 {
+        self.jurisdictions.iter().map(|j| j.confirmed_bounty.unwrap_or(0).max(0) + j.confirmed_fine.unwrap_or(0).max(0)).sum()
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -3225,6 +3326,8 @@ journal_events! {
     CapShipBond => KillBond,
     RedeemVoucher => RedeemVoucher,
     CommitCrime => CommitCrime,
+    CrimeBountyPayoff => CrimeBountyPayoff,
+    CrimeConfirm => CrimeConfirm,
     ShipTargeted => ShipTargeted,
     // fleet carriers
     CarrierStats => CarrierStats,

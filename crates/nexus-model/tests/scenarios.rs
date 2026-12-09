@@ -1263,6 +1263,38 @@ fn redeemed_vouchers_count_for_the_bgs_and_the_ledger() {
     assert_eq!(earned(LedgerCategory::Exploration), Some(25_000));
 }
 
+/// Law & Disorder (game 4.5): a payment of bounties and fines is `CrimeBountyPayoff` (shape from the beta schema). It
+/// reaches the ledger once even if the game also writes the old `PayFines`/`PayBounties` beside it, in either order;
+/// `CrimeConfirm` is a debt, not a payment, and moves no money.
+#[test]
+fn crime_payoff_reaches_the_ledger_once() {
+    use nexus_journal::Timestamp;
+    use nexus_model::history::LedgerCategory;
+    let payoff = |t: &str| {
+        format!(
+            r#"{{ "timestamp":"{t}", "event":"CrimeBountyPayoff", "WasGlobalPayoff":0, "Jurisdictions":[ {{ "Type":"Faction", "Name":"Alpha Jet Group", "FactionID":3932277478106, "CrimeTier":1, "Bounty":1000, "Fine":250 }}, {{ "Type":"Power", "Name":"Felicia Winters", "PowerID":200070, "CrimeTier":0, "Bounty":0, "Fine":100 }} ] }}"#
+        )
+    };
+    let paid = |lines: &[&str]| {
+        let mut m = Model::default();
+        feed(&mut m, LOGIN);
+        feed(&mut m, lines);
+        let gs = m.active().expect("commander");
+        gs.history.totals_since(Timestamp::ZERO).into_iter().find(|(c, _, _)| *c == LedgerCategory::Fines).map(|(_, _, spent)| spent)
+    };
+    let confirm = r#"{ "timestamp":"2026-10-01T10:20:00Z", "event":"CrimeConfirm", "Jurisdictions":[ { "Type":"Faction", "Name":"Alpha Jet Group", "FactionID":3932277478106, "ConfirmedBounty":1000, "ConfirmedFine":250 } ] }"#;
+    let p = payoff("2026-10-01T10:30:00Z");
+    assert_eq!(paid(&[confirm, &p]), Some(-1_350), "the payoff alone");
+    let fines = r#"{ "timestamp":"2026-10-01T10:30:01Z", "event":"PayFines", "Amount":1350, "AllFines":true }"#;
+    assert_eq!(paid(&[&p, fines]), Some(-1_350), "payoff, then PayFines: once");
+    let fines_first = r#"{ "timestamp":"2026-10-01T10:29:59Z", "event":"PayFines", "Amount":1350, "AllFines":true }"#;
+    assert_eq!(paid(&[fines_first, &p]), Some(-1_350), "PayFines, then payoff: once");
+    // Before 4.5: PayFines and PayBounties together are two payments.
+    let bounties = r#"{ "timestamp":"2026-10-01T10:30:01Z", "event":"PayBounties", "Amount":5000, "Faction":"Alpha Jet Group" }"#;
+    assert_eq!(paid(&[fines_first, bounties]), Some(-6_350));
+    assert_eq!(paid(&[confirm]), None, "a confirmed crime pays nothing");
+}
+
 /// A sale of cartographic data counts for the station's faction in either form the journal writes it. Journals from
 /// older versions of the game name the station's faction as a plain string when you dock, and the sale is a
 /// `SellExplorationData`; newer ones give the faction with its state, and the sale is a `MultiSellExplorationData`.

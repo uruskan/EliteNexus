@@ -142,10 +142,15 @@ impl Bgs {
         }
     }
 
+    /// One crime counted against each faction it is recorded with. Before game 4.5 that's the one `Faction` the line
+    /// names (for a murder, the victim's faction; otherwise the faction whose law was broken). Since 4.5 it's each
+    /// faction in `Jurisdictions`; Powers aren't BGS factions and are left out. `CrimeConfirm`, which confirms a crime
+    /// already written as `CommitCrime`, isn't counted again.
     pub fn on_crime(&mut self, c: &ev::CommitCrime, ts: Timestamp, here: &Here) {
         let kind = if c.crime_type.to_ascii_lowercase().contains("murder") { BgsKind::Murder } else { BgsKind::Crime };
-        // Murders hurt the victim's faction; other crimes the faction whose law was broken.
-        self.push(ts, here.system_address, here.system, &c.faction, kind, 1);
+        for faction in c.factions() {
+            self.push(ts, here.system_address, here.system, faction, kind, 1);
+        }
     }
 
     pub fn on_merits(&mut self, m: &ev::PowerplayMerits, ts: Timestamp, here: &Here) {
@@ -247,6 +252,34 @@ mod tests {
         b.on_mission_completed(&c, Timestamp(10), |_| "Sys".into());
         let s = b.summary(Timestamp::ZERO);
         assert_eq!(s[0].factions[0].influence_plus(), 3);
+    }
+
+    fn crime(line: &str) -> ev::CommitCrime {
+        serde_json::from_str(line).expect("CommitCrime parses")
+    }
+
+    #[test]
+    fn crimes_count_in_either_shape() {
+        let mut b = Bgs::default();
+        let here = Here { system: "Beta", system_address: 2, station_faction: None };
+        // Before game 4.5: one Faction, with its Bounty.
+        let old = crime(r#"{ "timestamp":"2026-11-01T10:00:00Z", "event":"CommitCrime", "CrimeType":"murder", "Faction":"Beta Pirates", "Victim":"Bob", "Bounty":12000 }"#);
+        // Since 4.5 (beta schema): Jurisdictions, a faction and a Power, no Faction key.
+        let new = crime(
+            r#"{ "timestamp":"2026-12-09T10:00:00Z", "event":"CommitCrime", "CrimeType":"assault", "Victim":"Bob", "Jurisdictions":[ { "Type":"Faction", "Name":"Beta Pirates", "FactionID":3932277478106, "Bounty":400, "Confirmed":false, "Hostile":false }, { "Type":"Power", "Name":"Felicia Winters", "PowerID":200070, "Bounty":0, "Confirmed":false, "Hostile":true } ] }"#,
+        );
+        // A null list, as the schema allows: the event still parses and counts nothing.
+        let empty = crime(r#"{ "timestamp":"2026-12-09T10:01:00Z", "event":"CommitCrime", "CrimeType":"fireInNoFireZone", "Jurisdictions":null }"#);
+        b.on_crime(&old, Timestamp(10), &here);
+        b.on_crime(&new, Timestamp(20), &here);
+        b.on_crime(&empty, Timestamp(30), &here);
+        let s = b.summary(Timestamp::ZERO);
+        assert_eq!(s.len(), 1);
+        let factions: Vec<_> = s[0].factions.iter().map(|f| (f.faction.as_str(), f.kinds.clone())).collect();
+        assert_eq!(factions, [("Beta Pirates", vec![(BgsKind::Murder, 1, 1), (BgsKind::Crime, 1, 1)])], "the Power isn't a faction");
+        // Jurisdictions with no faction among them still count for the old Faction when the line has one.
+        let mixed = crime(r#"{ "timestamp":"2026-12-09T10:02:00Z", "event":"CommitCrime", "CrimeType":"assault", "Faction":"Beta Pirates", "Jurisdictions":[ { "Type":"Power", "Name":"Felicia Winters", "Bounty":0 } ] }"#);
+        assert_eq!(mixed.factions(), ["Beta Pirates"]);
     }
 
     #[test]
