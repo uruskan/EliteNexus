@@ -518,17 +518,37 @@ impl Settings {
             .ok()
             .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
             .and_then(|v| v.get("ui_scale")?.as_f64())
-            .map_or(1.0, |s| s as f32)
+            .map_or(1.0, |s| within(s as f32, &UI_SCALE_RANGE, 1.0))
     }
 
+    /// Writes settings.json through a temporary file flushed to disk, so a crash or power cut leaves the old file or
+    /// the new one, never an empty one. Nothing is written when the settings are as this run last wrote them there
+    /// (eframe saves every 30 seconds, changed or not).
     pub fn save(&self, dir: &Path) {
-        let saved = serde_json::to_string_pretty(self).map_err(std::io::Error::other).and_then(|s| {
-            let tmp = dir.join("settings.json.tmp");
-            write_private(&tmp, s.as_bytes())?;
-            std::fs::rename(&tmp, dir.join("settings.json"))
-        });
-        if let Err(e) = saved {
-            tracing::warn!("settings.json not saved: {e}");
+        use std::hash::{Hash, Hasher};
+        // Per folder: the app writes one, tests many at once.
+        static LAST: std::sync::Mutex<Vec<(std::path::PathBuf, u64)>> = std::sync::Mutex::new(Vec::new());
+        let text = match serde_json::to_string_pretty(self) {
+            Ok(t) => t,
+            Err(e) => {
+                tracing::warn!("settings.json not saved: {e}");
+                return;
+            }
+        };
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        text.hash(&mut h);
+        let hash = h.finish();
+        let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
+        if last.iter().any(|(d, h)| d == dir && *h == hash) {
+            return;
+        }
+        let tmp = dir.join("settings.json.tmp");
+        match write_private(&tmp, text.as_bytes()).and_then(|()| std::fs::rename(&tmp, dir.join("settings.json"))) {
+            Ok(()) => {
+                last.retain(|(d, _)| d != dir);
+                last.push((dir.to_path_buf(), hash));
+            }
+            Err(e) => tracing::warn!("settings.json not saved: {e}"),
         }
     }
 }
@@ -548,7 +568,9 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         use std::os::unix::fs::PermissionsExt;
         file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
     }
-    file.write_all(bytes)
+    file.write_all(bytes)?;
+    // On disk before the rename that follows: otherwise the rename can land first, and a crash leaves an empty file.
+    file.sync_all()
 }
 
 /// Valid JSON with some settings of the wrong type: each setting that still reads is kept, also one level into the
@@ -938,6 +960,22 @@ mod tests {
             assert!(problem.is_none());
             assert_eq!(back.sidebar, choice);
         }
+    }
+
+    /// Settings as last written aren't written again (eframe saves every 30 seconds); a change is.
+    #[test]
+    fn unchanged_settings_are_not_written_again() {
+        let d = Dir::new("unchanged");
+        let file = d.0.join("settings.json");
+        let mut s = Settings::default();
+        s.save(&d.0);
+        std::fs::write(&file, "kept").expect("write");
+        s.save(&d.0);
+        assert_eq!(std::fs::read_to_string(&file).ok().as_deref(), Some("kept"));
+        s.toast_seconds = 12.0;
+        s.save(&d.0);
+        assert_eq!(Settings::load(&d.0).0.toast_seconds, 12.0);
+        assert!(!d.0.join("settings.json.tmp").exists());
     }
 
     /// The Frontier Forums case: a network folder typed in by hand with single backslashes, which JSON can't read.

@@ -1060,9 +1060,10 @@ impl NexusApp {
         }
     }
 
-    /// Writes settings.json, unless it couldn't be read at start (then the file stays as the commander left it).
+    /// Writes settings.json, unless it couldn't be read at start (then the file stays as the commander left it), or in
+    /// a screenshot run (it may run beside the commander's own copy, and what the shot set up isn't theirs).
     fn save_settings(&self) {
-        if !self.settings_read_only {
+        if !self.settings_read_only && self.shot.is_none() {
             self.settings.save(&self.data_dir);
         }
     }
