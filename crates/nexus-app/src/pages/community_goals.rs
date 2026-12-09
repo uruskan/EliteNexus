@@ -456,7 +456,7 @@ fn one_goal(ui: &mut Ui, ctx: &Ctx, g: &Goal, waiting: &[&Goal], db: Option<&Gal
                 unknown_panel(ui, g);
             }
         });
-        c.add(|ui| pit_wall(ui, ctx, g, asks.as_ref(), held, look, waiting, last_hours));
+        c.add(|ui| pit_wall(ui, ctx, g, asks.as_ref(), held, look, waiting, last_hours, act));
     });
 }
 
@@ -989,7 +989,7 @@ fn unknown_panel(ui: &mut Ui, g: &Goal) {
 
 /// The pit wall: what could cost the load, or what's next, from measured data only; and what the page can't see.
 #[allow(clippy::too_many_arguments)]
-fn pit_wall(ui: &mut Ui, ctx: &Ctx, g: &Goal, asks: Option<&Asks>, held: i64, look: Option<&Look>, waiting: &[&Goal], last_hours: bool) {
+fn pit_wall(ui: &mut Ui, ctx: &Ctx, g: &Goal, asks: Option<&Asks>, held: i64, look: Option<&Look>, waiting: &[&Goal], last_hours: bool, act: &mut Option<CgAction>) {
     let gs = ctx.gs;
     let now = ctx.now;
     let title = match (g.stage(now), asks) {
@@ -1058,7 +1058,8 @@ fn pit_wall(ui: &mut Ui, ctx: &Ctx, g: &Goal, asks: Option<&Asks>, held: i64, lo
         widgets::card_bottom(ui, |ui| {
             if let Some(w) = also.first() {
                 let bonus = w.last().and_then(|r| r.bonus).unwrap_or(0);
-                widgets::kv_line(ui, "Also waiting", role::BODY.text(format!("{} at {}", widgets::short_credits(bonus), if w.station.is_empty() { &w.system } else { &w.station })));
+                widgets::kv_line(ui, "Also no reward line", role::BODY.text(format!("{} at {}", widgets::short_credits(bonus), if w.station.is_empty() { &w.system } else { &w.station })));
+                i_have_it(ui, w, true, act);
                 ui.add_space(space::S8);
             }
             widgets::explain(ui, "cg-cannot-see", "What this page cannot see", CANNOT_SEE);

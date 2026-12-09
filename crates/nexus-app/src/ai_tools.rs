@@ -2523,7 +2523,7 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "community_goals",
         title: "Your community goals",
-        description: "The commander's community goals from the journal: time left, what they carry that counts, contribution, band, tier, reward, round trips, rewards to collect.",
+        description: "The commander's community goals from the journal: time left, what they carry that counts, contribution, band, tier, reward, round trips, ended goals with no reward line yet.",
         params: || schema(json!({}), &[]),
         working: "Checking your community goals…",
         noun: "your community goals",
