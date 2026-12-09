@@ -16,7 +16,7 @@ use crate::eddn::{self, EddnBuilder, EddnMessage, EddnOptions, Schema};
 use crate::edastro::{self, EdastroItem};
 use crate::edsm::{self, EdsmItem, EdsmOutcome};
 use crate::inara::{self, InaraEvent, InaraItem, InaraMapper, InaraOutcome};
-use crate::json::{Obj, form_urlencode, gzip, parse_object};
+use crate::json::{Obj, form_urlencode, get_u64, gzip, parse_object};
 use crate::owner::{Bindings, KeyService, KnownCommander, OwnerHow, Resolution, ServiceName, merge, same_name};
 use crate::queue::DiskQueue;
 use crate::session::Session;
@@ -987,10 +987,21 @@ impl Processor {
         for raw in events {
             let Some(ev) = parse_object(&raw.line) else { continue };
             session.apply(&raw.name, &ev);
+            // Another game session starts (perhaps another commander's, whose LoadGame isn't written yet): the state
+            // gathered so far is the session before's, never this one's.
+            if matches!(&*raw.name, "Commander" | "NewCommander") || (&*raw.name == "Fileheader" && get_u64(&ev, "part").unwrap_or(1) <= 1) {
+                out.clear();
+            }
             out.extend(mapper.on_event(&raw.name, &ev, &session, ctx).into_iter().filter(|e| inara::is_state(&e.name)));
         }
         // The same rules as live syncing: Live galaxy only, no beta, not as someone's crew.
         if session.is_beta(ctx) || !session.is_live_galaxy(ctx) || session.blocked(None).is_some() {
+            return;
+        }
+        // The events go as the commander playing now (`queue_inara`): the snapshot's must be that one's, else nothing goes.
+        let fid_differs = |a: Option<&str>, b: Option<&str>| matches!((a, b), (Some(a), Some(b)) if !a.is_empty() && !b.is_empty() && a != b);
+        if session.cmdr(ctx) != self.session.cmdr(ctx) || fid_differs(session.fid(ctx), self.session.fid(ctx)) {
+            tracing::info!("uplink: the Inara profile sync is another commander's session than the one playing: not sent");
             return;
         }
         if let Some(c) = session.cmdr(ctx) {

@@ -675,6 +675,30 @@ fn inara_profile_sync_never_hands_the_key_to_the_last_player() {
     }
 }
 
+/// The profile sync starts at the last `LoadGame`: Jameson's. Alt Account's game has since written its `Fileheader`
+/// and `Commander` but not its `LoadGame` yet, so the app's commander is Alt Account, whose key it is. Nothing of
+/// Jameson's session (his credits, ship, location) goes to Alt Account's profile.
+#[test]
+fn inara_profile_sync_sends_nothing_of_the_session_before() {
+    let h = Harness::new(inara_cfg(), inara_naming("Alt Account"));
+    h.two_commanders();
+    let now = Timestamp::now();
+    let alt_commander = r#""event":"Commander", "FID":"F2", "Name":"Alt Account""#;
+    let events: Vec<RawEvent> = [FILEHEADER, LOADGAME, FSDJUMP, FILEHEADER, alt_commander].iter().map(|b| live_event(b, now).raw).collect();
+    let mut tracker = ContextTracker::new();
+    for e in &events {
+        tracker.apply(e);
+    }
+    let ctx = UploadContext { cmdr: "Alt Account".into(), fid: "F2".into(), ..tracker.context().clone() };
+    h.uplink().sync_inara_profile(events, &ctx);
+    h.uplink().flush();
+    wait_status(&h, |s| owner_of(s) == Some(("Alt Account".into(), Some(OwnerHow::Name))));
+    h.settle();
+    assert!(inara_uploads(&h.transport.requests()).is_empty(), "nothing of Jameson's: {:?}", inara_posts(&h.transport.requests()));
+    let bodies: Vec<String> = h.transport.requests().iter().map(|r| r.body_text()).collect();
+    assert!(bodies.iter().all(|b| !b.contains("Synuefe")), "{bodies:?}");
+}
+
 /// Inara names a commander the journals don't hold (or none): nothing is sent until the user chooses.
 #[test]
 fn inara_naming_nobody_waits_for_a_choice() {
