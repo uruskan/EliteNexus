@@ -417,6 +417,15 @@ pub(crate) fn memory() -> Connection {
     conn
 }
 
+/// [`memory`] before the price index is built (a database from before 0.9, during the build or after a failed one).
+#[cfg(test)]
+pub(crate) fn memory_without_price_index() -> Connection {
+    let conn = Connection::open_in_memory().expect("open");
+    conn.execute_batch(TABLES).expect("schema");
+    conn.execute_batch(crate::deals::ANOMALY_INDEXES).expect("indexes");
+    conn
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

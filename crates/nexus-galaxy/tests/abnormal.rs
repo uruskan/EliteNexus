@@ -134,3 +134,26 @@ fn abnormal_prices_find_carrier_orders_and_far_off_station_prices() {
     let strict = db.price_deals(&DealQuery { min_ratio: 5.0, ..q }).expect("scan");
     assert_eq!(strict.len(), 1, "only the 100× carrier order is at least 5×");
 }
+
+/// An absurd price from EDDN (anyone can send one) times the hold never overflows: the deal's values stop at the
+/// largest number instead of wrapping round to a negative one, in either search path.
+#[test]
+fn an_absurd_price_never_overflows() {
+    let t = TempDb::new("absurd");
+    let db = t.db();
+    let c = 3_700_000_003u64;
+    db.ingest_many(vec![
+        system(1001, "Alpha", [0.0, 0.0, 0.0]),
+        station(11, "Alpha Port", 1001, "Alpha", "Coriolis"),
+        station(c, "Z9Z-99Z", 1001, "Alpha", "FleetCarrier"),
+        priced(11, "Alpha", "Alpha Port", "Coriolis", &[("gold", 48_000, 52_000, 50_000, 100, 1000)], 30),
+        priced(c, "Alpha", "Z9Z-99Z", "FleetCarrier", &[("gold", 0, i64::MAX / 4, 0, 0, 1_000_000)], 30),
+    ]);
+    db.flush().expect("flush");
+    let q = DealQuery { mode: TradeMode::SellToStation, origin: Some([0.0; 3]), min_ratio: 2.0, max_age_hours: Some(72.0), cargo_capacity: 790, limit: 50, ..Default::default() };
+    for by_market in [true, false] {
+        let deals = db.price_deals_path(&DealQuery { max_distance_ly: Some(50.0), ..q.clone() }, by_market).expect("deals");
+        let absurd = deals.iter().find(|d| d.station == "Z9Z-99Z").expect("the carrier's order");
+        assert_eq!((absurd.extra_value, absurd.trade_value), (i64::MAX, i64::MAX), "by market: {by_market}");
+    }
+}
