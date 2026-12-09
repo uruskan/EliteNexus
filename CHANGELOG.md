@@ -14,6 +14,118 @@ the summary it opens with (the lines before its first group), with a link to the
   keeps a regular window so VR window pickers (such as WayVR) can mirror it, and `--no-layer-shell` switches
   layer-shell off. GNOME still needs XWayland for the overlay. Tried on KDE Plasma so far; with more than one screen, the desktop picks the screen.
 
+### Fixed
+
+A code audit of everything since 0.8.2, before the test in the game. Found by reading and by test runs; not yet
+tried in the game.
+
+- **Starting and reading journals.** Elite Nexus started in the first minute after Windows booted no longer loses
+  every live journal update for the rest of the run.
+- A hand-edited banner time or text size in settings.json can no longer stop Elite Nexus from starting.
+- A journal with a damaged byte in it no longer has its whole session replayed as new at the start (twice the
+  ledger, jumps and alerts). The first journal in a new folder is read from its first line, and a journal saved with
+  a byte order mark reads too.
+- Selling a long trip's exploration data no longer freezes the window, and loading the journals at the start is
+  faster for explorers.
+- settings.json is flushed to disk before it replaces the old one, so a crash or power cut can't leave it empty;
+  it's written only when something changed.
+- After a graphics card reset, Elite Nexus restarts with the same options (a test run stays a test run) and doesn't
+  show the support card again.
+- A search, update check, download, folder picker or faction lookup whose background job fails says so and can be
+  tried again, instead of spinning for good; Ask answers with an error instead of "Thinking…" for ever.
+- The welcome sheet's "Share my station data" and "Receive the live market feed" take effect at once, not at the
+  next start.
+- **Uploads.** Reloading the journals or choosing another journal folder no longer sends the new folder's first
+  events to EDDN, EDSM or Inara as the commander played before.
+- Inara: a second commander's profile no longer gets the first commander's engineers, ship or ranks, and the profile
+  sync no longer sends another commander's last session.
+- Accounts & sync says that a beta build's EDDN messages, and Test mode's, go to EDDN's test schemas, which other
+  tools ignore; EDSM's and Inara's tag says "Waiting for you" while you need to choose whose key it is.
+- "EDDN quiet" no longer flashes (with its alert and voice) after the PC wakes from sleep or the network changes.
+- The upload queues survive a damaged line and a file another program holds, without losing or repeating uploads.
+- **Updates.** Updating by click now also installs LICENSE-ADDITIONAL-TERMS.md and NAME-POLICY.md, and Cancel stops
+  a download that has stalled.
+- With an update out, the full sidebar names the new version beside yours, so Settings no longer drops off the list.
+  In a narrow window Settings › About puts the update buttons under the explanation; after a failed update About
+  says "Try again" like the banner, and the warning stays until you try again or open the release page.
+- **BGS & Powerplay › Faction.** Conflicts and Go first no longer list conflicts that have ended (reported by
+  Falcon911, GitHub discussion #29): a conflict from an old report is shown only while it can still be running, by
+  the report's age and the days it showed as fought. A faction in hundreds of systems showed every war seen in the
+  last weeks as running now.
+- Systems known only from an imported factions dump no longer show the faction at 0 % (no false "about to retreat"
+  or "reported 20,000 days ago"); the page says how many systems are known only by name. Stop following stops
+  following its rivals too.
+- No danger banner while the database opens; unknown distances show "—"; days kept can pass 30; "Counting from"
+  names the time zone; a faction search says why it found nothing when no database is open.
+- **Overlay and voice.** The overlay's "Next jump" no longer stays on an old target after you clear the route, log
+  in again or ride a carrier's jump; "Jumping to" ends when you drop out, dock, land or near a body even if the jump
+  never happened.
+- VR's panel keeps what the side capsule shows over the game (the other carrier's countdown, a carrier beside
+  sampling) and an approach card's pinned order; the planets worth mapping and the Rhino's hold fit too.
+- A long alert puts where to go on a line of its own ("Hand in at Tarn's Port", the goal a reward is for) instead of
+  cutting it off; a long pinned commodity no longer pushes the island off its window.
+- The Sampling card on another body no longer measures from the first body's samples; the island doesn't open for
+  things already going on when Elite Nexus starts; alerts held behind station menus for minutes are dropped; "on
+  your clipboard" shows only when that system was really copied.
+- The route no longer says "Neutron star" and "Neutron next" side by side; the compass's count shows its seconds
+  once; a passenger's arrival time says what it is; text cut short no longer leaves a space before "…".
+- Voice: lines that waited more than half a minute are skipped (critical ones never are), switching voice off stops
+  speech at once, a speech engine that failed at the start is tried again, and repeated alerts aren't spoken again.
+  Bodies announced earlier aren't announced again after a restart when High-value body is below 1 M Cr.
+- Linux (Wayland): a monitor going away no longer freezes Elite Nexus or switches the overlay off; the overlay comes
+  back by itself. Copy next system recovers after a clipboard error.
+- **Surface compass.** Stopping on the ground (landed, SRV parked, on foot) no longer says "No position", so "You
+  are there" completes; the glide's aim stays within 15° to 60° and says when the place lies outside them; "-12,43"
+  is refused as a decimal comma rather than read as two numbers. Navigation › Surface follows the commander in the
+  game; Share the plan as text keeps each place on one line.
+- **Community goals.** Round trips are timed within one session; two goals at one station each get their own
+  hand-ins; a goal that ended below its first tier says there's nothing to collect instead of waiting for a reward;
+  a goal with no known end stops running six weeks on; a voucher warning crossed while the history loaded still
+  sounds live.
+- "Nearest full hold" is the nearest to the goal, as its table measures; pinning goods when 24 pins are already set
+  says there's no room.
+- **Market.** Price alerts: "Measure it against" no longer shows the previous commodity's or side's prices while the
+  new ones load, so a click can't set an alert at the wrong price.
+- Find commodity: a picked market's card is read again when you search again, after a jump or when you pick it
+  again; a sort by Commodity from Rare Goods no longer carries over to single commodities; on Every rare good the
+  filters that don't apply are greyed out, with the reason in their tooltips.
+- Abnormal prices scans again after a jump or a ship swap, so its distances and ranking are from where you are and
+  for the hold you fly. Find routes and Find hotspots show "Finding…" while they search instead of starting another
+  scan with each click.
+- With 24 pins, a pin says there's no room and that you can unpin one, instead of doing nothing.
+- Market › Station: a list of markets that can't be read says so instead of spinning, and a fleet carrier you're
+  docked at is listed once.
+- Shopping trip and Run planner: Follow counts the first stop as a stop, with the jumps to each stop estimated from
+  your jump range; goods that don't fit in a pasted list stay in the field and are named. Fleet › Where to buy no
+  longer offers an unrelated station as a second stop when the first sells everything.
+- **Exploration, Exobiology and Navigation.** The sampling radar no longer slows the app after you take off and fly
+  round a planet with a sample in progress.
+- Exploration no longer opens a body from the previous system after a jump, no longer counts the first-logged bonus
+  in populated systems, counts explored systems as History does, and keeps a busy system's fleet carriers in a short
+  list that scrolls.
+- The fleet carrier planner plans with the space your carrier uses (services, cargo and packs) and the tritium in
+  its tank. Routes sent to Navigation from the galaxy map, Fleet carrier, Community goals or a tour open on the
+  Routes tab.
+- Bonus hunt says when it couldn't check which planets are in populated systems. The galaxy map has no lighter strip
+  above and below the galaxy.
+- **Fleet, Engineering, Mining and the rest.** Fleet carrier › Cargo: a count you set right after "Start from empty"
+  now shows; Covered for says "In debt" below zero and "< 1 week" under a week.
+- Mining's rate an hour shows "—" for a session's first five minutes, instead of thousands of tonnes an hour; Guide
+  on your ship's mark guides back to the ship.
+- Plan a loadout keeps your plan when Plan changes can't read the ship, says "No figures" instead of "Too heavy"
+  without thrusters, shows a big hull's scroll bar and whole bulkhead names, puts "near limit" or "over" beside a
+  yellow or red power meter, and drops the previous commander's ship picks.
+- Engineering: Still to find lists each material once and says when part of it is over what you can hold; engineer,
+  material and suit recipe names are no longer cut while the next column has room. Where to get counts the places it
+  actually found.
+- HUD colours and Glare keep changes another tool made to the graphics override since the page opened; HUD colours
+  warns when a theme turns hostile contacts green.
+- Logbook › Every event stays quick with years of journals. Statistics books a balance change on the day it
+  happened, not today.
+- The sidebar fits more pages in a short window and shows an arrow when more are below. Icon buttons show their
+  tooltip when disabled.
+- Smaller wording, plural and number fixes across the pages.
+
 ## [0.9.0-beta.7] - 2026-12-09
 
 ### Added
