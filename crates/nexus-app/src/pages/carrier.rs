@@ -519,9 +519,23 @@ fn covered_for(kind: CarrierKind, c: &Carrier) -> Option<(String, String)> {
         ));
         "≥"
     };
+    if balance < 0 {
+        tip = tip.replacen(&format!("pays the upkeep for {weeks:.1} weeks"), "is below zero: the carrier is in debt and the balance covers no upkeep", 1);
+    }
+    Some((covered_label(sign, weeks, balance), tip))
+}
+
+/// The Covered for figure: "In debt" below a zero balance, "< 1 week" under a week, else whole weeks after `sign`.
+fn covered_label(sign: &str, weeks: f64, balance: i64) -> String {
+    if balance < 0 {
+        return "In debt".into();
+    }
+    if weeks < 1.0 {
+        return "< 1 week".into();
+    }
     let whole = weeks.floor() as i64;
     let unit = if whole == 1 { "week" } else { "weeks" };
-    Some((format!("{sign} {} {unit}", group_digits(whole)), tip))
+    format!("{sign} {} {unit}", group_digits(whole))
 }
 
 /// The carrier's money: its balance, what's free to spend and what's held back, how long the balance covers the
@@ -1012,4 +1026,17 @@ fn history_panel(ui: &mut Ui, kind: CarrierKind, c: &Carrier, now: Timestamp) {
             widgets::footnote(ui, "Jumps seen in your journal: ones you scheduled or rode along, and moves the game reported.");
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::covered_label;
+
+    #[test]
+    fn covered_for_says_debt_and_under_a_week() {
+        assert_eq!(covered_label("≈", 0.0, -5_000_000), "In debt");
+        assert_eq!(covered_label("≈", 0.4, 2_000_000), "< 1 week");
+        assert_eq!(covered_label("≈", 1.5, 9_000_000), "≈ 1 week");
+        assert_eq!(covered_label("≥", 96.2, 900_000_000), "≥ 96 weeks");
+    }
 }
