@@ -2474,13 +2474,14 @@ impl NexusApp {
             drop(model);
             match res {
                 pages::welcome::WelcomeResult::Open => {}
+                // The sheet's switches (sharing, the live feed, voice) take effect now, not at the next start.
                 pages::welcome::WelcomeResult::Done => {
                     self.settings.welcomed = true;
-                    self.settings_dirty = Some(Instant::now());
+                    self.after_settings(&ctx, true, false, false);
                 }
                 pages::welcome::WelcomeResult::GoToAccounts => {
                     self.settings.welcomed = true;
-                    self.settings_dirty = Some(Instant::now());
+                    self.after_settings(&ctx, true, false, false);
                     self.page = Page::Accounts;
                 }
             }
