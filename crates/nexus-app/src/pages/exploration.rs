@@ -818,6 +818,8 @@ const SIDE_BY_SIDE: f32 = 1080.0;
 /// A scanned system: its cards, its bodies (with the one picked beside or above them) and its signals.
 fn system_view(ui: &mut Ui, gs: &GameState, sys: &SystemScan, st: &mut ExplorationUi, high_value: i64) {
     let here = sys.address == gs.location.system_address;
+    // The first-logged bonus never came in a populated system; a system browsed from History has no population kept.
+    let populated = here && gs.location.info.population > 0;
     if sys.bodies.values().all(|b| b.kind == BodyKind::BeltCluster) {
         // Nothing scanned: cards of zeros would only look broken.
         nothing_scanned(ui, gs, Some(sys), st);
@@ -875,7 +877,7 @@ fn system_view(ui: &mut Ui, gs: &GameState, sys: &SystemScan, st: &mut Explorati
                 let table = ui
                     .vertical(|ui| {
                         ui.set_width(tw);
-                        bodies_panel(ui, sys, &bodies, st, high_value);
+                        bodies_panel(ui, sys, &bodies, st, high_value, populated);
                     })
                     .response
                     .rect;
@@ -887,21 +889,21 @@ fn system_view(ui: &mut Ui, gs: &GameState, sys: &SystemScan, st: &mut Explorati
                     let top = ui.cursor().top();
                     let down = (ui.clip_rect().top() + space::S8 - top).min(table.bottom() - top - height).max(0.0);
                     ui.add_space(down);
-                    let card = ui.scope(|ui| body_detail(ui, sys, b, st, high_value)).response.rect;
+                    let card = ui.scope(|ui| body_detail(ui, sys, b, st, high_value, populated)).response.rect;
                     ui.data_mut(|d| d.insert_temp(key, card.height()));
                     st.reveal = false;
                 });
             });
         }
         Some(b) => {
-            let card = ui.scope(|ui| body_detail(ui, sys, b, st, high_value)).response.rect;
+            let card = ui.scope(|ui| body_detail(ui, sys, b, st, high_value, populated)).response.rect;
             if std::mem::take(&mut st.reveal) {
                 ui.scroll_to_rect(card, Some(Align::TOP));
             }
             widgets::page_gap(ui);
-            bodies_panel(ui, sys, &bodies, st, high_value);
+            bodies_panel(ui, sys, &bodies, st, high_value, populated);
         }
-        None => bodies_panel(ui, sys, &bodies, st, high_value),
+        None => bodies_panel(ui, sys, &bodies, st, high_value, populated),
     }
     signals_panel(ui, sys, here);
 }
@@ -1073,7 +1075,7 @@ fn order_card(ui: &mut Ui, st: &mut ExplorationUi, bodies: &[&Body]) {
 }
 
 /// The system's bodies in a table, with what its values mean under it.
-fn bodies_panel(ui: &mut Ui, sys: &SystemScan, bodies: &[&Body], st: &mut ExplorationUi, high_value: i64) {
+fn bodies_panel(ui: &mut Ui, sys: &SystemScan, bodies: &[&Body], st: &mut ExplorationUi, high_value: i64, populated: bool) {
     let note = match st.body_order {
         BodyOrder::SystemMap => "In system-map order, moons under their planet. Pick one to see everything known about it.",
         BodyOrder::NewestFirst => "The latest scan or mapping first, with what it was and when. Pick one to see everything known about it.",
@@ -1083,7 +1085,7 @@ fn bodies_panel(ui: &mut Ui, sys: &SystemScan, bodies: &[&Body], st: &mut Explor
             empty(ui, icon::FUNNEL, "No matching bodies", "Change or reset the filters to see more bodies.");
             return;
         }
-        body_table(ui, sys, bodies, st, high_value);
+        body_table(ui, sys, bodies, st, high_value, populated);
         ui.add_space(space::S12);
         footnote(ui, &format!("Values are estimated from your scans. Those worth at least {} (Settings › High-value body) are in bold.", short_credits(high_value)));
     });
@@ -1367,7 +1369,7 @@ const VERY_HIGH_G: f64 = 2.5;
 
 /// What's notable about a body, as tags (text, colour, tooltip): whether you can land there (green once you've walked
 /// there), a gravity to mind, its signals, and why it's worth a look.
-fn body_tags(b: &Body, sys: &SystemScan, high_value: i64) -> Vec<(String, Color32, String)> {
+fn body_tags(b: &Body, sys: &SystemScan, high_value: i64, populated: bool) -> Vec<(String, Color32, String)> {
     let interests = interesting(b, sys, high_value);
     let mut out = Vec::new();
     if b.footfall {
@@ -1384,7 +1386,7 @@ fn body_tags(b: &Body, sys: &SystemScan, high_value: i64) -> Vec<(String, Color3
         out.push((format!("{} {word}", icon::WARNING), color, tip));
     }
     if b.bio_signals > 0 {
-        let bonus = nexus_data::bio_predict::first_logged_bonus_likely(b.was_footfalled, false, None);
+        let bonus = nexus_data::bio_predict::first_logged_bonus_likely(b.was_footfalled, populated, None);
         let v = b.predicted_value(bonus);
         let text = if v > 0 { format!("{} {} ≈{}", icon::PLANT, b.bio_signals, nexus_data::names::compact_credits(v)) } else { format!("{} {}", icon::PLANT, b.bio_signals) };
         let mut tip = count(b.bio_signals as usize, "biological signal", "biological signals");
@@ -1415,12 +1417,12 @@ const INDENT: f32 = 14.0;
 
 /// The bodies, one a row: name over kind, distance, value now and once mapped, gravity, temperature and what's notable,
 /// the row as tall as its tags need. A click picks a body; a second click puts it back.
-fn body_table(ui: &mut Ui, sys: &SystemScan, bodies: &[&Body], st: &mut ExplorationUi, high_value: i64) {
+fn body_table(ui: &mut Ui, sys: &SystemScan, bodies: &[&Body], st: &mut ExplorationUi, high_value: i64, populated: bool) {
     // Newest First adds a Last scan column after the body's name, and lists moons as the rest, without the tree.
     let recent = st.body_order == BodyOrder::NewestFirst;
     let lead = if recent { 1 } else { 0 };
     let wide = ui.available_width() >= BODIES_WIDE + if recent { SCAN_W } else { 0.0 };
-    let tags: Vec<Vec<(String, Color32, String)>> = bodies.iter().map(|b| body_tags(b, sys, high_value)).collect();
+    let tags: Vec<Vec<(String, Color32, String)>> = bodies.iter().map(|b| body_tags(b, sys, high_value, populated)).collect();
     let ctx = ui.ctx().clone();
     let year = nexus_journal::Timestamp::now().to_local_string("%Y");
     let id = match (wide, recent) {
@@ -1580,7 +1582,7 @@ fn body_cell(ui: &mut Ui, sys: &SystemScan, b: &Body, under: &str, tree: bool) {
 
 /// Everything the scans say about a body: what it is and its tags, its value, its physical facts, then its signals,
 /// biology, predicted species, materials and rings.
-fn body_detail(ui: &mut Ui, sys: &SystemScan, b: &Body, st: &mut ExplorationUi, high_value: i64) {
+fn body_detail(ui: &mut Ui, sys: &SystemScan, b: &Body, st: &mut ExplorationUi, high_value: i64, populated: bool) {
     let mut close = false;
     widgets::card_with(
         ui,
@@ -1594,7 +1596,7 @@ fn body_detail(ui: &mut Ui, sys: &SystemScan, b: &Body, st: &mut ExplorationUi, 
                 widgets::copy_button(ui, &b.name).on_hover_text(format!("Copy {}", b.name));
             });
             ui.label(role::SECONDARY.text(type_label(b)));
-            let tags = body_tags(b, sys, high_value);
+            let tags = body_tags(b, sys, high_value, populated);
             if !tags.is_empty() {
                 ui.add_space(space::S8);
                 widgets::badge_wrap_tips(ui, tags.iter().map(|(t, c, tip)| (t.as_str(), *c, tip.as_str())));
@@ -1621,7 +1623,7 @@ fn body_detail(ui: &mut Ui, sys: &SystemScan, b: &Body, st: &mut ExplorationUi, 
             let predicted: Vec<&nexus_data::bio_predict::Prediction> = b.predictions.iter().filter(|p| p.likelihood >= 0.05).take(10).collect();
             if !predicted.is_empty() {
                 section(ui, "Predicted species");
-                let bonus = nexus_data::bio_predict::first_logged_bonus_likely(b.was_footfalled, false, None);
+                let bonus = nexus_data::bio_predict::first_logged_bonus_likely(b.was_footfalled, populated, None);
                 ui.scope(|ui| {
                     ui.spacing_mut().item_spacing.y = space::S4;
                     for p in predicted {
