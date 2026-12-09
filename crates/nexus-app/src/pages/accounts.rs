@@ -208,17 +208,24 @@ fn has_status(s: &ServiceStatus) -> bool {
 
 /// A service's state as its card's tag: off, paused, failing, or on (`on` names what it does when on).
 fn state_tag(ui: &mut Ui, enabled: bool, paused: bool, s: &ServiceStatus, on: &str) {
+    let (text, color) = state_words(enabled, paused, s, on);
+    badge(ui, text, color);
+}
+
+fn state_words<'a>(enabled: bool, paused: bool, s: &ServiceStatus, on: &'a str) -> (&'a str, egui::Color32) {
     let failing = s.last_error.is_some() && !s.recovered;
-    let (text, color) = if !enabled {
+    if !enabled {
         ("Off", pal::GRAY)
     } else if paused || s.paused.is_some() {
         ("Paused", pal::WARN)
     } else if failing {
         ("Error", pal::BAD)
+    } else if let Some(o) = s.owner.as_ref().filter(|o| o.cmdr.is_none()) {
+        // Nobody's key yet: nothing is sent until Inara answers or you choose, as the card says.
+        if o.asking_inara { ("Checking", pal::GRAY) } else { ("Waiting for you", pal::WARN) }
     } else {
         (on, pal::GOOD)
-    };
-    badge(ui, text, color);
+    }
 }
 
 /// What a service sends and what it never sends, as tags that wrap, each list under its label.
@@ -404,14 +411,23 @@ fn eddn(ui: &mut Ui, acc: &mut Accounts, status: &StatusView) -> bool {
             );
         }
         changed |= g.switch(&mut acc.eddn_test_mode, "Test mode", "Send to EDDN's test schemas only.");
-        if nexus_uplink::config::is_prerelease(env!("CARGO_PKG_VERSION")) {
+        // The uplink's own answer for the settings as they stand, so it follows the switch above at once.
+        if let Some(why) = crate::sync::config(acc).eddn_test_schemas() {
             g.content(|ui| {
-                widgets::footnote(ui, "This is a beta of Elite Nexus: what it shares goes to EDDN's test schemas, as with Test mode: EDDN passes it on, but other tools ignore it, so it doesn't reach Inara, Spansh or EDSM.");
+                widgets::footnote(ui, test_schemas_words(why));
             });
         }
         status_rows(g, s);
     });
     changed
+}
+
+/// Why what Elite Nexus shares goes to EDDN's test schemas, and what that means.
+fn test_schemas_words(why: nexus_uplink::TestSchemas) -> &'static str {
+    match why {
+        nexus_uplink::TestSchemas::PreRelease => "This is a beta of Elite Nexus: what it shares goes to EDDN's test schemas, whatever Test mode says. EDDN passes it on, but other tools ignore it, so it doesn't reach Inara, Spansh or EDSM.",
+        nexus_uplink::TestSchemas::TestMode => "Test mode is on: what Elite Nexus shares goes to EDDN's test schemas. EDDN passes it on, but other tools ignore it, so it doesn't reach Inara, Spansh or EDSM.",
+    }
 }
 
 fn edastro(ui: &mut Ui, acc: &mut Accounts, status: &StatusView) -> bool {
@@ -697,3 +713,25 @@ pub fn show_sample(ui: &mut Ui, st: &mut AccountsUi, tab: &str) {
     st.choose = None;
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nexus_uplink::KeyOwner;
+
+    #[test]
+    fn the_tag_waits_while_no_commander_owns_the_key() {
+        let mut s = ServiceStatus { enabled: true, ..Default::default() };
+        assert_eq!(state_words(true, false, &s, "Syncing").0, "Syncing");
+        s.owner = Some(KeyOwner { commanders: vec!["A".into(), "B".into()], ..Default::default() });
+        assert_eq!(state_words(true, false, &s, "Syncing").0, "Waiting for you", "the card says nothing is sent until you choose");
+        if let Some(o) = s.owner.as_mut() {
+            o.asking_inara = true;
+        }
+        assert_eq!(state_words(true, false, &s, "Syncing").0, "Checking");
+        if let Some(o) = s.owner.as_mut() {
+            o.cmdr = Some("A".into());
+        }
+        assert_eq!(state_words(true, false, &s, "Syncing").0, "Syncing");
+        assert_eq!(state_words(false, false, &s, "Syncing").0, "Off");
+    }
+}
