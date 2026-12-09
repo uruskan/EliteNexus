@@ -135,14 +135,21 @@ pub struct Core {
 impl Core {
     /// `drops`: Rhino launches recorded on earlier runs ([`nexus_model::mining::Mining::drops`]), and `exobio_cleared`:
     /// how far each commander cleared their unsold exobiology list, both given to the model before it reads the
-    /// journals.
+    /// journals. High-value body at its default: [`Core::start_with`]. The tests' way in.
+    #[cfg(test)]
     pub fn start(journal_dir: Option<PathBuf>, repaint: impl Fn() + Send + 'static, history_sink: Option<HistorySink>, drops: Drops, exobio_cleared: ExobioCleared) -> Core {
+        Self::start_with(journal_dir, repaint, history_sink, drops, exobio_cleared, nexus_model::exploration::HIGH_VALUE_THRESHOLD)
+    }
+
+    /// [`Core::start`] with `high_value`: Settings › Exploration › High-value body, which the history read marks bodies
+    /// by too, as the live alerts do.
+    pub fn start_with(journal_dir: Option<PathBuf>, repaint: impl Fn() + Send + 'static, history_sink: Option<HistorySink>, drops: Drops, exobio_cleared: ExobioCleared, high_value: i64) -> Core {
         let model = Arc::new(RwLock::new(Model::default()));
         let index = Arc::new(RwLock::new(JournalIndex::default()));
         let status = Arc::new(RwLock::new(CoreStatus::default()));
         let subscribers: Arc<RwLock<Vec<Sender<LiveMsg>>>> = Arc::new(RwLock::new(Vec::new()));
         let stop = Arc::new(AtomicBool::new(false));
-        let high_value = Arc::new(AtomicI64::new(nexus_model::exploration::HIGH_VALUE_THRESHOLD));
+        let high_value = Arc::new(AtomicI64::new(high_value));
         let (alert_tx, alert_rx) = crossbeam_channel::unbounded();
         {
             let (model, index, status, subscribers, stop, high_value) = (model.clone(), index.clone(), status.clone(), subscribers.clone(), stop.clone(), high_value.clone());
@@ -225,7 +232,9 @@ fn run(
     let mut local = Model::with_mining_drops(drops).with_exobio_cleared(exobio_cleared)
         .with_commander_ids(CommanderIds::from_journals(&files));
     let mut idx = JournalIndex::default();
-    let mut quiet = Alerts::disabled();
+    // Bodies heard as high value are marked against the commander's setting, as live: otherwise one announced yesterday
+    // under a lower setting is announced again.
+    let mut quiet = Alerts::disabled().with_high_value(high_value.load(Ordering::Relaxed));
     let mut resume: Option<(PathBuf, u64)> = None;
     let mut done = 0usize;
     let mut skipped = 0usize;

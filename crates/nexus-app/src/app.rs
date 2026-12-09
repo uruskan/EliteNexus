@@ -1705,7 +1705,9 @@ fn agent_tools(core: &Core, db: Option<nexus_galaxy::GalaxyDb>, rt: &tokio::runt
 /// and how far each commander cleared their unsold exobiology list.
 fn start_core(ctx: &egui::Context, journal_dir: Option<&PathBuf>, history: Option<crate::core::HistorySink>, settings: &Settings) -> Core {
     let repaint_ctx = ctx.clone();
-    Core::start(journal_dir.cloned(), move || repaint_ctx.request_repaint(), history, pages::mining::drops(&settings.mining), settings.exobio.cleared.clone())
+    // Within a quarter second, not at once: Status.json is written several times a second in flight, and each write
+    // redrew the whole window (behind the game too); writes in between come in one frame.
+    Core::start_with(journal_dir.cloned(), move || repaint_ctx.request_repaint_after(Duration::from_millis(250)), history, pages::mining::drops(&settings.mining), settings.exobio.cleared.clone(), settings.high_value_threshold)
 }
 
 #[derive(Clone, Copy)]
