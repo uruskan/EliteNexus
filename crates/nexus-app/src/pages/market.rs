@@ -1807,6 +1807,8 @@ fn commodity_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, 
     let key = (p.rare_goods.is_some(), q);
     if st.page_key.as_ref() != Some(&key) && !st.page.busy() {
         st.page_key = Some(key.clone());
+        // The picked market's card is read again with the list: Search again brings fresh prices to both.
+        st.detail_key = None;
         let db = db.clone();
         st.page.run(ui.ctx(), move || load_page(&db, key.0, &key.1).map_err(|e| e.to_string()));
     }
@@ -2030,6 +2032,10 @@ fn commodity_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, 
         PickAction::Pin(p) => st.prefs.toggle_pin(p),
         PickAction::Close => st.pick = None,
         PickAction::Open(id) => nav = Some(Nav::Station(id)),
+    }
+    if st.pick.is_none() {
+        // Picking the row again reads its market again.
+        st.detail_key = None;
     }
     nav
 }
