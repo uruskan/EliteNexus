@@ -104,7 +104,8 @@ impl View {
 /// day the faction was followed; `faction-map-small`: the map of the faction in three systems. `faction-crowd`: a
 /// faction in 178 systems a day or two after it was followed, history kept but no change known over one tick, eight
 /// conflicts close together (`faction-crowd-7d`: over seven ticks, where some changes are known; `faction-map-crowd`:
-/// its map). Returns whether `name` is one of them.
+/// its map). `faction-strip`: the 316 systems with one whose change isn't known selected, in the strip under the plot.
+/// Returns whether `name` is one of them.
 pub fn open_tab(ctx: &egui::Context, name: &str) -> bool {
     let big = Shot { kind: Some(Kind::Big), load: true, now: sample::NOW, here: "Novana", faction: Some("CHIMERA"), ticks: 1, span: Span::Look, squadron: None, scroll: 0, map: false, rivals: &[] };
     let mut view = View::default();
@@ -116,6 +117,11 @@ pub fn open_tab(ctx: &egui::Context, name: &str) -> bool {
         "faction-7d" => Shot { span: Span::Seven, ..big },
         "faction-war" => {
             view.selected = sample::sample(Kind::Big).0.systems.iter().find(|s| s.name == "Shivis").map(|s| s.id64);
+            big
+        }
+        "faction-strip" => {
+            // A system whose change isn't known, selected: its dot is in the strip under the plot.
+            view.selected = sample::sample(Kind::Big).0.systems.iter().find(|s| s.mine("CHIMERA").is_some_and(|f| f.change(1).is_none())).map(|s| s.id64);
             big
         }
         "faction-day1" => Shot { kind: Some(Kind::DayOne), ..big },
@@ -297,29 +303,38 @@ fn hero(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, cx: &Cx) {
         hero_words(&mut left, b, st, view, cx);
         let used = left.min_rect();
         let chart = if wide {
-            let r = Rect::from_min_max(Pos2::new(origin.x + left_w + space::S32, origin.y), Pos2::new(origin.x + avail, used.bottom().max(origin.y + 380.0)));
+            // As tall as the words beside it, and in a very wide window taller: a chart 1,600 wide and 380 high is a
+            // strip its dots line up in. A third of its width, up to half of what the window shows of the page.
+            let tall = chart_height(avail - left_w - space::S32, ui.clip_rect().height());
+            let r = Rect::from_min_max(Pos2::new(origin.x + left_w + space::S32, origin.y), Pos2::new(origin.x + avail, used.bottom().max(origin.y + tall)));
             ui.advance_cursor_after_rect(Rect::from_min_max(origin, r.max));
             r
         } else {
             ui.advance_cursor_after_rect(used);
             ui.add_space(space::S20);
-            ui.allocate_space(Vec2::new(avail, 340.0)).1
+            // Under the words in a narrow card: room for the plot and, on mixed days, the strip under it.
+            ui.allocate_space(Vec2::new(avail, 400.0)).1
         };
+        // Named whenever a name fits: where to go first and the conflicts (after the selected system and where you
+        // are). Named where there is room: where the pushing faction rose, and the biggest moves.
         let mut named: Vec<usize> = b.go_first.iter().map(|s| s.row).collect();
         named.extend(b.conflicts.iter().copied());
-        named.extend(cx.here);
         let pushing = b.pushes.first().map(|p| (p.faction, p.at.iter().map(|a| a.row).collect::<Vec<usize>>()));
-        if let Some((_, rows)) = &pushing {
-            named.extend(rows.iter().take(5).copied());
-        }
-        named.extend(b.rose.iter().take(2).copied());
-        named.extend(b.fell.iter().take(2).copied());
-        let marks = field::Marks { here: cx.here, selected: cx.selected, pushing, named, now: cx.now };
+        let mut more: Vec<usize> = pushing.as_ref().map(|(_, rows)| rows.iter().take(5).copied().collect()).unwrap_or_default();
+        more.extend(b.rose.iter().take(2).copied());
+        more.extend(b.fell.iter().take(2).copied());
+        let marks = field::Marks { here: cx.here, selected: cx.selected, pushing, named, more, now: cx.now };
         if let Some(i) = field::field(ui, chart, b, &marks).clicked {
             let id = b.rows[i].sys.id64;
             view.selected = if view.selected == Some(id) { None } else { Some(id) };
         }
     });
+}
+
+/// The briefing chart's least height beside the words, from its width and the height the window shows of the page:
+/// 380 pt, and for a chart wider than about 1,050 pt a third of its width, up to half the visible page.
+fn chart_height(width: f32, page: f32) -> f32 {
+    (width * 0.36).clamp(380.0, (page * 0.5).max(380.0))
 }
 
 fn hero_words(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, cx: &Cx) {
@@ -1502,6 +1517,16 @@ mod tests {
         assert_eq!((st.looked, st.looking), (100_000, 190_000), "a day later: compared with the visit before");
     }
 
+    #[test]
+    fn a_wide_window_gives_the_chart_height() {
+        // 1600x1000: the chart is about 750 wide and stays 380 high. A tester's 2500x1360: about 1,600 wide, and
+        // taller than a third of that would be a strip; never more than half of what the window shows.
+        assert_eq!(chart_height(750.0, 900.0), 380.0);
+        assert!((chart_height(1600.0, 1280.0) - 576.0).abs() < 0.5);
+        assert_eq!(chart_height(1600.0, 900.0), 450.0);
+        assert_eq!(chart_height(2400.0, 600.0), 380.0, "a low window never takes it under 380");
+    }
+
     /// The Conflicts figure counts what the Conflicts card lists, running and declared, and says how many are old.
     #[test]
     fn the_conflicts_figure_agrees_with_its_card() {
@@ -1521,7 +1546,7 @@ mod tests {
     #[test]
     fn every_screenshot_tab_has_a_sample() {
         let ctx = egui::Context::default();
-        for name in ["faction", "faction-more", "faction-table", "faction-since", "faction-7d", "faction-war", "faction-day1", "faction-small", "faction-first", "faction-map", "faction-map-war", "faction-map-day1", "faction-map-small", "faction-crowd", "faction-crowd-7d", "faction-map-crowd"] {
+        for name in ["faction", "faction-more", "faction-table", "faction-since", "faction-7d", "faction-war", "faction-day1", "faction-small", "faction-first", "faction-map", "faction-map-war", "faction-map-day1", "faction-map-small", "faction-crowd", "faction-crowd-7d", "faction-map-crowd", "faction-strip"] {
             assert!(open_tab(&ctx, name), "{name}");
         }
         assert!(!open_tab(&ctx, "merits-table"));
