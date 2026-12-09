@@ -1874,15 +1874,16 @@ fn alert_card(a: &Alert) -> Card {
     Card { moment: Moment::Alert, compact: Compact { lead: vec![Piece::Glyph(small), text(a.title.clone(), Style::Label, Tint::White)], trail: Vec::new() }, expanded: Some(Expanded { rows }) }
 }
 
-/// An alert's detail as the line under its title, and, when that's longer than the line holds (about 44 characters at
-/// the open island's width, in VR's larger text too), its last part after " · " or ": " on a line of its own, with a
-/// capital.
+/// An alert's detail as the line under its title, and, when that's longer than the line holds (about 46 characters in
+/// VR's larger text; a few more over the game), its last part after " · " or ": " on a line of its own, with a capital.
+/// Only where what stays under the title fits it: a long sentence with a colon inside isn't broken in two.
 fn alert_lines(detail: &str) -> (String, Option<String>) {
-    const FITS: usize = 44;
+    const FITS: usize = 46;
     if detail.chars().count() <= FITS {
         return (detail.to_string(), None);
     }
-    let split = detail.rfind(" · ").map(|i| (i, " · ".len())).or_else(|| detail.find(": ").map(|i| (i, ": ".len())));
+    let fits = |i: usize| detail[..i].chars().count() <= FITS;
+    let split = detail.rfind(" · ").filter(|i| fits(*i)).map(|i| (i, " · ".len())).or_else(|| detail.find(": ").filter(|i| fits(*i)).map(|i| (i, ": ".len())));
     match split {
         Some((i, sep)) => {
             let rest = &detail[i + sep..];
@@ -1918,10 +1919,11 @@ fn compass_card(v: &CompassView) -> Card {
         Lead::Warn => CallLead::Glyph(icon(glyph::WARNING, Tint::Dim, 24)),
         _ => CallLead::Glyph(glyph(24)),
     };
-    // Open, the count's dial says the seconds, so its figure ("0:10") isn't said again beside it; a passenger's arrival
-    // time ("0:41") goes under the distance with what it is, not alone at the right.
+    // Open, the count's dial says the seconds, so under a minute its figure ("0:10") isn't said again beside it (from a
+    // minute on, the dial's "200" reads better with "3:20"); a passenger's arrival time ("0:41") goes under the
+    // distance with what it is, not alone at the right.
     let (figure, why) = match (&c.lead, &c.kind, &c.figure) {
-        (Lead::Countdown { .. }, _, _) => (None, c.why.clone()),
+        (Lead::Countdown { secs, .. }, _, _) if *secs < 60 => (None, c.why.clone()),
         (_, nexus_model::compass::call::Kind::Distance, Some(f)) => (None, format!("{} · {f} at this speed", c.why)),
         _ => (c.figure.clone(), c.why.clone()),
     };
@@ -3061,8 +3063,9 @@ mod tests {
         let v = open_texts("cg-vouchers");
         assert_eq!(v, ["8.7 M Cr aboard | More than twice your rebuy of 4.3 M Cr", "Hand in at Tarn's Port"]);
         assert_eq!(open_texts("cg-reward")[1], "Defence of the Orlov Convoys");
-        // Short details stay on the line under the title.
+        // Short details stay on the line under the title; a long sentence isn't broken at a colon inside it.
         assert_eq!(open_texts("alert").len(), 1);
+        assert_eq!(alert_lines("Nothing for 14 min. The game's servers may be down for maintenance, or EDDN itself stopped: Elite Nexus can't tell which.").1, None);
         assert!(!open_texts("route").iter().any(|r| r.contains("Neutron next")), "{:?}", open_texts("route"));
         assert!(open_texts("jump").iter().any(|r| r.contains("Neutron in 3")));
         assert_eq!(open_texts("compass-drop")[0], "Hold level | ");
