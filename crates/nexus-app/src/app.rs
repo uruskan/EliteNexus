@@ -299,7 +299,8 @@ impl NexusApp {
         }
         // Test runs never check for updates; `--tab update` and its siblings show the update's states.
         let update = crate::update::Updater::new(live_run, &mut settings.updates, ov.updated_from.clone(), &data_dir, rt.handle().clone(), shot_tab.as_deref());
-        let restarted = ov.updated_from.is_some();
+        // A copy started by an update, or after the last one lost its graphics device: the same sitting, no support card.
+        let restarted = ov.updated_from.is_some() || ov.gpu_reset;
         let sidebar_shot = shot.as_ref().and(ov.tab.as_deref()).and_then(|t| {
             use crate::settings::SidebarSize as S;
             let (name, hover) = t.strip_suffix("-hover").map_or((t, false), |n| (n, true));
