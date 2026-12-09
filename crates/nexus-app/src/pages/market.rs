@@ -524,6 +524,8 @@ pub struct MarketUi {
     /// what the trip shown was planned for.
     trip_input: String,
     trip_unknown: Option<String>,
+    /// Goods typed (a pasted list) that found the list full: kept in the field, and said.
+    trip_full: Option<String>,
     trip: Slot<Result<finder::Trip, String>>,
     trip_key: Option<String>,
     trip_for: Option<String>,
@@ -637,6 +639,7 @@ impl MarketUi {
             hotspots_for: String::new(),
             trip_input: String::new(),
             trip_unknown: None,
+            trip_full: None,
             trip: Slot::default(),
             trip_key: None,
             trip_for: None,
@@ -781,21 +784,22 @@ impl MarketUi {
     }
 
     /// Puts a good on the Shopping trip's list (any spelling the suggestions understand); one on it already stays
-    /// once. Text that matches no commodity is kept to say so.
-    fn add_trip_good(&mut self, db: &GalaxyDb, text: &str) {
+    /// once. Text that matches no commodity is kept to say so. False when there's no room for it (the list holds
+    /// [`finder::TRIP_GOODS`] goods).
+    fn add_trip_good(&mut self, db: &GalaxyDb, text: &str) -> bool {
         if self.commodities.is_empty() {
             self.commodities = db.commodities();
         }
         let name = resolve_commodity(db, &self.commodities, text);
         let Some(c) = name.and_then(|n| self.commodities.iter().find(|c| c.name == n)).filter(|c| listed(c)) else {
             self.trip_unknown = Some(text.trim().to_string());
-            return;
+            return true;
         };
-        if !self.prefs.trip.iter().any(|g| g.symbol.eq_ignore_ascii_case(&c.symbol)) && self.prefs.trip.len() < finder::TRIP_GOODS {
-            self.prefs.trip.push(TripGood { symbol: c.symbol.clone(), name: c.name.clone(), tonnes: 1 });
-        }
+        let (symbol, name) = (c.symbol.clone(), c.name.clone());
+        let room = trip_push(&mut self.prefs.trip, symbol, name);
         self.trip_input.clear();
         self.trip_unknown = None;
+        room
     }
 
     /// Opens what a "where to get it" panel (Engineering, Missions) asked for: the material traders of a kind, where
@@ -3982,6 +3986,19 @@ fn run_route(plan: &RunPlan, range_ly: f64) -> crate::pages::navigation::Planned
     PlannedRoute::new("Trade run", summary, String::new(), points)
 }
 
+/// Puts a good on the Shopping trip's list unless it's on it already. False when there's no room for it: the list holds
+/// [`finder::TRIP_GOODS`] goods.
+fn trip_push(trip: &mut Vec<TripGood>, symbol: String, name: String) -> bool {
+    if trip.iter().any(|g| g.symbol.eq_ignore_ascii_case(&symbol)) {
+        return true;
+    }
+    if trip.len() >= finder::TRIP_GOODS {
+        return false;
+    }
+    trip.push(TripGood { symbol, name, tonnes: 1 });
+    true
+}
+
 /// What a Shopping trip good's tonnes mean, for its tooltip.
 const TRIP_TONNES_TIP: &str = "How many tonnes you need, up to 5,000: the trip stops only where at least this many are in stock, and what's in \
                                your hold already counts towards it (not mission cargo or stolen goods). 1 takes any seller.";
@@ -4086,14 +4103,24 @@ fn trip_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, marke
     // Several at once, with commas between ("Cobalt, Micro Controllers").
     if let Some(text) = add {
         let parts: Vec<&str> = text.split(',').map(str::trim).filter(|t| !t.is_empty()).collect();
-        let mut unknown = Vec::new();
+        let (mut unknown, mut no_room) = (Vec::new(), Vec::new());
         for part in parts {
-            st.add_trip_good(db, part);
+            if !st.add_trip_good(db, part) {
+                no_room.push(part.to_string());
+            }
             unknown.extend(st.trip_unknown.take());
         }
-        // What matched nothing stays in the field, to put right.
-        st.trip_input = unknown.join(", ");
+        // What matched nothing, or found no room, stays in the field, to put right.
+        st.trip_input = unknown.iter().chain(&no_room).cloned().collect::<Vec<_>>().join(", ");
         st.trip_unknown = (!unknown.is_empty()).then(|| unknown.join("\", \""));
+        st.trip_full = (!no_room.is_empty()).then(|| no_room.join(", "));
+    }
+    if st.trip_full.is_some() && st.prefs.trip.len() < finder::TRIP_GOODS {
+        // Room again: what didn't fit is still in the field.
+        st.trip_full = None;
+    }
+    if let Some(t) = &st.trip_full {
+        widgets::banner(ui, widgets::Tone::Warn, &format!("No room for {t}."), &format!("A trip plans for {} goods at most: take one off the list to add another.", finder::TRIP_GOODS));
     }
     // Asked again: planned once the run under way (if any) is done.
     if again {
@@ -7995,6 +8022,18 @@ mod tests {
         assert_eq!(here, abn_key(&p, 1, 100));
         assert_ne!(here, abn_key(&p, 2, 100), "a jump");
         assert_ne!(here, abn_key(&p, 1, 720), "another hold");
+    }
+
+    /// A pasted list past the trip's 8 goods: those that found no room are reported, not dropped without a word.
+    #[test]
+    fn a_full_trip_says_there_is_no_room() {
+        let mut trip = Vec::new();
+        for i in 0..finder::TRIP_GOODS {
+            assert!(trip_push(&mut trip, format!("good{i}"), format!("Good {i}")));
+        }
+        assert!(trip_push(&mut trip, "GOOD0".into(), "Good 0".into()), "on the list already");
+        assert!(!trip_push(&mut trip, "gold".into(), "Gold".into()));
+        assert_eq!(trip.len(), finder::TRIP_GOODS);
     }
 
     /// A trade run's first stop is a stop, not the route's start: Navigation reads a first waypoint of 0 jumps as where
