@@ -1129,7 +1129,8 @@ impl Rhythm {
         };
         let call_open = card.moment == Moment::Compass && i.compass.as_ref().is_some_and(call_lasts);
         if !in_panel && card.expanded.is_some() && (lasting(c, card.moment) || opened || call_open) {
-            return expanded(card, next);
+            let side = open_side(card.moment, side);
+            return IslandView { side, ..expanded(card, next) };
         }
         IslandView { moment: Some(card.moment), size: Size::Compact, compact: Some(card.compact), expanded: None, side, next_change: next }
     }
@@ -1257,6 +1258,12 @@ fn call_lasts(v: &CompassView) -> bool {
 
 fn quiet(keep_minimal: bool) -> IslandView {
     IslandView { size: if keep_minimal { Size::Minimal } else { Size::Gone }, ..IslandView::default() }
+}
+
+/// The side capsule an open card keeps: over the game it shows only beside the small island, but VR's panel, which
+/// never shrinks to it, shows it as a row of its own. Not beside a body's card, whose open card ends with the order.
+fn open_side(moment: Moment, side: Option<Side>) -> Option<Side> {
+    side.filter(|_| moment != Moment::Approach)
 }
 
 fn expanded(card: Card, next_change: Option<f64>) -> IslandView {
@@ -1958,7 +1965,7 @@ pub fn demo(name: &str) -> Option<(IslandView, IslandView)> {
     };
     let card_views = |card: Card, side: Option<Side>| {
         let compact = IslandView { moment: Some(card.moment), size: Size::Compact, compact: Some(card.compact.clone()), expanded: card.expanded.clone(), side, next_change: None };
-        let expanded = IslandView { size: if card.expanded.is_some() { Size::Expanded } else { Size::Compact }, side: None, ..compact.clone() };
+        let expanded = IslandView { size: if card.expanded.is_some() { Size::Expanded } else { Size::Compact }, side: open_side(card.moment, compact.side.clone()), ..compact.clone() };
         (compact, expanded)
     };
     let now = 1_000_000;
