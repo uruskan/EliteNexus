@@ -1374,7 +1374,8 @@ async fn find_admin(spansh: Spansh, key: (Near, String), db: Option<GalaxyDb>, p
         Err(e) => e.to_string(),
     };
     let Some(db) = db else {
-        return Err(format!("Spansh couldn't be reached ({why}), and the local database isn't open."));
+        let local = if crate::market::db_opening() { "is still opening" } else { "isn't open" };
+        return Err(format!("Spansh couldn't be reached ({why}), and the local database {local}."));
     };
     // The position of the system the list is measured from, looked up here, off the UI thread, if need be.
     let origin = place.pos.or_else(|| place.address.and_then(|a| db.system_by_id(a).ok().flatten()).and_then(|s| s.pos));

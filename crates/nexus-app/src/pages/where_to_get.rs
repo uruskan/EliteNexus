@@ -105,8 +105,9 @@ struct Planets {
 pub struct WhereToGet {
     /// The symbol whose panel is open.
     open: Option<String>,
-    /// What the answers were found for: the symbol and the system you were in (a jump looks again).
-    key: Option<(String, u64)>,
+    /// What the answers were found for: the symbol, the system you were in (a jump looks again) and whether the market
+    /// database was open (it opens in the background at start: once it is, it's asked too).
+    key: Option<(String, u64, bool)>,
     local: Slot<Result<Local, String>>,
     planets: Slot<Result<Planets, String>>,
 }
@@ -155,7 +156,7 @@ impl WhereToGet {
             }
             // Stations with a pad your ship fits.
             let pad = crate::finder::ship_pad(gs);
-            let key = (symbol.to_string(), gs.location.system_address);
+            let key = (symbol.to_string(), gs.location.system_address, src.db.is_some());
             if self.key.as_ref() != Some(&key) {
                 self.key = Some(key);
                 self.search(ui.ctx(), src, &wanted, origin, pad);
@@ -264,7 +265,7 @@ impl WhereToGet {
                         notes.push(no_trader(&m.kind.label().to_lowercase(), pad));
                     }
                 } else if no_db {
-                    notes.push("The market database isn't open.".into());
+                    notes.push(no_database().into());
                 }
                 if m.kind == MaterialKind::Raw {
                     match &self.planets.last {
@@ -289,7 +290,7 @@ impl WhereToGet {
                     }
                     rows.extend(l.hotspots.iter().map(ring_row));
                 } else if no_db {
-                    notes.push("The market database isn't open.".into());
+                    notes.push(no_database().into());
                 }
             }
             Wanted::Other(_) => {}
@@ -663,6 +664,11 @@ fn place_cell(ui: &mut Ui, p: &Place) {
         name.on_hover_text(tip.as_str());
     }
 }
+/// Why nothing came from the market database: it's still opening, or it couldn't be opened.
+fn no_database() -> &'static str {
+    if crate::market::db_opening() { "The market database is still opening: look again in a moment." } else { "The market database isn't open." }
+}
+
 /// A cell's two lines: the value, and a detail under it in `DIM`; centred in its row, as the place's cell is (a plain
 /// `vertical` would sit at the top).
 fn two_lines(ui: &mut Ui, first: RichText, second: &str) {

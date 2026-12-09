@@ -210,6 +210,93 @@ pub fn capped_list<R>(ui: &mut Ui, id: impl egui::AsIdSalt, max_height: f32, add
     .inner
 }
 
+/// [`capped_list`] for a list that can grow long: it looks the same, but only the rows in view are laid out each
+/// frame, so a thousand rows scroll as smoothly as ten. Rows may differ in height (text that wraps): each one is
+/// measured when it's drawn and remembered by `key` (what the row shows, so a filter or a new row at the top doesn't
+/// mix them up); a row not drawn yet counts as `guess` tall. `row` draws row `i` of `items`; there's no space between
+/// rows.
+pub fn capped_virtual_list<T>(
+    ui: &mut Ui,
+    id: impl egui::AsIdSalt,
+    max_height: f32,
+    items: &[T],
+    key: impl Fn(&T) -> u64,
+    guess: impl Fn(&T) -> f32,
+    mut row: impl FnMut(&mut Ui, usize, &T),
+) {
+    let store = ui.id().with(("virtual-list", &id));
+    ui.scope(|ui| {
+        // As capped_list's.
+        let scroll = &mut ui.spacing_mut().scroll;
+        scroll.dormant_handle_opacity = 0.5;
+        scroll.floating_allocated_width = scroll.bar_width + space::S4;
+        egui::ScrollArea::vertical().id_salt(id).max_height(max_height).auto_shrink([false, true]).show_viewport(ui, |ui, viewport| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let width = ui.available_width();
+            let mut known = ui.data_mut(|d| d.remove_temp::<RowHeights>(store)).unwrap_or_default();
+            if (known.width - width).abs() > 0.5 {
+                // Another width wraps the text again: every row is measured afresh.
+                known = RowHeights { width, of: Default::default() };
+            }
+            let keys: Vec<u64> = items.iter().map(&key).collect();
+            let heights: Vec<f32> = items.iter().zip(&keys).map(|(item, k)| known.of.get(k).copied().unwrap_or_else(|| guess(item))).collect();
+            ui.set_height(heights.iter().sum::<f32>());
+            let (shown, start) = rows_in_view(&heights, viewport.min.y, viewport.max.y);
+            let all = ui.max_rect();
+            let top = all.top() + start;
+            let mut moved = false;
+            ui.scope_builder(egui::UiBuilder::new().max_rect(Rect::from_x_y_ranges(all.x_range(), top..=all.bottom().max(top))), |ui| {
+                for i in shown {
+                    let before = ui.cursor().top();
+                    // Each row's ids come from what it shows, so a copy button's "Copied" stays on its row as the list scrolls.
+                    ui.scope_builder(egui::UiBuilder::new().id_salt((keys[i], i)), |ui| row(ui, i, &items[i]));
+                    let h = ui.cursor().top() - before;
+                    moved |= (h - heights[i]).abs() > 0.5;
+                    known.of.insert(keys[i], h);
+                }
+            });
+            if known.of.len() > 2 * items.len() + 256 {
+                let live: std::collections::HashSet<u64> = keys.iter().copied().collect();
+                known.of.retain(|k, _| live.contains(k));
+            }
+            ui.data_mut(|d| d.insert_temp(store, known));
+            if moved {
+                // A row was taller or shorter than counted: the rows below it and the scroll bar settle next frame.
+                ui.ctx().request_repaint();
+            }
+        });
+    });
+}
+
+/// The rows of a [`capped_virtual_list`] measured so far, at the width they were laid out at.
+#[derive(Clone, Default)]
+struct RowHeights {
+    width: f32,
+    of: std::collections::HashMap<u64, f32>,
+}
+
+/// The rows of a list `heights` tall, top to bottom, that show between `top` and `bottom` (measured from the list's
+/// top), and where the first of them starts.
+fn rows_in_view(heights: &[f32], top: f32, bottom: f32) -> (std::ops::Range<usize>, f32) {
+    let mut y = 0.0;
+    let mut first = None;
+    for (i, h) in heights.iter().enumerate() {
+        if first.is_none() && y + h > top {
+            first = Some((i, y));
+        }
+        if let Some((f, start)) = first
+            && y >= bottom
+        {
+            return (f..i, start);
+        }
+        y += h;
+    }
+    match first {
+        Some((f, start)) => (f..heights.len(), start),
+        None => (heights.len()..heights.len(), y),
+    }
+}
+
 /// The strip at a page's right edge that its scroll bar moves in and its content never enters.
 pub const GUTTER: f32 = space::S12;
 
@@ -5682,6 +5769,45 @@ mod tests {
             frame.textures_delta.clear();
         }
         height
+    }
+
+    /// The rows a list shows: those that reach into the view, from where the first starts; nothing past the end.
+    #[test]
+    fn virtual_list_shows_only_the_rows_in_view() {
+        let h = [10.0, 20.0, 30.0, 40.0];
+        assert_eq!(rows_in_view(&h, 0.0, 25.0), (0..2, 0.0));
+        assert_eq!(rows_in_view(&h, 10.0, 30.0), (1..2, 10.0), "a row that ends where the view starts isn't drawn");
+        assert_eq!(rows_in_view(&h, 15.0, 61.0), (1..4, 10.0));
+        assert_eq!(rows_in_view(&h, 60.0, 500.0), (3..4, 60.0));
+        assert_eq!(rows_in_view(&h, 200.0, 300.0), (4..4, 100.0), "scrolled past the end: nothing");
+        assert_eq!(rows_in_view(&[], 0.0, 100.0), (0..0, 0.0));
+    }
+
+    /// A list of 1,000 rows of two heights in a box 300 tall: each frame draws a screenful from the top, in order, not
+    /// the thousand; the rows drawn are measured, so the next frame places them by their real heights.
+    #[test]
+    fn virtual_list_draws_a_screenful() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let items: Vec<usize> = (0..1000).collect();
+        let tall = |i: usize| if i.is_multiple_of(3) { 70.0 } else { 40.0 };
+        let mut drawn = Vec::new();
+        for _ in 0..3 {
+            drawn.clear();
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 800.0))), ..Default::default() };
+            let mut frame = ctx.run_ui(input, |ui| {
+                capped_virtual_list(ui, "test-list", 300.0, &items, |i| *i as u64, |_| 40.0, |ui, i, _| {
+                    drawn.push(i);
+                    ui.allocate_exact_size(egui::vec2(100.0, tall(i)), Sense::hover());
+                });
+            });
+            frame.textures_delta.clear();
+        }
+        // 300 points of rows 70, 40, 40, 70, ... tall: rows 0 to 5 fill it (the 6th ends at 300).
+        assert!(drawn.len() == 6 || drawn.len() == 7, "a screenful, not the list: {drawn:?}");
+        for (n, i) in drawn.iter().enumerate() {
+            assert_eq!(*i, n, "from the top, in order: {drawn:?}");
+        }
     }
 
     /// One frame of a page 400 wide holding a results note: the room the row took (its top, its height), at `time`

@@ -6,6 +6,22 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+### Added
+
+- **A freeze leaves a line in nexus.log** (reported by Winblows on the Frontier Forums). When the window hasn't
+  finished drawing for five seconds, nexus.log says so, with the page it was on, once per freeze, so a report of a
+  freeze can be traced. How long the start took to the first frame is there too.
+
+### Fixed
+
+- **Long lists scroll smoothly again** (reported by NetworX on the Frontier Forums). Logbook › Activity and
+  Exobiology's unsold samples lay out only the rows in view, as Activity did before 0.9.0: every frame laid out all of
+  them, up to 300 lines in the Activity and a thousand samples after a long expedition.
+- **The window opens at once, however big the market database** (reported by Winblows on the Frontier Forums). The
+  database opens in the background: with a 6.4 GB one on a cold disk the window drew nothing for 27 seconds in one
+  test (122 seconds in another), and now draws in about a second. Until the database is open, the pages that need it
+  say it's still starting.
+
 ## [0.9.0-beta.5] - 2026-12-09
 
 **Four new things to try, and uploads that keep two commanders apart.** All of it is new since beta 4 and little of
