@@ -1118,7 +1118,7 @@ fn pad_rank(p: Option<char>) -> u8 {
     }
 }
 
-/// How old a price is ("5m", "3h", "2d"), and the colour of its freshness dot (`widgets::freshness`: `GOOD` under an
+/// How old a price is ("5 min", "3 h", "2 d"), and the colour of its freshness dot (`widgets::freshness`: `GOOD` under an
 /// hour, `GRAY` up to 12 hours, `WARN` older).
 pub(crate) fn age(updated_unix: i64) -> (String, egui::Color32) {
     let s = (nexus_journal::Timestamp::now().0 - updated_unix).max(0);
@@ -1131,17 +1131,18 @@ fn age_secs(updated_unix: i64) -> i64 {
     (nexus_journal::Timestamp::now().0 - updated_unix).max(0)
 }
 
-/// A stretch of time in its largest whole unit: "40s", "5m", "3h", "2d".
+/// A stretch of time in its largest whole unit, the unit as the rest of the app writes it ("18 h ago",
+/// `widgets::age_text`), a non-breaking space before it: "40 s", "5 min", "3 h", "2 d".
 fn span(secs: i64) -> String {
     let s = secs.max(0);
     if s < 60 {
-        format!("{s}s")
+        format!("{s}\u{a0}s")
     } else if s < 3600 {
-        format!("{}m", s / 60)
+        format!("{}\u{a0}min", s / 60)
     } else if s < 86_400 {
-        format!("{}h", s / 3600)
+        format!("{}\u{a0}h", s / 3600)
     } else {
-        format!("{}d", s / 86_400)
+        format!("{}\u{a0}d", s / 86_400)
     }
 }
 
@@ -7525,7 +7526,7 @@ fn alerts_tab(ui: &mut Ui, gs: &GameState, svc: &MarketService, db: &GalaxyDb, s
         table_card(ui, room, false, |ui, rows| {
             if watches.is_empty() {
                 ui.add_space(space::S12);
-                table_empty(ui, icon::BELL_RINGING, "No alerts yet", "Example: Tritium, a station pays at least 60,000 Cr, within 50 ly. Set one up in the card above.");
+                table_empty(ui, icon::BELL_RINGING, "No alerts yet", "Example: Tritium, a station pays at least 60,000\u{a0}Cr, within 50\u{a0}ly. Set one up in the card above.");
                 ui.add_space(space::S12);
             } else {
                 changed |= alerts_table(ui, svc, watches, rows);
@@ -7964,14 +7965,14 @@ mod tests {
         let last = 100 * D;
         let since = |s, selling| stood_words(s, selling, last);
         let changed = since(Stood::Since { since: 88 * D, before: 82 * D, previous: 50_000 }, false);
-        assert!(changed.starts_with("Price unchanged in every report from ") && changed.contains("to the latest") && changed.contains("(12d)"), "{changed}");
+        assert!(changed.starts_with("Price unchanged in every report from ") && changed.contains("to the latest") && changed.contains("(12\u{a0}d)"), "{changed}");
         assert!(changed.ends_with(&format!("had {}.", cr(50_000))), "{changed}");
         let wanted = since(Stood::Since { since: 95 * D, before: 90 * D, previous: 0 }, false);
         assert!(wanted.starts_with("Wanted at this price") && wanted.ends_with("had no buy order for it."), "{wanted}");
         let for_sale = since(Stood::Since { since: last, before: 90 * D, previous: 0 }, true);
         assert!(for_sale.starts_with("For sale since the latest report") && for_sale.ends_with("had none for sale."), "{for_sale}");
         let kept = since(Stood::AtLeast { since: 75 * D }, false);
-        assert!(kept.contains("(25d)") && kept.contains("can't see further back"), "{kept}");
+        assert!(kept.contains("(25\u{a0}d)") && kept.contains("can't see further back"), "{kept}");
         // One report on record (or one older than the history kept): nothing about how long.
         for one in [Stood::AtLeast { since: last }, Stood::AtLeast { since: last + 5 * D }] {
             assert!(since(one, false).starts_with("Only the latest report"), "{one:?}");
