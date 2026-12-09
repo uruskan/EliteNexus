@@ -736,7 +736,9 @@ fn journal_folder(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
             Some(dir) => st.journal_check = Some(Job::spawn(ui.ctx(), move || (dir.clone(), nexus_journal::paths::check_journal_folder(&dir)))),
         }
     }
-    if let Some((dir, check)) = st.journal_check.as_mut().and_then(Job::poll) {
+    // A check whose worker panicked answers as a folder that couldn't be opened, rather than spinning for the rest of the run.
+    let lost = || (cx.settings.journal_dir.clone().unwrap_or_default(), JournalFolderCheck::Unreadable("the check stopped unexpectedly; crash.log has why".into()));
+    if let Some((dir, check)) = st.journal_check.as_mut().and_then(|j| j.poll_or(lost)) {
         st.journal_check = None;
         // Only if the folder is still the one entered.
         if cx.settings.journal_dir.as_ref() == Some(&dir) {
