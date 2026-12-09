@@ -1529,6 +1529,8 @@ fn banner_impl(ui: &mut Ui, tone: Tone, title: &str, detail: &str, actions: Opti
 struct Toast {
     text: String,
     at: f64,
+    /// Something that didn't happen ([`toast_refused`]): a yellow mark, not the green check.
+    refused: bool,
 }
 
 /// How long a toast stays, and how long of that it takes to fade, in seconds.
@@ -1543,7 +1545,15 @@ fn toast_id() -> egui::Id {
 /// toolbar nor the alerts at the top right. A newer toast replaces the one showing. [`show_toast`] draws it.
 pub fn toast(ctx: &egui::Context, text: impl Into<String>) {
     let at = ctx.input(|i| i.time);
-    ctx.data_mut(|d| d.insert_temp(toast_id(), Toast { text: text.into(), at }));
+    ctx.data_mut(|d| d.insert_temp(toast_id(), Toast { text: text.into(), at, refused: false }));
+    ctx.request_repaint();
+}
+
+/// A [`toast`] for a click that did nothing, and why ("No room for another pin"): a yellow warning mark in place of
+/// the check.
+pub fn toast_refused(ctx: &egui::Context, text: impl Into<String>) {
+    let at = ctx.input(|i| i.time);
+    ctx.data_mut(|d| d.insert_temp(toast_id(), Toast { text: text.into(), at, refused: true }));
     ctx.request_repaint();
 }
 
@@ -1559,7 +1569,7 @@ pub fn show_toast(ctx: &egui::Context) {
     let left = TOAST_FOR - age;
     egui::Area::new(toast_id()).order(egui::Order::Foreground).anchor(Align2::CENTER_BOTTOM, Vec2::new(0.0, -space::S32)).interactable(false).show(ctx, |ui| {
         ui.multiply_opacity((left / TOAST_FADE).clamp(0.0, 1.0) as f32);
-        toast_pill(ui, &t.text);
+        toast_shape(ui, &t.text, t.refused);
     });
     // Repaint only for the fade and the end: nothing moves before then.
     if left > TOAST_FADE {
@@ -1571,6 +1581,10 @@ pub fn show_toast(ctx: &egui::Context) {
 
 /// A toast as [`show_toast`] draws it, where it's put: a pill with a check in a green circle. The kit shows one.
 pub fn toast_pill(ui: &mut Ui, text: &str) -> Response {
+    toast_shape(ui, text, false)
+}
+
+fn toast_shape(ui: &mut Ui, text: &str, refused: bool) -> Response {
     let galley = ui.painter().layout_no_wrap(text.to_owned(), BUTTON_LABEL.font(), Color32::PLACEHOLDER);
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(12.0 + 22.0 + 10.0 + galley.size().x + 16.0, 40.0), Sense::hover());
     if ui.is_rect_visible(rect) {
@@ -1578,8 +1592,9 @@ pub fn toast_pill(ui: &mut Ui, text: &str) -> Response {
         p.add(Shadow { offset: [0, 12], blur: 32, spread: 0, color: Color32::from_black_alpha(128) }.as_shape(rect, corner::ROUND));
         p.rect_filled(rect, corner::ROUND, pal::CARD_HI);
         let check = Pos2::new(rect.left() + 12.0 + 11.0, rect.center().y);
-        p.circle_filled(check, 11.0, pal::GOOD);
-        p.text(check, Align2::CENTER_CENTER, egui_phosphor::regular::CHECK, FontId::proportional(14.0), pal::WINDOW);
+        let (fill, mark) = if refused { (pal::WARN, egui_phosphor::regular::EXCLAMATION_MARK) } else { (pal::GOOD, egui_phosphor::regular::CHECK) };
+        p.circle_filled(check, 11.0, fill);
+        p.text(check, Align2::CENTER_CENTER, mark, FontId::proportional(14.0), pal::WINDOW);
         p.galley(Pos2::new(rect.left() + 44.0, rect.center().y - galley.size().y / 2.0), galley, pal::TEXT);
     }
     resp

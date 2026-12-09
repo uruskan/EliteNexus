@@ -1487,7 +1487,12 @@ impl NexusApp {
                 self.nav.tab = pages::navigation::Tab::Routes;
             }
             Some(pages::community_goals::CgAction::Pin(pin)) => {
+                let before = self.market_ui.prefs.pins.len();
                 self.market_ui.prefs.toggle_pin(pin);
+                // Neither pinned nor unpinned: the pins are full (Market's own pin buttons say so in their tooltip).
+                if self.market_ui.prefs.pins.len() == before {
+                    widgets::toast_refused(ui.ctx(), format!("No room for another pin: {before} pins at most. Unpin one on the Market page first."));
+                }
                 self.settings.market.clone_from(&self.market_ui.prefs);
                 self.settings_dirty = Some(Instant::now());
             }
