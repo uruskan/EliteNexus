@@ -209,6 +209,8 @@ pub struct WindowState {
     has_pending_move: Option<u32>,
 
     layer_configured: bool,
+    /// The compositor closed the layer surface (possibly before any configure): `Window::new` stops waiting for one.
+    layer_closed: bool,
     layer_position: LogicalPosition<i32>,
     layer_visible: bool,
     last_pointer_pos: Option<(f64, f64)>,
@@ -284,6 +286,7 @@ impl WindowState {
             transparent: false,
             viewport,
             layer_configured: false,
+            layer_closed: false,
             layer_position: LogicalPosition::new(0, 0),
             layer_visible: true,
             last_pointer_pos: None,
@@ -680,7 +683,13 @@ impl WindowState {
     /// Whether the window received initial configure event from the compositor.
     #[inline]
     pub fn is_configured(&self) -> bool {
-        self.last_configure.is_some() || self.layer_configured
+        self.last_configure.is_some() || self.layer_configured || self.layer_closed
+    }
+
+    /// The compositor closed the layer surface: no configure will come for it.
+    #[inline]
+    pub fn layer_closed(&mut self) {
+        self.layer_closed = true;
     }
 
     #[inline]

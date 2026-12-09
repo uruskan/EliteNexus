@@ -216,6 +216,9 @@ pub struct Overlay {
     layer_shell: bool,
     /// Wayland: skip one `show()` frame so eframe drops the old viewport before recreating it with a different shell kind.
     reopen_next_frame: bool,
+    /// Wayland: when (the island's clock) the compositor closed the layer surface; it opens again
+    /// [`LAYER_REOPEN_AFTER`] seconds later.
+    layer_closed_at: Option<f64>,
     /// Off in screenshot runs: nothing may pop up over the game.
     allowed: bool,
     /// `--overlay <moment>`: sample content, compact and expanded in turn.
@@ -263,6 +266,9 @@ fn hash(v: impl Hash) -> u64 {
     h.finish()
 }
 
+/// Seconds the overlay waits before opening a layer surface the compositor closed again (its monitor may be back).
+const LAYER_REOPEN_AFTER: f64 = 10.0;
+
 /// Where the canvas goes on a monitor (both in points): at its top, centred or against a side.
 pub fn place(anchor: Anchor, monitor: Rect, canvas: Vec2) -> Pos2 {
     let x = match anchor {
@@ -306,6 +312,7 @@ impl Overlay {
             see_through,
             layer_shell,
             reopen_next_frame: false,
+            layer_closed_at: None,
             allowed,
             demo,
         }
@@ -350,9 +357,25 @@ impl Overlay {
             return req;
         }
         let t = self.clock();
+        // The compositor closed the layer surface a moment ago: it opens again after a while.
+        if let Some(at) = self.layer_closed_at {
+            if t - at < LAYER_REOPEN_AFTER {
+                return req;
+            }
+            self.layer_closed_at = None;
+        }
         // The overlay's window was closed from outside (Alt+F4 while unlocked): the overlay is off.
         let closed = self.shared.lock().closed;
         if closed || ctx.input(|i| i.raw.viewports.get(&self.id).is_some_and(|v| v.close_requested())) {
+            // Wayland: a layer surface takes no keys and has no title bar, so only the compositor closes it (its monitor
+            // went away or slept). That isn't the commander switching the overlay off: the setting stays, and the
+            // overlay tries again later.
+            if self.sent.layer_shell && self.demo.is_none() {
+                tracing::info!("overlay: the compositor closed its layer surface; opening it again in {LAYER_REOPEN_AFTER} s");
+                self.close();
+                self.layer_closed_at = Some(t);
+                return req;
+            }
             // Closing the `--overlay` demo ends the demo, and leaves the overlay's own setting alone.
             if self.demo.take().is_none() {
                 prefs.enabled = false;
@@ -591,6 +614,9 @@ impl Overlay {
         if self.reopen_next_frame {
             self.reopen_next_frame = false;
             ctx.request_repaint();
+            return;
+        }
+        if self.layer_closed_at.is_some() {
             return;
         }
         let look = self.look(prefs);
