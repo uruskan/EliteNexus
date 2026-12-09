@@ -48,10 +48,10 @@ tried in the game.
 - With an update out, the full sidebar names the new version beside yours, so Settings no longer drops off the list.
   In a narrow window Settings › About puts the update buttons under the explanation; after a failed update About
   says "Try again" like the banner, and the warning stays until you try again or open the release page.
-- **BGS & Powerplay › Faction.** Conflicts and Go first no longer list conflicts that have ended (reported by
-  Falcon911, GitHub discussion #29): a conflict from an old report is shown only while it can still be running, by
-  the report's age and the days it showed as fought. A faction in hundreds of systems showed every war seen in the
-  last weeks as running now.
+- **BGS & Powerplay › Faction.** Conflicts and Go first no longer list a conflict whose report is too old for it to
+  still be running (reported by Falcon911, GitHub discussion #29, who saw 12 where the game had two): a conflict is
+  fought for seven days at most, so one from a report older than that, less the days it showed as fought, is left
+  out. Go first, the headline and Copy as orders say when a score is from before the last tick.
 - The chart on your first days (reported by Falcon911): with a large faction just followed, the chart drew an empty
   plot over one row of dots on top of each other. While next to no change is known for the period it now draws your
   influence in each system instead, and says why change can't be drawn yet. When some changes are known, the systems

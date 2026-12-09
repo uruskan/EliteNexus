@@ -216,6 +216,8 @@ impl<'a> Brief<'a> {
             let Some(c) = r.conflict else { continue };
             let what = kind_word(c);
             let why = match (c.status, c.won) {
+                // A score from before the last tick is said as what it is: a day may have been decided since.
+                (ConflictStatus::Active, Some((a, b))) if !r.reported => format!("{what} against {}, {a}\u{2013}{b} when last reported, before the last tick.", c.opponent),
                 (ConflictStatus::Active, Some((a, b))) => format!("{what} against {}, {a}\u{2013}{b}. Only {} counts until it ends.", c.opponent, if what == "Election" { "non-combat work" } else { "fighting" }),
                 (ConflictStatus::Active, None) => format!("{what} against {}.", c.opponent),
                 _ => format!("{what} against {} is declared and starts with a coming tick.", c.opponent),
@@ -303,9 +305,12 @@ impl<'a> Brief<'a> {
         if let Some(p) = self.pushes.first() {
             parts.push(if p.at.len() == 1 { format!("{} rose {:.1} in {}", p.faction, p.at[0].gain, self.rows[p.at[0].row].sys.name) } else { format!("{} gained on you in {} at once", p.faction, count(p.at.len(), "system")) });
         }
-        if let Some(r) = self.conflicts.first().map(|i| &self.rows[*i]).filter(|r| r.at_war()) {
+        // The nearest conflict reported since the tick; one known only from an older report is said as that.
+        let wars = || self.conflicts.iter().map(|i| &self.rows[*i]).filter(|r| r.at_war());
+        if let Some(r) = wars().find(|r| r.reported).or_else(|| wars().next()) {
             let c = r.conflict.expect("a row in conflicts has one");
             parts.push(match c.won {
+                _ if !r.reported => format!("a {} ran in {} at its last report", kind_word(c).to_lowercase(), r.sys.name),
                 Some((a, b)) if a > b => format!("you lead the {} in {} {a}\u{2013}{b}", kind_word(c).to_lowercase(), r.sys.name),
                 Some((a, b)) if a < b => format!("you trail in the {} in {} {a}\u{2013}{b}", kind_word(c).to_lowercase(), r.sys.name),
                 Some((a, b)) => format!("the {} in {} is level at {a}\u{2013}{b}", kind_word(c).to_lowercase(), r.sys.name),
