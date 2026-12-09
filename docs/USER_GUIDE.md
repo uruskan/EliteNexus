@@ -273,8 +273,14 @@ What each system can do:
   Hyprland, COSMIC), it stays on top; see-through needs a compositing window manager running on X11 when Elite Nexus
   starts (Wayland always composes), and without one the island stays its own opaque window and Settings › Overlay says
   so. VR mode keeps a regular window on Wayland so window pickers can mirror it, and `--no-layer-shell` switches
-  `wlr-layer-shell` off. On Wayland desktops without layer-shell (GNOME), start Elite Nexus as
-  `WAYLAND_DISPLAY= ./EliteNexus` to run it through XWayland.
+  `wlr-layer-shell` off. So far that has been tried on KDE Plasma only; with more than one screen, the desktop picks
+  the screen the overlay is on. On Wayland desktops without layer-shell (GNOME), start Elite Nexus as
+  `WAYLAND_DISPLAY= ./EliteNexus` to run it through XWayland. Run natively on Wayland, it still knows which window is
+  in front, by asking XWayland, where the game runs under Proton or Wine, so that needs XWayland running and libX11 1.7
+  or later (without either it can't tell, and the overlay always shows). Two cases it can't tell: a game running
+  natively on Wayland (Proton's Wayland driver) with another Wayland window in front, where the overlay stays visible;
+  and XWayland stopping while Elite Nexus runs (GNOME can stop it when no X11 app is left), where the overlay should
+  stay visible until the next start, but that hasn't been tried on a real desktop yet.
 * **macOS**: a game in full screen has a Space of its own, where other apps' windows don't show: run the game in a
   window. macOS doesn't say which window is in front, so the overlay always shows; with see-through off, macOS may
   bring the overlay to the front each time it appears.
@@ -446,7 +452,10 @@ yet. Reports are collected in GitHub discussion #17 (github.com/uruskan/EliteNex
 * The window draws with Vulkan or OpenGL, on X11 or Wayland. On Wayland, the overlay uses `wlr-layer-shell` to stay on
   top on desktops that support it (KDE Plasma, Sway, Hyprland, COSMIC), except in VR mode (which keeps a regular window
   so tools like WayVR can mirror it); `--no-layer-shell` switches `wlr-layer-shell` off. On GNOME, start Elite Nexus as
-  `WAYLAND_DISPLAY= ./EliteNexus` to run it through XWayland so the overlay can stay on top.
+  `WAYLAND_DISPLAY= ./EliteNexus` to run it through XWayland so the overlay can stay on top. Run natively, it asks
+  XWayland which window is in front (see Overlay). **Copy next system** puts the system on the clipboard through
+  Wayland's data-control protocol where the desktop offers it (KDE Plasma and wlroots desktops such as Sway and
+  Hyprland do), even with the game in front; elsewhere it goes through XWayland.
 
 ## macOS
 

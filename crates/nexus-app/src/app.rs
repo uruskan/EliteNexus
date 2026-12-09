@@ -1008,12 +1008,13 @@ impl NexusApp {
         }
         self.alert_history.show(&bell);
         let ov = &mut self.settings.overlay;
-        // Wayland doesn't let a window keep itself above the others; XWayland does.
+        // On Wayland a window stays above the others only as a layer-shell surface (KDE Plasma, Sway, Hyprland,
+        // COSMIC); GNOME has none, and XWayland does it there.
         let wayland = cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
         let tip = match (ov.enabled, wayland) {
             (true, _) => "Overlay on: the island at the top of the game's screen. Click to switch it off.",
             (false, true) => {
-                "Overlay: a small island at the top of the game's screen that says what's going on. Wayland doesn't let apps stay on top: to keep it above the game, start Elite Nexus as WAYLAND_DISPLAY= ./EliteNexus (it then runs through XWayland)."
+                "Overlay: a small island at the top of the game's screen that says what's going on. On Wayland it stays above the game on KDE Plasma, Sway, Hyprland and COSMIC; on GNOME, start Elite Nexus as WAYLAND_DISPLAY= ./EliteNexus (it then runs through XWayland)."
             }
             (false, false) => "Overlay: a small island at the top of the game's screen that says what's going on",
         };

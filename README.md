@@ -134,7 +134,8 @@ else's report, idea or help. Thank you, commanders.
   right commander ([PR #33](https://github.com/uruskan/EliteNexus/pull/33)), and the Inara key check for accounts
   with commander identity protection ([PR #34](https://github.com/uruskan/EliteNexus/pull/34)).
 * **[fernandofig](https://github.com/fernandofig)**: on Linux under Wayland, the overlay knowing which window is in
-  front, and the next system reaching the clipboard after a jump ([PR #36](https://github.com/uruskan/EliteNexus/pull/36)).
+  front, and the next system reaching the clipboard after a jump ([PR #36](https://github.com/uruskan/EliteNexus/pull/36)); the
+  overlay as a native Wayland layer that stays on top ([PR #38](https://github.com/uruskan/EliteNexus/pull/38)).
 
 **Sponsors**
 

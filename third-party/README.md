@@ -1,8 +1,8 @@
 # winit 0.30.13 Windows DPI backport
 
 This copy is from winit 0.30.13 (release commit e9809ef), under its original
-Apache-2.0 license. Only the Windows event loop and its utility module are
-patched. On Windows 11, trust the window rectangle supplied by the OS. On
+Apache-2.0 license. Two things are patched: the Windows event loop and its
+utility module (below), and the Wayland backend (at the end). On Windows 11, trust the window rectangle supplied by the OS. On
 earlier or unknown versions, retain the original sizing path. The version
 probe passes the structure size to RtlGetVersion.
 
