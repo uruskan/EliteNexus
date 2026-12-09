@@ -251,7 +251,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut BgsPrefs, watch: &mut FactionW
     hero(ui, &b, st, &mut view, &cx);
     widgets::page_gap(ui);
     widgets::cards_weighted(ui, &[1.8, 1.0], &[520.0, 300.0], |c| {
-        c.add(|ui| stories(ui, &b, st, &mut view, &mut action));
+        c.add(|ui| stories(ui, &b, st, &mut view, cx.now, &mut action));
         c.add(|ui| {
             system_card(ui, &b, st, &mut view, &cx, &mut action);
             if !b.go_first.is_empty() {
@@ -338,7 +338,9 @@ fn hero_words(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, cx: &C
         let thin = b.close.iter().filter(|i| b.rows[**i].lead > 0.0).count();
         figure(ui, &b.rows.len().to_string(), "Systems", pal::TEXT, "");
         figure(ui, &b.led.to_string(), "You lead", pal::TEXT, "Systems where its influence is the highest");
-        figure(ui, &wars.to_string(), if wars == 1 { "Conflict" } else { "Conflicts" }, if wars > 0 { pal::BAD_TEXT } else { pal::DIM }, "Wars, civil wars and elections running now");
+        // The same count as the Conflicts card lists: running and declared, as each system's last report has them.
+        let conflicts = b.conflicts.len();
+        figure(ui, &conflicts.to_string(), if conflicts == 1 { "Conflict" } else { "Conflicts" }, if wars > 0 { pal::BAD_TEXT } else if conflicts > 0 { pal::WARN } else { pal::DIM }, &conflicts_tip(b, wars));
         figure(ui, &thin.to_string(), "Thin leads", if thin > 0 { pal::WARN } else { pal::DIM }, "Leads within five points of the strongest other faction");
     });
     ui.add_space(space::S24);
@@ -373,6 +375,23 @@ fn hero_words(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, cx: &C
     widgets::footnote(ui, &source);
 }
 
+/// What the Conflicts figure counts: how many run and how many are only declared, and that each is as old as its
+/// system's last report.
+fn conflicts_tip(b: &Brief, wars: usize) -> String {
+    let declared = b.conflicts.len() - wars;
+    let old = b.conflicts.iter().filter(|i| !b.rows[**i].reported).count();
+    let mut s = match (wars, declared) {
+        (0, 0) => "No war, civil war or election is running or declared in any system\u{2019}s last report.".to_string(),
+        (w, 0) => format!("Wars, civil wars and elections: {w} running, as each system\u{2019}s last report has it."),
+        (0, d) => format!("Wars, civil wars and elections: {d} declared and not begun, as each system\u{2019}s last report has it."),
+        (w, d) => format!("Wars, civil wars and elections: {w} running and {d} declared, as each system\u{2019}s last report has it."),
+    };
+    if old > 0 {
+        s += &format!(" {old} of them {} from a report older than the last tick: the Conflicts card says how old.", if old == 1 { "is" } else { "are" });
+    }
+    s
+}
+
 /// One of the top card's figures: the number, and what it counts under it.
 fn figure(ui: &mut Ui, value: &str, caption: &str, ink: Color32, tip: &str) {
     let r = ui
@@ -390,7 +409,7 @@ fn figure(ui: &mut Ui, value: &str, caption: &str, ink: Color32, tip: &str) {
 // ---------------------------------------------------------------------------------------------
 // The left column: what needs you
 
-fn stories(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, action: &mut Option<Action>) {
+fn stories(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, now: i64, action: &mut Option<Action>) {
     let mut any = false;
     let gap = |ui: &mut Ui, any: &mut bool| {
         if *any {
@@ -404,7 +423,7 @@ fn stories(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, action: &
     }
     if !b.conflicts.is_empty() {
         gap(ui, &mut any);
-        conflicts_card(ui, b, view, action);
+        conflicts_card(ui, b, view, now, action);
     }
     view.scroll_here(ui, 1);
     if !b.has_history {
@@ -569,7 +588,7 @@ fn day_order(c: &FactionConflict) -> Vec<bool> {
     seq
 }
 
-fn conflicts_card(ui: &mut Ui, b: &Brief, view: &mut View, action: &mut Option<Action>) {
+fn conflicts_card(ui: &mut Ui, b: &Brief, view: &mut View, now: i64, action: &mut Option<Action>) {
     widgets::panel(ui, if b.conflicts.len() == 1 { "Conflict" } else { "Conflicts" }, "First to four days of seven. In a war only fighting counts; an election is won with missions, trade and data.", |_| {}, |ui| {
         for (n, &i) in b.conflicts.iter().enumerate() {
             if n > 0 {
@@ -579,12 +598,17 @@ fn conflicts_card(ui: &mut Ui, b: &Brief, view: &mut View, action: &mut Option<A
             }
             let r = &b.rows[i];
             let Some(c) = r.conflict else { continue };
-            conflict(ui, r, c, view, action);
+            conflict(ui, r, c, view, now, action);
         }
     });
 }
 
-fn conflict(ui: &mut Ui, r: &Row, c: &FactionConflict, view: &mut View, action: &mut Option<Action>) {
+/// How old a conflict's report is, in the words its card shows: "reported 3 h ago", "reported 3 days ago".
+fn reported_words(r: &Row, now: i64) -> String {
+    format!("reported {}{}", ago(now - r.sys.updated_unix), if r.sys.own_report { " by your journal" } else { "" })
+}
+
+fn conflict(ui: &mut Ui, r: &Row, c: &FactionConflict, view: &mut View, now: i64, action: &mut Option<Action>) {
     let active = c.status == ConflictStatus::Active;
     let word = kind_word(c);
     ui.horizontal(|ui| {
@@ -611,6 +635,9 @@ fn conflict(ui: &mut Ui, r: &Row, c: &FactionConflict, view: &mut View, action: 
                     if r.sys.distance_ly > 0.0 {
                         ui.label(role::SECONDARY.tabular().text(format!("{:.1} ly", r.sys.distance_ly)));
                     }
+                    // How old this is: a conflict is what the system's last report said, and a faction in many
+                    // systems has reports days old.
+                    ui.label(role::SECONDARY.with_color(if r.reported { pal::DIM } else { pal::WARN }).text(format!("\u{00b7} {}", reported_words(r, now)))).on_hover_text(if r.reported { "Reported since the last tick" } else { "Not reported since the last tick: this is the conflict as that report had it. It may have moved on, or ended." });
                 });
                 ui.add_space(space::S8);
                 ui.horizontal_wrapped(|ui| {
@@ -628,6 +655,10 @@ fn conflict(ui: &mut Ui, r: &Row, c: &FactionConflict, view: &mut View, action: 
                 };
                 ui.add_space(space::S4);
                 ui.add(Label::new(role::BODY.paragraph(line)).wrap());
+                if !r.reported && active {
+                    ui.add_space(space::S4);
+                    ui.add(Label::new(role::SECONDARY.with_color(pal::WARN).paragraph("That is the score in the last report. A tick has passed since, so a day may have been decided that this PC hasn\u{2019}t heard of.")).wrap());
+                }
                 let stakes = match (c.my_stake.as_deref().filter(|s| !s.is_empty()), c.their_stake.as_deref().filter(|s| !s.is_empty())) {
                     (Some(m), Some(t)) => format!("At stake: you lose {m}, they lose {t}."),
                     (Some(m), None) => format!("At stake: you lose {m}."),
@@ -1256,9 +1287,8 @@ fn map_card(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, cx: &Cx,
         let top = ui.cursor().min.y;
         title_row(ui, b, st, view);
         ui.add_space(space::S4);
-        let wars = b.conflicts.iter().filter(|i| b.rows[**i].at_war()).count();
         let thin = b.close.iter().filter(|i| b.rows[**i].lead > 0.0).count();
-        ui.add(Label::new(role::SECONDARY.paragraph(format!("{}, you lead {} \u{00b7} {} \u{00b7} {}", count(b.rows.len(), "system"), b.led, count(wars, "conflict"), count(thin, "thin lead")))).wrap());
+        ui.add(Label::new(role::SECONDARY.paragraph(format!("{}, you lead {} \u{00b7} {} \u{00b7} {}", count(b.rows.len(), "system"), b.led, count(b.conflicts.len(), "conflict"), count(thin, "thin lead")))).wrap());
         ui.add_space(space::S12);
 
         // The rivals drawn: the first two tracked that are in any of these systems, or else the faction pushing hardest.
@@ -1470,6 +1500,22 @@ mod tests {
         assert_eq!((st.looked, st.looking), (0, 100_000), "the same visit");
         visit(&ctx, &mut st, 190_000);
         assert_eq!((st.looked, st.looking), (100_000, 190_000), "a day later: compared with the visit before");
+    }
+
+    /// The Conflicts figure counts what the Conflicts card lists, running and declared, and says how many are old.
+    #[test]
+    fn the_conflicts_figure_agrees_with_its_card() {
+        let (o, _) = sample::sample(Kind::Crowd);
+        let b = Brief::new(&o, 1, &[]);
+        let wars = b.conflicts.iter().filter(|i| b.rows[**i].at_war()).count();
+        assert_eq!((b.conflicts.len(), wars), (8, 7));
+        let tip = conflicts_tip(&b, wars);
+        assert!(tip.contains("7 running and 1 declared"), "{tip}");
+        assert!(tip.contains("3 of them are from a report older than the last tick"), "{tip}");
+        let taka = b.rows.iter().find(|r| r.sys.name == "Taka").expect("Taka");
+        assert_eq!(reported_words(taka, sample::NOW), "reported 3 days ago");
+        let novana = b.rows.iter().find(|r| r.sys.name == "Novana").expect("Novana");
+        assert_eq!(reported_words(novana, sample::NOW), "reported 12 min ago by your journal");
     }
 
     #[test]
