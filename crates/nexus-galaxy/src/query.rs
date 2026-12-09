@@ -668,6 +668,31 @@ pub(crate) fn station_market(conn: &Connection, market_id: u64) -> Result<Option
     )))
 }
 
+/// One commodity's row at one market as stored, however old; its names are left empty for the caller.
+pub(crate) fn market_row(conn: &Connection, market_id: u64, cid: i64) -> Result<Option<MarketRow>> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT buy, sell, mean, stock, stock_bracket, demand, demand_bracket, updated \
+             FROM market WHERE market_id = ?1 AND commodity_id = ?2",
+        )?
+        .query_row(params![market_id as i64, cid], |r| {
+            Ok(MarketRow {
+                symbol: String::new(),
+                name: String::new(),
+                category: String::new(),
+                buy: r.get(0)?,
+                sell: r.get(1)?,
+                mean: r.get(2)?,
+                stock: r.get(3)?,
+                stock_bracket: r.get::<_, Option<i64>>(4)?.map(|b| b.clamp(-1, 3) as i8),
+                demand: r.get(5)?,
+                demand_bracket: r.get::<_, Option<i64>>(6)?.map(|b| b.clamp(-1, 3) as i8),
+                updated_unix: r.get(7)?,
+            })
+        })
+        .optional()?)
+}
+
 pub(crate) fn stations_in_system(conn: &Connection, id64: u64) -> Result<Vec<StationInfo>> {
     let sql = format!(
         "SELECT {STATION_COLS} FROM stations AS s WHERE s.system_id64 = ?1 ORDER BY s.dist_ls"

@@ -1759,3 +1759,28 @@ fn rare_goods_as_one_commodity() {
     assert_eq!(gold.len(), 1);
     assert!(gold[0].commodity.is_none());
 }
+
+/// Every rare good one by one at its home market, whatever the database has: George Lucas (FDevIDs' market of Azure
+/// Milk and Leestian Evil Juice) with a report of Azure Milk sold out (which no search lists) and none of the juice;
+/// Lave Station (Lavian Brandy's) unknown to the database.
+#[test]
+fn rare_goods_at_their_home_markets() {
+    let t = TempDb::new("rare-homes");
+    let db = t.db();
+    let lucas = 128_639_992u64;
+    db.ingest_many(vec![system(SYS_A, "Leesti", [0.0, 0.0, 0.0]), station(lucas, "George Lucas", SYS_A, "Leesti", "Coriolis", &["dock", "commodities"], "Industrial")]);
+    db.ingest(priced(lucas, "Leesti", "George Lucas", Some("Coriolis"), &[("bluemilk", 6_000, 0, 9_000, 0, 0), ("gold", 9_000, 0, 9_400, 500, 0)]));
+    db.flush().expect("flush");
+    let homes = db.rare_homes().expect("homes");
+    assert_eq!(homes.len(), 142, "every rare good of FDevIDs' list, sold now or not");
+    let home = |symbol: &str| homes.iter().find(|h| h.symbol == symbol).expect(symbol);
+    let milk = home("bluemilk");
+    assert_eq!((milk.name.as_str(), milk.market_id), ("Azure Milk", Some(lucas)));
+    assert_eq!(milk.station.as_ref().map(|s| (s.name.as_str(), s.system.as_str())), Some(("George Lucas", "Leesti")));
+    let row = milk.row.as_ref().expect("its row, though none is in stock");
+    assert_eq!((row.buy, row.stock, row.mean, row.name.as_str()), (6_000, 0, 9_000, "Azure Milk"));
+    let juice = home("leestianeviljuice");
+    assert!(juice.station.is_some() && juice.row.is_none(), "the station known, the good never reported there");
+    let brandy = home("lavianbrandy");
+    assert!(brandy.station.is_none() && brandy.row.is_none() && brandy.market_id == Some(128_106_744));
+}

@@ -253,6 +253,7 @@ impl NexusApp {
             market_ui.autorun = shot.is_some() && matches!(t, pages::market::Tab::Routes | pages::market::Tab::Docked);
             market_ui.browse = shot.is_some() && ov.tab.as_deref().is_some_and(|n| n.eq_ignore_ascii_case("browse"));
             market_ui.pick_first = shot.is_some() && ov.tab.as_deref().is_some_and(|n| n.eq_ignore_ascii_case("pick"));
+            market_ui.shot_station(ov.tab.as_deref().filter(|_| shot.is_some()).unwrap_or(""));
         }
         let map = pages::galaxy_map::MapUi::new(ov.tab.as_deref() == Some("galaxy"));
         pages::stats::open_tab(&cc.egui_ctx, ov.tab.as_deref());

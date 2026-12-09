@@ -143,7 +143,7 @@ names or as the icon rail whatever the window's size, never saved; add `-hover` 
   `buy-one`, the `where` tabs but `where-idle`, `route-carrier`, `route-neutron` and `plan-carrier` start their search on the first frame: add
   `-Delay 15` to `-Delay 25` for Spansh to answer. `routes` (Market › Trade routes) and `hotspots` (Mining › Ring
   hotspots; `hotspots-idle` waits for Find hotspots) search the local database on the first frame too, `station` (Market › Station) opens four markets side by
-  side: your system's, then the nearest, `browse` opens Market › Find commodity with its search field's whole list
+  side: your system's, then the nearest (`station-5`: the five nearest orbital stations', the list hidden; `station-sell`: under Sell here), `rares` opens Find commodity's Rare Goods on Every rare good, `browse` opens Market › Find commodity with its search field's whole list
   open, `pick` opens it with its first row picked (the market's card), and `trip` opens Market › Shopping trip,
   planned for the goods the settings hold (`market.trip`).
 * Every screenshot run also writes `<Out>.layout.json` beside the PNG: the rectangle of every card, filter card,
