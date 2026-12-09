@@ -57,8 +57,17 @@ struct DbSlot {
 impl DbSlot {
     fn set(&self, opened: Result<GalaxyDb, String>) {
         *self.state.lock() = Some(opened);
-        OPENING.store(false, Ordering::Relaxed);
         self.ready.notify_all();
+    }
+
+    /// An error in the slot if the opening thread ended without an answer (a panic on it): nobody waits for ever.
+    fn fail_if_unset(&self) {
+        let mut state = self.state.lock();
+        if state.is_none() {
+            *state = Some(Err("Cannot open the market database: opening it stopped unexpectedly".to_string()));
+            drop(state);
+            self.ready.notify_all();
+        }
     }
 
     /// The database once it's open, or None if it couldn't be; waits until then.
@@ -110,6 +119,15 @@ impl MarketService {
         let (path, opened, ready) = (data_dir.join("galaxy.db"), slot.clone(), ctx.clone());
         let watcher = watch.clone();
         let spawned = std::thread::Builder::new().name("galaxy-open".into()).spawn(move || {
+            /// Answers the slot when the thread ends, however it ends.
+            struct Answer(Arc<DbSlot>, egui::Context);
+            impl Drop for Answer {
+                fn drop(&mut self) {
+                    self.0.fail_if_unset();
+                    self.1.request_repaint();
+                }
+            }
+            let _answer = Answer(opened.clone(), ready.clone());
             let started = Instant::now();
             let result = match GalaxyDb::open(&path) {
                 Ok(db) => {
@@ -139,7 +157,11 @@ impl MarketService {
         if self.db.is_some() || self.db_error.is_some() {
             return None;
         }
-        match self.slot.get()? {
+        let opened = self.slot.get()?;
+        // Cleared here, with `db` or `db_error` set in the same step: a page never sees "not opening" and no database
+        // for a frame, which it would read as "couldn't be opened".
+        OPENING.store(false, Ordering::Relaxed);
+        match opened {
             Ok(db) => {
                 self.db = Some(db.clone());
                 self.set_watches(&self.watches.clone());

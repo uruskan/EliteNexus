@@ -736,6 +736,9 @@ fn sellers_panel(ui: &mut Ui, ctx: &Ctx, g: &Goal, asks: Option<&Asks>, look: Op
     let title = if first { "Where the first hold comes from" } else { "Where the next hold comes from" };
     widgets::panel(ui, title, &format!("{name} within one jump of {}, from the market database.", g.system), |_| {}, |ui| {
         match look {
+            _ if !have_db && crate::market::db_opening() => {
+                ui.label(PARA.text("The market database is still opening: the sellers show in a moment."));
+            }
             _ if !have_db => {
                 widgets::callout(ui, Tone::Info, "No market database.", "Turn on the live feed or import Spansh's data (Market › Database & feed) to see sellers.", "");
             }
