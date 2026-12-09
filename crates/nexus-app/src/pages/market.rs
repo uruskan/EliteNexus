@@ -4355,6 +4355,8 @@ fn routes_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, hei
     let docked = gs.location.station.as_ref().filter(|s| gs.location.docked && s.market_id != 0);
     let mut find = std::mem::take(&mut st.autorun);
     let mut switched = false;
+    // One search at a time: a scan can't be stopped, so another click would only start a second one beside it.
+    let finding = st.routes.busy();
     {
         let p = &mut st.prefs;
         widgets::filter_card(ui, |f| {
@@ -4404,7 +4406,7 @@ fn routes_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, hei
                 });
             });
             f.field("Credits", "Each route buys what these credits pay for, up to the cargo space.", |ui| value_label(ui, &short_credits(gs.cmdr.credits)));
-            f.action(|ui| find |= widgets::search_action(ui, "Find routes", None));
+            f.action(|ui| find |= widgets::search_action(ui, "Find routes", finding.then_some("Finding…")));
         });
     }
     // The other kind's routes would read as this kind's.
@@ -4955,6 +4957,8 @@ pub fn show_hotspots(ui: &mut Ui, gs: &GameState, svc: &MarketService, st: &mut 
 /// for [`with_notes`].
 fn hotspots_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, height: f32, top: f32) -> Option<Nav> {
     let mut find = std::mem::take(&mut st.hotspots_autorun);
+    // One search at a time: a scan can't be stopped, so another click would only start a second one beside it.
+    let finding = st.hotspots.busy() || st.hotspot_prices.busy();
     {
         let p = &mut st.prefs;
         widgets::filter_card(ui, |f| {
@@ -4975,7 +4979,7 @@ fn hotspots_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, h
             f.field("Within", "Every ring Elite Nexus knows, up to the whole galaxy.", |ui| {
                 widgets::number_field(ui, &mut p.max_dist, 1.0..=MAX_SEARCH_LY, Steps::Through(LY), 0, " ly");
             });
-            f.action(|ui| find |= widgets::search_action(ui, "Find hotspots", None));
+            f.action(|ui| find |= widgets::search_action(ui, "Find hotspots", finding.then_some("Finding…")));
         });
     }
     let Some(origin) = gs.location.star_pos else {
