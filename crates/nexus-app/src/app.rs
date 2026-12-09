@@ -1460,11 +1460,13 @@ impl NexusApp {
             self.nav.to = system;
             self.nav.pick(pages::navigation::Planner::Exact);
             self.page = Page::Navigation;
+            self.nav.tab = pages::navigation::Tab::Routes;
         }
         match cg_action {
             Some(pages::community_goals::CgAction::RouteTo(system)) => {
                 self.nav.route_ship_to(&system);
                 self.page = Page::Navigation;
+                self.nav.tab = pages::navigation::Tab::Routes;
             }
             Some(pages::community_goals::CgAction::Pin(pin)) => {
                 self.market_ui.prefs.toggle_pin(pin);
@@ -1477,14 +1479,17 @@ impl NexusApp {
             Some(pages::carrier::CarrierAction::RouteShipTo(system)) => {
                 self.nav.route_ship_to(&system);
                 self.page = Page::Navigation;
+                self.nav.tab = pages::navigation::Tab::Routes;
             }
             Some(pages::carrier::CarrierAction::Plan) => {
                 self.nav.pick(pages::navigation::Planner::Carrier);
                 self.page = Page::Navigation;
+                self.nav.tab = pages::navigation::Tab::Routes;
             }
             Some(pages::carrier::CarrierAction::Administration) => {
                 self.nav.show_admin();
                 self.page = Page::Navigation;
+                self.nav.tab = pages::navigation::Tab::Routes;
             }
             None => {}
         }
@@ -1493,6 +1498,7 @@ impl NexusApp {
             self.nav.planned = Some(route);
             self.nav.pick(pages::navigation::Planner::InGame);
             self.page = Page::Navigation;
+            self.nav.tab = pages::navigation::Tab::Routes;
         }
         match dashboard_goto {
             Some(pages::dashboard::Goto::Engineers) => {
