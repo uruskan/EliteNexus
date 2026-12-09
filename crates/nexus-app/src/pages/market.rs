@@ -3115,6 +3115,12 @@ fn stood_words(s: Stood, selling: bool, last: i64) -> String {
     }
 }
 
+/// The price changes a history holds: the points whose prices differ from the point before (the history keeps a
+/// report just before each change as well as the one at it, so its points are about twice its changes).
+fn price_changes(pts: &[PricePoint]) -> usize {
+    pts.windows(2).filter(|w| (w[0].buy, w[0].sell) != (w[1].buy, w[1].sell)).count()
+}
+
 /// This commodity's recorded prices at one market, up to its latest report (`latest`, unix seconds), with the
 /// changes in a table. Each price holds until the next point, so the lines step: the history keeps a report just
 /// before each change and one at it, and nothing says when between them the price changed.
@@ -3130,7 +3136,8 @@ fn history_plot(ui: &mut Ui, market_id: u64, pts: &[PricePoint], latest: Option<
     }
     let mut table = false;
     ui.horizontal(|ui| {
-        ui.label(role::CARD_TITLE.text(format!("Price history · {} changes", pts.len())));
+        let n = price_changes(pts);
+        ui.label(role::CARD_TITLE.text(format!("Price history · {n} change{}", if n == 1 { "" } else { "s" })));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| table = charts::table_view(ui, "market-price-history"));
     });
     let price = |v: i64| if v > 0 { cr(v) } else { "none".to_string() };
@@ -8101,6 +8108,16 @@ mod tests {
         assert_eq!(drawn_sort(by, HITS_COMMODITY, true), by);
         let price = TableSort { column: Some(0), descending: true };
         assert_eq!(drawn_sort(price, HITS_COMMODITY, false), price);
+    }
+
+    /// The price history's title counts changes, not the reports kept around them.
+    #[test]
+    fn price_history_counts_its_changes() {
+        let p = |ts: i64, buy: i64, sell: i64| PricePoint { ts_unix: ts, buy, sell };
+        // 100 → 120 → 90, each change with the report just before it.
+        let pts = [p(1, 100, 0), p(2, 100, 0), p(3, 120, 0), p(4, 120, 0), p(5, 90, 0)];
+        assert_eq!(price_changes(&pts), 2);
+        assert_eq!(price_changes(&pts[..1]), 0);
     }
 
     /// A trade run's first stop is a stop, not the route's start: Navigation reads a first waypoint of 0 jumps as where
