@@ -1147,6 +1147,15 @@ fn an_old_bindings_file_loads_and_a_wrong_one_is_repaired() {
     assert!(file.contains("\"Jameson\"") && file.contains("chosen"), "{file}");
 }
 
+/// A damaged pacing file can say any lock-out time: it never lasts longer than one lock-out, and never overflows.
+#[test]
+fn a_saved_lockout_is_at_most_one_lockout_long() {
+    let now = Timestamp(1_800_000_000);
+    assert_eq!(lockout_left(Timestamp(i64::MAX), now), Some(timing().inara_lockout));
+    assert_eq!(lockout_left(Timestamp(i64::MIN), now), None);
+    assert_eq!(lockout_left(now, now), None);
+    assert_eq!(lockout_left(Timestamp(now.0 + 60), now), Some(Duration::from_secs(60)));
+}
 #[test]
 fn inara_lockout_survives_a_restart() {
     let limited = || {

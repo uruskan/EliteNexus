@@ -1343,7 +1343,7 @@ async fn run_edsm(shared: Arc<Shared>) {
         if let Some(t) = last_post
             && t.elapsed() < timing().edsm_min_gap
         {
-            tokio::time::sleep(timing().edsm_min_gap - t.elapsed()).await;
+            tokio::time::sleep(timing().edsm_min_gap.saturating_sub(t.elapsed())).await;
             continue;
         }
         let message = format!("[{}]", batch.iter().map(|(_, i)| i.json.as_str()).collect::<Vec<_>>().join(","));
@@ -1452,6 +1452,12 @@ fn remember_inara_identity(shared: &Shared, identity: Option<(String, String)>) 
     }
 }
 
+/// What is left of a saved Inara lock-out ending at `until`, at most one lock-out long; None once it is over.
+fn lockout_left(until: Timestamp, now: Timestamp) -> Option<Duration> {
+    let left = u64::try_from(until.0.saturating_sub(now.0)).ok().filter(|l| *l > 0)?;
+    Some(Duration::from_secs(left).min(timing().inara_lockout))
+}
+
 async fn run_inara(shared: Arc<Shared>) {
     let svc = &shared.inara;
     let mut gate = Gate::new();
@@ -1459,14 +1465,12 @@ async fn run_inara(shared: Arc<Shared>) {
     let mut pacing = InaraPacing::load(&shared);
     let wall_now = Timestamp::now();
     let mut last_post: Option<Instant> = pacing.last_post.and_then(|t| {
-        let ago = u64::try_from(wall_now.0 - t.0).ok()?;
+        let ago = u64::try_from(wall_now.0.saturating_sub(t.0)).ok()?;
         Instant::now().checked_sub(Duration::from_secs(ago))
     });
-    if let Some(until) = pacing.locked_until
-        && let Ok(left) = u64::try_from(until.0 - wall_now.0)
-        && left > 0
-    {
-        gate.pause(Duration::from_secs(left), &svc.counters, "Inara rate limit (from a previous run)".into());
+    // A lock-out never lasts longer than Inara's own (a damaged file could say any time at all).
+    if let Some(left) = pacing.locked_until.and_then(|until| lockout_left(until, wall_now)) {
+        gate.pause(left, &svc.counters, "Inara rate limit (from a previous run)".into());
     }
     while !shared.stopping() {
         let (creds, software, version) = {
@@ -1536,7 +1540,7 @@ async fn run_inara(shared: Arc<Shared>) {
                 && t.elapsed() < timing().inara_min_gap
             {
                 // Still due after the wait ("Check again" right after another request).
-                tokio::time::sleep(timing().inara_min_gap - t.elapsed()).await;
+                tokio::time::sleep(timing().inara_min_gap.saturating_sub(t.elapsed())).await;
                 continue;
             }
             shared.inara_check_now.store(false, Ordering::Relaxed);
@@ -1620,7 +1624,7 @@ async fn run_inara(shared: Arc<Shared>) {
             && t.elapsed() < timing().inara_min_gap
         {
             // Never more than ~2 requests a minute: Inara locks the key for an hour otherwise.
-            tokio::time::sleep(timing().inara_min_gap - t.elapsed()).await;
+            tokio::time::sleep(timing().inara_min_gap.saturating_sub(t.elapsed())).await;
             continue;
         }
         let mut header = serde_json::Map::new();
@@ -1767,7 +1771,7 @@ async fn run_edastro(shared: Arc<Shared>) {
         if let Some(t) = last_post
             && t.elapsed() < timing().edastro_min_gap
         {
-            tokio::time::sleep(timing().edastro_min_gap - t.elapsed()).await;
+            tokio::time::sleep(timing().edastro_min_gap.saturating_sub(t.elapsed())).await;
             continue;
         }
         let mut header = serde_json::Map::new();
