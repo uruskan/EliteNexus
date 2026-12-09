@@ -6775,7 +6775,9 @@ fn database_tab(ui: &mut Ui, svc: &mut MarketService, st: &mut MarketUi, rt: &to
                             ("Newest market report", newest),
                         ],
                     );
-                    widgets::card_footer(ui, &format!("{} market reports stored this session, {} older than what was already known.", digits(s.market_snapshots), digits(s.stale_markets)), "");
+                    // A whole sentence: it wraps in a narrow card rather than ending in "…" (as card_footer's note does).
+                    let stored = format!("{} market reports stored this session, {} older than what was already known.", digits(s.market_snapshots), digits(s.stale_markets));
+                    widgets::card_bottom(ui, |ui| ui.add(egui::Label::new(role::SECONDARY.paragraph(stored)).wrap()));
                     widgets::block_gap(ui);
                     sources_explain(ui);
                 }
