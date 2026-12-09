@@ -5672,6 +5672,11 @@ fn station_search(ui: &mut Ui, db: &GalaxyDb, st: &mut MarketUi) -> Option<u64> 
             })
             .collect()
     });
+    if let Some(Err(e)) = &st.station_found.last
+        && st.station_find.trim().chars().count() >= 2
+    {
+        widgets::banner(ui, widgets::Tone::Danger, "The search failed", e);
+    }
     let picked = c.picked.and_then(|p| found.iter().find(|s| label(s) == p).map(|s| s.market_id));
     if picked.is_some() {
         st.station_find.clear();
@@ -5707,6 +5712,12 @@ fn here_list(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, dock
     // is asked again, the answer before stays.
     let view = match &st.here.last {
         Some(Ok(v)) if st.here_for.as_ref() == Some(&key) => Some(v),
+        Some(Err(e)) if st.here_for.as_ref() == Some(&key) => {
+            // Said, not a spinner that never stops: it's asked again in a minute.
+            list_heading(ui, &format!("In {system}"), |_| {});
+            widgets::banner(ui, widgets::Tone::Danger, "This system's markets couldn't be read", e);
+            return;
+        }
         _ => None,
     };
     let Some((known, recorded)) = view else {
