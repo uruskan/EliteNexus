@@ -531,7 +531,8 @@ impl NexusTools {
             "encoded_material_trader" => q.material_trader = Some(MaterialTrader::Encoded),
             "human_tech_broker" => q.tech_broker = Some(TechBroker::Human),
             "guardian_tech_broker" => q.tech_broker = Some(TechBroker::Guardian),
-            "interstellar_factors" => q.services = Services::INTERSTELLAR_FACTORS,
+            // Gone from the game since Law & Disorder (game 4.5): a station listed with it is out of date.
+            "interstellar_factors" => return Err("Interstellar Factors were removed from the game by the Law & Disorder update (game 4.5, December 2026). Since then tier 1 and 2 crimes are paid at a station's Administrative Contact (or when scanned), tier 3 means surrendering and going to prison, and tier 4 and 5 only a Record Cleaner clears; bounty vouchers go to any Administrative Contact. Elite Nexus can't search for Record Cleaners yet.".into()),
             "universal_cartographics" => q.services = Services::UNIVERSAL_CARTOGRAPHICS,
             "vista_genomics" => q.services = Services::VISTA_GENOMICS,
             "shipyard" => q.services = Services::SHIPYARD,
@@ -2074,7 +2075,7 @@ pub static TOOLS: &[Tool] = &[
         params: || {
             schema(
                 json!({
-                    "service": { "type": "string", "enum": ["raw_material_trader", "manufactured_material_trader", "encoded_material_trader", "human_tech_broker", "guardian_tech_broker", "interstellar_factors", "universal_cartographics", "vista_genomics", "shipyard", "outfitting", "black_market", "refuel", "repair"] },
+                    "service": { "type": "string", "enum": ["raw_material_trader", "manufactured_material_trader", "encoded_material_trader", "human_tech_broker", "guardian_tech_broker", "universal_cartographics", "vista_genomics", "shipyard", "outfitting", "black_market", "refuel", "repair"] },
                     "near_system": { "type": "string", "description": NEAR },
                     "limit": { "type": "integer" }
                 }),
