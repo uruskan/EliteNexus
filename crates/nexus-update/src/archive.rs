@@ -7,8 +7,9 @@
 
 use std::io::Read;
 
-/// The documents every release archive carries beside the program (release.yml › Package).
-pub const DOCUMENTS: [&str; 5] = ["LICENSE", "README.md", "NOTICE.md", "USER_GUIDE.md", "Inter-LICENSE.txt"];
+/// The documents every release archive carries beside the program (release.yml › Package; a test checks the two
+/// lists agree).
+pub const DOCUMENTS: [&str; 7] = ["LICENSE", "LICENSE-ADDITIONAL-TERMS.md", "NAME-POLICY.md", "README.md", "NOTICE.md", "USER_GUIDE.md", "Inter-LICENSE.txt"];
 
 /// The largest program accepted (today's is about 50 MB).
 const MAX_PROGRAM: u64 = 400 * 1024 * 1024;
@@ -149,10 +150,45 @@ pub(crate) mod tests {
     #[test]
     fn the_windows_zip_has_its_files_at_the_root() {
         // As release.yml packs it: Compress-Archive of the folder's contents.
-        let zip = zip_of(&[("EliteNexus.exe", b"MZ new program"), ("LICENSE", b"GPL"), ("README.md", b"readme"), ("NOTICE.md", b"notice"), ("USER_GUIDE.md", b"guide"), ("Inter-LICENSE.txt", b"OFL")]);
+        let zip = zip_of(&[
+            ("EliteNexus.exe", b"MZ new program"),
+            ("LICENSE", b"GPL"),
+            ("LICENSE-ADDITIONAL-TERMS.md", b"terms"),
+            ("NAME-POLICY.md", b"name"),
+            ("README.md", b"readme"),
+            ("NOTICE.md", b"notice"),
+            ("USER_GUIDE.md", b"guide"),
+            ("Inter-LICENSE.txt", b"OFL"),
+        ]);
         let files = extract(&zip, Kind::Zip, "EliteNexus.exe").expect("extract");
-        assert_eq!(names(&files), ["EliteNexus.exe", "LICENSE", "README.md", "NOTICE.md", "USER_GUIDE.md", "Inter-LICENSE.txt"]);
+        assert_eq!(names(&files), ["EliteNexus.exe", "LICENSE", "LICENSE-ADDITIONAL-TERMS.md", "NAME-POLICY.md", "README.md", "NOTICE.md", "USER_GUIDE.md", "Inter-LICENSE.txt"]);
         assert_eq!(files[0].bytes, b"MZ new program");
+    }
+
+    /// Every document the release workflow packs beside the program is one an update puts in place, and the other way
+    /// round: read from release.yml's Package steps (the Windows `Copy-Item` and the Linux `cp` lines).
+    #[test]
+    fn the_documents_are_the_ones_the_release_packs() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.github/workflows/release.yml");
+        let yml = std::fs::read_to_string(path).expect("release.yml");
+        let file_name = |s: &str| s.rsplit(['/', '\\']).next().unwrap_or(s).trim_matches('"').to_string();
+        for (start, program) in [("Copy-Item target\\release\\", "EliteNexus.exe"), ("cp target/release/", "EliteNexus")] {
+            let line = yml.lines().map(str::trim).find(|l| l.starts_with(start)).unwrap_or_else(|| panic!("no `{start}` line in release.yml"));
+            let mut packed: Vec<String> = line
+                .split([',', ' '])
+                .filter(|t| !t.is_empty() && !t.starts_with('"') && !matches!(*t, "Copy-Item" | "cp"))
+                .map(file_name)
+                .filter(|n| n != program)
+                .collect();
+            // The font's licence goes in under its own name.
+            let inter = yml.lines().map(str::trim).find(|l| l.contains("fonts") && l.contains("Inter-LICENSE.txt") && l.starts_with(&start[..start.find(' ').unwrap_or(0)]));
+            assert!(inter.is_some(), "the Inter licence is packed beside `{program}`");
+            packed.push("Inter-LICENSE.txt".into());
+            packed.sort();
+            let mut documents: Vec<String> = DOCUMENTS.iter().map(|d| d.to_string()).collect();
+            documents.sort();
+            assert_eq!(packed, documents, "release.yml packs beside {program} what archive::DOCUMENTS lists");
+        }
     }
 
     #[test]
