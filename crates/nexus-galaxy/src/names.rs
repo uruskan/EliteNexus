@@ -72,11 +72,27 @@ pub(crate) fn government(raw: &str) -> Option<String> {
     Some(out)
 }
 
-/// Security: `$SYSTEM_SECURITY_high;` -> `High`, `$GAlAXY_MAP_INFO_state_anarchy;` -> `Anarchy`.
+/// Security: `$SYSTEM_SECURITY_high;` -> `High`, `$GAlAXY_MAP_INFO_state_anarchy;` -> `Anarchy`, and since the Law &
+/// Disorder update (game 4.5) `$GALAXY_MAP_SECURITY_high_criminal;` -> `High Criminal` (likewise medium and low). The
+/// criminal levels are matched first: they contain `_high` too, and a criminal system must never read as high security.
+/// `$GALAXY_MAP_INFO_state_lawless;` stays `Lawless`, the name the database already holds, though the game now shows
+/// it as "Un-Policed".
 pub(crate) fn security(raw: &str) -> Option<String> {
     let raw = non_empty(raw)?;
     if raw.starts_with('$') {
         let l = raw.to_ascii_lowercase();
+        if l.contains("criminal") {
+            let level = if l.contains("_high") {
+                "High "
+            } else if l.contains("_medium") {
+                "Medium "
+            } else if l.contains("_low") {
+                "Low "
+            } else {
+                ""
+            };
+            return Some(format!("{level}Criminal"));
+        }
         let out = if l.contains("anarchy") {
             "Anarchy"
         } else if l.contains("lawless") {
@@ -180,6 +196,12 @@ mod tests {
             Some("Anarchy")
         );
         assert_eq!(security("Medium").as_deref(), Some("Medium"));
+        // Law & Disorder (game 4.5): criminal levels are their own, never High/Medium/Low security.
+        assert_eq!(security("$GALAXY_MAP_SECURITY_high_criminal;").as_deref(), Some("High Criminal"));
+        assert_eq!(security("$GALAXY_MAP_SECURITY_medium_criminal;").as_deref(), Some("Medium Criminal"));
+        assert_eq!(security("$GALAXY_MAP_SECURITY_low_criminal;").as_deref(), Some("Low Criminal"));
+        assert_eq!(security("$GALAXY_MAP_INFO_state_lawless;").as_deref(), Some("Lawless"));
+        assert_eq!(security("Low Criminal").as_deref(), Some("Low Criminal"), "a display name passes through");
     }
 
     #[test]
