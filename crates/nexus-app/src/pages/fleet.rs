@@ -579,10 +579,14 @@ fn ship_detail(ui: &mut Ui, gs: &GameState, s: &Ship) -> bool {
                 widgets::block_gap(ui);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::splat(space::S8);
-                    if widgets::primary_button(ui, "Plan changes")
-                        .on_hover_text("Plan changes to this ship's modules and see what they come to (jump range, speed, shields, armour, power, cost), then find where to buy what's new")
-                        .clicked()
-                    {
+                    // A ship this version has no figures for can't be planned: the button says why, and an open plan stays.
+                    let plannable = plan::can_plan(s);
+                    let resp = ui.add_enabled_ui(plannable.is_ok(), |ui| widgets::primary_button(ui, "Plan changes")).inner;
+                    let resp = match &plannable {
+                        Ok(()) => resp.on_hover_text("Plan changes to this ship's modules and see what they come to (jump range, speed, shields, armour, power, cost), then find where to buy what's new"),
+                        Err(why) => resp.on_disabled_hover_text(why),
+                    };
+                    if resp.clicked() {
                         plan = true;
                     }
                     if widgets::button(ui, &format!("{} Copy build", icon::COPY)).on_hover_text("Copy the build as the game records it, to paste into EDSY, Coriolis or Where to buy").clicked() {

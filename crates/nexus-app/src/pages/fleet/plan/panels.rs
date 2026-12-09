@@ -216,7 +216,7 @@ pub fn overview(ui: &mut Ui, hull: &Hull, plan: &Plan, f: &Figures, before: Opti
             });
         }
         c.add(|ui| {
-            tile(ui, "Cost", &short_credits(f.total_cost() as i64), false, diff(f.total_cost() / 1e6, before.map(|b| b.total_cost() / 1e6), 1, false, " M"), compared, &[
+            tile(ui, "Cost", &short_credits(f.total_cost() as i64), false, before.and_then(|b| super::credits_change(f.total_cost(), b.total_cost())), compared, &[
                 format!("Hull {} · modules {}{}", short_credits(f.hull_cost as i64), short_credits(f.modules_cost as i64), if f.setup.discount > 0.0 { format!(", {:.0}\u{a0}% off", f.setup.discount * 100.0) } else { String::new() }),
                 format!("Rebuy {}{}", short_credits(f.rebuy() as i64), if f.ammo_cost > 0.0 { format!(" · ammunition {}", short_credits(f.ammo_cost as i64)) } else { String::new() }),
                 // What the commander paid can differ from list prices.

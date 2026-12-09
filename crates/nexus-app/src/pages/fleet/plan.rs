@@ -46,7 +46,17 @@ impl PlanUi {
         if self.plan.is_none() || self.ship.is_some() || self.base.is_some() || self.game.is_some() {
             let old = std::mem::take(self);
             *self = PlanUi { builds: old.builds, setup: old.setup, panel: old.panel, ..PlanUi::default() };
+            return;
         }
+        // The plan stays, but what it's measured against or tried against can't be the one before's ship.
+        let theirs = |c: &Option<CompareWith>| c.as_ref().is_some_and(|c| matches!(c.pick, Some(Pick::Ship(_) | Pick::AsItIs)));
+        if theirs(&self.compare) {
+            self.compare = None;
+        }
+        if theirs(&self.target_with) {
+            self.target_with = None;
+        }
+        (self.with_cache, self.against_sums) = (None, None);
     }
 }
 
@@ -142,16 +152,14 @@ pub enum PlanOut {
 
 impl PlanUi {
     /// Starts from one of the commander's ships: changes to it, with what's on it now to compare with. A ship without
-    /// a recorded build says why on the start screen.
+    /// a recorded build says why on the start screen; a plan already open stays (the Ships tab offers Plan changes
+    /// only for a ship that can be planned: [`can_plan`]).
     pub fn start_from_ship(&mut self, s: &Ship) {
         match plan_of(s) {
             Ok(plan) => {
                 self.begin(plan.clone(), Some(plan), Some(s), None);
             }
-            Err(e) => {
-                self.plan = None;
-                self.error = Some(e);
-            }
+            Err(e) => self.error = Some(e),
         }
     }
 
@@ -504,6 +512,11 @@ fn lower_first(s: &str) -> String {
 }
 
 /// A ship's recorded build as a plan.
+/// Whether the planner can start from this ship, and why not.
+pub fn can_plan(s: &Ship) -> Result<(), String> {
+    plan_of(s).map(|_| ())
+}
+
 fn plan_of(s: &Ship) -> Result<Plan, String> {
     let json = s.loadout_json.as_deref().ok_or_else(|| format!("No recorded build for your {} yet: the game writes a ship's modules to its journal only while you fly it. Fly it once and it can be planned.", s.display_name()))?;
     let value: serde_json::Value = serde_json::from_str(json).map_err(|_| "This ship's recorded build can't be read.".to_string())?;
@@ -642,7 +655,8 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut PlanUi) -> Option<PlanOut> {
     // Pinned: what scrolls over it ends above it (tools\dev\spacing-check.ps1).
     crate::layout_dump::mark(ui, "pinned", strip);
     let mut strip_ui = ui.new_child(egui::UiBuilder::new().max_rect(strip).layout(Layout::top_down(Align::Min)));
-    let items = instruments(hull, &figures, against.as_deref(), preview.as_deref(), &against_words(&with), st.sheet.and(st.tile), width / 6.0 < 130.0);
+    let no_engines = no_thrusters(hover.as_ref().unwrap_or(&*plan));
+    let items = instruments(hull, &figures, against.as_deref(), preview.as_deref(), &against_words(&with), st.sheet.and(st.tile), width / 6.0 < 130.0, no_engines);
     if let Some(i) = widgets::instruments(&mut strip_ui, "plan", &items) {
         let panel = TILE_PANELS[i.min(5)];
         if st.tile == Some(i) && st.sheet.is_some() {
@@ -652,6 +666,10 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut PlanUi) -> Option<PlanOut> {
         }
     }
     ui.advance_cursor_after_rect(Rect::from_min_max(full.min, page.max));
+    // A click or Ctrl+Z changed the plan after it was drawn from: draw the new one now, not at the next tick.
+    if st.plan.as_ref() != Some(&*plan) {
+        ui.ctx().request_repaint();
+    }
     out
 }
 
@@ -701,10 +719,31 @@ fn moved(now: f64, was: f64, decimals: usize, more_is_better: bool) -> Option<(S
     Some((format!("{}{}", if d > 0.0 { "+" } else { "\u{2212}" }, widgets::grouped(d.abs(), decimals)), (d > 0.0) == more_is_better))
 }
 
+/// A change of cost in credits ("+40 k Cr", "−1.2 M Cr"), and whether it's for the better (cheaper); none when it
+/// didn't move by a credit.
+fn credits_change(now: f64, was: f64) -> Option<(String, bool)> {
+    let d = (now - was).round();
+    if !d.is_finite() || d == 0.0 {
+        return None;
+    }
+    Some((widgets::signed_credits(d as i64), d < 0.0))
+}
+
+/// Why the thrusters have no speed to show: none fitted, or ones newer than this version's data; None when they do.
+fn no_thrusters(plan: &Plan) -> Option<&'static str> {
+    match plan.module_in("MainEngines") {
+        None => Some("no thrusters fitted"),
+        Some(m) if fitting::module(&m.item).is_none() => Some("thrusters newer than this version's data"),
+        Some(_) => None,
+    }
+}
+
 /// The strip's six figures: the plan's (`f`), each with its change against `against`; or, while a choice is pointed
-/// at, what it would make them (`preview`), each with what it would change.
+/// at, what it would make them (`preview`), each with what it would change. `no_thrusters`: why the plan shown has no
+/// speed to show ([`no_thrusters`]).
 /// `tight`: tiles too narrow for "Power, deployed" and what the plant makes; the meter still shows the share.
-fn instruments(hull: &Hull, f: &Figures, against: Option<&Figures>, preview: Option<&Figures>, against_note: &str, open: Option<usize>, tight: bool) -> Vec<Instrument> {
+#[allow(clippy::too_many_arguments)]
+fn instruments(hull: &Hull, f: &Figures, against: Option<&Figures>, preview: Option<&Figures>, against_note: &str, open: Option<usize>, tight: bool, no_thrusters: Option<&str>) -> Vec<Instrument> {
     let v = preview.unwrap_or(f);
     let (note, same) = if preview.is_some() { ("if you pick it".to_string(), "no change".to_string()) } else { (against_note.to_string(), "no change".to_string()) };
     // The change of one figure: the preview's against the plan, or the plan's against what it's measured from.
@@ -736,9 +775,18 @@ fn instruments(hull: &Hull, f: &Figures, against: Option<&Figures>, preview: Opt
     }
     let mut speed = tile(1, "Speed", v.speed, 0, "m/s", change(&|x| x.speed, 0, true), if v.boost > 0.0 { format!("boost {:.0} m/s", v.boost) } else { "can't boost".into() });
     if v.speed <= 0.0 {
-        speed.text = Some("Too heavy".into());
         speed.unit.clear();
-        speed.more = "more than these thrusters move".into();
+        // As the Overview says it: no thrusters, or thrusters without figures, aren't a ship too heavy to move.
+        match no_thrusters {
+            Some(why) => {
+                speed.text = Some("No figures".into());
+                speed.more = why.into();
+            }
+            None => {
+                speed.text = Some("Too heavy".into());
+                speed.more = "more than these thrusters move".into();
+            }
+        }
     }
     let mut shields = tile(2, "Shields", shield(v), 0, "MJ", change(&shield, 0, true), v.shield.map_or_else(|| "no shield generator, or it's off".to_string(), |s| format!("kin {:.0} · therm {:.0} · expl {}", s.res.kinetic * 100.0, s.res.thermal * 100.0, pct(s.res.explosive))));
     if v.shield.is_none() {
@@ -754,7 +802,12 @@ fn instruments(hull: &Hull, f: &Figures, against: Option<&Figures>, preview: Opt
     // In the unit the cost reads best in.
     let total = v.total_cost();
     let (scale, unit, decimals) = if total >= 1e9 { (1e9, "B Cr", 2) } else if total >= 1e6 { (1e6, "M Cr", 1) } else { (1e3, "k Cr", 0) };
-    let cost = tile(5, "Cost", total / scale, decimals, unit, change(&|x| x.total_cost() / scale, decimals, false), format!("mass {:.1} t · rebuy {}", v.unladen_mass, short_credits(v.rebuy() as i64)));
+    // Its change in credits: a 40,000 Cr swap on a ship of millions isn't "no change".
+    let cost_change = match preview {
+        Some(p) => credits_change(p.total_cost(), f.total_cost()),
+        None => against.and_then(|b| credits_change(f.total_cost(), b.total_cost())),
+    };
+    let cost = tile(5, "Cost", total / scale, decimals, unit, cost_change, format!("mass {:.1} t · rebuy {}", v.unladen_mass, short_credits(v.rebuy() as i64)));
     vec![range, speed, shields, armour, power, cost]
 }
 
@@ -1909,6 +1962,40 @@ mod tests {
         let f = p.fitted.iter_mut().find(|f| f.slot == "FrameShiftDrive").expect("a frame shift drive");
         f.goal = Some(Goal { roll, ..Goal::new("FSD_LongRange", 5) });
         p
+    }
+
+    /// A plan of a new hull stays through a commander switch, but not what it was measured against from the one
+    /// before's ships.
+    #[test]
+    fn forget_ship_drops_the_other_commanders_ship_picks() {
+        let (hull, stock) = python();
+        let theirs = |pick: Pick| Some(CompareWith { label: "Your Wayfarer (Python)".into(), short: "Wayfarer".into(), plan: stock.clone(), pick: Some(pick) });
+        let mut st = PlanUi { plan: Some(stock.clone()), compare: theirs(Pick::Ship(1)), target_with: theirs(Pick::AsItIs), ..PlanUi::default() };
+        st.forget_ship();
+        assert!(st.plan.is_some(), "the new hull's plan stays");
+        assert!(st.compare.is_none() && st.target_with.is_none());
+        let mut st = PlanUi { plan: Some(stock.clone()), compare: Some(new_hull(hull, false)), ..PlanUi::default() };
+        st.forget_ship();
+        assert!(st.compare.is_some(), "a hull as sold is no commander's");
+    }
+
+    /// A cost change reads in credits, however big the ship: 40,000 Cr on millions isn't "no change".
+    #[test]
+    fn small_cost_changes_show() {
+        assert_eq!(credits_change(52_040_000.0, 52_000_000.0).map(|c| c.1), Some(false));
+        assert!(credits_change(52_040_000.0, 52_000_000.0).is_some_and(|c| c.0.starts_with('+') && c.0.contains("Cr")));
+        assert_eq!(credits_change(52_000_000.0, 52_040_000.0).map(|c| c.1), Some(true));
+        assert_eq!(credits_change(1_000.0, 1_000.2), None);
+    }
+
+    /// The strip's Speed says why there's none when the thrusters are missing, rather than "Too heavy".
+    #[test]
+    fn no_thrusters_is_not_too_heavy() {
+        let (_, stock) = python();
+        assert_eq!(no_thrusters(&stock), None);
+        let mut bare = stock.clone();
+        bare.fitted.retain(|f| f.slot != "MainEngines");
+        assert_eq!(no_thrusters(&bare), Some("no thrusters fitted"));
     }
 
     /// Undo keeps the last `HISTORY` steps; older ones go.
