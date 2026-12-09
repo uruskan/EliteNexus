@@ -673,7 +673,7 @@ impl NexusApp {
         // that isn't enough.
         let room = (ui.available_height() - if gs.is_some() { SIDEBAR_FOOT } else { 0.0 }).max(80.0);
         let fit = NavFit::new(room, wide);
-        egui::ScrollArea::vertical().id_salt("nav").max_height(room).auto_shrink([false, true]).show(ui, |ui| {
+        let pages_list = egui::ScrollArea::vertical().id_salt("nav").max_height(room).auto_shrink([false, true]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
             for (i, (group, items)) in Page::GROUPS.iter().enumerate() {
                 if wide {
@@ -691,6 +691,8 @@ impl NexusApp {
                 }
             }
         });
+        // Pages past the list's end (a short window): its foot fades, with an arrow that scrolls the rest into view.
+        nav_more_cue(ui, &pages_list);
         if let Some(gs) = gs {
             let foot = Rect::from_min_max(egui::pos2(inner.left(), inner.bottom() - SIDEBAR_FOOT), inner.max);
             // In the game: the commander the journal follows, never one only looked at.
@@ -2086,13 +2088,15 @@ impl NavFit {
         let groups = Page::GROUPS.len() as f32;
         let items = Page::GROUPS.iter().map(|g| g.1.len()).sum::<usize>() as f32;
         // Each row and label is 1 pt from the next.
+        // The rail's separators can come closer than the labelled groups' (down to 6 pt: a hairline with room around it).
+        let gap_give = if wide { 8.0 } else { 10.0 };
         let (natural, give) = if wide {
             (groups * (16.0 + role::LABEL.line + 6.0 + 1.0) + items * (34.0 + 1.0), groups * 10.0 + items * 6.0)
         } else {
-            ((groups - 1.0) * (16.0 + 1.0) + items * (34.0 + 1.0), (groups - 1.0) * 8.0 + items * 6.0)
+            ((groups - 1.0) * (16.0 + 1.0) + items * (34.0 + 1.0), (groups - 1.0) * gap_give + items * 6.0)
         };
         let t = ((natural - room) / give).clamp(0.0, 1.0);
-        NavFit { item_h: 34.0 - 6.0 * t, label_top: 16.0 - 10.0 * t, group_gap: 16.0 - 8.0 * t }
+        NavFit { item_h: 34.0 - 6.0 * t, label_top: 16.0 - 10.0 * t, group_gap: 16.0 - gap_give * t }
     }
 }
 
@@ -2170,6 +2174,44 @@ fn nav_item(ui: &mut Ui, page: Page, selected: bool, wide: bool, height: f32) ->
     } else {
         p.text(rect.center(), Align2::CENTER_CENTER, page.icon(), glyph, if selected { pal::ACCENT } else { pal::DIM });
         resp.on_hover_text(page.label()).clicked()
+    }
+}
+
+/// The sidebar's page list when it doesn't all fit (a short window, a large text size): its end fades into the sidebar
+/// with an arrow, so the pages below are seen to be there; a click on the arrow scrolls to them. The same at the top
+/// once scrolled down.
+fn nav_more_cue(ui: &mut Ui, list: &egui::scroll_area::ScrollAreaOutput<()>) {
+    const BAND: f32 = 32.0;
+    let view = list.inner_rect;
+    let (content, offset) = (list.content_size.y, list.state.offset.y);
+    let room = (content - view.height()).max(0.0);
+    for (down, shows) in [(true, offset < room - 1.0), (false, offset > 1.0)] {
+        if !shows {
+            continue;
+        }
+        let band = if down { Rect::from_min_max(egui::pos2(view.left(), view.bottom() - BAND), view.max) } else { Rect::from_min_max(view.min, egui::pos2(view.right(), view.top() + BAND)) };
+        // The fade: the sidebar's colour, from clear at the band's inner edge to solid halfway, where the arrow sits.
+        let p = ui.painter().with_clip_rect(band);
+        let steps = 8;
+        for s in 0..steps {
+            let f = s as f32 / steps as f32;
+            let y0 = if down { band.top() + f * BAND } else { band.bottom() - (f + 1.0 / steps as f32) * BAND };
+            let strip = Rect::from_min_size(egui::pos2(band.left(), y0), Vec2::new(band.width(), BAND / steps as f32 + 0.5));
+            p.rect_filled(strip, 0.0, pal::SIDEBAR.gamma_multiply((2.0 * (s + 1) as f32 / steps as f32).min(1.0)));
+        }
+        let at = if down { egui::pos2(band.center().x, band.bottom() - 8.0) } else { egui::pos2(band.center().x, band.top() + 8.0) };
+        let hit = Rect::from_center_size(at, Vec2::new(band.width().min(40.0), 18.0));
+        let resp = ui.interact(hit, ui.id().with(("nav-more", down)), Sense::click()).on_hover_text(if down { "More pages below" } else { "More pages above" });
+        if resp.hovered() {
+            ui.painter().rect_filled(hit, corner::CONTROL, nav_hover());
+        }
+        let caret = if down { icon::CARET_DOWN } else { icon::CARET_UP };
+        ui.painter().text(at, Align2::CENTER_CENTER, caret, egui::FontId::proportional(14.0), if resp.hovered() { pal::TEXT } else { pal::DIM });
+        if resp.clicked() {
+            let mut state = list.state;
+            state.offset.y = if down { room } else { 0.0 };
+            state.store(ui.ctx(), list.id);
+        }
     }
 }
 
