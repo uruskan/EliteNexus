@@ -42,7 +42,8 @@ pub fn restart(started: Instant) -> bool {
         tracing::warn!("graphics device lost {}s after start: not restarting", started.elapsed().as_secs());
         return false;
     }
-    let launched = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg(RESTART_FLAG).spawn());
+    let args = restart_args(std::env::args_os().skip(1));
+    let launched = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).args(args).spawn());
     match launched {
         Ok(_) => {
             tracing::info!("graphics device lost: started a new copy");
@@ -55,9 +56,38 @@ pub fn restart(started: Instant) -> bool {
     }
 }
 
+/// The new copy's arguments: this one's (without the program), so a test run (`--journal-dir`, `--mute`) stays a test
+/// run and never starts uploading, plus [`RESTART_FLAG`] once. `--updated <version>` is left out: its What's new was
+/// this sitting's, and was shown already.
+/// (`args_os`: a folder name that isn't Unicode mustn't panic inside the panic hook.)
+fn restart_args(args: impl IntoIterator<Item = std::ffi::OsString>) -> Vec<std::ffi::OsString> {
+    let mut out = Vec::new();
+    let mut args = args.into_iter();
+    while let Some(a) = args.next() {
+        if a == "--updated" {
+            args.next();
+        } else if a != RESTART_FLAG {
+            out.push(a);
+        }
+    }
+    out.push(RESTART_FLAG.into());
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A test run restarted after a lost device stays a test run: before, the new copy got `--gpu-reset` alone, read
+    /// the commander's own journals and uploaded.
+    #[test]
+    fn a_restart_keeps_the_runs_arguments() {
+        let args = |a: &[&str]| -> Vec<String> { restart_args(a.iter().map(Into::into)).into_iter().map(|s| s.to_string_lossy().into_owned()).collect() };
+        assert_eq!(args(&[]), ["--gpu-reset"]);
+        assert_eq!(args(&["--journal-dir", r"D:\replay", "--mute"]), ["--journal-dir", r"D:\replay", "--mute", "--gpu-reset"]);
+        assert_eq!(args(&["--gpu-reset", "--journal-dir", "x"]), ["--journal-dir", "x", "--gpu-reset"]);
+        assert_eq!(args(&["--updated", "0.9.0-beta.6", "--page", "Market"]), ["--page", "Market", "--gpu-reset"]);
+    }
 
     #[test]
     fn egui_wgpus_panic_counts_as_a_loss() {
