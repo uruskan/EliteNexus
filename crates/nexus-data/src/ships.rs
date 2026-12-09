@@ -46,6 +46,7 @@ const SHIPS: &[(&str, &str)] = &[
     ("lakonminer", "Type-11 Prospector"),
     ("mamba", "Mamba"),
     ("mandalay", "Mandalay"),
+    ("mediumsmuggler01", "Copperhead"),
     ("mediumtransport01", "Lynx Highliner"),
     ("orca", "Orca"),
     ("panthermkii", "Panther Clipper Mk II"),
@@ -216,6 +217,7 @@ pub fn known_pad_size(symbol: &str) -> Option<char> {
         | "lakonminer"
         | "mamba"
         | "mandalay"
+        | "mediumsmuggler01"
         | "mediumtransport01"
         | "python"
         | "python_nx"
@@ -279,6 +281,7 @@ mod tests {
             ("explorer_nx", "Caspian Explorer"),
             ("smallcombat01_nx", "Kestrel Mk II"),
             ("mediumtransport01", "Lynx Highliner"),
+            ("mediumsmuggler01", "Copperhead"),
             ("anacondamkii", "Anaconda Mk II"),
             ("corsair", "Corsair"),
             ("mandalay", "Mandalay"),

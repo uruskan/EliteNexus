@@ -133,6 +133,8 @@ tried in the game.
   happened, not today.
 - The sidebar fits more pages in a short window and shows an arrow when more are below. Icon buttons show their
   tooltip when disabled.
+- The Copperhead is shown by its name, not as "Mediumsmuggler01" (reported by NetworX), with its medium pad. Its hull
+  figures (hull value, Plan a loadout) wait for the ship data to carry it.
 - Smaller wording, plural and number fixes across the pages.
 
 ## [0.9.0-beta.7] - 2026-12-09
