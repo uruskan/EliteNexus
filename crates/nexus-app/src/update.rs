@@ -491,7 +491,9 @@ impl Updater {
             return;
         }
         if let Some(e) = self.failed.clone() {
-            let (mut again, mut page, mut close) = (false, false, false);
+            // A yellow banner has no close (docs/DESIGN.md › Banner): it stays until Try again, or until the release page
+            // is opened to update by hand.
+            let (mut again, mut page) = (false, false);
             let detail = format!("{e} Elite Nexus {cur} keeps running as it was.");
             banner(
                 ui,
@@ -499,7 +501,6 @@ impl Updater {
                 "The update didn't work.",
                 &detail,
                 |ui| {
-                    close = close_button(ui);
                     page = widgets::button(ui, &format!("Release page {}", icon::ARROW_SQUARE_OUT)).clicked();
                     if self.found.is_some() && self.installable.is_ok() {
                         again = widgets::button(ui, "Try again").clicked();
@@ -512,10 +513,7 @@ impl Updater {
             }
             if page {
                 ctx.open_url(egui::OpenUrl::new_tab(self.found.as_ref().map_or_else(|| nexus_update::RELEASES_PAGE.to_string(), Found::page)));
-            }
-            if close {
                 self.failed = None;
-                self.banner_closed = true;
             }
             return;
         }
@@ -737,7 +735,11 @@ impl Updater {
         }
         let status = self.status(prefs);
         let mut action = None;
-        g.row("Updates", &status, |ui| {
+        // Two buttons beside a long line squeeze it into a narrow column: in a narrow card, they go under it.
+        let two = self.download.is_none() && self.ready.is_none() && self.found.is_some();
+        let stacked = two && g.ui.available_width() < 560.0;
+        let failed = self.failed.is_some();
+        let buttons = |ui: &mut Ui| {
             if self.download.is_some() {
                 if widgets::button(ui, "Cancel").clicked() {
                     action = Some("cancel");
@@ -748,7 +750,8 @@ impl Updater {
                 }
             } else if let Some(f) = &self.found {
                 let can = self.installable.is_ok() && f.manifest.asset(&nexus_update::manifest::this_platform()).is_some();
-                if can && widgets::primary_button(ui, "Update").clicked() {
+                // After a failed download, the banner's name for it.
+                if can && widgets::primary_button(ui, if failed { "Try again" } else { "Update" }).clicked() {
                     action = Some("update");
                 }
                 if !can && widgets::primary_button(ui, &format!("Download {}", icon::ARROW_SQUARE_OUT)).clicked() {
@@ -763,7 +766,12 @@ impl Updater {
                     action = Some("check");
                 }
             }
-        });
+        };
+        if stacked {
+            g.stacked("Updates", &status, |ui| ui.horizontal(buttons));
+        } else {
+            g.row("Updates", &status, buttons);
+        }
         match action {
             Some("cancel") => {
                 if let Some(d) = &self.download {
@@ -805,7 +813,7 @@ impl Updater {
             return format!("{v} is downloaded and checked: it's put in place when you close Elite Nexus.");
         }
         if let Some(e) = &self.failed {
-            return format!("The last update didn't work: {e}");
+            return format!("The last update didn't work. {e}");
         }
         if let Some(f) = &self.found {
             let skipped = if prefs.skipped == f.version.to_string() { " (you skipped it)" } else { "" };
