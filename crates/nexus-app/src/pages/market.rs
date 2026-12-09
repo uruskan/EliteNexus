@@ -5033,6 +5033,9 @@ pub fn show_hotspots(ui: &mut Ui, gs: &GameState, svc: &MarketService, st: &mut 
     opened || st.tab != tab
 }
 
+/// Rings a hotspot search lists at most, nearest first (said in its results line when reached).
+const HOTSPOT_RINGS: usize = 50;
+
 /// Mining hotspots (`Market.dc.html`'s anatomy): which commodity, how many hotspots one ring needs and how far, in a card
 /// that ends with Find hotspots; what the results are under it; the rings with hotspots of it, nearest first, and where
 /// it sells best within twice that distance, each in a table card; where hotspots come from at the end. The search
@@ -5071,7 +5074,7 @@ fn hotspots_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, h
     };
     if find {
         let p = &st.prefs;
-        let q = HotspotQuery { origin, signal: p.hotspot_signal.clone(), max_distance_ly: Some(p.max_dist), min_count: p.hotspot_min, limit: 50 };
+        let q = HotspotQuery { origin, signal: p.hotspot_signal.clone(), max_distance_ly: Some(p.max_dist), min_count: p.hotspot_min, limit: HOTSPOT_RINGS };
         let db2 = db.clone();
         st.hotspots.run(ui.ctx(), move || db2.hotspots_near(&q).map_err(|e| e.to_string()));
         let pq = CommodityQuery {
@@ -5124,7 +5127,9 @@ fn hotspots_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, h
         Some(Ok(list)) => list,
     };
     let count = if busy { String::new() } else { took_words(rings.len(), "ring", "rings", st.hotspots.took) };
-    widgets::results_note(ui, "market.hotspots", &st.hotspots_what, "", &count);
+    // A cap is a fact about this result: it stays when the explanation is closed.
+    let fact = if rings.len() >= HOTSPOT_RINGS { format!("The nearest {HOTSPOT_RINGS} are listed: the cap keeps the search quick.") } else { String::new() };
+    widgets::results_note(ui, "market.hotspots", &st.hotspots_what, &fact, &count);
     let signal = st.hotspots_for.as_str();
     let mut nav = None;
     ui.scope(|ui| {
