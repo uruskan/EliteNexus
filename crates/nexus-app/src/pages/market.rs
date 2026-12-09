@@ -4775,9 +4775,11 @@ fn routes_table(ui: &mut Ui, routes: &[TradeRoute], here: bool, prefs: &MarketPr
     (nav, pin)
 }
 
-/// A service's name after "a" or "an": "an Interstellar Factors", "a Shipyard".
+/// A service's name after "a" or "an": "an Interstellar Factors", "a Shipyard", "a Universal Cartographics" (a vowel
+/// read as "you" takes "a").
 fn with_article(name: &str) -> String {
-    let an = name.chars().next().is_some_and(|c| "AEIOUaeiou".contains(c));
+    let lower = name.to_lowercase();
+    let an = lower.chars().next().is_some_and(|c| "aeiou".contains(c)) && !lower.starts_with("uni") && !lower.starts_with("use");
     format!("{} {name}", if an { "an" } else { "a" })
 }
 
@@ -8118,6 +8120,15 @@ mod tests {
         let pts = [p(1, 100, 0), p(2, 100, 0), p(3, 120, 0), p(4, 120, 0), p(5, 90, 0)];
         assert_eq!(price_changes(&pts), 2);
         assert_eq!(price_changes(&pts[..1]), 0);
+    }
+
+    /// Services' sentences take the article the name is said with.
+    #[test]
+    fn a_service_takes_the_article_it_is_said_with() {
+        assert_eq!(with_article("Universal Cartographics"), "a Universal Cartographics");
+        assert_eq!(with_article("Interstellar Factors"), "an Interstellar Factors");
+        assert_eq!(with_article("Outfitting"), "an Outfitting");
+        assert_eq!(with_article("Shipyard"), "a Shipyard");
     }
 
     /// A trade run's first stop is a stop, not the route's start: Navigation reads a first waypoint of 0 jumps as where
