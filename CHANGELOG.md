@@ -32,6 +32,9 @@ the summary it opens with (the lines before its first group), with a link to the
   take another row instead of pushing them past the window's edge, where Demand was cut off.
 - **Market › Station** no longer sorts and filters every open market again on each frame: it does so when the
   prices, the filters or the sort change, which keeps scrolling smooth with several markets open.
+- Engineering › Materials has an **On foot** view beside Ship: the goods, assets and data in your ship locker with the
+  same filter, each with what it's needed for in the suit and weapon upgrades, modifications and engineer referrals
+  Elite Nexus knows, and what your backpack carries. Asked for by NetworX on the Frontier Forums.
 
 ## [0.9.0-beta.5] - 2026-12-09
 

@@ -1,5 +1,5 @@
-//! Engineering: the blueprint planner with its wishlist, shopping list and trader plan; materials against their caps;
-//! engineers and the way to each; Odyssey upgrades; synthesis.
+//! Engineering: the blueprint planner with its wishlist, shopping list and trader plan; materials against their caps,
+//! and the ship locker's on-foot ones with what each is for; engineers and the way to each; Odyssey upgrades; synthesis.
 //!
 //! Built to docs/DESIGN.md: the plan's form in a filter card over what it scopes, panels holding hairline tables (a
 //! name over what it is, figures right-aligned and tabular), figure rows over meters that stay neutral until 90 %, and
@@ -60,6 +60,8 @@ pub enum Tab {
 pub struct EngineeringUi {
     pub tab: Tab,
     pub filter: String,
+    /// Materials shows the ship locker's goods, assets and data in place of the ship's materials.
+    pub on_foot: bool,
     pub module: String,
     pub blueprint: Option<String>,
     pub from: u8,
@@ -92,7 +94,7 @@ pub struct EngineeringUi {
 }
 
 impl EngineeringUi {
-    /// `--tab` for screenshot runs: materials, engineers (`engineers:selene` with that engineer's whole way open), suits
+    /// `--tab` for screenshot runs: materials, onfoot (Materials › On foot), engineers (`engineers:selene` with that engineer's whole way open), suits
     /// (the first suit open),
     /// synthesis, merc (the planner on a Merc blueprint), rolls (the planner on four hull reinforcement packages, the
     /// rolls at each grade open), list (two sample plans in an empty wishlist, for its shopping list) or get (the planner
@@ -106,6 +108,7 @@ impl EngineeringUi {
         }
         let tab = match tab {
             Some("materials") => Tab::Materials,
+            Some("onfoot") => return EngineeringUi { tab: Tab::Materials, on_foot: true, ..Default::default() },
             Some("engineers") => Tab::Engineers,
             Some("suits") => {
                 // The first suit open to its recipes, so a screenshot shows them.
@@ -138,6 +141,7 @@ impl Default for EngineeringUi {
         EngineeringUi {
             tab: Tab::Planner,
             filter: String::new(),
+            on_foot: false,
             module: "FrameShiftDrive".into(),
             blueprint: None,
             from: 1,
@@ -1172,9 +1176,16 @@ const NEAR_CAP: f32 = 0.9;
 /// Materials: a filter, what each kind comes to, then a table for each kind with every material by grade against its
 /// cap.
 fn materials(ui: &mut Ui, gs: &GameState, st: &mut EngineeringUi) {
+    let hint = if st.on_foot { "Filter by name or use" } else { "Filter materials" };
     widgets::filter_card(ui, |f| {
-        f.field("Filter", "", |ui| widgets::search_field(ui, &mut st.filter, "Filter materials", 280.0));
+        let tip = "Ship: raw, manufactured and encoded materials, for ship engineering and synthesis. On foot: the goods, assets and data in your ship locker, for suits and weapons.";
+        f.field("Materials", tip, |ui| widgets::segmented(ui, &mut st.on_foot, &[(false, "Ship"), (true, "On foot")]));
+        f.field("Filter", "", |ui| widgets::search_field(ui, &mut st.filter, hint, 280.0));
     });
+    if st.on_foot {
+        on_foot(ui, gs, st);
+        return;
+    }
     let filter = st.filter.to_ascii_lowercase();
     let m = &gs.inventory.materials;
     let kinds = [(MaterialCategory::Raw, MaterialKind::Raw), (MaterialCategory::Manufactured, MaterialKind::Manufactured), (MaterialCategory::Encoded, MaterialKind::Encoded)];
@@ -1290,6 +1301,201 @@ fn material_table(ui: &mut Ui, i: usize, items: &[(String, u8, i64)]) {
                     }
                     None => {}
                 }
+            });
+        });
+    });
+}
+
+/// What an on-foot material is needed for, in the recipes Elite Nexus knows: suit and weapon upgrades (the grades),
+/// modifications (each name once, however many weapon families have a recipe for it) and engineers' referral or unlock
+/// hand-ins; `lines` says each with the amount it takes, for the tooltip.
+#[derive(Default)]
+struct OnFootUses {
+    suit_grades: std::collections::BTreeSet<u8>,
+    weapon_grades: std::collections::BTreeSet<u8>,
+    mods: Vec<String>,
+    engineers: Vec<String>,
+    lines: Vec<String>,
+}
+
+impl OnFootUses {
+    /// "Suit upgrades G2–G4 · Weapon upgrades G5 · 3 modifications · Domino Green's referral".
+    fn summary(&self) -> String {
+        let grades = |g: &std::collections::BTreeSet<u8>| match (g.first(), g.last()) {
+            (Some(a), Some(b)) if a != b => format!("G{a}\u{2013}G{b}"),
+            (Some(a), _) => format!("G{a}"),
+            _ => String::new(),
+        };
+        let mut parts = Vec::new();
+        if !self.suit_grades.is_empty() {
+            parts.push(format!("Suit upgrades {}", grades(&self.suit_grades)));
+        }
+        if !self.weapon_grades.is_empty() {
+            parts.push(format!("Weapon upgrades {}", grades(&self.weapon_grades)));
+        }
+        match self.mods.as_slice() {
+            [] => {}
+            [one] => parts.push(one.clone()),
+            more => parts.push(format!("{} modifications", more.len())),
+        }
+        parts.extend(self.engineers.iter().cloned());
+        parts.join(" \u{b7} ")
+    }
+}
+
+/// Every on-foot material the recipes Elite Nexus knows ask for, by lower-case symbol, with what for.
+fn on_foot_uses() -> HashMap<String, OnFootUses> {
+    fn entry<'a>(uses: &'a mut HashMap<String, OnFootUses>, symbol: &str) -> &'a mut OnFootUses {
+        uses.entry(symbol.to_ascii_lowercase()).or_default()
+    }
+    let mut uses: HashMap<String, OnFootUses> = HashMap::new();
+    for up in eng::odyssey_upgrades() {
+        // Suits by name (one a family); weapons by their maker, whose every weapon takes the same.
+        let what = match up.kind {
+            OdysseyKind::Suit => eng::odyssey_items().iter().filter(|i| i.kind == OdysseyKind::Suit && i.family == up.family).map(|i| i.name).collect::<Vec<_>>().join(", "),
+            OdysseyKind::Weapon => format!("{} weapons", up.family),
+        };
+        for i in &up.cost {
+            let e = entry(&mut uses, &i.symbol);
+            match up.kind {
+                OdysseyKind::Suit => e.suit_grades.insert(up.grade),
+                OdysseyKind::Weapon => e.weapon_grades.insert(up.grade),
+            };
+            e.lines.push(format!("{what} to grade {}: {}", up.grade, i.count));
+        }
+    }
+    for m in eng::odyssey_mods() {
+        let kind = if m.kind == OdysseyKind::Suit { "suit" } else { "weapon" };
+        for i in &m.cost {
+            let e = entry(&mut uses, &i.symbol);
+            if !e.mods.contains(&m.name) {
+                e.mods.push(m.name.clone());
+            }
+            let on = m.variant.as_deref().map(|v| format!(", {v}")).unwrap_or_default();
+            e.lines.push(format!("{} ({kind} modification{on}): {}", m.name, i.count));
+        }
+    }
+    for g in eng::engineers() {
+        for (cost, what) in [(&g.referral_cost, "referral"), (&g.unlock_cost, "unlock")] {
+            for i in cost.iter().filter(|i| nexus_data::materials::micro_resource(&i.symbol).is_some()) {
+                let e = entry(&mut uses, &i.symbol);
+                e.engineers.push(format!("{}'s {what}", g.name));
+                let text = if what == "referral" { tidy(&g.referral) } else { tidy(&g.unlock) };
+                e.lines.push(format!("{} ({what}): {}", g.name, if text.is_empty() { i.count.to_string() } else { text }));
+            }
+        }
+    }
+    uses
+}
+
+/// A line of the On foot view: a material, what you hold of it in the ship locker and in the backpack, and what it's
+/// needed for.
+struct OnFootRow {
+    name: String,
+    held: i64,
+    carried: i64,
+    uses: String,
+    tip: String,
+}
+
+/// Materials › On foot: the goods, assets and data in the ship locker, each with what the recipes Elite Nexus knows
+/// need it for. Every known one is listed, what you hold first; anything the locker holds that the data doesn't know
+/// too.
+fn on_foot(ui: &mut Ui, gs: &GameState, st: &mut EngineeringUi) {
+    use nexus_data::materials::MicroResourceKind as Kind;
+    let locker = &gs.inventory.ship_locker;
+    let backpack = &gs.inventory.backpack;
+    widgets::page_gap(ui);
+    if locker.updated.is_zero() && locker.total() == 0 {
+        card(ui, "", |ui| {
+            empty(ui, icon::BACKPACK, "No ship locker yet", "The game writes what your ship locker holds when you log in to Odyssey and whenever it changes; its goods, assets and data show here then.")
+        });
+        return;
+    }
+    let filter = st.filter.trim().to_ascii_lowercase();
+    let uses = on_foot_uses();
+    let none = OnFootUses::default();
+    let kinds = [(Kind::Item, &locker.items, &backpack.items), (Kind::Component, &locker.components, &backpack.components), (Kind::Data, &locker.data, &backpack.data)];
+    let lists: Vec<Vec<OnFootRow>> = kinds
+        .iter()
+        .map(|(kind, held, carried)| {
+            let row = |symbol: &str, name: String| {
+                let u = uses.get(symbol).unwrap_or(&none);
+                let count = |m: &std::collections::BTreeMap<String, nexus_model::inventory::LockerItem>| m.get(symbol).map_or(0, |i| i.count.max(0));
+                let tip = if u.lines.is_empty() {
+                    "No suit or weapon recipe or engineer Elite Nexus knows asks for it. Missions, bartenders and settlements' terminals may still want it.".to_string()
+                } else {
+                    format!("Needed for:\n{}", u.lines.join("\n"))
+                };
+                OnFootRow { name, held: count(held), carried: count(carried), uses: u.summary(), tip }
+            };
+            let mut items: Vec<OnFootRow> = nexus_data::materials::micro_resources().iter().filter(|r| r.kind == *kind).map(|r| row(&r.symbol, r.name.clone())).collect();
+            // What the locker holds that the data has no name for, so nothing held goes missing.
+            for (symbol, item) in held.iter() {
+                if nexus_data::materials::micro_resource(symbol).is_none_or(|r| r.kind != *kind) {
+                    items.push(row(symbol, item.name.clone()));
+                }
+            }
+            items.retain(|r| filter.is_empty() || r.name.to_ascii_lowercase().contains(&filter) || r.uses.to_ascii_lowercase().contains(&filter) || r.tip.to_ascii_lowercase().contains(&filter));
+            items.sort_by(|a, b| (a.held == 0).cmp(&(b.held == 0)).then_with(|| a.name.cmp(&b.name)));
+            items
+        })
+        .collect();
+    let shown: usize = lists.iter().map(Vec::len).sum();
+    let what = if filter.is_empty() {
+        "The goods, assets and data in your ship locker, what you hold first, each with what it's needed for in the suit and weapon upgrades, modifications and engineer referrals Elite Nexus knows. Missions and bartenders want them too, so one with no use here isn't worthless. Consumables (medkits, energy cells, grenades) aren't listed.".to_string()
+    } else {
+        format!("Goods, assets and data whose name or use has \u{201c}{}\u{201d}.", st.filter.trim())
+    };
+    let fact = format!(
+        "Counts are your ship locker as the game last wrote it ({}). What your backpack holds shows after a count (\u{201c}+3 carried\u{201d}) and joins the locker when you take it aboard.",
+        widgets::ago(locker.updated)
+    );
+    let count = if shown == 1 { "1 material".to_string() } else { format!("{shown} materials") };
+    widgets::page_gap(ui);
+    widgets::results_note(ui, "engineering.onfoot", &what, &fact, &count);
+    widgets::page_gap(ui);
+    widgets::cards(ui, 3, 340.0, |c| {
+        for (i, ((kind, held, _), items)) in kinds.iter().zip(&lists).enumerate() {
+            c.add(|ui| {
+                let total: i64 = held.values().map(|v| v.count.max(0)).sum();
+                let note = format!("{} held in the ship locker", group(u64::try_from(total).unwrap_or(0)));
+                widgets::panel(ui, kind.label(), &note, |_| {}, |ui| {
+                    if items.is_empty() {
+                        ui.label(role::SECONDARY.text("None match the filter."));
+                        return;
+                    }
+                    on_foot_table(ui, i, items);
+                });
+            });
+        }
+    });
+}
+
+/// One kind's on-foot materials: each name (`DIM` for none) over what it's needed for (its every recipe on hover), and
+/// how many the ship locker holds at the right, with what the backpack holds before it.
+fn on_foot_table(ui: &mut Ui, i: usize, items: &[OnFootRow]) {
+    widgets::table(ui, &format!("eng-onfoot-{i}"), |t| {
+        t.vscroll(false).column(widgets::flex_column(120.0)).column(Column::exact(110.0)).body(|body| {
+            body.rows(ROW_H, items.len(), |mut row| {
+                let j = row.index();
+                let Some(r) = items.get(j) else { return };
+                row.col(|ui| {
+                    let look = if r.held == 0 { role::BODY.with_color(pal::DIM) } else { role::BODY };
+                    let uses = if r.uses.is_empty() { "No recipe here uses it" } else { r.uses.as_str() };
+                    two_lines(ui, look.text(&r.name), uses);
+                    ui.interact(ui.min_rect(), ui.id().with(("onfoot-uses", i, j)), egui::Sense::hover()).on_hover_text(&r.tip);
+                });
+                row.col(|ui| {
+                    widgets::right(ui, |ui| {
+                        ui.spacing_mut().item_spacing.x = space::S8;
+                        ui.label(role::BODY.tabular().with_color(if r.held == 0 { pal::DIM } else { pal::TEXT }).text(group(u64::try_from(r.held).unwrap_or(0))));
+                        if r.carried > 0 {
+                            ui.label(role::SECONDARY.tabular().text(format!("+{} carried", group(u64::try_from(r.carried).unwrap_or(0)))))
+                                .on_hover_text(format!("{} in your backpack when the game last wrote it: they join the ship locker when you take them aboard.", r.carried));
+                        }
+                    });
+                });
             });
         });
     });
@@ -1878,5 +2084,24 @@ mod tests {
         assert!(fill(5, 90) >= NEAR_CAP && fill(5, 89) < NEAR_CAP);
         assert_eq!(fill(0, 12), 0.0);
         assert_eq!(item_kind("polonium"), "Raw · G4");
+    }
+
+    /// Materials › On foot finds a use for a locker key only if every recipe names its materials as the locker does: by
+    /// a lower-case symbol the micro-resource list knows.
+    #[test]
+    fn on_foot_uses_match_the_locker() {
+        let uses = on_foot_uses();
+        assert!(uses.len() > 40, "{} on-foot materials with a use", uses.len());
+        for symbol in uses.keys() {
+            assert!(nexus_data::materials::micro_resource(symbol).is_some_and(|r| r.symbol == *symbol), "{symbol} isn't a micro-resource symbol");
+        }
+        // Push: Domino Green's referral, and suit and weapon recipes.
+        let push = uses.get("push").expect("push has a use");
+        assert!(push.engineers.iter().any(|e| e == "Domino Green's referral"), "{:?}", push.engineers);
+        assert!(!push.summary().is_empty() && !push.lines.is_empty());
+        let mut grades = OnFootUses::default();
+        grades.suit_grades.extend([2, 3, 4]);
+        grades.mods.push("Night Vision".into());
+        assert_eq!(grades.summary(), "Suit upgrades G2\u{2013}G4 \u{b7} Night Vision");
     }
 }

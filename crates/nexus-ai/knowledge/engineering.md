@@ -23,4 +23,4 @@ Human and Guardian technology brokers unlock special modules and weapons in exch
 Synthesis turns materials into useful items without docking: FSD injections (jump boosts), ammunition, limpets, AFM (repair) and SRV refuels and repairs, among others.
 
 ## Odyssey suits and weapons
-Suits and handheld weapons are upgraded in grade (class 1 to 5) at Pioneer Supplies and modified by Odyssey engineers with on-foot materials: goods, assets and data found in settlements, from missions and from bartenders. Elite Nexus' Engineering page shows suit and weapon upgrades and what the ship locker holds.
+Suits and handheld weapons are upgraded in grade (class 1 to 5) at Pioneer Supplies and modified by Odyssey engineers with on-foot materials: goods, assets and data found in settlements, from missions and from bartenders. Elite Nexus' Engineering page shows suit and weapon upgrades and what the ship locker holds: Materials › On foot lists every good, asset and data with what the locker holds and what each is needed for.
