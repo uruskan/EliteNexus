@@ -48,6 +48,8 @@ pub struct LogbookUi {
     search_now: bool,
     /// With two commanders or more, Every event lists the shown one's entries.
     mine: Option<Mine>,
+    /// Every event's rows when a search, a kind of event or a commander narrows them, and what they were made for.
+    rows: Option<(RowsKey, Vec<usize>)>,
 }
 
 impl LogbookUi {
@@ -133,7 +135,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut LogbookUi, index: &Arc<RwLock<
 /// A tab's one filter: a search field under its label in a card, narrowing the list as you type.
 fn find(ui: &mut Ui, filter: &mut String, label: &str, tip: &str, hint: &str) {
     widgets::filter_card(ui, |f| {
-        f.field(label, tip, |ui| widgets::search_field(ui, filter, hint, 300.0));
+        f.field(label, tip, |ui| widgets::text_field(ui, filter, hint, 300.0));
     });
 }
 
@@ -365,7 +367,7 @@ fn journal_rows(ui: &mut Ui, st: &mut LogbookUi, index: &Arc<RwLock<JournalIndex
     widgets::filter_card(ui, |f| {
         f.field("Event", "Only events of one kind, by the journal's own name; beside each, how many your journals hold", |ui| {
             let current = st.event.map(|id| idx.name(id).to_string()).unwrap_or_else(|| "All events".into());
-            egui::ComboBox::from_id_salt("evfilter").width(200.0).selected_text(current).show_ui(ui, |ui| {
+            widgets::select(ui, "evfilter", &current, 200.0, |ui| {
                 if ui.selectable_label(st.event.is_none(), format!("All events ({})", group_digits(total as i64))).clicked() {
                     st.event = None;
                     st.selected = None;
@@ -394,7 +396,7 @@ fn journal_rows(ui: &mut Ui, st: &mut LogbookUi, index: &Arc<RwLock<JournalIndex
             "Search every line",
             "Finds the words anywhere in an event's line, in every journal file: a system, a station, a commander, a material. Press Search or Enter; reading every file can take a moment.",
             |ui| {
-                let resp = widgets::search_field(ui, &mut st.search, "A system, a station, a commander…", 300.0);
+                let resp = widgets::text_field(ui, &mut st.search, "A system, a station, a commander…", 300.0);
                 go |= resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             },
         );
@@ -412,22 +414,23 @@ fn journal_rows(ui: &mut Ui, st: &mut LogbookUi, index: &Arc<RwLock<JournalIndex
         }
     }
     // Newest first: the search's hits while the field holds a search, all of them otherwise; then one kind of event.
+    // Unfiltered, rows map straight onto the index; a filtered list is made once and kept until it would change.
     let hits = st.search_hits.last.as_ref().filter(|_| !st.search.trim().is_empty());
-    let mut rows: Vec<usize> = match (hits, mine) {
-        (Some((_, h)), None) => h.iter().rev().copied().collect(),
-        (Some((_, h)), Some((o, _))) => h.iter().rev().copied().filter(|&i| idx.entries.get(i).is_some_and(|e| idx.owner(e.file) == Some(o))).collect(),
-        (None, None) => (0..idx.len()).rev().collect(),
-        (None, Some((_, m))) => m.iter().rev().copied().collect(),
+    let mut cache = st.rows.take();
+    let rows = match (hits, mine, st.event) {
+        (None, None, None) => Rows::Newest(idx.len()),
+        (None, Some((_, m)), None) => Rows::Rev(m),
+        _ => {
+            let key = RowsKey { len: idx.len(), rev: idx.owners_rev, owner: mine.map(|(o, _)| o.to_string()), event: st.event, hits: hits.map(|(s, h)| (s.clone(), h.len())) };
+            if cache.as_ref().is_none_or(|(k, _)| *k != key) {
+                cache = Some((key, filtered_rows(idx, hits.map(|(_, h)| h.as_slice()), mine, st.event)));
+            }
+            Rows::List(cache.as_ref().map_or(&[][..], |(_, r)| r.as_slice()))
+        }
     };
-    if let Some(id) = st.event {
-        rows.retain(|&i| idx.entries[i].name == id);
-    }
     let kind = st.event.map(|id| idx.name(id));
     // How much the journals hold is a fact that stays when the explanation is closed.
-    let files = match mine {
-        Some((o, _)) => (0..idx.files.len()).filter(|&f| idx.owner(f as u32) == Some(o)).count(),
-        None => idx.files.len(),
-    };
+    let files = files_of(idx, mine);
     let fact = match (hits, kind) {
         (None, None) => format!(
             "{} from {} journal files, {} to {}.",
@@ -458,6 +461,7 @@ fn journal_rows(ui: &mut Ui, st: &mut LogbookUi, index: &Arc<RwLock<JournalIndex
             Some(k) => format!("No {k} event's line has {s}."),
             None => format!("No event's line has {s}."),
         });
+        st.rows = cache;
         return;
     }
     let open = st.selected.filter(|&i| i < idx.len());
@@ -470,7 +474,7 @@ fn journal_rows(ui: &mut Ui, st: &mut LogbookUi, index: &Arc<RwLock<JournalIndex
             ui.spacing_mut().item_spacing.x = GAP;
             ui.allocate_ui_with_layout(Vec2::new(list_w, height), Layout::top_down(Align::Min), |ui| {
                 ui.set_width(list_w);
-                list_card(ui, |ui| events_table(ui, st, idx, &rows));
+                list_card(ui, |ui| events_table(ui, st, idx, rows));
             });
             ui.allocate_ui_with_layout(Vec2::new(detail_w, height), Layout::top_down(Align::Min), |ui| {
                 ui.set_width(detail_w);
@@ -481,17 +485,83 @@ fn journal_rows(ui: &mut Ui, st: &mut LogbookUi, index: &Arc<RwLock<JournalIndex
         // The list takes a little under half the height, the event open the rest; Close gives the list it all back.
         let list_h = (ui.available_height() * 0.42).max(180.0);
         ui.allocate_ui_with_layout(Vec2::new(avail, list_h), Layout::top_down(Align::Min), |ui| {
-            list_card(ui, |ui| events_table(ui, st, idx, &rows));
+            list_card(ui, |ui| events_table(ui, st, idx, rows));
         });
         widgets::page_gap(ui);
         event_detail(ui, st, idx, open);
     } else {
-        list_card(ui, |ui| events_table(ui, st, idx, &rows));
+        list_card(ui, |ui| events_table(ui, st, idx, rows));
+    }
+    st.rows = cache;
+}
+
+/// Which list of rows a filtered Every event holds: it's made again only when one of these changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RowsKey {
+    len: usize,
+    rev: u64,
+    owner: Option<String>,
+    event: Option<u16>,
+    hits: Option<(String, usize)>,
+}
+
+/// The rows Every event lists, newest first, as positions in the index.
+#[derive(Debug, Clone, Copy)]
+enum Rows<'a> {
+    /// Every entry of the index (this many).
+    Newest(usize),
+    /// These entries, oldest first in the slice.
+    Rev(&'a [usize]),
+    /// These entries, in the order listed.
+    List(&'a [usize]),
+}
+
+impl Rows<'_> {
+    fn len(&self) -> usize {
+        match self {
+            Rows::Newest(n) => *n,
+            Rows::Rev(s) | Rows::List(s) => s.len(),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The index entry shown in row `k`.
+    fn get(&self, k: usize) -> usize {
+        match self {
+            Rows::Newest(n) => n - 1 - k,
+            Rows::Rev(s) => s[s.len() - 1 - k],
+            Rows::List(s) => s[k],
+        }
+    }
+}
+
+/// The entries a search (`hits`, oldest first), a commander (`mine`) and a kind of event leave, newest first.
+fn filtered_rows(idx: &JournalIndex, hits: Option<&[usize]>, mine: Option<(&str, &[usize])>, event: Option<u16>) -> Vec<usize> {
+    let mut rows: Vec<usize> = match (hits, mine) {
+        (Some(h), None) => h.iter().rev().copied().collect(),
+        (Some(h), Some((o, _))) => h.iter().rev().copied().filter(|&i| idx.entries.get(i).is_some_and(|e| idx.owner(e.file) == Some(o))).collect(),
+        (None, None) => (0..idx.len()).rev().collect(),
+        (None, Some((_, m))) => m.iter().rev().copied().collect(),
+    };
+    if let Some(id) = event {
+        rows.retain(|&i| idx.entries.get(i).is_some_and(|e| e.name == id));
+    }
+    rows
+}
+
+/// How many journal files are the shown commander's (`mine`), or how many there are.
+fn files_of(idx: &JournalIndex, mine: Option<(&str, &[usize])>) -> usize {
+    match mine {
+        Some((o, _)) => (0..idx.files.len()).filter(|&f| idx.owner(f as u32) == Some(o)).count(),
+        None => idx.files.len(),
     }
 }
 
 /// The events listed, newest first; a click anywhere on a row opens it.
-fn events_table(ui: &mut Ui, st: &mut LogbookUi, idx: &JournalIndex, rows: &[usize]) {
+fn events_table(ui: &mut Ui, st: &mut LogbookUi, idx: &JournalIndex, rows: Rows) {
     let wide = ui.available_width() >= 600.0;
     widgets::table(ui, if wide { "logbook-events/wide" } else { "logbook-events/narrow" }, |t| {
         let mut t = t.sense(Sense::click()).max_scroll_height(f32::INFINITY).column(Column::exact(SECOND_W)).column(widgets::flex_column(150.0));
@@ -507,7 +577,7 @@ fn events_table(ui: &mut Ui, st: &mut LogbookUi, idx: &JournalIndex, rows: &[usi
         })
         .body(|body| {
             body.rows(ROW, rows.len(), |mut row| {
-                let i = rows[row.index()];
+                let i = rows.get(row.index());
                 let e = idx.entries[i];
                 row.set_selected(st.selected == Some(i));
                 row.col(|ui| {
@@ -890,5 +960,24 @@ mod tests {
         // One commander: no list, every line.
         keep_mine(&mut mine, &idx, None);
         assert!(mine.is_none());
+    }
+
+    /// Unfiltered, Every event maps rows onto the index without making a list; filtered, the list is newest first.
+    #[test]
+    fn every_event_rows_need_no_list_until_filtered() {
+        let mut idx = JournalIndex::default();
+        let a = idx.add_file("a.log".into());
+        for n in ["Fileheader", "FSDJump", "Docked", "FSDJump"] {
+            idx.push(Timestamp(1), a, 0, 1, n);
+        }
+        let all = Rows::Newest(idx.len());
+        assert_eq!((0..all.len()).map(|k| all.get(k)).collect::<Vec<_>>(), filtered_rows(&idx, None, None, None));
+        let m = [1, 3];
+        let mine = Rows::Rev(&m);
+        assert_eq!((0..mine.len()).map(|k| mine.get(k)).collect::<Vec<_>>(), vec![3, 1]);
+        let jumps = idx.id_of("FSDJump");
+        assert_eq!(filtered_rows(&idx, None, None, jumps), vec![3, 1]);
+        assert_eq!(filtered_rows(&idx, Some(&[0, 2, 3]), None, jumps), vec![3]);
+        assert!(Rows::List(&[]).is_empty());
     }
 }
