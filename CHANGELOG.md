@@ -52,6 +52,15 @@ tried in the game.
   Falcon911, GitHub discussion #29): a conflict from an old report is shown only while it can still be running, by
   the report's age and the days it showed as fought. A faction in hundreds of systems showed every war seen in the
   last weeks as running now.
+- The chart on your first days (reported by Falcon911): with a large faction just followed, the chart drew an empty
+  plot over one row of dots on top of each other. While next to no change is known for the period it now draws your
+  influence in each system instead, and says why change can't be drawn yet. When some changes are known, the systems
+  without one are stacked under the plot so every dot shows.
+- In the chart and on the Map, names no longer lie on each other, on a Go first number or on your own mark; a name
+  that fits nowhere is left out and shows when you hover its dot. The chart is taller in a very wide window, its last
+  axis figure is no longer cut off, and the legend explains the selected system's white ring.
+- Each conflict says when its system was last reported, in yellow when that was before the last tick, and the
+  Conflicts figure counts the same conflicts as the card under it.
 - Systems known only from an imported factions dump no longer show the faction at 0 % (no false "about to retreat"
   or "reported 20,000 days ago"); the page says how many systems are known only by name. Stop following stops
   following its rivals too.
