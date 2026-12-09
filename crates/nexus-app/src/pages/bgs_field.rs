@@ -286,17 +286,7 @@ pub fn field(ui: &mut Ui, rect: Rect, b: &Brief, m: &Marks) -> FieldOut {
 
     if let Some(i) = hovered {
         let r = &b.rows[i];
-        let mut lines = vec![format!("{} {:.1}%, {} the strongest other", b.faction, r.mine, if r.lead >= 0.0 { format!("{:.1} ahead of", r.lead) } else { format!("{:.1} behind", r.lead.abs()) })];
-        if !r.other.is_empty() {
-            lines.push(format!("{} {:.1}%{}", r.other, r.other_influence, r.other_change.map_or(String::new(), |c| format!(" ({})", signed(c)))));
-        }
-        lines.push(match r.change {
-            Some(c) => format!("{} over {}", signed(c), b.span().to_lowercase()),
-            None if b.has_history => "No report at both ends of the period: its change isn\u{2019}t known".into(),
-            None => "Nothing kept before today".into(),
-        });
-        lines.push(format!("Reported {}{}", ago(m.now - r.sys.updated_unix), if r.sys.own_report { " by your own journal" } else { "" }));
-        tip(ui, resp.id, at[i], &r.sys.name, &lines);
+        tip(ui, resp.id, at[i], &r.sys.name, &hover_lines(b, r, m.now));
     }
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, format!("{} systems by lead and change; the table of all systems lists them", b.rows.len())));
     out
@@ -313,8 +303,24 @@ pub fn short(name: &str, max: usize) -> String {
     format!("{}\u{2026}{}", name.chars().take(head).collect::<String>().trim_end(), name.chars().skip(n - tail).collect::<String>().trim_start())
 }
 
+/// What hovering a system's mark says (the field's dot, the map's disc): the followed faction's standing, the
+/// strongest other, the change over the period or that it isn't known, and how old the report is.
+pub fn hover_lines(b: &Brief, r: &Row, now: i64) -> Vec<String> {
+    let mut lines = vec![format!("{} {:.1}%, {} the strongest other", b.faction, r.mine, if r.lead >= 0.0 { format!("{:.1} ahead of", r.lead) } else { format!("{:.1} behind", r.lead.abs()) })];
+    if !r.other.is_empty() {
+        lines.push(format!("{} {:.1}%{}", r.other, r.other_influence, r.other_change.map_or(String::new(), |c| format!(" ({})", signed(c)))));
+    }
+    lines.push(match r.change {
+        Some(c) => format!("{} over {}", signed(c), b.span().to_lowercase()),
+        None if b.has_history => "No report at both ends of the period: its change isn\u{2019}t known".into(),
+        None => "Nothing kept before today".into(),
+    });
+    lines.push(format!("Reported {}{}", ago(now - r.sys.updated_unix), if r.sys.own_report { " by your own journal" } else { "" }));
+    lines
+}
+
 /// A tooltip beside a mark, on a popover's surface: its title, then its lines.
-fn tip(ui: &Ui, id: egui::Id, at: Pos2, title: &str, lines: &[String]) {
+pub fn tip(ui: &Ui, id: egui::Id, at: Pos2, title: &str, lines: &[String]) {
     let pad = Vec2::new(12.0, 9.0);
     let head = galley(ui, title, role::LABEL.semibold().with_color(pal::TEXT));
     let rows: Vec<Arc<egui::Galley>> = lines.iter().map(|l| galley(ui, l.clone(), role::SECONDARY)).collect();

@@ -6,6 +6,7 @@ pub mod bgs;
 pub mod bgs_brief;
 pub mod bgs_faction;
 pub mod bgs_field;
+pub mod bgs_map;
 pub mod bgs_sample;
 pub mod bindings;
 pub mod carrier;

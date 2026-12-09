@@ -45,6 +45,16 @@ pub enum Span {
     Seven,
 }
 
+/// How the Faction tab shows the followed faction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum FactionView {
+    /// The briefing: what changed in a sentence, the field of dots, a card per thing that needs the commander.
+    #[default]
+    Briefing,
+    /// Its systems where they are in space.
+    Map,
+}
+
 /// The BGS page's choices, kept in settings.json.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -62,11 +72,14 @@ pub struct BgsPrefs {
     /// compares with the first.
     pub looked: i64,
     pub looking: i64,
+    /// The Faction tab as its briefing or as its map, and whether the map draws the rivals.
+    pub view: FactionView,
+    pub map_rivals: bool,
 }
 
 impl Default for BgsPrefs {
     fn default() -> Self {
-        BgsPrefs { period: Period::SinceTick, tick_hour_utc: 13, tab: Tab::Faction, faction: None, rivals: Vec::new(), span: Span::Look, looked: 0, looking: 0 }
+        BgsPrefs { period: Period::SinceTick, tick_hour_utc: 13, tab: Tab::Faction, faction: None, rivals: Vec::new(), span: Span::Look, looked: 0, looking: 0, view: FactionView::Briefing, map_rivals: true }
     }
 }
 

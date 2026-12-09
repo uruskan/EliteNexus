@@ -91,6 +91,20 @@ struct Seed {
     vol: f64,
 }
 
+/// Where a sample system is: `dist` light years from the ship's system, in a direction made from its index by a
+/// generator of its own (so every figure of the sample stays what it was), a little flatter than a ball. Three systems
+/// outside the script have no coordinates, as a system the database knows only by name: the map lists those.
+fn position(kind: Kind, n: usize, dist: f64, scripted: bool) -> Option<[f64; 3]> {
+    if !scripted && n % 97 == 41 {
+        return None;
+    }
+    let home = if kind == Kind::Small { [61.2, -14.5, 33.8] } else { [-58.4, 96.3, -141.7] };
+    let mut rng = Rng(0x9E37_79B9_u32.wrapping_mul(n as u32 + 1));
+    let (turn, lift) = (rng.next() * std::f64::consts::TAU, (rng.next() * 2.0 - 1.0) * 0.55);
+    let flat = (1.0 - lift * lift).sqrt();
+    Some([home[0] + dist * flat * turn.cos(), home[1] + dist * lift, home[2] + dist * flat * turn.sin()])
+}
+
 /// The sample overview, and the name of the system the ship is in.
 pub fn sample(kind: Kind) -> (FactionOverview, &'static str) {
     let (me, here, stored) = match kind {
@@ -216,7 +230,7 @@ pub fn sample(kind: Kind) -> (FactionOverview, &'static str) {
             })
             .unwrap_or_default();
         let population = Some(10f64.powf(5.0 + rng.next() * 4.6) as u64);
-        systems.push(FactionSystem { id64: 1000 + n as u64, name: s.name.clone(), pos: None, distance_ly: s.dist, population, updated_unix: NOW - (s.age_h * 3600.0) as i64, own_report: s.own, factions, conflicts });
+        systems.push(FactionSystem { id64: 1000 + n as u64, name: s.name.clone(), pos: position(kind, n, s.dist, s.scripted), distance_ly: s.dist, population, updated_unix: NOW - (s.age_h * 3600.0) as i64, own_report: s.own, factions, conflicts });
     }
     systems.sort_by(|a, b| a.distance_ly.total_cmp(&b.distance_ly));
     (FactionOverview { faction: me.into(), today: TODAY, systems, history_since: Some(TODAY - stored as i64) }, here)
