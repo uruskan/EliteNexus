@@ -419,6 +419,24 @@ fn beta_clients_only_use_test_schemas_and_skip_journal_sync() {
     }
 }
 
+/// The status says when every EDDN message goes to the test schemas (which nobody reads), and why: a pre-release build
+/// always, whatever Test mode says; else Test mode.
+#[test]
+fn eddn_status_says_when_messages_go_to_the_test_schemas() {
+    use crate::status::TestSchemas;
+    let release = |test_mode| UplinkConfig { eddn: true, eddn_test_mode: test_mode, software_version: "1.0.0".into(), ..UplinkConfig::default() };
+    assert_eq!(release(false).eddn_test_schemas(), None);
+    assert_eq!(release(true).eddn_test_schemas(), Some(TestSchemas::TestMode));
+    let beta = UplinkConfig { software_version: "1.0.0-beta.1".into(), ..release(false) };
+    assert_eq!(beta.eddn_test_schemas(), Some(TestSchemas::PreRelease));
+    assert_eq!(UplinkConfig { eddn_test_mode: true, ..beta.clone() }.eddn_test_schemas(), Some(TestSchemas::PreRelease));
+    let h = Harness::new(beta.clone(), RecordingTransport::simulated());
+    assert_eq!(h.uplink().status().eddn.test_schemas, Some(TestSchemas::PreRelease));
+    h.uplink().set_config(UplinkConfig { eddn: false, ..beta });
+    assert_eq!(h.uplink().status().eddn.test_schemas, None, "EDDN off: nothing to say");
+    assert_eq!(h.uplink().status().edsm.test_schemas, None);
+}
+
 #[test]
 fn multicrew_is_never_uploaded() {
     let cfg = UplinkConfig { eddn: true, edsm: edsm_cfg().edsm, ..UplinkConfig::default() };
@@ -673,6 +691,30 @@ fn inara_profile_sync_never_hands_the_key_to_the_last_player() {
         h.settle();
         assert!(inara_uploads(&h.transport.requests()).iter().all(|(cmdr, _)| cmdr == "Jameson"), "[{days} d]");
     }
+}
+
+/// The profile sync starts at the last `LoadGame`: Jameson's. Alt Account's game has since written its `Fileheader`
+/// and `Commander` but not its `LoadGame` yet, so the app's commander is Alt Account, whose key it is. Nothing of
+/// Jameson's session (his credits, ship, location) goes to Alt Account's profile.
+#[test]
+fn inara_profile_sync_sends_nothing_of_the_session_before() {
+    let h = Harness::new(inara_cfg(), inara_naming("Alt Account"));
+    h.two_commanders();
+    let now = Timestamp::now();
+    let alt_commander = r#""event":"Commander", "FID":"F2", "Name":"Alt Account""#;
+    let events: Vec<RawEvent> = [FILEHEADER, LOADGAME, FSDJUMP, FILEHEADER, alt_commander].iter().map(|b| live_event(b, now).raw).collect();
+    let mut tracker = ContextTracker::new();
+    for e in &events {
+        tracker.apply(e);
+    }
+    let ctx = UploadContext { cmdr: "Alt Account".into(), fid: "F2".into(), ..tracker.context().clone() };
+    h.uplink().sync_inara_profile(events, &ctx);
+    h.uplink().flush();
+    wait_status(&h, |s| owner_of(s) == Some(("Alt Account".into(), Some(OwnerHow::Name))));
+    h.settle();
+    assert!(inara_uploads(&h.transport.requests()).is_empty(), "nothing of Jameson's: {:?}", inara_posts(&h.transport.requests()));
+    let bodies: Vec<String> = h.transport.requests().iter().map(|r| r.body_text()).collect();
+    assert!(bodies.iter().all(|b| !b.contains("Synuefe")), "{bodies:?}");
 }
 
 /// Inara names a commander the journals don't hold (or none): nothing is sent until the user chooses.
@@ -1026,6 +1068,41 @@ fn a_later_part_after_another_commanders_journal_is_nobodys() {
     assert!(edsm_posts(&reqs).iter().all(|(_, evs)| !Value::Array(evs.clone()).to_string().contains("Part Two")));
 }
 
+/// The app's core restarted on another journal folder (or the same one read again) while Jameson had been playing:
+/// the folder's commander, Alt Account, is mid-session, so their first lines come with no `Fileheader` or `LoadGame`
+/// before them, and only the app's context says whose they are. They go as Alt Account's, never as Jameson's: EDDN
+/// names Alt Account, and Jameson's EDSM account gets nothing of theirs.
+#[test]
+fn after_a_reset_the_next_lines_are_never_the_last_commanders() {
+    let mut h = Harness::new(UplinkConfig { edsm: edsm_cfg().edsm, ..eddn_cfg() }, RecordingTransport::simulated());
+    h.two_commanders();
+    h.session();
+    h.uplink().flush();
+    assert!(h.wait_for(|r| edsm_logins(r) == ["Jameson"] && eddn_bodies(r).iter().any(|m| m["message"]["event"] == "FSDJump")));
+
+    h.uplink().reset_session();
+    let alt = UploadContext {
+        cmdr: "Alt Account".into(),
+        fid: "F2".into(),
+        game_version: "4.4.1.1".into(),
+        game_build: "r332841/r0 ".into(),
+        horizons: Some(true),
+        odyssey: Some(true),
+        ..h.tracker.context().clone()
+    };
+    h.uplink().on_event(&live_event(FSDJUMP, Timestamp::now()), &alt);
+    h.uplink().flush();
+    let jumps_by = |r: &[HttpRequest], who: &str| eddn_bodies(r).iter().filter(|m| m["message"]["event"] == "FSDJump" && m["header"]["uploaderID"] == who).count();
+    assert!(h.wait_for(|r| jumps_by(r, "Alt Account") == 1), "the jump goes to EDDN as Alt Account's: {:?}", eddn_bodies(&h.transport.requests()));
+    h.edsm_status(|s| s.skipped_cmdr.as_deref() == Some("Alt Account") && s.queued == 0);
+    h.settle();
+    let reqs = h.transport.requests();
+    assert_eq!(jumps_by(&reqs, "Jameson"), 1, "only Jameson's own jump went as his");
+    let edsm_jumps: usize = edsm_posts(&reqs).iter().map(|(_, evs)| evs.iter().filter(|e| e["event"] == "FSDJump").count()).sum();
+    assert_eq!(edsm_jumps, 1, "Jameson's EDSM account got his own jump only");
+}
+
+
 /// Events that waited for a choice and expired are counted apart from failures.
 #[test]
 fn held_events_that_expire_are_not_failures() {
@@ -1088,6 +1165,15 @@ fn an_old_bindings_file_loads_and_a_wrong_one_is_repaired() {
     assert!(file.contains("\"Jameson\"") && file.contains("chosen"), "{file}");
 }
 
+/// A damaged pacing file can say any lock-out time: it never lasts longer than one lock-out, and never overflows.
+#[test]
+fn a_saved_lockout_is_at_most_one_lockout_long() {
+    let now = Timestamp(1_800_000_000);
+    assert_eq!(lockout_left(Timestamp(i64::MAX), now), Some(timing().inara_lockout));
+    assert_eq!(lockout_left(Timestamp(i64::MIN), now), None);
+    assert_eq!(lockout_left(now, now), None);
+    assert_eq!(lockout_left(Timestamp(now.0 + 60), now), Some(Duration::from_secs(60)));
+}
 #[test]
 fn inara_lockout_survives_a_restart() {
     let limited = || {

@@ -3,7 +3,8 @@
 //!
 //! Only systems holding a followed faction are kept, every faction of such a system at each tick day it was reported:
 //! the last report of the day wins, an older one never overwrites it. Everything else (most of the ~1M faction rows a
-//! full database holds) stores nothing, which keeps the history to a few thousand rows a month.
+//! full database holds) stores nothing: the history grows by about 200 rows a month for each system a followed faction
+//! or rival is in (some 66,000 a month for a faction in 316 systems), and is pruned after 400 days.
 
 use crate::conflicts::states_in_conflict;
 use crate::error::Result;
@@ -226,6 +227,21 @@ struct Building {
     sys: FactionSystem,
     /// `systems.conflicts_updated`: the last report carried the game's conflict list.
     listed: bool,
+    /// The followed faction's influence here is known (not only its presence, as a factions dump gives it).
+    figures: bool,
+}
+
+/// The systems a faction is known to be in only by name, with no influence figure (Spansh's factions dump lists every
+/// faction of a system without one, and dates nothing), by name: the ones [`overview`] leaves out.
+pub(crate) fn without_figures(conn: &Connection, faction: &str) -> Result<Vec<String>> {
+    let Some(name) = stored_name(conn, faction)? else { return Ok(Vec::new()) };
+    Ok(conn
+        .prepare_cached(
+            "SELECT sy.name FROM system_factions AS me CROSS JOIN systems AS sy ON sy.id64 = me.system_id64 \
+             WHERE me.faction = ?1 AND me.influence IS NULL ORDER BY sy.name",
+        )?
+        .query_map([&name], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 /// One faction in every system it is in: see [`FactionOverview`].
@@ -247,13 +263,18 @@ pub(crate) fn overview(conn: &Connection, q: &FactionQuery) -> Result<FactionOve
     let mut rows = stmt.query([&name])?;
     while let Some(r) = rows.next()? {
         let id: i64 = r.get(0)?;
-        let b = systems.entry(id).or_insert_with(|| Building { sys: FactionSystem { id64: id as u64, ..FactionSystem::default() }, listed: false });
+        let b = systems.entry(id).or_insert_with(|| Building { sys: FactionSystem { id64: id as u64, ..FactionSystem::default() }, listed: false, figures: false });
         if b.sys.name.is_empty() {
             b.sys.name = r.get(1)?;
             b.sys.pos = opt_pos(r.get(2)?, r.get(3)?, r.get(4)?);
             b.sys.population = r.get::<_, Option<i64>>(5)?.map(|p| p.max(0) as u64);
             b.listed = r.get::<_, Option<i64>>(6)?.is_some();
         }
+        // A faction known here only by name (a factions dump's presence: no influence, no time) has no figure: it is
+        // left out rather than shown at 0 %, and so is a system where the followed faction is known only so.
+        let Some(influence) = r.get::<_, Option<f64>>(8)? else { continue };
+        let faction: String = r.get(7)?;
+        b.figures |= faction == name;
         let (updated, own): (i64, bool) = (r.get(11)?, r.get::<_, i64>(12)? != 0);
         // The system's latest report, and whether it was the commander's (rows of one report share its time).
         if updated > b.sys.updated_unix {
@@ -262,14 +283,15 @@ pub(crate) fn overview(conn: &Connection, q: &FactionQuery) -> Result<FactionOve
             b.sys.own_report |= own;
         }
         b.sys.factions.push(FactionStanding {
-            name: r.get(7)?,
-            influence: r.get::<_, Option<f64>>(8)?.unwrap_or(0.0) * 100.0,
+            name: faction,
+            influence: influence * 100.0,
             active_states: json_strings(r.get(9)?),
             pending_states: json_strings(r.get(10)?),
             history: vec![None; days],
         });
     }
     drop(rows);
+    systems.retain(|_, b| b.figures);
 
     let first = q.today - days as i64 + 1;
     let mut history = conn.prepare_cached("SELECT day, influence FROM faction_history WHERE system_id64 = ?1 AND faction = ?2 AND day BETWEEN ?3 AND ?4")?;
@@ -596,5 +618,39 @@ mod tests {
         assert!(o.systems.iter().all(|s| s.distance_ly == 0.0));
         let none = overview(&conn, &FactionQuery { faction: "Nobody".into(), ..q }).expect("unknown");
         assert!(none.systems.is_empty() && none.history_since.is_none());
+    }
+
+    /// Spansh's factions dump lists a system's factions with no influence and no time. A faction known only so is never
+    /// shown at 0 % (it would read as about to retreat, and "reported 20,000 days ago"): a system where the followed
+    /// faction is known only by name is left out of the overview and listed apart, and other factions known only by
+    /// name are left out of a system's list.
+    #[test]
+    fn factions_known_only_by_name_are_not_at_zero() {
+        let conn = crate::schema::memory();
+        let now = now_unix();
+        let today = tick_day(now, 0);
+        let presence = |system: i64, name: &str| {
+            faction(&conn, system, name, 0.0, ["", ""], 0, false);
+            conn.execute("UPDATE system_factions SET influence = NULL WHERE system_id64 = ?1 AND faction = ?2", params![system, name]).unwrap();
+        };
+        sys(&conn, 1, "Reported", [0.0; 3], "Mother Gaia", None);
+        faction(&conn, 1, "Mother Gaia", 0.45, ["", ""], now, false);
+        faction(&conn, 1, "Other", 0.55, ["", ""], now, false);
+        // An older dump put back a faction that has since retreated.
+        presence(1, "Retreated");
+        sys(&conn, 2, "Dump Only", [1.0, 0.0, 0.0], "Someone", None);
+        presence(2, "Mother Gaia");
+        presence(2, "Someone");
+        sys(&conn, 3, "Also Dump Only", [2.0, 0.0, 0.0], "Someone", None);
+        presence(3, "Mother Gaia");
+
+        let q = FactionQuery { faction: "Mother Gaia".into(), origin: Some([0.0; 3]), today, days: 30 };
+        let o = overview(&conn, &q).expect("overview");
+        assert_eq!(o.systems.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Reported"]);
+        let reported = &o.systems[0];
+        assert_eq!(reported.factions.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Other", "Mother Gaia"], "no Retreated at 0 %");
+        assert_eq!(reported.updated_unix, now);
+        assert_eq!(without_figures(&conn, "mother gaia").expect("without figures"), ["Also Dump Only", "Dump Only"]);
+        assert!(without_figures(&conn, "Nobody").expect("unknown").is_empty());
     }
 }

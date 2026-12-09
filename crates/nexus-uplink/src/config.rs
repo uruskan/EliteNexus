@@ -153,7 +153,19 @@ impl UplinkConfig {
 
     /// True when EDDN messages must go to the `/test` schemas regardless of the game client.
     pub fn eddn_force_test(&self) -> bool {
-        self.eddn_test_mode || is_prerelease(self.version())
+        self.eddn_test_schemas().is_some()
+    }
+
+    /// Why every EDDN message goes to the `/test` schemas (which no listener reads), if it does: a pre-release build
+    /// first (the Test mode switch then changes nothing), else the user's Test mode.
+    pub fn eddn_test_schemas(&self) -> Option<crate::status::TestSchemas> {
+        if is_prerelease(self.version()) {
+            Some(crate::status::TestSchemas::PreRelease)
+        } else if self.eddn_test_mode {
+            Some(crate::status::TestSchemas::TestMode)
+        } else {
+            None
+        }
     }
 
     /// User-Agent for every request.

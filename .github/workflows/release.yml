@@ -13,7 +13,26 @@ permissions:
   contents: write
 
 jobs:
+  version:
+    # The tag names the version update.json offers; Cargo.toml's [workspace.package] version is the one the program
+    # reports. Should they differ, every copy would install it and be offered it again after each update (a beta's own
+    # version is older than the tag's), and the Mac zip, named from Cargo.toml, would be left out of update.json.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Tag matches Cargo.toml
+        shell: bash
+        run: |
+          cargo_version=$(awk '/^\[/ { s = ($0 == "[workspace.package]") } s && /^version *=/ { gsub(/^version *= *"|".*$/, ""); print; exit }' Cargo.toml)
+          tag_version="${GITHUB_REF_NAME#v}"
+          if [ -z "$cargo_version" ] || [ "$cargo_version" != "$tag_version" ]; then
+            echo "::error::The tag $GITHUB_REF_NAME doesn't match Cargo.toml's version ($cargo_version). Bump [workspace.package] version, or tag v$cargo_version."
+            exit 1
+          fi
+          echo "Tag $GITHUB_REF_NAME matches Cargo.toml's $cargo_version."
+
   windows:
+    needs: version
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
@@ -42,6 +61,7 @@ jobs:
             out/*.zip.sha256
 
   linux:
+    needs: version
     # Ubuntu 22.04's glibc (2.35), so the binary also starts on older distributions and SteamOS.
     runs-on: ubuntu-22.04
     steps:
@@ -69,6 +89,7 @@ jobs:
   macos:
     # Apple Silicon. The app is ad-hoc signed, not notarized: a downloaded copy has to be allowed once
     # (System Settings › Privacy & Security › Open Anyway).
+    needs: version
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5

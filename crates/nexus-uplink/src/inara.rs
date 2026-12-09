@@ -377,6 +377,11 @@ impl InaraMapper {
         let ts = ts.as_str();
         let system = || current_system(session, ctx);
         match name {
+            // A new game session, perhaps another commander's: nothing learnt from the one before is theirs (its
+            // engineers, ranks, ship, materials, ...). Not on `LoadGame`: the game writes `Rank`, `Progress`,
+            // `Reputation`, `EngineerProgress` and `Materials` before it. A later part (`Continued`) goes on as before.
+            "Fileheader" if get_u64(ev, "part").unwrap_or(1) <= 1 => *self = Self::new(),
+            "Commander" | "NewCommander" => *self = Self::new(),
             "LoadGame" => {
                 self.session_start_pending = true;
                 self.cargo_sent = None;
@@ -1339,6 +1344,37 @@ mod tests {
         // unchanged cargo is not re-sent
         let again = r.feed(r#"{ "timestamp":"2026-10-12T06:30:46Z", "event":"Cargo", "Vessel":"Ship", "Count":2, "Inventory":[ { "Name":"metaalloys", "Count":2, "Stolen":0 } ] }"#);
         assert!(again.is_empty());
+    }
+
+    /// Two commanders in one run: what one had (engineers, ship, ...) never goes to the next one's profile. A later
+    /// part of the same session keeps it.
+    #[test]
+    fn the_next_commander_starts_with_nothing_of_the_last_ones() {
+        let header = |part: u32| format!(r#"{{ "timestamp":"2026-10-12T06:29:30Z", "event":"Fileheader", "part":{part}, "gameversion":"4.4.1.1", "build":"r1 " }}"#);
+        let mut r = Rig::new();
+        r.feed(&header(1));
+        r.feed(r#"{ "timestamp":"2026-10-12T06:29:31Z", "event":"Commander", "FID":"F1", "Name":"Jameson" }"#);
+        r.feed(r#"{ "timestamp":"2026-10-12T06:29:35Z", "event":"EngineerProgress", "Engineers":[ { "Engineer":"Selene Jean", "Progress":"Unlocked", "Rank":5 }, { "Engineer":"Felicity Farseer", "Progress":"Unlocked", "Rank":5 } ] }"#);
+        r.feed(r#"{ "timestamp":"2026-10-12T06:29:40Z", "event":"LoadGame", "FID":"F1", "Commander":"Jameson", "Ship":"explorer_nx", "ShipID":22, "Credits":1, "Loan":0 }"#);
+        let c = r.feed(r#"{ "timestamp":"2026-10-12T06:29:46Z", "event":"Cargo", "Vessel":"Ship", "Count":0, "Inventory":[] }"#);
+        assert_eq!(c.iter().find(|e| e.name == "setCommanderRankEngineer").map(|e| e.data.as_array().map(Vec::len)), Some(Some(2)));
+        // A later part of Jameson's session (after Continued) keeps what was learnt.
+        r.feed(r#"{ "timestamp":"2026-10-12T07:00:00Z", "event":"Continued", "Part":2 }"#);
+        r.feed(&header(2));
+        assert_eq!(r.m.engineers.len(), 2, "a continued part is the same session");
+
+        // Alt Account logs in: he has met only Felicity Farseer.
+        r.feed(&header(1));
+        r.feed(r#"{ "timestamp":"2026-10-12T08:00:01Z", "event":"Commander", "FID":"F2", "Name":"Alt Account" }"#);
+        r.feed(r#"{ "timestamp":"2026-10-12T08:00:05Z", "event":"EngineerProgress", "Engineers":[ { "Engineer":"Felicity Farseer", "Progress":"Invited" } ] }"#);
+        r.feed(r#"{ "timestamp":"2026-10-12T08:00:10Z", "event":"LoadGame", "FID":"F2", "Commander":"Alt Account", "Ship":"suit", "ShipID":1, "Credits":1, "Loan":0 }"#);
+        let c = r.feed(r#"{ "timestamp":"2026-10-12T08:00:16Z", "event":"Cargo", "Vessel":"Ship", "Count":0, "Inventory":[] }"#);
+        let engineers = c.iter().find(|e| e.name == "setCommanderRankEngineer").map(|e| e.data.clone());
+        assert_eq!(engineers, Some(json!([{"engineerName": "Felicity Farseer", "rankStage": "Invited"}])), "{:?}", names(&c));
+        assert!(c.iter().all(|e| e.name != "setCommanderShip"), "Jameson's ship isn't Alt Account's: {:?}", names(&c));
+        // Without a Fileheader first (a journal read from its middle), the Commander line alone starts afresh too.
+        r.feed(r#"{ "timestamp":"2026-10-12T09:00:01Z", "event":"Commander", "FID":"F1", "Name":"Jameson" }"#);
+        assert!(r.m.engineers.is_empty());
     }
 
     #[test]

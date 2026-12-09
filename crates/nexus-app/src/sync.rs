@@ -23,6 +23,8 @@ pub struct SyncService {
     inara_due: bool,
     /// How many commanders the uplink was last told of (None: not yet, the journals are still being read).
     told: Option<usize>,
+    /// A core was followed before: the next one's lines may be another commander's (see `attach`).
+    attached: bool,
 }
 
 /// The commanders the journals hold, for the uplink to tell whose EDSM account and Inara key is whose.
@@ -49,14 +51,14 @@ impl SyncService {
         let cfg = config(acc);
         let uplink = Arc::new(Uplink::new(cfg.clone(), data_dir, rt));
         let inara_due = cfg.inara_enabled();
-        let mut sync = SyncService { uplink: Some(uplink), applied: cfg, inara_due, told: None };
+        let mut sync = SyncService { uplink: Some(uplink), applied: cfg, inara_due, told: None, attached: false };
         sync.attach(core);
         sync
     }
 
     /// No uploads at all (screenshot / replay runs).
     pub fn disabled() -> SyncService {
-        SyncService { uplink: None, applied: UplinkConfig::default(), inara_due: false, told: None }
+        SyncService { uplink: None, applied: UplinkConfig::default(), inara_due: false, told: None, attached: false }
     }
 
     /// Call every frame: once the journal history has been read, tells the uplink which commanders it holds (again
@@ -106,7 +108,10 @@ impl SyncService {
         if let Some(u) = &self.uplink {
             // A restarted core reads the journals again: tell the uplink once they are.
             self.told = None;
-            forward(core.subscribe(), core.model.clone(), u.clone());
+            // Another journal folder (or the same read again): its first lines may be another commander's, mid-session,
+            // with nothing before them that says so. The uplink forgets the session it followed before they come.
+            let reset = std::mem::replace(&mut self.attached, true);
+            forward(core.subscribe(), core.model.clone(), u.clone(), reset);
         }
     }
 
@@ -163,11 +168,17 @@ fn current_session(core: &Core) -> Vec<RawEvent> {
         .collect()
 }
 
-fn forward(rx: Receiver<LiveMsg>, model: Arc<RwLock<Model>>, uplink: Arc<Uplink>) {
+/// With `reset`, the uplink forgets the session it followed before this core's first live message: sent from here, not
+/// when the core starts, so that it comes after anything the previous core's forwarder was still handing over (the
+/// first live message follows the journal history's load, long after the old core stopped).
+fn forward(rx: Receiver<LiveMsg>, model: Arc<RwLock<Model>>, uplink: Arc<Uplink>, mut reset: bool) {
     let spawned = std::thread::Builder::new().name("nexus-sync".into()).spawn(move || {
         let mut told = None;
         // Watcher order is preserved (EDSM swaps Cargo/ShipLocker events for their companion files).
         for msg in rx {
+            if std::mem::take(&mut reset) {
+                uplink.reset_session();
+            }
             // Live events come after the history is read: the model holds every commander. The uplink hears of them
             // before the first event and of a new one before its first event, so it never has to guess (`tick` also
             // tells it, for when the game isn't running).
@@ -324,7 +335,7 @@ mod tests {
             }
         };
         until("the journals to be read", 30, &|| matches!(core.status.read().phase, Phase::Live));
-        forward(core.subscribe(), core.model.clone(), uplink.clone());
+        forward(core.subscribe(), core.model.clone(), uplink.clone(), false);
 
         // Alt Account's game is still writing: its journal grows. The watcher's first look only notes the sizes, and when
         // that look comes isn't known here: the game writes a line every so often until it is seen.
@@ -396,6 +407,101 @@ mod tests {
         }
         assert!(posts(nexus_uplink::eddn::UPLOAD_URL).iter().all(|p| !p.body_text().contains("commodity")), "no market from the shared Market.json");
         drop(core);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Settings › journal folder changed in a run, through the app's path (a core per folder, `attach`'s forwarder):
+    /// Jameson played live from the first folder; in the second, Alt Account is mid-session, so his first live line
+    /// comes with no Fileheader or LoadGame before it. It goes as his (EDDN names him), and Jameson's EDSM account gets
+    /// nothing of it.
+    #[test]
+    fn another_journal_folder_never_uploads_as_the_last_commander() {
+        use nexus_uplink::transport::simulated_response;
+        use nexus_uplink::RecordingTransport;
+        use std::io::Write;
+        use std::time::{Duration, Instant};
+        Uplink::use_test_timing();
+        let root = std::env::temp_dir().join(format!("nexus-refolder-{}-{}", std::process::id(), nexus_journal::Timestamp::now().0));
+        let (folder_a, folder_b, data) = (root.join("a"), root.join("b"), root.join("data"));
+        for d in [&folder_a, &folder_b, &data] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let now = || nexus_journal::Timestamp::now().to_iso();
+        let line = |body: &str| format!("{{ \"timestamp\":\"{}\", {body} }}\n", now());
+        let header = r#""event":"Fileheader", "part":1, "language":"English/UK", "Odyssey":true, "gameversion":"4.4.1.1", "build":"r332841/r0 ""#;
+        let load = |fid: &str, name: &str| format!(r#""event":"LoadGame", "FID":"{fid}", "Commander":"{name}", "Horizons":true, "Odyssey":true, "Ship":"explorer_nx", "ShipID":22, "ShipName":"", "ShipIdent":"", "GameMode":"Solo", "Credits":100, "Loan":0, "language":"English/UK", "gameversion":"4.4.1.1", "build":"r332841/r0 ""#);
+        let jump = r#""event":"FSDJump", "Taxi":false, "Multicrew":false, "StarSystem":"Synuefe BR-L c24-23", "SystemAddress":6406446944978, "StarPos":[220.96875,-124.8125,-12.59375], "Population":0, "JumpDist":9.8, "FuelUsed":0.4, "FuelLevel":7.5"#;
+        let file_a = folder_a.join("Journal.2026-12-08T100000.01.log");
+        let file_b = folder_b.join("Journal.2026-12-08T100500.01.log");
+        std::fs::write(&file_a, [line(header), line(&load("F1", "Jameson")), line(jump)].concat()).unwrap();
+        std::fs::write(&file_b, [line(header), line(&load("F2", "Alt Account")), line(jump)].concat()).unwrap();
+        let append = |path: &std::path::Path, text: String| std::fs::OpenOptions::new().append(true).open(path).unwrap().write_all(text.as_bytes()).unwrap();
+
+        let transport = RecordingTransport::new(simulated_response);
+        let cfg = UplinkConfig {
+            eddn: true,
+            eddn_test_mode: true,
+            edsm: Some(EdsmCredentials { commander_name: "Jameson".into(), api_key: "edsm-key".into() }),
+            ..UplinkConfig::default()
+        };
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        let uplink = Arc::new(Uplink::with_transport(cfg, &data, rt.handle(), transport.clone()));
+        let mut sync = SyncService { uplink: Some(uplink.clone()), applied: UplinkConfig::default(), inara_due: false, told: None, attached: false };
+        let until = |what: &str, ok: &dyn Fn() -> bool| {
+            let end = Instant::now() + Duration::from_secs(60);
+            while !ok() {
+                assert!(Instant::now() < end, "timed out waiting for {what}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+        let jumps_by = |who: &str| {
+            transport
+                .requests()
+                .iter()
+                .filter(|r| r.url == nexus_uplink::eddn::UPLOAD_URL)
+                .filter_map(|r| serde_json::from_str::<serde_json::Value>(&r.body_text()).ok())
+                .filter(|m| m["message"]["event"] == "FSDJump" && m["header"]["uploaderID"] == who)
+                .count()
+        };
+
+        let edsm_jumps = || -> usize { transport.requests().iter().filter(|r| r.url == nexus_uplink::edsm::JOURNAL_URL).map(|r| r.body_text().matches("FSDJump").count()).sum() };
+        // When the watcher starts following the file isn't known here: the game writes until a line is seen.
+        let write_until = |what: &str, path: &std::path::Path, text: &dyn Fn() -> String, seen: &dyn Fn() -> bool| {
+            let end = Instant::now() + Duration::from_secs(60);
+            while !seen() {
+                assert!(Instant::now() < end, "timed out waiting for {what}");
+                append(path, text());
+                uplink.flush();
+                let look = Instant::now() + Duration::from_millis(1500);
+                while !seen() && Instant::now() < look {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
+        };
+
+        // Jameson plays live in the first folder: the uplink sees his LoadGame.
+        let core_a = Core::start(Some(folder_a.clone()), || {}, None, Default::default(), Default::default());
+        until("the first folder to be read", &|| matches!(core_a.status.read().phase, Phase::Live));
+        sync.attach(&core_a);
+        write_until("Jameson's jump", &file_a, &|| [line(&load("F1", "Jameson")), line(jump)].concat(), &|| jumps_by("Jameson") > 0);
+        until("EDSM to get his jumps", &|| {
+            uplink.flush();
+            edsm_jumps() == jumps_by("Jameson")
+        });
+        let his = jumps_by("Jameson");
+
+        // The folder changes: a new core, attached as `after_settings` does. Alt Account jumps, mid-session.
+        drop(core_a);
+        let core_b = Core::start(Some(folder_b.clone()), || {}, None, Default::default(), Default::default());
+        until("the second folder to be read", &|| matches!(core_b.status.read().phase, Phase::Live));
+        sync.attach(&core_b);
+        write_until("Alt Account's jump, as his", &file_b, &|| line(jump), &|| jumps_by("Alt Account") > 0);
+        std::thread::sleep(Duration::from_millis(500));
+        uplink.flush();
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(jumps_by("Jameson"), his, "only Jameson's own jumps went as his");
+        assert_eq!(edsm_jumps(), his, "Jameson's EDSM account got his own jumps only");
+        drop(core_b);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

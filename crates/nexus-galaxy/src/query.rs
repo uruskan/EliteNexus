@@ -420,7 +420,8 @@ fn rare_average(conn: &Connection, category: Option<&str>) -> Result<Option<i64>
     let (mut sum, mut n) = (0_i64, 0_i64);
     for cid in ids {
         if let Some(avg) = crate::deals::global_average(conn, cid)? {
-            sum += avg;
+            // An absurd average from EDDN stops the sum at the largest number rather than wrapping it.
+            sum = sum.saturating_add(avg);
             n += 1;
         }
     }
@@ -1121,10 +1122,16 @@ mod tests {
                 }
             }
         }
-        // Rare goods' averages, each good's own.
+        // Rare goods' averages, each good's own, the slow way: on a database without the price index (`market_means`),
+        // the one they run on, from the buyers' or sellers' index.
+        let slow = crate::schema::memory_without_price_index();
+        assert!(!crate::schema::has_price_index(&slow).expect("has_price_index"));
         for sql in crate::deals::AVERAGE_SAMPLES {
-            let p = plan(sql);
-            assert!(p.contains("USING INDEX market_") && p.contains("(commodity_id=?") && !p.contains("SCAN m"), "{sql}: {p}");
+            let mut stmt = slow.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).expect("explain");
+            let lines: Vec<String> = stmt.query_map([rusqlite::types::Value::Null], |r| r.get(3)).expect("plan").collect::<rusqlite::Result<_>>().expect("lines");
+            let p = lines.join("; ");
+            let by = ["USING INDEX market_buyers (commodity_id=?", "USING INDEX market_sellers (commodity_id=?"];
+            assert!(by.iter().any(|b| p.contains(b)) && !p.contains("market_means") && !p.contains("SCAN m"), "{sql}: {p}");
         }
         // With the price index: the newest averages from the index alone, already in order.
         let p = plan(crate::deals::AVERAGE_NEWEST);

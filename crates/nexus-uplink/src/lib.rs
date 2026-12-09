@@ -36,5 +36,5 @@ pub use config::{EdsmCredentials, InaraCredentials, UplinkConfig};
 pub use context::{ContextTracker, UploadContext};
 pub use owner::{KeyService, KnownCommander, OwnerHow};
 pub use service::Uplink;
-pub use status::{Account, KeyOwner, ServiceStatus, UplinkStatus};
+pub use status::{Account, KeyOwner, ServiceStatus, TestSchemas, UplinkStatus};
 pub use transport::{HttpRequest, HttpResponse, Method, RecordingTransport, ReqwestTransport, Transport, TransportError};

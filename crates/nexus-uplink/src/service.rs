@@ -16,7 +16,7 @@ use crate::eddn::{self, EddnBuilder, EddnMessage, EddnOptions, Schema};
 use crate::edastro::{self, EdastroItem};
 use crate::edsm::{self, EdsmItem, EdsmOutcome};
 use crate::inara::{self, InaraEvent, InaraItem, InaraMapper, InaraOutcome};
-use crate::json::{Obj, form_urlencode, gzip, parse_object};
+use crate::json::{Obj, form_urlencode, get_u64, gzip, parse_object};
 use crate::owner::{Bindings, KeyService, KnownCommander, OwnerHow, Resolution, ServiceName, merge, same_name};
 use crate::queue::DiskQueue;
 use crate::session::Session;
@@ -147,6 +147,8 @@ enum Input {
     Config(Box<UplinkConfig>),
     /// A second game is writing its own journal (see [`Uplink::set_two_games`]).
     TwoGames(bool),
+    /// The journals are followed afresh (see [`Uplink::reset_session`]).
+    Reset,
     Flush,
     Stop,
 }
@@ -527,7 +529,10 @@ impl Uplink {
         // Only a check for a known owner names a commander, and so waits for the journals to give one.
         let owner_known = inara_owner.as_ref().is_some_and(|o| o.cmdr.is_some());
         UplinkStatus {
-            eddn: s.eddn.counters.snapshot(cfg.eddn_enabled(), s.eddn.queue.lock().len()),
+            eddn: ServiceStatus {
+                test_schemas: cfg.eddn_enabled().then(|| cfg.eddn_test_schemas()).flatten(),
+                ..s.eddn.counters.snapshot(cfg.eddn_enabled(), s.eddn.queue.lock().len())
+            },
             edsm: ServiceStatus { owner: s.key_owner(KeyService::Edsm), ..edsm },
             inara: ServiceStatus {
                 account: s.inara_account.lock().clone(),
@@ -611,6 +616,15 @@ impl Uplink {
     /// it was paused); nothing goes to EDDN, EDSM or EDAstro.
     pub fn sync_inara_profile(&self, session: Vec<RawEvent>, ctx: &UploadContext) {
         let _ = self.tx.send(Input::InaraSnapshot(session, Box::new(ctx.clone())));
+    }
+
+    /// The journals are followed afresh (the app's core restarted: another journal folder, or the same one read again).
+    /// The next lines may be another commander's, mid-session, with no `Fileheader` or `LoadGame` before them: what the
+    /// uplink learnt from the lines before is forgotten, so they go as the app's context says (its model's commander),
+    /// never as the commander seen before. An `FSSSignalDiscovered` run still open is closed first, as the commander it
+    /// was seen by; an EDSM event waiting for its companion file and station data waiting for the undocking are dropped.
+    pub fn reset_session(&self) {
+        let _ = self.tx.send(Input::Reset);
     }
 
     /// Closes pending batches and sends everything queued as soon as each service's rate
@@ -744,6 +758,7 @@ impl Processor {
                 clear_disabled_queues(&self.shared, &self.cfg);
             }
             Input::TwoGames(live) => self.set_two_games(live),
+            Input::Reset => self.reset(),
             Input::InaraSnapshot(events, ctx) => self.inara_snapshot(&events, &ctx),
             Input::Flush => {
                 self.release_stub();
@@ -899,6 +914,23 @@ impl Processor {
         }
     }
 
+    /// The journals are followed afresh (see [`Uplink::reset_session`]): everything learnt from the lines before goes.
+    fn reset(&mut self) {
+        // An open FSSSignalDiscovered run closes as the commander who saw it.
+        let msgs = self.eddn.flush(&self.session, &self.last_ctx);
+        self.queue_eddn(msgs, Timestamp::now());
+        self.stub = None;
+        self.held.clear();
+        self.session = Session::new();
+        self.eddn = EddnBuilder::new(eddn_options(&self.cfg));
+        self.inara = InaraMapper::new();
+        self.journal = crate::context::ContextTracker::new();
+        self.last_ctx = UploadContext::default();
+        // The new core's watcher starts with one game and says when a second one writes.
+        self.two_games = false;
+        self.shared.two_games.store(false, Ordering::Relaxed);
+    }
+
     /// EDSM's transient fields: the app's context, but while two games run the station from the journal alone.
     fn edsm_context(&self, ctx: &UploadContext) -> UploadContext {
         if !self.two_games {
@@ -958,10 +990,21 @@ impl Processor {
         for raw in events {
             let Some(ev) = parse_object(&raw.line) else { continue };
             session.apply(&raw.name, &ev);
+            // Another game session starts (perhaps another commander's, whose LoadGame isn't written yet): the state
+            // gathered so far is the session before's, never this one's.
+            if matches!(&*raw.name, "Commander" | "NewCommander") || (&*raw.name == "Fileheader" && get_u64(&ev, "part").unwrap_or(1) <= 1) {
+                out.clear();
+            }
             out.extend(mapper.on_event(&raw.name, &ev, &session, ctx).into_iter().filter(|e| inara::is_state(&e.name)));
         }
         // The same rules as live syncing: Live galaxy only, no beta, not as someone's crew.
         if session.is_beta(ctx) || !session.is_live_galaxy(ctx) || session.blocked(None).is_some() {
+            return;
+        }
+        // The events go as the commander playing now (`queue_inara`): the snapshot's must be that one's, else nothing goes.
+        let fid_differs = |a: Option<&str>, b: Option<&str>| matches!((a, b), (Some(a), Some(b)) if !a.is_empty() && !b.is_empty() && a != b);
+        if session.cmdr(ctx) != self.session.cmdr(ctx) || fid_differs(session.fid(ctx), self.session.fid(ctx)) {
+            tracing::info!("uplink: the Inara profile sync is another commander's session than the one playing: not sent");
             return;
         }
         if let Some(c) = session.cmdr(ctx) {
@@ -1303,7 +1346,7 @@ async fn run_edsm(shared: Arc<Shared>) {
         if let Some(t) = last_post
             && t.elapsed() < timing().edsm_min_gap
         {
-            tokio::time::sleep(timing().edsm_min_gap - t.elapsed()).await;
+            tokio::time::sleep(timing().edsm_min_gap.saturating_sub(t.elapsed())).await;
             continue;
         }
         let message = format!("[{}]", batch.iter().map(|(_, i)| i.json.as_str()).collect::<Vec<_>>().join(","));
@@ -1412,6 +1455,12 @@ fn remember_inara_identity(shared: &Shared, identity: Option<(String, String)>) 
     }
 }
 
+/// What is left of a saved Inara lock-out ending at `until`, at most one lock-out long; None once it is over.
+fn lockout_left(until: Timestamp, now: Timestamp) -> Option<Duration> {
+    let left = u64::try_from(until.0.saturating_sub(now.0)).ok().filter(|l| *l > 0)?;
+    Some(Duration::from_secs(left).min(timing().inara_lockout))
+}
+
 async fn run_inara(shared: Arc<Shared>) {
     let svc = &shared.inara;
     let mut gate = Gate::new();
@@ -1419,14 +1468,12 @@ async fn run_inara(shared: Arc<Shared>) {
     let mut pacing = InaraPacing::load(&shared);
     let wall_now = Timestamp::now();
     let mut last_post: Option<Instant> = pacing.last_post.and_then(|t| {
-        let ago = u64::try_from(wall_now.0 - t.0).ok()?;
+        let ago = u64::try_from(wall_now.0.saturating_sub(t.0)).ok()?;
         Instant::now().checked_sub(Duration::from_secs(ago))
     });
-    if let Some(until) = pacing.locked_until
-        && let Ok(left) = u64::try_from(until.0 - wall_now.0)
-        && left > 0
-    {
-        gate.pause(Duration::from_secs(left), &svc.counters, "Inara rate limit (from a previous run)".into());
+    // A lock-out never lasts longer than Inara's own (a damaged file could say any time at all).
+    if let Some(left) = pacing.locked_until.and_then(|until| lockout_left(until, wall_now)) {
+        gate.pause(left, &svc.counters, "Inara rate limit (from a previous run)".into());
     }
     while !shared.stopping() {
         let (creds, software, version) = {
@@ -1496,7 +1543,7 @@ async fn run_inara(shared: Arc<Shared>) {
                 && t.elapsed() < timing().inara_min_gap
             {
                 // Still due after the wait ("Check again" right after another request).
-                tokio::time::sleep(timing().inara_min_gap - t.elapsed()).await;
+                tokio::time::sleep(timing().inara_min_gap.saturating_sub(t.elapsed())).await;
                 continue;
             }
             shared.inara_check_now.store(false, Ordering::Relaxed);
@@ -1580,7 +1627,7 @@ async fn run_inara(shared: Arc<Shared>) {
             && t.elapsed() < timing().inara_min_gap
         {
             // Never more than ~2 requests a minute: Inara locks the key for an hour otherwise.
-            tokio::time::sleep(timing().inara_min_gap - t.elapsed()).await;
+            tokio::time::sleep(timing().inara_min_gap.saturating_sub(t.elapsed())).await;
             continue;
         }
         let mut header = serde_json::Map::new();
@@ -1727,7 +1774,7 @@ async fn run_edastro(shared: Arc<Shared>) {
         if let Some(t) = last_post
             && t.elapsed() < timing().edastro_min_gap
         {
-            tokio::time::sleep(timing().edastro_min_gap - t.elapsed()).await;
+            tokio::time::sleep(timing().edastro_min_gap.saturating_sub(t.elapsed())).await;
             continue;
         }
         let mut header = serde_json::Map::new();

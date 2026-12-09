@@ -89,10 +89,19 @@ impl EddnSubscriber {
                 .spawn(move || {
                     // The writer counts what it kept: queued isn't stored (most scanned bodies aren't kept).
                     let stored = stats.stored_counter();
+                    let errors = stats.clone();
                     let mut dec = decode::Decoder::new(stats, window);
                     // Ends when the socket task drops its sender.
                     while let Ok(frame) = frame_rx.recv() {
-                        let items = dec.handle_frame(&frame);
+                        // Strangers' data: a bug it trips skips that frame, it never ends the feed.
+                        let items = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| dec.handle_frame(&frame))) {
+                            Ok(items) => items,
+                            Err(_) => {
+                                tracing::error!("EDDN: internal error while decoding a message (skipped)");
+                                errors.decode_error();
+                                continue;
+                            }
+                        };
                         if !items.is_empty() {
                             db.ingest_counted(items, stored.clone());
                         }
@@ -240,7 +249,7 @@ async fn socket_loop(
                 Err(_) => {
                     tracing::warn!(after = ?cfg.watchdog, "no EDDN traffic; reconnecting");
                     stats.set_error("watchdog: no traffic");
-                    stats.silent_drop();
+                    stats.watchdog(received);
                     break;
                 }
             }

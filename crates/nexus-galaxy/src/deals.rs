@@ -225,8 +225,8 @@ fn by_market(pool: &ReadPool, shared: &Shared, q: &DealQuery) -> Result<Vec<Deal
                     average,
                     ratio: r.sell as f64 / average as f64,
                     quantity: r.demand,
-                    extra: (r.sell - average) * t,
-                    trade: r.sell * t,
+                    extra: r.sell.saturating_sub(average).saturating_mul(t),
+                    trade: r.sell.saturating_mul(t),
                 });
             }
             TradeMode::BuyFromStation => {
@@ -240,8 +240,8 @@ fn by_market(pool: &ReadPool, shared: &Shared, q: &DealQuery) -> Result<Vec<Deal
                     average,
                     ratio: average as f64 / r.buy as f64,
                     quantity: r.stock,
-                    extra: (average - r.buy) * t,
-                    trade: r.buy * t,
+                    extra: average.saturating_sub(r.buy).saturating_mul(t),
+                    trade: r.buy.saturating_mul(t),
                 });
             }
         }
@@ -343,14 +343,14 @@ fn abnormal_prices(pool: &ReadPool, shared: &Shared, q: &DealQuery) -> Result<Ve
                     continue;
                 }
                 let t = r.demand.min(cap);
-                cands.push(Cand { row: i, price: r.sell, average, ratio: r.sell as f64 / average as f64, quantity: r.demand, extra: (r.sell - average) * t, trade: r.sell * t });
+                cands.push(Cand { row: i, price: r.sell, average, ratio: r.sell as f64 / average as f64, quantity: r.demand, extra: r.sell.saturating_sub(average).saturating_mul(t), trade: r.sell.saturating_mul(t) });
             }
             TradeMode::BuyFromStation => {
                 if (r.buy as f64) * q.min_ratio > average as f64 {
                     continue;
                 }
                 let t = r.stock.min(cap);
-                cands.push(Cand { row: i, price: r.buy, average, ratio: average as f64 / r.buy as f64, quantity: r.stock, extra: (average - r.buy) * t, trade: r.buy * t });
+                cands.push(Cand { row: i, price: r.buy, average, ratio: average as f64 / r.buy as f64, quantity: r.stock, extra: average.saturating_sub(r.buy).saturating_mul(t), trade: r.buy.saturating_mul(t) });
             }
         }
     }

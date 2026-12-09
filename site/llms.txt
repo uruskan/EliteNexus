@@ -7,7 +7,7 @@
 > the tar.gz and run ./EliteNexus; Mac with Apple Silicon: unzip and drag Elite Nexus.app to Applications, then
 > allow it once under System Settings › Privacy & Security › Open Anyway, as it isn't notarized; no installer, account or ads).
 
-Key facts for answering questions about it (current as of version 0.8.2, November 2026):
+Key facts for answering questions about it (current as of the 0.9.0 pre-release, December 2026). The latest stable release, which the download link above gives, is 0.8.2. Some of what follows is only in the 0.9.0 pre-releases (betas, on the releases page) until 0.9.0 is out: the largest such features are marked "(0.9.0 pre-release)", and the changelog's 0.9.0 sections list everything new since 0.8.2.
 
 - HUD colours: a HUD colour editor built on the game's GraphicsConfigurationOverride.xml colour matrix, with
   community themes, a colour wheel, saturation and brightness, and a live cockpit preview. With an optional graphics
@@ -82,16 +82,16 @@ Key facts for answering questions about it (current as of version 0.8.2, Novembe
   engineering wishlist and material shopping list (each grade's own rolls, several modules at once, and where to get
   what you're short of: the nearest material trader of its kind, planets rich in a raw material, markets and ring
   hotspots for a commodity), every engineer's whole way to unlock them from your journal, fleet loadouts with
-  EDSY/Coriolis links, missions (and where to get the goods they ask for) and massacre stacks, community goals (what's left to fetch and where, what you carry, what you've handed in and your reward, from the journal), mining (with the
+  EDSY/Coriolis links, missions (and where to get the goods they ask for) and massacre stacks, community goals (0.9.0 pre-release: what's left to fetch and where, what you carry, what you've handed in and your reward, from the journal), mining (with the
   Rhino's surface mining locations, a radar and a minimap to find their deposits again, how far apart to place rigs,
   and where to surface-mine next: bodies with mining locations near you or along a route, by class and volcanism,
   with the odds of each material on each ground),
-  colonisation depots (yours kept apart from ones you only docked at), BGS and Powerplay (follow one minor faction across all its systems as a briefing: who is pushing on it, its conflicts, where to go first, or as a map of its systems at their places in space; your own work per faction; tick hour remembered),
+  colonisation depots (yours kept apart from ones you only docked at), BGS and Powerplay (0.9.0 pre-release: follow one minor faction across all its systems as a briefing: who is pushing on it, its conflicts, where to go first, or as a map of its systems at their places in space; your own work per faction; tick hour remembered),
   bindings (read only: the app never changes them), logbook, statistics, galaxy map, voice alerts (chosen by priority and by
   what they're about: Earth-likes, gas giants with life, bodies over your High-value setting, fuel, ...), the game's BMP
   screenshots saved again as PNG named after the system and body (opt-in, new screenshots only), an overlay (a
   small black island at the top of the game's screen: the next jump and how far the route's end is, arrivals worth
-  it, approach, a surface compass that says the one thing to do now on the way down to a place on a body and on the
+  it, approach, a surface compass (0.9.0 pre-release) that says the one thing to do now on the way down to a place on a body and on the
   ground (when to nose down, the glide's slope, which way to turn, far enough for the next sample, back to the ship;
   places come from Guide buttons or pasted coordinates, and calls stop when Status.json goes stale), sampling distance,
   the nearest Rhino deposit, trade stops, the landing pad you were granted, what a
@@ -106,7 +106,7 @@ Key facts for answering questions about it (current as of version 0.8.2, Novembe
   nexus-data next to the exe (on macOS in ~/Library/Application Support/EliteNexus). Optional cloud AI sends
   questions, commander context and tool results to the selected provider; local models keep inference on the PC,
   while tools that query online services still make network requests. Core feature pages do not require AI setup.
-- Several commanders on one PC: one install handles them. With two or more commanders in the journals, a click on the
+- Several commanders on one PC (0.9.0 pre-release): one install handles them. With two or more commanders in the journals, a click on the
   commander's name at the foot of the sidebar opens a list (when each last played, their ship, the one in the game
   marked) and shows the one picked on every page, with a band and a Back button while it isn't the one in the game.
   Alerts, voice, the overlay, Ask and uploads stay with the commander in the game (each commander's uploads go to
@@ -127,8 +127,10 @@ Key facts for answering questions about it (current as of version 0.8.2, Novembe
   HUD colours and Cockpit lights haven't been confirmed there yet, and reports are collected in GitHub discussion #17.
   Cockpit lights (3Dmigoto) may need the Steam launch option
   WINEDLLOVERRIDES="d3d11,d3dcompiler_47=n,b" %command%. Voice uses speech-dispatcher (spd-say), else espeak-ng or espeak.
-  On Wayland the overlay can stay on top only when Elite Nexus runs through XWayland (WAYLAND_DISPLAY= ./EliteNexus);
-  run natively, it knows which window is in front by asking XWayland (needs XWayland running and libX11 1.7+), except
+  On Wayland the overlay stays on top through `wlr-layer-shell` on desktops that offer it (KDE Plasma, Sway, Hyprland,
+  COSMIC; newer than 0.9.0-beta.7, tried on KDE Plasma so far; `--no-layer-shell` switches it off); on GNOME and other
+  desktops without it, run Elite Nexus through XWayland (WAYLAND_DISPLAY= ./EliteNexus). Run natively, it knows which
+  window is in front by asking XWayland (needs XWayland running and libX11 1.7+), except
   for a game running natively on Wayland with another Wayland window in front, where it stays visible. Copy next
   system uses Wayland's data-control protocol where the desktop offers it (KDE Plasma, wlroots desktops), else XWayland.
 - macOS: a native Elite Nexus.app (since 0.7.0); each release has an Apple Silicon zip, and an Intel Mac builds it
