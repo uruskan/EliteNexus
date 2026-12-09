@@ -151,6 +151,7 @@ else's report, idea or help. Thank you, commanders.
 * **Ollie**
 * **CMDR Alter Drac**
 * **Turbospark**
+* **CMDR Marc Anthaeus**
 
   They bought a coffee, and so did others who left no name: thank you too.
 

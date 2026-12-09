@@ -3,3 +3,7 @@
 # Names come from the "Supporter's commander name" issue form (.github/ISSUE_TEMPLATE/supporter.yml) or a private
 # coffee message, and are added only once the support is found; upper and lower case don't matter.
 # Compiled into the app, so a new name counts from the next release.
+Marc Anthaeus
+Robbed
+Suganami
+Alter Drac

@@ -165,6 +165,15 @@ impl Card {
                 });
                 ui.add_space(14.0);
                 support_buttons(ui);
+                if !supporter {
+                    ui.add_space(10.0);
+                    ui.vertical_centered(|ui| {
+                        let send = widgets::button(ui, &format!("{}  Already a supporter? Send your commander name", icon::HEART));
+                        if send.on_hover_text("Opens a short form on GitHub (public). Once your name is on the supporters list, this card closes without the wait, from the next release.").clicked() {
+                            ui.ctx().open_url(egui::OpenUrl::new_tab(SUPPORTERS_URL));
+                        }
+                    });
+                }
                 ui.add_space(18.0);
                 thanks_lines(ui, &THANKS);
                 ui.add_space(20.0);
@@ -178,16 +187,7 @@ impl Card {
                         if supporter {
                             ui.add(egui::Label::new(RichText::new("You're on the supporters list: no wait for you. Thank you, commander.").size(size::FOOTNOTE).color(pal::DIM)).wrap());
                         } else {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.spacing_mut().item_spacing.x = 0.0;
-                                ui.visuals_mut().hyperlink_color = pal::ACCENT;
-                                ui.label(RichText::new("Shown at every start. A supporter? ").size(size::FOOTNOTE).color(pal::FAINT));
-                                let link = ui.add(egui::Link::new(RichText::new("Send your commander name").size(size::FOOTNOTE)));
-                                if link.on_hover_text(SUPPORTERS_URL).clicked() {
-                                    ui.ctx().open_url(egui::OpenUrl::new_tab(SUPPORTERS_URL));
-                                }
-                                ui.label(RichText::new(" to skip the wait.").size(size::FOOTNOTE).color(pal::FAINT));
-                            });
+                            ui.add(egui::Label::new(RichText::new("Shown at every start. Supporters skip the wait.").size(size::FOOTNOTE).color(pal::FAINT)).wrap());
                         }
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
