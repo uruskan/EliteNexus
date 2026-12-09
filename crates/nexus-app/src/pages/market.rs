@@ -870,7 +870,6 @@ const SERVICES: &[(&str, &str)] = &[
     ("Encoded material trader", "encoded"),
     ("Human technology broker", "human"),
     ("Guardian technology broker", "guardian"),
-    ("Interstellar Factors", "factors"),
     ("Universal Cartographics", "cartographics"),
     ("Vista Genomics", "vista"),
     ("Shipyard", "shipyard"),
@@ -1071,7 +1070,7 @@ fn pad_filter(f: &mut widgets::Filters<'_>, p: &mut MarketPrefs) {
 
 /// [`pad_filter`], greyed out with `off` (why it doesn't apply) added to its tooltip when given.
 fn pad_filter_unless(f: &mut widgets::Filters<'_>, p: &mut MarketPrefs, off: Option<&str>) {
-    let (label, tip) = if p.pad_auto { ("Landing pad · your ship's", format!("{PAD_TIP}\n\nIt follows the ship you fly until you pick one.")) } else { ("Landing pad", PAD_TIP.to_string()) };
+    let (label, tip) = if p.pad_auto { ("Landing pad · your ship's", format!("{PAD_TIP}\n\nIt follows the ship you fly until you pick one. A ship newer than this version of Elite Nexus counts as needing a large pad, so no station listed is too small for it; pick its pad here if you know it.")) } else { ("Landing pad", PAD_TIP.to_string()) };
     f.field(label, &with_off(&tip, off), |ui| {
         ui.add_enabled_ui(off.is_none(), |ui| {
             if pad_picker(ui, &mut p.min_pad) {
@@ -4400,7 +4399,6 @@ fn service_query(kind: &str, origin: [f64; 3], pad: Option<char>) -> StationQuer
         "encoded" => q.material_trader = Some(MaterialTrader::Encoded),
         "human" => q.tech_broker = Some(TechBroker::Human),
         "guardian" => q.tech_broker = Some(TechBroker::Guardian),
-        "factors" => q.services = Services::INTERSTELLAR_FACTORS,
         "cartographics" => q.services = Services::UNIVERSAL_CARTOGRAPHICS,
         "vista" => q.services = Services::VISTA_GENOMICS,
         "shipyard" => q.services = Services::SHIPYARD,

@@ -255,6 +255,16 @@ const FIGURES: &[(&str, &str, &str, Unit)] = &[
     ("Smuggling", "Black_Markets_Traded_With", "Black markets traded with", Count),
     ("Smuggling", "Highest_Single_Transaction", "Best single black-market sale", Credits),
     ("Smuggling", "Average_Profit", "Average black-market profit, as the game works it out", Credits),
+    ("Smuggling", "stolenGoods_Profits", "Profit from stolen goods", Credits),
+    ("Smuggling", "stolenGoods_Qty", "Stolen goods sold", Count),
+    ("Smuggling", "stolenGoods_Highest_Single_Transaction", "Best single sale of stolen goods", Credits),
+    ("Smuggling", "stolenGoods_Highest_ProfitPerItem", "Best profit per item of stolen goods", Credits),
+    ("Smuggling", "stolenGoods_Average_Profit", "Average profit from stolen goods, as the game works it out", Credits),
+    ("Smuggling", "illegalGoods_Profits", "Profit from illegal goods", Credits),
+    ("Smuggling", "illegalGoods_Qty", "Illegal goods sold", Count),
+    ("Smuggling", "illegalGoods_Highest_Single_Transaction", "Best single sale of illegal goods", Credits),
+    ("Smuggling", "illegalGoods_Highest_ProfitPerItem", "Best profit per item of illegal goods", Credits),
+    ("Smuggling", "illegalGoods_Average_Profit", "Average profit from illegal goods, as the game works it out", Credits),
     ("Crime", "Notoriety", "Notoriety now (0 to 10)", Count),
     ("Crime", "Fines", "Fines received", Count),
     ("Crime", "Total_Fines", "Fines, in all", Credits),
@@ -278,6 +288,23 @@ const FIGURES: &[(&str, &str, &str, Unit)] = &[
     ("Crime", "Turrets_Total", "Turrets taken out", Count),
     ("Crime", "Turrets_Destroyed", "Turrets destroyed", Count),
     ("Crime", "Turrets_Overloaded", "Turrets overloaded", Count),
+    // Since Law & Disorder (game 4.5).
+    ("Crime", "PP2_Fines", "Powerplay fines received", Count),
+    ("Crime", "PP2_Total_Fines", "Powerplay fines, in all", Credits),
+    ("Crime", "PP2_Bounties_Received", "Powerplay bounties put on you", Count),
+    ("Crime", "PP2_Total_Bounties", "Powerplay bounties put on you, in all", Credits),
+    ("Crime", "PP2_Highest_Bounty", "Highest Powerplay bounty on you", Credits),
+    ("Crime", "pfb_received", "Pilots' Federation bounties put on you", Count),
+    ("Crime", "pfb_total", "Pilots' Federation bounties put on you, in all", Credits),
+    ("Crime", "pfb_highest", "Highest Pilots' Federation bounty on you", Credits),
+    ("Crime", "Total_Cleared_Unclaimed_Bounties", "Unclaimed bounties cleared, in all", Credits),
+    ("Crime", "Total_Cleared_Unclaimed_Crimes", "Unclaimed crimes cleared", Count),
+    ("Crime", "Payoff_shipscan_Count", "Debts paid when scanned", Count),
+    ("Crime", "Payoff_shipscan_Total", "Debts paid when scanned, in all", Credits),
+    ("Crime", "Payoff_contact_Count", "Debts paid at a contact", Count),
+    ("Crime", "Payoff_contact_Total", "Debts paid at a contact, in all", Credits),
+    ("Crime", "Payoff_underworld_Count", "Debts paid at a Record Cleaner", Count),
+    ("Crime", "Payoff_underworld_Total", "Debts paid at a Record Cleaner, in all", Credits),
     ("CQC", "CQC_Credits_Earned", "Earned in CQC", Credits),
     ("CQC", "CQC_Time_Played", "Time in CQC", Seconds),
     ("CQC", "CQC_Kills", "Kills", Count),
@@ -446,6 +473,33 @@ impl Figure {
 
 static NULL: Value = Value::Null;
 
+/// Figures the game stopped writing with the Law & Disorder update (game 4.5), by group. They were lifetime totals; the
+/// game now counts stolen and illegal goods apart (`stolenGoods_*`, `illegalGoods_*`).
+const REMOVED_IN_4_5: &[(&str, &[&str])] = &[("Smuggling", &["Black_Markets_Profits", "Resources_Smuggled", "Average_Profit", "Highest_Single_Transaction"])];
+
+/// Keeps the last value the game wrote for a figure it no longer writes: a new `Statistics` that has the group but not
+/// the key takes the key from the one before, so a lifetime total doesn't fall to nothing. [`Career::frozen`] then says
+/// the figure isn't counted any more.
+pub fn carry_removed(prev: &Statistics, next: &mut Statistics) {
+    for (group, keys) in REMOVED_IN_4_5 {
+        let (Some(old), Some(new)) = (Career::new(prev).group(group).as_object(), group_mut(next, group).and_then(Value::as_object_mut)) else { continue };
+        for key in *keys {
+            if !new.contains_key(*key)
+                && let Some(v) = old.get(*key)
+            {
+                new.insert((*key).to_string(), v.clone());
+            }
+        }
+    }
+}
+
+fn group_mut<'a>(s: &'a mut Statistics, key: &str) -> Option<&'a mut Value> {
+    match key {
+        "Smuggling" => Some(&mut s.smuggling),
+        _ => None,
+    }
+}
+
 /// The game's statistics, read.
 #[derive(Debug, Clone, Copy)]
 pub struct Career<'a> {
@@ -494,6 +548,33 @@ impl<'a> Career<'a> {
         self.get(group, key).round() as i64
     }
 
+    /// True for a figure the game stopped writing with Law & Disorder (game 4.5), once the statistics are in the new
+    /// shape: its value is the last one written before the update (see [`carry_removed`]).
+    pub fn frozen(&self, group: &str, key: &str) -> bool {
+        REMOVED_IN_4_5.iter().any(|(g, keys)| *g == group && keys.contains(&key)) && self.after_4_5()
+    }
+
+    /// The statistics are in the shape the Law & Disorder update (game 4.5) brought: stolen and illegal goods counted
+    /// apart.
+    pub fn after_4_5(&self) -> bool {
+        self.group("Smuggling").as_object().is_some_and(|o| o.keys().any(|k| k.starts_with("stolenGoods_") || k.starts_with("illegalGoods_")))
+    }
+
+    /// What a figure is called, saying so when the game no longer counts it.
+    pub fn label(&self, group: &str, key: &str) -> String {
+        let (label, _) = describe(group, key);
+        if self.frozen(group, key) { format!("{label} (to game 4.5, no longer counted)") } else { label }
+    }
+
+    /// Profit from selling stolen and illegal goods, by the game's own totals: the old black-market total until the Law &
+    /// Disorder update, the larger of that and the new stolen-plus-illegal totals after it. Never both added: whether the
+    /// new totals started from zero or took over the old one isn't known yet, and adding them could count it twice.
+    pub fn black_market_profits(&self) -> i64 {
+        let old = self.int("Smuggling", "Black_Markets_Profits").max(0);
+        let new = self.int("Smuggling", "stolenGoods_Profits").max(0) + self.int("Smuggling", "illegalGoods_Profits").max(0);
+        old.max(new)
+    }
+
     /// Text the game wrote for a figure ("" when it didn't).
     pub fn text(&self, group: &str, key: &str) -> &'a str {
         self.group(group).get(key).and_then(Value::as_str).unwrap_or("")
@@ -503,7 +584,8 @@ impl<'a> Career<'a> {
     pub fn figures(&self, group: &str) -> Vec<Figure> {
         let Some(obj) = self.group(group).as_object() else { return Vec::new() };
         let figure = |key: &str, v: &Value| {
-            let (label, unit) = describe(group, key);
+            let (_, unit) = describe(group, key);
+            let label = self.label(group, key);
             let text = v.as_str().map(str::to_string);
             let unit = if text.is_some() && number(v).is_none() { Text } else { unit };
             Figure { key: key.to_string(), label, unit, value: if unit == Text { None } else { number(v) }, text }
@@ -529,7 +611,7 @@ impl<'a> Career<'a> {
             (Earning::Bounties, g("Combat", "Bounty_Hunting_Profit")),
             (Earning::CombatBonds, g("Combat", "Combat_Bond_Profits") + g("Combat", "OnFoot_Combat_Bonds_Profits")),
             (Earning::Assassinations, g("Combat", "Assassination_Profits")),
-            (Earning::BlackMarkets, g("Smuggling", "Black_Markets_Profits")),
+            (Earning::BlackMarkets, self.black_market_profits()),
             (Earning::SearchAndRescue, g("Search_And_Rescue", "SearchRescue_Profit")),
             (Earning::Multicrew, g("Multicrew", "Multicrew_Credits_Total")),
             (Earning::Cqc, g("CQC", "CQC_Credits_Earned")),
@@ -598,7 +680,10 @@ impl<'a> Career<'a> {
             (Record::BestExplorationPayout, self.get("Exploration", "Highest_Payout")),
             (Record::BestCombatReward, self.get("Combat", "Highest_Single_Reward")),
             (Record::FarthestFromStart, self.get("Exploration", "Greatest_Distance_From_Start")),
-            (Record::BestBlackMarketSale, self.get("Smuggling", "Highest_Single_Transaction")),
+            (
+                Record::BestBlackMarketSale,
+                ["Highest_Single_Transaction", "stolenGoods_Highest_Single_Transaction", "illegalGoods_Highest_Single_Transaction"].iter().map(|k| self.get("Smuggling", k)).fold(0.0, f64::max),
+            ),
             (Record::HighestBounty, self.get("Crime", "Highest_Bounty")),
         ];
         out.retain(|(_, v)| *v > 0.0);
@@ -782,6 +867,39 @@ mod tests {
             "Squadron":{ "Squadron_Leaderboard_bgs_highestcontribution":0, "Squadron_Bank_Credits_Deposited":0 },
             "FLEETCARRIER":{ "FLEETCARRIER_TOTAL_JUMPS":5, "FLEETCARRIER_DISTANCE_TRAVELLED":1276.8346947207, "FLEETCARRIER_SOMETHING_NEW":3 } }"#;
         serde_json::from_str(line).expect("statistics")
+    }
+
+    /// Law & Disorder (game 4.5) dropped four Smuggling figures (shape from the beta schema). A later `Statistics`
+    /// without them keeps their last values, says they're no longer counted, and the career's black-market earnings
+    /// don't fall or count the old total twice.
+    #[test]
+    fn smuggling_figures_dropped_in_4_5_keep_their_last_value() {
+        let before: Statistics = serde_json::from_str(
+            r#"{ "Smuggling":{ "Black_Markets_Traded_With":12, "Black_Markets_Profits":798129, "Resources_Smuggled":575, "Average_Profit":42006.789473684, "Highest_Single_Transaction":80970 },
+                 "Trading":{ "Market_Profits":1000, "Highest_Single_Transaction":500 } }"#,
+        )
+        .expect("statistics");
+        let mut after: Statistics = serde_json::from_str(
+            r#"{ "Smuggling":{ "Black_Markets_Traded_With":13, "stolenGoods_Profits":300000, "stolenGoods_Qty":40, "stolenGoods_Highest_Single_Transaction":90000, "illegalGoods_Profits":100000, "illegalGoods_Qty":12 },
+                 "Trading":{ "Market_Profits":2000 } }"#,
+        )
+        .expect("statistics");
+        assert!(!Career::new(&before).frozen("Smuggling", "Black_Markets_Profits"), "before 4.5 the figure is live");
+        carry_removed(&before, &mut after);
+        let c = Career::new(&after);
+        assert_eq!(c.int("Smuggling", "Black_Markets_Profits"), 798_129);
+        assert_eq!(c.int("Smuggling", "Resources_Smuggled"), 575);
+        assert_eq!(c.int("Trading", "Highest_Single_Transaction"), 0, "only Smuggling's figures are carried");
+        assert!(c.frozen("Smuggling", "Black_Markets_Profits") && !c.frozen("Smuggling", "Black_Markets_Traded_With"));
+        assert_eq!(c.label("Smuggling", "Resources_Smuggled"), "Goods smuggled (to game 4.5, no longer counted)");
+        assert_eq!(c.black_market_profits(), 798_129, "the larger total, never both added");
+        let best = c.records().into_iter().find(|(r, _)| *r == Record::BestBlackMarketSale).map(|(_, v)| v);
+        assert_eq!(best, Some(90_000.0));
+        // A next login: the carried values carry again.
+        let mut later = after.clone();
+        later.smuggling.as_object_mut().expect("group").remove("Black_Markets_Profits");
+        carry_removed(&after, &mut later);
+        assert_eq!(Career::new(&later).int("Smuggling", "Black_Markets_Profits"), 798_129);
     }
 
     #[test]

@@ -550,9 +550,16 @@ pub fn trip_route(trip: &Trip, range_ly: f64) -> PlannedRoute {
     PlannedRoute::new("Shopping trip", summary, String::new(), points)
 }
 
-/// The ship's landing pad requirement ('S', 'M' or 'L').
+/// The ship's landing pad requirement ('S', 'M' or 'L'). A hull newer than this build's ship list (see
+/// [`ship_pad_known`]) counts as needing a large pad: a search then may leave out stations it could use, but never sends
+/// it to one whose pads are too small. (The fleet holds ships only: suits and taxis aren't in it.)
 pub fn ship_pad(gs: &nexus_model::GameState) -> Option<char> {
-    gs.fleet.current().map(|s| nexus_data::ships::pad_size(&s.ship_type))
+    gs.fleet.current().map(|s| nexus_data::ships::known_pad_size(&s.ship_type).unwrap_or('L'))
+}
+
+/// False when the commander flies a hull this build doesn't know the pad of, so [`ship_pad`] assumed a large one.
+pub fn ship_pad_known(gs: &nexus_model::GameState) -> bool {
+    gs.fleet.current().is_none_or(|s| nexus_data::ships::known_pad_size(&s.ship_type).is_some())
 }
 
 /// Sellable cargo (not mission cargo, not stolen, no limpets).

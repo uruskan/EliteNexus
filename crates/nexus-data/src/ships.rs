@@ -184,7 +184,22 @@ fn suit_name(key: &str) -> Option<String> {
     })
 }
 
-/// Landing pad size a ship needs: 'S', 'M' or 'L' (unknown symbols → 'S').
+/// A hull the hand-written table knows but FDevIDs doesn't list yet, by its symbol or its name (any case): its journal
+/// symbol. Only ships with a landing pad here count, so an SRV, a fighter or a suit never passes for a hull.
+pub fn hand_hull(symbol_or_name: &str) -> Option<&'static str> {
+    let key = symbol_or_name.trim();
+    if key.is_empty() {
+        return None;
+    }
+    SHIPS
+        .iter()
+        .find(|(sym, name)| sym.eq_ignore_ascii_case(key) || name.eq_ignore_ascii_case(key))
+        .map(|(sym, _)| *sym)
+        .filter(|sym| known_pad_size(sym).is_some())
+}
+
+/// Landing pad size a ship needs: 'S', 'M' or 'L' (unknown symbols → 'S'; searches for the ship you fly use
+/// `known_pad_size` and treat an unknown hull as large instead).
 pub fn pad_size(symbol: &str) -> char {
     known_pad_size(symbol).unwrap_or('S')
 }
@@ -338,5 +353,9 @@ mod tests {
         assert_eq!(known_pad_size("SideWinder"), Some('S'));
         assert_eq!(known_pad_size("some_new_ship"), None);
         assert_eq!(pad_size("some_new_ship"), 'S');
+        assert_eq!(hand_hull("Copperhead"), Some("mediumsmuggler01"));
+        assert_eq!(hand_hull("MediumSmuggler01"), Some("mediumsmuggler01"));
+        assert_eq!(hand_hull("SRV Scarab"), None, "not a hull");
+        assert_eq!(hand_hull(""), None);
     }
 }

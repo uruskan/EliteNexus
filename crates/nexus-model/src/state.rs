@@ -116,7 +116,13 @@ pub struct GameState {
     pub legal_state: Option<String>,
     prev_flags: u32,
     pending_star_class: Option<(String, String)>,
+    /// The last payment of fines or bounties: when, and whether it was a 4.5 `CrimeBountyPayoff` (else `PayFines` or
+    /// `PayBounties`), so a payment the game writes both ways is taken once.
+    crime_payment: Option<(Timestamp, bool)>,
 }
+
+/// How close (seconds) a `CrimeBountyPayoff` and a `PayFines`/`PayBounties` must be to count as one payment.
+const CRIME_PAYMENT_PAIR_SECS: i64 = 5;
 
 impl GameState {
     pub fn apply_header(&mut self, h: &ev::Fileheader) {
@@ -841,7 +847,30 @@ impl GameState {
             Event::BuyDrones(c) => self.money(ts, LedgerCategory::Ammo, -c.total_cost.unwrap_or(0), "Limpets"),
             Event::SellDrones(c) => self.money(ts, LedgerCategory::Ammo, c.total_sale.unwrap_or(0), "Limpets sold"),
             Event::PayFines(c) | Event::PayBounties(c) => {
-                self.money(ts, LedgerCategory::Fines, -c.amount.unwrap_or(0), "Fines/bounties paid");
+                // Game 4.5 writes `CrimeBountyPayoff` for a payment; if it writes `PayFines`/`PayBounties` beside it
+                // too (not known yet), the payment is taken once.
+                if !self.crime_payment.is_some_and(|(t, payoff)| payoff && ts.0 - t.0 <= CRIME_PAYMENT_PAIR_SECS) {
+                    self.money(ts, LedgerCategory::Fines, -c.amount.unwrap_or(0), "Fines/bounties paid");
+                    self.crime_payment = Some((ts, false));
+                }
+            }
+            Event::CrimeBountyPayoff(p) => {
+                let paid = p.total();
+                if !self.crime_payment.is_some_and(|(t, payoff)| !payoff && ts.0 - t.0 <= CRIME_PAYMENT_PAIR_SECS) {
+                    self.money(ts, LedgerCategory::Fines, -paid, "Bounties/fines paid off");
+                    self.crime_payment = Some((ts, true));
+                }
+                if paid > 0 {
+                    self.feed(ts, "CrimeBountyPayoff", format!("Paid off {} Cr of bounties and fines", group_digits(paid)));
+                }
+            }
+            Event::CrimeConfirm(c) => {
+                // A debt confirmed, not paid: no money moves, and the crime was counted for the BGS when committed.
+                let owed = c.total();
+                let who: Vec<&str> = c.jurisdictions.iter().filter(|j| !j.name.is_empty()).map(|j| j.name.as_str()).collect();
+                if owed > 0 {
+                    self.feed(ts, "CrimeConfirm", format!("Crime confirmed: {} Cr owed to {}", group_digits(owed), who.join(", ")));
+                }
             }
 
             // ---------------------------------------------------------------- exploration
@@ -1340,7 +1369,12 @@ impl GameState {
                 self.bgs.on_crime(c, ts, &here);
             }
             Event::Statistics(s) => {
-                self.cmdr.statistics = Some(Arc::new((**s).clone()));
+                let mut next = (**s).clone();
+                // Figures the game stopped writing in 4.5 keep their last value rather than falling to zero.
+                if let Some(prev) = &self.cmdr.statistics {
+                    crate::career::carry_removed(prev, &mut next);
+                }
+                self.cmdr.statistics = Some(Arc::new(next));
                 self.cmdr.statistics_at = ts;
             }
             Event::ReceiveText(_) | Event::Friends(_) => {}

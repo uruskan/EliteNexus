@@ -35,7 +35,7 @@ Key facts for answering questions about it (current as of the 0.9.0 pre-release,
   on one page, each at its home station), sell my cargo, a shopping trip for several goods (from one seller to the next, on the shortest
   route among their nearest sellers), trade routes, abnormal prices, pinned entries with a check of whether a pinned
   fleet carrier is really in the system, a run planner that fills pinned orders, price alerts, nearest material
-  traders, brokers, Interstellar Factors, Vista Genomics, shipyards, outfitting and black markets, any station's whole
+  traders, brokers, Vista Genomics, shipyards, outfitting and black markets, any station's whole
   market, up to eight markets side by side.
 - Fleet carrier: your own carrier and your squadron's: tritium, finances with how many weeks of upkeep the balance covers (worked out from the services running), capacity,
   crew, orders, what its hold carries
@@ -75,9 +75,9 @@ Key facts for answering questions about it (current as of the 0.9.0 pre-release,
 - Combat: the nearest wars and civil wars (the fights with conflict zones), from the local database the live EDDN feed
   and the commander's journal fill: distance, active or pending, the two factions with the days each has won and what
   each stands to lose, the system's government, the report's age and a route button; elections on request. A guide in
-  plain words to fighting legally (conflict zones once you pick a side, Wanted ships, anarchy systems, Thargoids,
-  Powerplay, combat missions, what makes you wanted, notoriety, the detention centre), written for the rules before
-  Frontier's Law & Disorder update (December 2026). The assistant answers "where's the nearest war?" from the same list.
+  plain words to fighting legally (conflict zones once you pick a side, Wanted ships, Thargoids, criminal systems,
+  Powerplay, combat missions, what makes you wanted, notoriety, prison and paying your debt), updated for Frontier's
+  Law & Disorder update (December 2026). The assistant answers "where's the nearest war?" from the same list.
 - Also: Spansh neutron/exact/fleet-carrier route planners, next system copied to the clipboard after each jump,
   engineering wishlist and material shopping list (each grade's own rolls, several modules at once, and where to get
   what you're short of: the nearest material trader of its kind, planets rich in a raw material, markets and ring
