@@ -455,11 +455,13 @@ pub fn map(ui: &mut Ui, size: Vec2, m: &MapIn, st: &mut MapState) -> Option<usiz
             p.circle_stroke(c, rd + 10.0, Stroke::new(1.5, pal::TEXT));
         }
     }
-    for (n, &i) in m.stops.iter().enumerate() {
-        if let Some((_, c)) = seen.iter().find(|(j, _)| *j == i) {
-            stop_mark(&p, *c + Vec2::new(-(rad(i) + 7.0) * 0.72, -(rad(i) + 7.0) * 0.72), n + 1);
-        }
-    }
+    // The "Go first" numbers: drawn after the names, which keep clear of them.
+    let marks: Vec<(Pos2, usize)> = m
+        .stops
+        .iter()
+        .enumerate()
+        .filter_map(|(n, &i)| seen.iter().find(|(j, _)| *j == i).map(|(_, c)| (*c + Vec2::new(-(rad(i) + 7.0) * 0.72, -(rad(i) + 7.0) * 0.72), n + 1)))
+        .collect();
 
     // The commander: a ring on the system they are in (above), or the Galaxy map's mark where the ship is; out of
     // view, an arrow at the map's edge.
@@ -496,6 +498,9 @@ pub fn map(ui: &mut Ui, size: Vec2, m: &MapIn, st: &mut MapState) -> Option<usiz
     let note = ui.painter().layout(st.plane.words().to_string(), role::AXIS.font(), role::AXIS.color, (inner.width() - 190.0).max(120.0));
     let note_at = Pos2::new(inner.left(), inner.bottom() - note.size().y);
     taken.push(Rect::from_min_size(note_at, note.size()).expand(4.0));
+    // The Go first numbers, and the rings round what's marked (you, a conflict, the one selected): names don't cover them.
+    taken.extend(marks.iter().map(|(at, _)| Rect::from_center_size(*at, Vec2::splat(18.0))));
+    let rings: Vec<(usize, Rect)> = seen.iter().filter(|(j, _)| marked(*j)).map(|(j, at)| (*j, Rect::from_center_size(*at, Vec2::splat(2.0 * (rad(*j) + 10.0))))).collect();
 
     // Names: what matters first with its figure, then every other system that has room, the strongest first.
     let mut first: Vec<usize> = Vec::new();
@@ -542,7 +547,7 @@ pub fn map(ui: &mut Ui, size: Vec2, m: &MapIn, st: &mut MapState) -> Option<usiz
             Pos2::new(c.x + off * 0.7, c.y - off * 0.6 - size.y),
         ];
         let free = spots.iter().map(|s| Rect::from_min_size(*s, size).expand2(Vec2::new(4.0, 1.0))).find(|cand| {
-            inner.contains_rect(*cand) && taken.iter().all(|t| !t.intersects(*cand)) && seen.iter().all(|(j, at)| *j == i || (must && !marked(*j)) || !cand.intersects(Rect::from_center_size(*at, Vec2::splat(2.0 * rad(*j) + 2.0))))
+            inner.contains_rect(*cand) && taken.iter().all(|t| !t.intersects(*cand)) && rings.iter().all(|(j, r)| *j == i || !r.intersects(*cand)) && seen.iter().all(|(j, at)| *j == i || (must && !marked(*j)) || !cand.intersects(Rect::from_center_size(*at, Vec2::splat(2.0 * rad(*j) + 2.0))))
         });
         if let Some(cand) = free {
             p.rect_filled(cand, corner::CHIP, pal::FIELD.gamma_multiply(0.86));
@@ -550,6 +555,10 @@ pub fn map(ui: &mut Ui, size: Vec2, m: &MapIn, st: &mut MapState) -> Option<usiz
             taken.push(cand);
             named += 1;
         }
+    }
+
+    for (at, n) in &marks {
+        stop_mark(&p, *at, *n);
     }
 
     // The note and the scale on the map's own ground, so a disc under them doesn't cut through the words.
