@@ -5536,7 +5536,16 @@ pub mod island {
         } else {
             job.append(text, 0.0, format);
         }
-        p.layout_job(job)
+        let g = p.layout_job(job);
+        // Cut just after a space, the ellipsis would stand apart ("c9-4321 …"): cut before the space instead.
+        if g.elided {
+            let shown = g.rows.iter().map(|r| r.glyphs.len()).sum::<usize>().saturating_sub(1);
+            let kept: String = text.chars().take(shown).collect();
+            if kept.ends_with(char::is_whitespace) && !kept.trim_end().is_empty() {
+                return self::text(p, &format!("{}…", kept.trim_end()), font, color, tabular, max_width);
+            }
+        }
+        g
     }
 
     /// A glyph's width (and height) at scale `k`.
@@ -5763,6 +5772,27 @@ pub mod island {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Audit 2026-12-09: VR's panel read "c9-4321 …", the ellipsis apart from the word it cuts. At no width does a cut
+    /// leave a space before it.
+    #[test]
+    fn an_island_text_cut_short_never_ends_in_a_space_and_ellipsis() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let p = ui.painter();
+            let font = egui::FontId::proportional(14.0);
+            let mut cut = 0;
+            for w in 20..400 {
+                let g = island::text(p, "Eol Prou PC-K c9-4321 Sector Far Away", font.clone(), Color32::WHITE, false, w as f32);
+                let shown: String = g.rows.iter().flat_map(|r| r.glyphs.iter().map(|gl| gl.chr)).collect();
+                assert!(!shown.contains(" …"), "{w}: {shown}");
+                cut += usize::from(g.elided);
+            }
+            assert!(cut > 100, "most widths cut it short");
+        });
+        out.textures_delta.clear();
+    }
 
     /// How tall a page is that holds a table of rows of their own heights and 1,000 points under it, scrolled down by
     /// `offset`, after a few frames.
