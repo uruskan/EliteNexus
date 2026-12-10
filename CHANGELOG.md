@@ -39,6 +39,33 @@ community descriptions of its journal; not yet checked against a journal from a 
 A code audit of everything since 0.8.2, before the test in the game. Found by reading and by test runs; not yet
 tried in the game.
 
+- **Commanders.** Playing both the live galaxy and Legacy (Horizons 3.8, a galaxy of its own since November 2022) no
+  longer mixes the two. Legacy play since then is its own profile, "CMDR Name · Legacy" in the commander list, with
+  its own credits, ships, unsold data, missions and statistics: a death in Legacy no longer clears your live unsold
+  data, and the Dashboard and Statistics no longer show Legacy's credits or jumps. Legacy play is never sent to EDSM,
+  Inara or EDAstro and never counts as a second commander on Accounts & sync; EDDN, if you share with it, still gets
+  Legacy's game data marked as Legacy, as EDDN asks. Journals from before the split stay with your commander as
+  before. Tested on made-up journals only: if you play Legacy, please say how it looks.
+- The commander list no longer shows a second commander who never played, such as a name your journals only mention,
+  and never says "Last played 1 January 1970" (reported by AsmoBlack on the Frontier Forums). A name from journals
+  before December 2018 without a Frontier ID isn't counted beside a commander who has one, as uploads already did.
+- Closing Elite Nexus now writes what its galaxy database still held and folds the database's journal file into it,
+  so the next start opens it faster. It never holds the closing up for more than a second, and an update's Restart
+  now not at all.
+- Market › Database & feed says why it has no figures when counting them failed; a folder picker that stopped
+  unexpectedly says so under its Browse button.
+- Mining › Where to mine › Along a route: after switching commanders, the Mined tags on the stops are the shown
+  commander's, also when both had mined as many sites.
+- Exploration: a populated system opened from History or Unsold data no longer counts the first-logged bonus (5×) in
+  its planets' biology values. Elite Nexus asks its galaxy database whether the system is populated; where it can't
+  tell, the values leave the bonus out and say why. Long signal names on Current system wrap in a narrow window
+  instead of being cut off.
+- Fleet › Plan a loadout no longer lets you fit a second shield generator; a build saved with two still opens with
+  both and says which one the shields count. It writes the landing pad as "Small pad", "Medium pad" or "Large pad".
+- Amounts under 10,000 credits have a thousands separator ("6,600 Cr", not "6600 Cr"), as do Plan a loadout's
+  figures (shields, armour, mass, ranges).
+- With an update waiting, Settings › About no longer shows a second orange button next to the update banner's own.
+- Statistics: an empty period says why on one line ("You last played on 04 Nov 2026.").
 - **Starting and reading journals.** Elite Nexus started in the first minute after Windows booted no longer loses
   every live journal update for the rest of the run.
 - A hand-edited banner time or text size in settings.json can no longer stop Elite Nexus from starting.

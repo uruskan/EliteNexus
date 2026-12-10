@@ -295,7 +295,7 @@ fn career_tab(ui: &mut Ui, gs: &GameState) {
     career_activities(ui, gs, &c);
     section(ui, "Records and milestones");
     // Worked out again once a minute at most: the records walk every body scanned.
-    let records = cached(ui, "records", (&gs.cmdr.fid, &gs.cmdr.name, Timestamp::now().0 / 60), || Records::compute(gs, Timestamp::now()));
+    let records = cached(ui, "records", (gs.cmdr.key(), &gs.cmdr.name, Timestamp::now().0 / 60), || Records::compute(gs, Timestamp::now()));
     records_and_milestones(ui, &c, &records, gs.history.first());
 }
 
@@ -845,9 +845,9 @@ fn activity_tab(ui: &mut Ui, gs: &GameState) {
     // another period or commander.
     // Compared only with a period the journals cover whole.
     let compare = days > 0 && first.is_some_and(|f| f <= window.before().start);
-    let p = cached(ui, "period", (&gs.cmdr.fid, &gs.cmdr.name, days, start, now.0 / 10), || Period::compute(gs, window, compare));
+    let p = cached(ui, "period", (gs.cmdr.key(), &gs.cmdr.name, days, start, now.0 / 10), || Period::compute(gs, window, compare));
     // Worked out again every ten seconds at most, and at once when the balance moves.
-    let b = cached(ui, "balance", (&gs.cmdr.fid, &gs.cmdr.name, days, start, now.0 / 10, h.credit_samples.len(), gs.cmdr.credits), || {
+    let b = cached(ui, "balance", (gs.cmdr.key(), &gs.cmdr.name, days, start, now.0 / 10, h.credit_samples.len(), gs.cmdr.credits), || {
         balance(&credit_steps(&h.credit_samples, start.0, now.0, gs.cmdr.credits, gs.last_event.0), start.0, now.0)
     });
     let s = &p.now;
@@ -1449,7 +1449,7 @@ fn ships_tab(ui: &mut Ui, gs: &GameState) {
     let now = Timestamp::now();
     let (days, window) = pick_period(ui, gs, now);
     let span = span_words(days);
-    let summaries = cached(ui, "ships", (&gs.cmdr.fid, &gs.cmdr.name, days, window.start, now.0 / 10), || nexus_model::ships::per_ship(gs, window));
+    let summaries = cached(ui, "ships", (gs.cmdr.key(), &gs.cmdr.name, days, window.start, now.0 / 10), || nexus_model::ships::per_ship(gs, window));
     let rows: Vec<ShipRow> = summaries.iter().cloned().map(|s| ship_row(gs, s)).collect();
     if rows.iter().all(|r| r.s.ship.is_none()) {
         // As far under the period row as the tiles would be.
@@ -1484,7 +1484,7 @@ fn ships_tab(ui: &mut Ui, gs: &GameState) {
     widgets::page_gap(ui);
     // The ship picked in the table, or the one with the most time.
     // Each commander's own pick: ship ids are counted per commander, so another's would name another ship.
-    let sel_id = egui::Id::new(("stats-ship", &gs.cmdr.fid, &gs.cmdr.name));
+    let sel_id = egui::Id::new(("stats-ship", gs.cmdr.key(), &gs.cmdr.name));
     let picked: Option<Option<u64>> = ui.data(|d| d.get_temp::<Option<u64>>(sel_id));
     let selected = picked.filter(|p| rows.iter().any(|r| r.s.ship == *p)).unwrap_or(rows[0].s.ship);
     let mut clicked = None;
