@@ -247,6 +247,9 @@ fn status_in(game: &Path, official: &[(&str, &str)]) -> Status {
             if game.join(MANIFEST).is_file() { Status::Installed { config } } else { Status::Unmanaged { config } }
         }
         Some(_) => Status::Foreign { edhm: game.join("EDHM-ini").is_dir() },
+        // A config that is there but can't be read as text (another encoding, a lock, a folder of that name) isn't
+        // Elite Nexus's and isn't missing: someone else's, left alone.
+        None if game.join(CONFIG).symlink_metadata().is_ok() => Status::Foreign { edhm: game.join("EDHM-ini").is_dir() },
         // Elite Nexus's list of what it put here, without the config: an install that stopped part-way.
         None if game.join(MANIFEST).is_file() => Status::Incomplete,
         None => {
@@ -695,7 +698,10 @@ fn remove_manifest(game: &Path, done: &mut Removed) -> Result<(), DimmerError> {
 /// what the manifest lists goes, an empty ShaderFixes, and the manifest.
 fn remove_incomplete(game: &Path) -> Result<Removed, DimmerError> {
     let mut done = Removed::default();
-    remove_listed(game, &read_manifest(game), &mut done)?;
+    // Never a config here: this state means Elite Nexus's own isn't in the folder, so one that is isn't its own.
+    let mut manifest = read_manifest(game);
+    manifest.files.retain(|(name, _)| name != CONFIG);
+    remove_listed(game, &manifest, &mut done)?;
     let fixes = game.join(FIXES_DIR);
     if std::fs::read_dir(&fixes).is_ok_and(|mut d| d.next().is_none()) {
         std::fs::remove_dir(&fixes).map_err(io(&fixes))?;
@@ -1711,6 +1717,34 @@ mod tests {
         assert_eq!(status(&game), Status::Foreign { edhm: true });
         assert!(matches!(uninstall(&game), Err(DimmerError::NotOurs)));
         assert_eq!(snapshot(&game), before);
+        let _ = std::fs::remove_dir_all(&game);
+    }
+
+    /// A d3dx.ini that isn't text Elite Nexus can read (another encoding) is another mod's, not a missing one: with a
+    /// manifest left beside it or an official d3d11.dll, nothing is offered for removal and nothing is deleted.
+    #[test]
+    fn a_config_that_cant_be_read_is_another_mods() {
+        let sums = fake_sums();
+        let official = as_official(&sums);
+        let game = temp_game("unreadable-config");
+        std::fs::write(game.join(CONFIG), [0xFF, 0xFE, b'[', 0, b'C', 0]).unwrap();
+        std::fs::write(game.join(MANIFEST), br#"{"migoto_version":"1.4.9","files":[["d3dx.ini","00"]]}"#).unwrap();
+        assert_eq!(status_in(&game, &official), Status::Foreign { edhm: false });
+        std::fs::remove_file(game.join(MANIFEST)).unwrap();
+        std::fs::write(game.join("d3d11.dll"), b"fake d3d11").unwrap();
+        assert_eq!(status_in(&game, &official), Status::Foreign { edhm: false });
+        let before = snapshot(&game);
+        assert!(matches!(uninstall(&game), Err(DimmerError::NotOurs)));
+        assert!(matches!(install_in(&game, &fake_files(), &HookConfig::default(), &official), Err(DimmerError::Foreign(false))));
+        assert_eq!(snapshot(&game), before);
+        // And what's left of a stopped install never includes a config, whatever the manifest lists.
+        std::fs::remove_file(game.join(CONFIG)).unwrap();
+        std::fs::remove_file(game.join("d3d11.dll")).unwrap();
+        std::fs::write(game.join(MANIFEST), br#"{"migoto_version":"1.4.9","files":[["d3dx.ini","00"]]}"#).unwrap();
+        assert_eq!(status_in(&game, &official), Status::Incomplete);
+        std::fs::write(game.join(CONFIG), b"[Constants]\nx150 = 1\n").unwrap();
+        let removed = remove_incomplete(&game).unwrap();
+        assert!(game.join(CONFIG).is_file(), "{:?}", removed.removed);
         let _ = std::fs::remove_dir_all(&game);
     }
 
