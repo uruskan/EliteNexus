@@ -1083,6 +1083,260 @@ mod tests {
         assert!(first_stop(vec![mk(1.0, 0)]).is_none());
     }
 
+    // -----------------------------------------------------------------------------------------
+    // `find`, against a stand-in for Spansh's stations search
+
+    const FSD: &str = "int_hyperdrive_size6_class5";
+    const SHIELD: &str = "int_shieldgenerator_size7_class5";
+    const MC: &str = "hpt_multicannon_gimbal_huge";
+    const SCOOP: &str = "int_fuelscoop_size6_class5";
+
+    /// A module as a station's outfitting lists it on Spansh: FDevIDs' name, class and rating, and its symbol.
+    fn sold(symbol: &str, price: u64) -> Value {
+        let m = outfitting::module(symbol).expect(symbol);
+        json!({"name": outfitting::fdev_names(symbol)[0], "class": m.fdev_class, "rating": m.rating.to_string(), "ed_symbol": symbol, "price": price})
+    }
+
+    /// A station in `system` at `pos` with `modules` in its outfitting, as Spansh's stations search answers it (the
+    /// distance is filled in for each search); `extra` replaces fields.
+    fn at(id: u64, system: &str, pos: [f64; 3], modules: Vec<Value>, extra: Value) -> Value {
+        let mut v = json!({
+            "market_id": id, "name": format!("{system} Port"), "type": "Coriolis Starport", "system_name": system,
+            "system_x": pos[0], "system_y": pos[1], "system_z": pos[2], "distance_to_arrival": 100.0,
+            "small_pads": 4, "medium_pads": 4, "large_pads": 2, "has_large_pad": true,
+            "outfitting_updated_at": "2026-12-01T10:00:00Z", "modules": modules, "ships": []
+        });
+        if let (Some(base), Some(add)) = (v.as_object_mut(), extra.as_object()) {
+            for (k, x) in add {
+                base.insert(k.clone(), x.clone());
+            }
+        }
+        v
+    }
+
+    /// Spansh's stations search, as much of it as `find` asks: the stations with outfitting that sell every module filter
+    /// (one of its names, its class and rating) and every ship asked for, nearest the reference first (a system by name,
+    /// one of the stations' or Sol at the origin, or coordinates), `size` to a page. Pads, carriers and the data's age
+    /// are left to `find`, which checks pads and carriers itself.
+    fn spansh_search(stations: &[Value], q: &Value) -> Value {
+        let f = &q["filters"];
+        let one_of = |filter: &Value, key: &str, v: Option<String>| filter.get(key).is_none_or(|x| x["value"].as_array().is_some_and(|vs| vs.iter().any(|x| v.is_some() && x.as_str() == v.as_deref())));
+        let sells_it = |st: &Value, filter: &Value| {
+            st["modules"].as_array().into_iter().flatten().any(|m| {
+                one_of(filter, "name", m["name"].as_str().map(str::to_string)) && one_of(filter, "class", m["class"].as_u64().map(|c| c.to_string())) && one_of(filter, "rating", m["rating"].as_str().map(str::to_string))
+            })
+        };
+        let has_ship = |st: &Value, filter: &Value| st["ships"].as_array().into_iter().flatten().any(|s| one_of(filter, "name", s["name"].as_str().map(str::to_string)));
+        let matches = |st: &Value| {
+            st["modules"].as_array().is_some_and(|m| !m.is_empty())
+                && f["modules"].as_array().into_iter().flatten().all(|m| sells_it(st, m))
+                && f["ships"].as_array().into_iter().flatten().all(|s| has_ship(st, s))
+        };
+        let point = |x: &Value, y: &Value, z: &Value| [x, y, z].map(|c| c.as_f64().unwrap_or(0.0));
+        let pos = |st: &Value| point(&st["system_x"], &st["system_y"], &st["system_z"]);
+        let from = match q.get("reference_coords") {
+            Some(c) => point(&c["x"], &c["y"], &c["z"]),
+            None => stations.iter().find(|st| st["system_name"] == q["reference_system"]).map_or([0.0; 3], pos),
+        };
+        let mut hits: Vec<Value> = stations.iter().filter(|st| matches(st)).cloned().collect();
+        for st in &mut hits {
+            let p = pos(&*st);
+            st["distance"] = json!(((p[0] - from[0]).powi(2) + (p[1] - from[1]).powi(2) + (p[2] - from[2]).powi(2)).sqrt());
+        }
+        hits.sort_by(|a, b| a["distance"].as_f64().unwrap_or(0.0).total_cmp(&b["distance"].as_f64().unwrap_or(0.0)));
+        let (size, page) = (q["size"].as_u64().unwrap_or(10) as usize, q["page"].as_u64().unwrap_or(0) as usize);
+        let results: Vec<Value> = hits.iter().skip(page * size).take(size).cloned().collect();
+        json!({"count": hits.len(), "from": page * size, "size": size, "results": results})
+    }
+
+    /// The body of one HTTP request.
+    fn request_body(s: &mut std::net::TcpStream) -> Option<Vec<u8>> {
+        use std::io::Read;
+        let (mut buf, mut chunk) = (Vec::new(), [0u8; 8192]);
+        let end = loop {
+            let n = s.read(&mut chunk).ok().filter(|n| *n > 0)?;
+            buf.extend_from_slice(&chunk[..n]);
+            if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                break p + 4;
+            }
+        };
+        let head = String::from_utf8_lossy(&buf[..end]).to_ascii_lowercase();
+        let len = head.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0);
+        while buf.len() < end + len {
+            let n = s.read(&mut chunk).ok().filter(|n| *n > 0)?;
+            buf.extend_from_slice(&chunk[..n]);
+        }
+        Some(buf[end..].to_vec())
+    }
+
+    /// Runs `find` for `wanted` near Sol, for a ship needing a `pad` pad, against [`spansh_search`] over `stations` served on
+    /// 127.0.0.1 (`down`: HTTP 500 to everything). Returns its outcome and the searches it asked, in order.
+    fn find_among(stations: Vec<Value>, wanted: &[&str], pad: char, down: bool) -> (Result<Outcome, String>, Vec<Value>) {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listener");
+        let base = format!("http://{}/api", listener.local_addr().expect("address"));
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = asked.clone();
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let Ok(mut s) = conn else { continue };
+                let Some(body) = request_body(&mut s) else { continue };
+                let q: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                let (status, reply) = if down { (500, json!({"error": "down"})) } else { (200, spansh_search(&stations, &q)) };
+                if let Ok(mut l) = log.lock() {
+                    l.push(q);
+                }
+                let reply = reply.to_string();
+                let _ = write!(s, "HTTP/1.1 {status} Fake\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
+            }
+        });
+        let http = reqwest::Client::builder().no_proxy().build().expect("http");
+        let spansh = Spansh::builder().base_url(base).http_client(http).build().expect("spansh");
+        let wanted = wanted.iter().map(|s| self::wanted(s, 1, ships::ship(s).is_some())).collect();
+        let q = Search { wanted, near: Reference::System("Sol".into()), pad, carriers: true, max_age_days: None };
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+        let out = rt.block_on(find(&spansh, &q));
+        let asked = asked.lock().map(|a| a.clone()).unwrap_or_default();
+        (out, asked)
+    }
+
+    fn ids(offers: &[Offer]) -> Vec<u64> {
+        offers.iter().map(|o| o.market_id).collect()
+    }
+
+    #[test]
+    fn find_needs_something_to_buy() {
+        let (out, asked) = find_among(vec![at(1, "Alpha", [1.0, 0.0, 0.0], vec![sold(FSD, 1)], json!({}))], &[], 'M', false);
+        assert_eq!(out, Err("Nothing to buy: tick what you need.".to_string()));
+        assert!(asked.is_empty(), "Spansh isn't asked");
+    }
+
+    /// The nearest stations that sell everything, nearest first; a squadron's carrier and a station with no pad the ship
+    /// fits on are left out and counted.
+    #[test]
+    fn find_lists_the_nearest_that_sell_everything() {
+        let both = || vec![sold(FSD, 16_179_531), sold(SHIELD, 16_115_000)];
+        let stations = vec![
+            at(1, "Far", [30.0, 0.0, 0.0], both(), json!({})),
+            at(2, "Near", [10.0, 0.0, 0.0], both(), json!({})),
+            at(3, "Half", [20.0, 0.0, 0.0], vec![sold(FSD, 1)], json!({})),
+            at(4, "Closed", [5.0, 0.0, 0.0], both(), json!({"type": "Drake-Class Carrier", "carrier_docking_access": "Squadron Friends"})),
+            at(5, "Small", [3.0, 0.0, 0.0], both(), json!({"medium_pads": 0, "large_pads": 0, "has_large_pad": false})),
+        ];
+        let (out, asked) = find_among(stations, &[FSD, SHIELD], 'M', false);
+        let out = out.expect("found");
+        assert_eq!(ids(&out.one_stop), [2, 1]);
+        assert_eq!((out.one_stop[0].distance_ly, out.one_stop[0].cost(&[0, 1], &[wanted(FSD, 1, false), wanted(SHIELD, 1, false)])), (10.0, (16_179_531 + 16_115_000, 0)));
+        assert_eq!(out.stats, Stats { matched: 4, read: 4, not_exact: 0, closed: 1, no_pad: 1 }, "the one selling half isn't a match");
+        assert!(out.first.is_none() && out.second.is_none() && out.elsewhere.is_empty());
+        assert_eq!(asked.len(), 1, "one search did it");
+    }
+
+    /// Spansh matches a module by name, class and rating: a station selling the fixed mount where the gimballed one is
+    /// wanted is counted as not exact. The hull comes from the shipyard; an L-pad hull skips a station without a large pad.
+    #[test]
+    fn find_checks_the_exact_mount_and_the_hull() {
+        let anaconda = || json!({"ships": [{"name": "Anaconda", "symbol": "Anaconda", "price": 146_969_450}]});
+        let stations = vec![
+            at(1, "Gimballed", [12.0, 0.0, 0.0], vec![sold(MC, 6_377_600)], anaconda()),
+            at(2, "Fixed", [6.0, 0.0, 0.0], vec![sold("hpt_multicannon_fixed_huge", 1_177_600)], anaconda()),
+            at(3, "Outpost", [2.0, 0.0, 0.0], vec![sold(MC, 6_377_600)], json!({"large_pads": 0, "has_large_pad": false, "ships": [{"name": "Anaconda", "symbol": "Anaconda", "price": 1}]})),
+        ];
+        let (out, asked) = find_among(stations, &["anaconda", MC], 'L', false);
+        let out = out.expect("found");
+        assert_eq!(ids(&out.one_stop), [1]);
+        assert_eq!(out.one_stop[0].sells, [(0, Some(146_969_450)), (1, Some(6_377_600))]);
+        assert_eq!((out.stats.not_exact, out.stats.no_pad), (1, 1));
+        assert_eq!(asked[0]["filters"]["ships"], json!([{"name": {"value": ["Anaconda"]}}]));
+    }
+
+    /// No station sells everything: the nearby one with the most of it (of two with as much, the nearer; of two as near,
+    /// the one Spansh lists first), then the station nearest to it with all the rest, its distance from the first stop.
+    #[test]
+    fn with_no_station_selling_everything_two_stops() {
+        let stations = vec![
+            at(1, "One", [4.0, 0.0, 0.0], vec![sold(FSD, 1)], json!({})),
+            at(2, "Quay", [8.0, 0.0, 0.0], vec![sold(FSD, 1), sold(SHIELD, 1)], json!({})),
+            at(3, "Rival", [0.0, 8.0, 0.0], vec![sold(FSD, 1), sold(SHIELD, 1)], json!({})),
+            at(4, "Soft", [0.0, 12.0, 0.0], vec![sold(SHIELD, 1), sold(MC, 1)], json!({})),
+            at(5, "Tee", [9.0, 0.0, 0.0], vec![sold(MC, 1)], json!({})),
+        ];
+        let (out, asked) = find_among(stations, &[FSD, SHIELD, MC], 'M', false);
+        let out = out.expect("found");
+        assert!(out.one_stop.is_empty());
+        assert_eq!(out.first.as_ref().map(|o| (o.market_id, o.distance_ly)), Some((2, 8.0)));
+        assert_eq!(out.second.as_ref().map(|o| (o.market_id, o.distance_ly)), Some((5, 1.0)), "Tee, 1 ly from Quay");
+        assert!(out.elsewhere.is_empty() && out.not_looked_up == 0);
+        assert_eq!(asked.len(), 3);
+        assert_eq!(asked[1]["filters"]["has_outfitting"], json!({"value": true}), "the nearest stations with outfitting");
+        assert_eq!(asked[2]["reference_coords"], json!({"x": 8.0, "y": 0.0, "z": 0.0}), "the rest is looked for from the first stop");
+    }
+
+    /// No second stop has all the rest: the nearest seller of each piece, from where the commander is; none for a module no
+    /// station sells.
+    #[test]
+    fn with_no_second_stop_the_nearest_seller_of_each() {
+        let stations = vec![
+            at(2, "Quay", [8.0, 0.0, 0.0], vec![sold(FSD, 1), sold(SHIELD, 1)], json!({})),
+            at(4, "Soft", [0.0, 12.0, 0.0], vec![sold(MC, 1)], json!({})),
+        ];
+        let (out, asked) = find_among(stations, &[FSD, SHIELD, MC, SCOOP], 'M', false);
+        let out = out.expect("found");
+        assert_eq!(out.first.as_ref().map(|o| o.market_id), Some(2));
+        assert!(out.second.is_none());
+        let each: Vec<(usize, Option<(u64, f64)>)> = out.elsewhere.iter().map(|(i, o)| (*i, o.as_ref().map(|o| (o.market_id, o.distance_ly)))).collect();
+        assert_eq!(each, [(2, Some((4, 12.0))), (3, None)], "the multi-cannon at Soft, 12 ly from Sol; no fuel scoop anywhere");
+        assert_eq!((out.not_looked_up, asked.len()), (0, 5));
+    }
+
+    /// One thing sold nowhere: nothing found, after one search (no two stops for a single item).
+    #[test]
+    fn one_thing_sold_nowhere() {
+        let (out, asked) = find_among(vec![at(2, "Quay", [8.0, 0.0, 0.0], vec![sold(FSD, 1)], json!({}))], &[SCOOP], 'M', false);
+        assert_eq!(out, Ok(Outcome { stats: Stats::default(), ..Outcome::default() }));
+        assert_eq!(asked.len(), 1);
+    }
+
+    /// The nearest stations sell none of it: no first stop, nothing found.
+    #[test]
+    fn nearby_stations_selling_none_of_it() {
+        let (out, asked) = find_among(vec![at(4, "Soft", [0.0, 12.0, 0.0], vec![sold(MC, 1)], json!({}))], &[FSD, SCOOP], 'M', false);
+        let out = out.expect("searched");
+        assert!(out.one_stop.is_empty() && out.first.is_none() && out.second.is_none() && out.elsewhere.is_empty());
+        assert_eq!(asked.len(), 2);
+    }
+
+    /// Spansh's name filter missed a station that sells it all (its outfitting names the drive otherwise): the nearest
+    /// stations show it, and it's the one stop.
+    #[test]
+    fn a_station_the_name_filter_missed_is_the_one_stop() {
+        let renamed = json!({"name": "Hyperdrive", "class": 6, "rating": "A", "ed_symbol": FSD, "price": 1});
+        let (out, asked) = find_among(vec![at(6, "Odd", [6.0, 0.0, 0.0], vec![renamed, sold(SHIELD, 1)], json!({}))], &[FSD, SHIELD], 'M', false);
+        let out = out.expect("found");
+        assert_eq!(ids(&out.one_stop), [6]);
+        assert!(out.first.is_none() && out.second.is_none());
+        assert_eq!(asked.len(), 2);
+    }
+
+    /// Past [`SINGLES`] missing pieces, the rest are counted, not looked up one by one.
+    #[test]
+    fn past_singles_the_rest_is_counted() {
+        let wanted: Vec<String> = (2..=6).map(|s| format!("int_hyperdrive_size{s}_class5")).chain((3..=7).map(|s| format!("int_shieldgenerator_size{s}_class5"))).collect();
+        let wanted: Vec<&str> = wanted.iter().map(String::as_str).collect();
+        let (out, asked) = find_among(vec![at(2, "Quay", [8.0, 0.0, 0.0], vec![sold(wanted[0], 1)], json!({}))], &wanted, 'M', false);
+        let out = out.expect("found");
+        assert_eq!(out.first.as_ref().map(|o| o.market_id), Some(2));
+        assert_eq!(out.elsewhere.iter().map(|(i, o)| (*i, o.is_some())).collect::<Vec<_>>(), (1..=SINGLES).map(|i| (i, false)).collect::<Vec<_>>());
+        assert_eq!(out.not_looked_up, 9 - SINGLES);
+        assert_eq!(asked.len(), 3 + SINGLES);
+    }
+
+    #[test]
+    fn spansh_failing_is_an_error() {
+        let (out, _) = find_among(Vec::new(), &[FSD, SHIELD], 'M', true);
+        assert!(out.as_ref().is_err_and(|e| e.starts_with("Spansh: ")), "{out:?}");
+    }
+
     /// Live: `cargo test -p nexus-app shopping -- --ignored --nocapture` (needs the internet).
     #[test]
     #[ignore]
