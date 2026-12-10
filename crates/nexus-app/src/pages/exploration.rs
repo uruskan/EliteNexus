@@ -1282,11 +1282,15 @@ fn signal_group(ui: &mut Ui, kind: SignalKind, list: &[&FssSignal], sys: &System
         let w = (avail - GAP_X * (cols as f32 - 1.0)) / cols as f32;
         ui.spacing_mut().item_spacing.y = 0.0;
         for row in list.chunks(cols) {
-            let (band, _) = ui.allocate_exact_size(Vec2::new(avail, ROW_H), Sense::hover());
-            for (j, s) in row.iter().enumerate() {
-                let rect = egui::Rect::from_min_size(egui::pos2(band.left() + j as f32 * (w + GAP_X), band.top()), Vec2::new(w, ROW_H));
+            // A name too long for its column wraps, and its row grows with it (a band as tall as its tallest cell).
+            let texts: Vec<egui::text::LayoutJob> = row.iter().map(|s| signal_text_job(ui.painter(), s, kind, sys, w - SIGNAL_COPY_W)).collect();
+            let tallest = texts.iter().map(|j| ui.painter().layout_job(j.clone()).size().y).fold(0.0, f32::max);
+            let h = (tallest + 10.0).max(ROW_H).ceil();
+            let (band, _) = ui.allocate_exact_size(Vec2::new(avail, h), Sense::hover());
+            for (j, (s, text)) in row.iter().zip(texts).enumerate() {
+                let rect = egui::Rect::from_min_size(egui::pos2(band.left() + j as f32 * (w + GAP_X), band.top()), Vec2::new(w, h));
                 let mut cell = ui.new_child(egui::UiBuilder::new().id_salt(("signal", sys.address, &s.key)).max_rect(rect).layout(Layout::left_to_right(Align::Center)));
-                signal_row(&mut cell, s, kind, sys, here);
+                signal_row(&mut cell, s, kind, sys, here, text);
             }
         }
     };
@@ -1302,9 +1306,37 @@ fn signal_group(ui: &mut Ui, kind: SignalKind, list: &[&FssSignal], sys: &System
 /// Rows a long kind of signal shows before it scrolls.
 const LONG_ROWS: f32 = 5.0;
 
-/// One signal: its name and a detail, dim when it wasn't seen on the latest visit (with when it was), and its copy
-/// button at the right. Its tooltip says when it was seen.
-fn signal_row(ui: &mut Ui, s: &FssSignal, kind: SignalKind, sys: &SystemScan, here: bool) {
+/// A signal's copy button and the space before it: what a row's text doesn't get of its column.
+const SIGNAL_COPY_W: f32 = 26.0 + space::S4;
+
+/// A signal's name and detail as [`signal_row`] writes them, wrapped at `width`: the detail beside the name when both fit
+/// on one line, else on a line of its own under it, so a station's type or a carrier's callsign isn't broken in half;
+/// a name longer than the line wraps whole words.
+fn signal_text_job(p: &egui::Painter, s: &FssSignal, kind: SignalKind, sys: &SystemScan, width: f32) -> egui::text::LayoutJob {
+    let fresh = s.ts.0 >= sys.last_visit.0;
+    let (title, mut detail) = signal_text(s, kind);
+    if !fresh {
+        let when = format!("seen\u{a0}{}", s.ts.to_local_string("%d\u{a0}%b"));
+        detail = if detail.is_empty() { when } else { format!("{detail} · {when}") };
+    }
+    let job = |sep: &str| {
+        let mut job = egui::text::LayoutJob::default();
+        job.append(&title, 0.0, role::BODY.with_color(if fresh { pal::TEXT } else { pal::DIM }).format());
+        if !detail.is_empty() {
+            job.append(&format!("{sep}{detail}"), 0.0, role::SECONDARY.format());
+        }
+        job.wrap.max_width = width.max(40.0);
+        job
+    };
+    let one = job("  ");
+    let mut whole = one.clone();
+    whole.wrap.max_width = f32::INFINITY;
+    if detail.is_empty() || p.layout_job(whole).size().x <= width { one } else { job("\n") }
+}
+
+/// One signal: its name and a detail (`text`, [`signal_text_job`]), dim when it wasn't seen on the latest visit (with
+/// when it was), and its copy button at the right. Its tooltip says when it was seen.
+fn signal_row(ui: &mut Ui, s: &FssSignal, kind: SignalKind, sys: &SystemScan, here: bool, text: egui::text::LayoutJob) {
     let fresh = s.ts.0 >= sys.last_visit.0;
     let seen = s.ts.to_local_string("%d %b %H:%M");
     let tip = match (fresh, here) {
@@ -1313,21 +1345,11 @@ fn signal_row(ui: &mut Ui, s: &FssSignal, kind: SignalKind, sys: &SystemScan, he
         (false, _) if kind.comes_and_goes() => format!("Last seen {seen}, on an earlier visit: it may be gone since."),
         (false, _) => format!("Last seen {seen}, on an earlier visit."),
     };
-    let (title, mut detail) = signal_text(s, kind);
-    if !fresh {
-        let when = format!("seen {}", s.ts.to_local_string("%d %b"));
-        detail = if detail.is_empty() { when } else { format!("{detail} · {when}") };
-    }
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = space::S4;
         widgets::copy_icon(ui, &s.name);
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-            let mut job = egui::text::LayoutJob::default();
-            job.append(&title, 0.0, role::BODY.with_color(if fresh { pal::TEXT } else { pal::DIM }).format());
-            if !detail.is_empty() {
-                job.append(&format!("  {detail}"), 0.0, role::SECONDARY.format());
-            }
-            ui.add(egui::Label::new(job).truncate().show_tooltip_when_elided(false)).on_hover_text(format!("{}\n{tip}", s.name));
+            ui.add(egui::Label::new(text).wrap()).on_hover_text(format!("{}\n{tip}", s.name));
         });
     });
 }
