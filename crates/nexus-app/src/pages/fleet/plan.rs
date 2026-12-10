@@ -304,7 +304,8 @@ impl PlanUi {
     /// For a screenshot run, a state of the map no click of the run's can make: `armour` (the bulkheads' card), `weapon`
     /// (the first hardpoint's), `pick` (the first empty optional slot's list of what fits; the last optional slot's
     /// where none is empty; `pick:<words>` with those words in its search, so a kind far down the list shows),
-    /// `buy` (what to buy), `save` (the name to save under), `preview` (the frame shift drive's
+    /// `buy` (what to buy), `save` (the name to save under), `doubled` (a second shield generator, as a build saved with
+    /// two holds it), `preview` (the frame shift drive's
     /// card with its best rating held as if pointed at, so the strip shows what it would do), `same` (heavy duty
     /// planned for the first hull reinforcement package, "Same on the others" held), `core` (Lightest (D) held).
     pub fn demo(&mut self, what: &str) {
@@ -332,6 +333,17 @@ impl PlanUi {
                 self.side = Side::Buy;
             }
             "save" => self.side = Side::Save,
+            "doubled" => {
+                // A second shield generator in the first empty optional slot one fits, as a build saved or pasted with
+                // two holds it: no pick can fit one.
+                let sg = |m: &&ModuleData| matches!(m.grp.as_str(), "sg" | "bsg" | "psg");
+                let mut free = hull.slots.iter().filter(|s| s.kind == SlotKind::Optional && plan.module_in(&s.name).is_none());
+                if let Some((s, m)) = free.find_map(|s| hull.fits(s).into_iter().find(sg).map(|m| (s, m))) {
+                    let mut p = plan.clone();
+                    p.set(&s.name, Some(&m.symbol));
+                    self.commit(p);
+                }
+            }
             "preview" => {
                 self.select(Some("FrameShiftDrive".into()));
                 // The pointer on a blueprint: the longer range, before it's picked.
@@ -2150,5 +2162,47 @@ mod tests {
         let back = card::put_back(&stock, &light, &plant.name);
         assert_eq!(back.module_in(&plant.name), stock.module_in(&plant.name));
         assert_ne!(back.module_in(&plant.name), best.module_in(&plant.name));
+    }
+
+    /// A ship takes one shield generator: no other slot offers one (shield cell banks and Guardian shield
+    /// reinforcements still), neither a pick nor Put it back adds a second, and a build saved with two opens with both,
+    /// the shields from the first.
+    #[test]
+    fn one_shield_generator_a_ship() {
+        let (hull, stock) = python();
+        let is_sg = |m: &ModuleData| matches!(m.grp.as_str(), "sg" | "bsg" | "psg");
+        let sg_slot = stock.fitted.iter().find(|f| fitting::module(&f.item).is_some_and(is_sg)).map(|f| f.slot.clone()).expect("a shield generator");
+        let other = hull.slots.iter().find(|s| s.kind == SlotKind::Optional && !s.name.eq_ignore_ascii_case(&sg_slot) && hull.fits(s).iter().any(|m| is_sg(m))).expect("another slot a shield generator fits");
+        let offered = card::fits(hull, &stock, other);
+        assert!(!offered.iter().any(|m| is_sg(m)), "a second shield generator offered");
+        for grp in ["scb", "gsrp"] {
+            assert!(hull.fits(other).iter().any(|m| m.grp == grp) && offered.iter().any(|m| m.grp == grp), "{grp}");
+        }
+        let own = hull.slot(&sg_slot).expect("its slot");
+        assert!(card::fits(hull, &stock, own).iter().any(|m| is_sg(m) && m.grp == "bsg"), "its own slot takes another sort");
+
+        let second = hull.fits(other).into_iter().find(|m| m.grp == "bsg").expect("a bi-weave fits there");
+        assert_eq!(card::with_module(None, &stock, &other.name, Some(&second.symbol)), stock);
+        // Moved to the other slot: putting the old one back is refused, not a second one.
+        let mut moved = stock.clone();
+        moved.set(&sg_slot, None);
+        moved.set(&other.name, Some(&second.symbol));
+        assert!(card::put_back_refused(&stock, &moved, &sg_slot).is_some());
+        assert!(card::put_back_refused(&stock, &moved, &other.name).is_none());
+
+        // As a build saved or pasted with two holds them.
+        let mut two = stock.clone();
+        two.set(&other.name, Some(&second.symbol));
+        let saved = SavedBuild::from_plan("two", &two, None).to_plan().expect("it opens");
+        let count = |p: &Plan| p.fitted.iter().filter(|f| fitting::module(&f.item).is_some_and(is_sg)).count();
+        assert_eq!((count(&two), count(&saved)), (2, 2));
+        let pairs = card::doubled(&saved);
+        assert_eq!(pairs.len(), 1);
+        let (first, extra) = (pairs[0].0.slot.clone(), pairs[0].1.slot.clone());
+        let mut only_first = saved.clone();
+        only_first.set(&extra, None);
+        let (both, one) = (fitting::figures(&saved).expect("figures"), fitting::figures(&only_first).expect("figures"));
+        assert_eq!(both.shield.map(|s| s.generator), one.shield.map(|s| s.generator), "the shields are {first}'s");
+        assert!(both.unladen_mass > one.unladen_mass);
     }
 }

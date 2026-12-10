@@ -113,8 +113,13 @@ fn say(g: &Gain, nothing: &'static str) -> (String, Color32) {
 /// engineering and all. Another keeps the engineering planned for the one it replaces only where the game offers that
 /// blueprint, at that grade, for it (another size or rating of the same drive, say), and the experimental effect only
 /// where it takes that effect; the values typed for the old one go. Otherwise it comes plain.
+/// A module of a kind the ship takes one of (`fitting::ONE_PER_SHIP`: a shield generator, a fuel scoop...) that another
+/// slot holds already leaves the plan as it is: the picker never offers one.
 pub fn with_module(start: Option<&Plan>, plan: &Plan, slot: &str, item: Option<&str>) -> Plan {
     let mut p = plan.clone();
+    if item.is_some_and(|i| kind_elsewhere(plan, slot, i).is_some()) {
+        return p;
+    }
     let was = start.and_then(|b| b.module_in(slot)).filter(|w| item == Some(w.item.as_str())).cloned();
     match (was, item) {
         (Some(w), _) => p.put(w),
@@ -273,6 +278,18 @@ pub fn show(ui: &mut Ui, rect: Rect, gs: &GameState, st: &mut PlanUi, hull: &'st
             let names: Vec<String> = figures.unknown.iter().map(|s| outfitting::display_name(s)).collect();
             widgets::callout(ui, Tone::Warn, &format!("No figures for {}:", names.join(", ")), "newer than this version's data, so their mass, power and the rest aren't counted. Their engineering can still be planned, for its materials.", "");
         }
+        // Two of a kind the game fits one of, as a build was saved or pasted: both stay, said plainly.
+        for (first, second) in doubled(plan) {
+            ui.add_space(space::S12);
+            let name = |f: &Fitted| format!("{} ({})", outfitting::display_name(&f.item), hull.slot(&f.slot).map(slot_label).unwrap_or_default().to_lowercase());
+            let shields = fitting::module(&first.item).is_some_and(|m| matches!(m.grp.as_str(), "sg" | "bsg" | "psg"));
+            let counted = plan.fitted.iter().filter(|f| f.on).find(|f| fitting::module(&f.item).is_some_and(|m| matches!(m.grp.as_str(), "sg" | "bsg" | "psg")));
+            let detail = match counted {
+                Some(c) if shields => format!("the game fits one of their kind a ship; empty one of the slots. Both count for mass and power; the shields are the {}'s, the first switched on.", outfitting::display_name(&c.item)),
+                _ => "the game fits one of their kind a ship; empty one of the slots. Both count for mass and power.".to_string(),
+            };
+            widgets::callout(ui, Tone::Warn, &format!("{} and {} can't both be fitted:", name(first), name(second)), &detail, "");
+        }
     });
     // How tall it all came to, for the narrow layout, where the card is as tall as its content.
     st.card_h = shown.content_size.y + 2.0 * pad + foot_h;
@@ -346,8 +363,37 @@ fn others_like(plan: &Plan, slot: &str) -> Vec<String> {
         .collect()
 }
 
-/// The modules that fit `s` with what the rest of the plan holds: one fuel scoop, one Guardian FSD booster a ship.
-fn fits(hull: &'static Hull, plan: &Plan, s: &SlotDef) -> Vec<&'static ModuleData> {
+/// The module in a slot other than `slot` of the kind `item` is, where that's a kind a ship takes one of.
+fn kind_elsewhere<'a>(plan: &'a Plan, slot: &str, item: &str) -> Option<&'a Fitted> {
+    let kind = fitting::module(item).and_then(fitting::one_per_ship)?;
+    plan.fitted.iter().filter(|f| !f.slot.eq_ignore_ascii_case(slot)).find(|f| fitting::module(&f.item).and_then(fitting::one_per_ship) == Some(kind))
+}
+
+/// Why "Put it back" can't put `slot`'s module back as the plan started: a ship takes one of its kind, and another slot
+/// holds one now.
+pub fn put_back_refused(start: &Plan, plan: &Plan, slot: &str) -> Option<String> {
+    let was = start.module_in(slot)?;
+    let other = kind_elsewhere(plan, slot, &was.item)?;
+    Some(format!("A ship takes one of these: the {} is fitted already. Empty its slot first.", outfitting::display_name(&other.item)))
+}
+
+/// Modules of a kind a ship takes one of that the plan holds more of (a build saved or pasted that way): each after the
+/// first of its kind in slot order, with that first one.
+pub(super) fn doubled(plan: &Plan) -> Vec<(&Fitted, &Fitted)> {
+    let kind = |f: &Fitted| fitting::module(&f.item).and_then(fitting::one_per_ship);
+    plan.fitted
+        .iter()
+        .enumerate()
+        .filter_map(|(i, f)| {
+            let k = kind(f)?;
+            plan.fitted[..i].iter().find(|o| kind(o) == Some(k)).map(|first| (first, f))
+        })
+        .collect()
+}
+
+/// The modules that fit `s` with what the rest of the plan holds: one shield generator, one fuel scoop, one Guardian FSD
+/// booster a ship.
+pub(super) fn fits(hull: &'static Hull, plan: &Plan, s: &SlotDef) -> Vec<&'static ModuleData> {
     let taken: Vec<&[&str]> = plan.fitted.iter().filter(|f| !f.slot.eq_ignore_ascii_case(&s.name)).filter_map(|f| fitting::module(&f.item)).filter_map(fitting::one_per_ship).collect();
     hull.fits(s).into_iter().filter(|m| fitting::one_per_ship(m).is_none_or(|kind| !taken.contains(&kind))).collect()
 }
@@ -908,9 +954,16 @@ fn changes(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &'static Hull, pl
         }
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                // Back to what the plan started from, whatever the changes are measured against.
-                if start.as_ref().is_some_and(|s| super::map::changed(plan, s, slot)) && widgets::icon_button(ui, icon::ARROW_COUNTER_CLOCKWISE, "Put it back as the plan started").clicked() {
-                    back = Some(slot.to_string());
+                // Back to what the plan started from, whatever the changes are measured against; not a second module
+                // of a kind the ship takes one of.
+                if let Some(s) = start.as_ref().filter(|s| super::map::changed(plan, s, slot)) {
+                    let refused = put_back_refused(s, plan, slot);
+                    if widgets::icon_button(ui, icon::ARROW_COUNTER_CLOCKWISE, refused.as_deref().unwrap_or("Put it back as the plan started")).clicked() {
+                        match refused {
+                            Some(why) => widgets::toast_refused(ui.ctx(), why),
+                            None => back = Some(slot.to_string()),
+                        }
+                    }
                 }
                 ui.with_layout(Layout::top_down(Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.y = 1.0;

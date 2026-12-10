@@ -239,8 +239,9 @@ impl Hull {
     }
 }
 
-/// Modules a ship takes one of (each list is one kind): a second of them can't be fitted.
-pub const ONE_PER_SHIP: [&[&str]; 6] = [&["gfsb"], &["fs"], &["rf"], &["ss"], &["fh", "fhmkii"], &["pv", "lpv", "lpvmkii"]];
+/// Modules a ship takes one of (each list is one kind): a second of them can't be fitted. Shield generators of every
+/// sort are one kind; shield cell banks, boosters and Guardian shield reinforcements aren't limited.
+pub const ONE_PER_SHIP: [&[&str]; 7] = [&["gfsb"], &["fs"], &["rf"], &["ss"], &["fh", "fhmkii"], &["pv", "lpv", "lpvmkii"], &["sg", "bsg", "psg"]];
 
 /// The kind of module a ship takes only one of that `m` is, if it's one.
 pub fn one_per_ship(m: &ModuleData) -> Option<&'static [&'static str]> {
@@ -1779,7 +1780,12 @@ mod tests {
         assert!(b.max_range < a.max_range && a.max_range > stock.max_range, "{} {} {}", stock.max_range, a.max_range, b.max_range);
         assert!(one_per_ship(module("int_guardianfsdbooster_size5").expect("booster")).is_some());
         assert!(one_per_ship(module("int_fuelscoop_size5_class5").expect("scoop")).is_some());
-        assert!(one_per_ship(module("int_shieldgenerator_size5_class5").expect("shields")).is_none());
+        // One shield generator a ship, of whatever sort; cell banks and Guardian reinforcements as many as fit.
+        let sg = one_per_ship(module("int_shieldgenerator_size5_class5").expect("shields"));
+        assert!(sg.is_some());
+        assert_eq!(one_per_ship(module("int_shieldgenerator_size5_class3_fast").expect("bi-weave")), sg);
+        assert!(one_per_ship(module("int_shieldcellbank_size5_class5").expect("cells")).is_none());
+        assert!(one_per_ship(module("int_guardianshieldreinforcement_size5_class2").expect("reinforcement")).is_none());
         // A tank of billions of tonnes and a drive that burns next to nothing still come to an answer.
         let mut odd = Plan::stock(anaconda);
         if let Some(f) = odd.fitted.iter_mut().find(|f| f.slot == "FuelTank") {
