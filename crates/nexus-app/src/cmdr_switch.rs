@@ -77,7 +77,7 @@ impl Switcher {
         if self.shot_other
             && self.last_shown.is_some()
             && let Some(active) = &m.active
-            && let Some(k) = m.commanders.keys().find(|k| *k != active)
+            && let Some((k, _)) = m.listed().into_iter().find(|(k, _)| *k != active)
         {
             self.picked = Some(k.clone());
             self.sessions = m.sessions;
@@ -89,7 +89,8 @@ impl Switcher {
         } else if self.picked.is_some() && (m.sessions != self.sessions || self.picked == m.active) {
             self.picked = None;
         }
-        if self.picked.as_ref().is_some_and(|k| !m.commanders.contains_key(k)) {
+        // Only a commander the list holds can be shown (`Model::listed`): one gone from it goes back to the one in the game.
+        if self.picked.as_ref().is_some_and(|k| !m.is_listed(k)) {
             self.picked = None;
         }
         let now = self.key(m).cloned();
@@ -117,9 +118,9 @@ impl Switcher {
         self.picked = None;
     }
 
-    /// The key of the commander the pages show.
+    /// The key of the commander the pages show: the one picked while the list holds them, else the one in the game.
     pub fn key<'a>(&'a self, m: &'a Model) -> Option<&'a String> {
-        self.picked.as_ref().filter(|k| m.commanders.contains_key(*k)).or(m.active.as_ref())
+        self.picked.as_ref().filter(|k| m.is_listed(k)).or(m.active.as_ref())
     }
 
     /// The commander the pages show.
@@ -139,14 +140,14 @@ pub fn in_game<'a>(m: &'a Model, shown: &'a GameState) -> &'a GameState {
     m.active().unwrap_or(shown)
 }
 
-/// Every commander with a name: the one the journal follows first, then whoever played last. `live`: the game is
-/// running, so the one the journal follows is in it.
+/// Every commander the list holds ([`Model::listed`]: who has played, the one in the game whatever they did): the one
+/// the journal follows first, then whoever played last. `live`: the game is running, so the one the journal follows is
+/// in it.
 pub fn entries(m: &Model, live: bool) -> Vec<Entry> {
     let active = m.active.as_ref();
     let mut list: Vec<Entry> = m
-        .commanders
-        .iter()
-        .filter(|(_, g)| !g.cmdr.name.trim().is_empty())
+        .listed()
+        .into_iter()
         .map(|(k, g)| Entry {
             key: k.clone(),
             name: g.cmdr.name.clone(),
@@ -160,17 +161,18 @@ pub fn entries(m: &Model, live: bool) -> Vec<Entry> {
     list
 }
 
-/// How many commanders the switcher lists (those with a name; a Legacy profile is one more): two or more show it.
+/// How many commanders the switcher lists ([`Model::listed`]; a Legacy profile is one more): two or more show it.
 pub fn count(m: &Model) -> usize {
-    m.commanders.values().filter(|g| !g.cmdr.name.trim().is_empty()).count()
+    m.listed().len()
 }
 
 /// What the journals hold, as the found band and the sidebar's foot say it: "Your journals hold 3 commanders". Legacy
 /// profiles are play, not commanders: a commander with one is counted once.
 pub fn holds(m: &Model) -> String {
-    let named = || m.commanders.iter().filter(|(_, g)| !g.cmdr.name.trim().is_empty());
-    let people = named().map(|(k, _)| k.strip_suffix(nexus_model::commander::LEGACY_KEY_SUFFIX).unwrap_or(k)).collect::<std::collections::BTreeSet<_>>().len();
-    match (named().any(|(_, g)| g.cmdr.legacy), people) {
+    let listed = m.listed();
+    let people = listed.iter().map(|(k, _)| k.strip_suffix(nexus_model::commander::LEGACY_KEY_SUFFIX).unwrap_or(k)).collect::<std::collections::BTreeSet<_>>().len();
+    match (listed.iter().any(|(_, g)| g.cmdr.legacy), people) {
+        (false, 1) => "Your journals hold 1 commander".into(),
         (false, n) => format!("Your journals hold {n} commanders"),
         (true, 0 | 1) => "Your journals hold Legacy play too".into(),
         (true, n) => format!("Your journals hold {n} commanders, and Legacy play"),
@@ -179,7 +181,7 @@ pub fn holds(m: &Model) -> String {
 
 /// The journals hold Legacy play (a profile the found band explains).
 fn has_legacy(m: &Model) -> bool {
-    m.commanders.values().any(|g| g.cmdr.legacy && !g.cmdr.name.trim().is_empty())
+    m.listed().iter().any(|(_, g)| g.cmdr.legacy)
 }
 
 /// "AB" for "Alpha Bravo".
@@ -277,8 +279,18 @@ fn row(ui: &mut Ui, e: &Entry, shown: bool) -> bool {
     if shown {
         p.text(egui::pos2(rect.right() - 16.0, rect.center().y), Align2::CENTER_CENTER, icon::CHECK, egui::FontId::proportional(size::BODY + 2.0), pal::ACCENT);
     }
-    let tip = format!("{}{}", if e.playing { "In the game now" } else { "Last played " }, if e.playing { String::new() } else { e.last_played.to_local_string("%A %-d %B %Y, %H:%M") });
-    resp.on_hover_text(tip).clicked()
+    resp.on_hover_text(row_tip(e)).clicked()
+}
+
+/// A row's tooltip: in the game now, when they last played, or not yet (never the clock's zero, 1 January 1970).
+fn row_tip(e: &Entry) -> String {
+    if e.playing {
+        "In the game now".into()
+    } else if e.last_played.is_zero() {
+        "Not played yet".into()
+    } else {
+        format!("Last played {}", e.last_played.to_local_string("%A %-d %B %Y, %H:%M"))
+    }
 }
 
 /// What the foot adds with two or more commanders: an up-and-down caret at its right in the full sidebar, the number of
@@ -482,6 +494,73 @@ mod tests {
         legacy_session(&mut m, "F1", "Orion Vale");
         assert_eq!(holds(&m), "Your journals hold 2 commanders, and Legacy play");
         assert_eq!(count(&m), 3);
+    }
+
+    /// A tester's report: one commander, yet the list held a second "Not played yet", last played on 1 January 1970. A
+    /// name the journals only mention (a `NewCommander` or `Commander` line, no game loaded under it) isn't listed or
+    /// counted, with a FID or without; nor, beside a commander with a FID, is a FID-less name from before December 2018
+    /// that did play (the rule uploads use). Two who played are still two.
+    #[test]
+    fn only_commanders_who_played_are_listed() {
+        let lists = |m: &Model| (count(m), entries(m, false).iter().map(|e| e.key.clone()).collect::<Vec<_>>(), holds(m));
+        let one = || (1, vec!["F1".to_string()], "Your journals hold 1 commander".to_string());
+        // Named in a line without a FID, then the commander plays.
+        let mut m = Model::default();
+        feed(&mut m, false, &[r#""event":"Commander", "Name":"AsmodeusBlack""#]);
+        session(&mut m, false, "F1", "AsmoBlack", "Krait_MkII", "Alpha");
+        assert_eq!(m.commanders.len(), 2, "the model keeps the state");
+        assert_eq!(lists(&m), one());
+        // A new commander with a FID of their own, never loaded.
+        let mut m = Model::default();
+        feed(&mut m, false, &[r#""event":"NewCommander", "FID":"F9", "Name":"AsmodeusBlack", "Package":"ImperialBundle""#]);
+        session(&mut m, false, "F1", "AsmoBlack", "Krait_MkII", "Alpha");
+        assert_eq!(lists(&m), one());
+        // A veteran's name from before Frontier IDs, played then, beside the commander with a FID.
+        let mut m = Model::default();
+        feed(&mut m, false, &[r#""event":"LoadGame", "Commander":"Old Name", "Ship":"SideWinder", "ShipID":1, "GameMode":"Solo", "Credits":1000, "Loan":0"#]);
+        session(&mut m, false, "F1", "AsmoBlack", "Krait_MkII", "Alpha");
+        assert!(!m.commanders["Old Name"].last_played().is_zero(), "Old Name played");
+        assert_eq!(lists(&m), one());
+        // Journals with no FID at all keep their names.
+        let mut m = Model::default();
+        for name in ["Old Name", "Other Name"] {
+            feed(&mut m, false, &[&format!(r#""event":"LoadGame", "Commander":"{name}", "Ship":"SideWinder", "ShipID":1, "GameMode":"Solo", "Credits":1000, "Loan":0"#)]);
+        }
+        assert_eq!(count(&m), 2);
+        // Two who played.
+        assert_eq!(count(&two()), 2);
+        assert_eq!(entries(&two(), false).len(), 2);
+    }
+
+    /// The commander in the game is listed before their first login too, and their row says so plainly.
+    #[test]
+    fn the_one_in_the_game_is_listed_before_playing() {
+        let mut m = Model::default();
+        session(&mut m, false, "F1", "AsmoBlack", "Krait_MkII", "Alpha");
+        feed(&mut m, false, &[r#""event":"Shutdown""#, r#""event":"NewCommander", "FID":"F9", "Name":"Fresh Start", "Package":"ImperialBundle""#]);
+        let list = entries(&m, false);
+        assert_eq!(list.iter().map(|e| e.key.as_str()).collect::<Vec<_>>(), ["F9", "F1"]);
+        assert!(list[0].last_played.is_zero());
+        assert_eq!(row_tip(&list[0]), "Not played yet", "never the clock's zero");
+        assert!(row_tip(&list[1]).starts_with("Last played "), "{}", row_tip(&list[1]));
+        assert_eq!(row_tip(&Entry { playing: true, ..list[0].clone() }), "In the game now");
+    }
+
+    /// A commander gone from the list can't be the one shown: a pick of them (a click, or a screenshot's) shows the
+    /// commander in the game.
+    #[test]
+    fn a_commander_not_listed_is_never_shown() {
+        let mut m = Model::default();
+        feed(&mut m, false, &[r#""event":"NewCommander", "FID":"F9", "Name":"AsmodeusBlack", "Package":"ImperialBundle""#]);
+        session(&mut m, false, "F1", "AsmoBlack", "Krait_MkII", "Alpha");
+        let mut s = Switcher::new(Some("cmdr-other"));
+        s.tick(&m, false);
+        s.tick(&m, false);
+        assert_eq!(s.key(&m).map(String::as_str), Some("F1"), "nobody else to show");
+        s.pick(&m, "F9".into());
+        s.tick(&m, false);
+        assert_eq!(s.key(&m).map(String::as_str), Some("F1"));
+        assert!(!s.other(&m));
     }
 
     #[test]

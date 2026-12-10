@@ -8,7 +8,9 @@ game's NotProton, CrossOver or Whisky prefix (see [macOS](#macos)).
 
 Journals from before Elite Dangerous 3.3 (December 2018) name the commander without a Frontier ID. If the journals
 contain exactly one ID for that same name, Elite Nexus includes the older history in that commander's statistics.
-If no matching ID is known or the name has more than one ID, the name-only history stays separate. The original
+If no matching ID is known or the name has more than one ID, the name-only history stays separate; once your journals
+hold a commander with an ID, such a name isn't listed or counted among your commanders (uploads leave it out the same
+way). The original
 journal files are never changed, and historical events are not uploaded. Exploration files each scan under its system
 and the body's number: a scan that names no system goes to the system you were in, and scans from journals too old to
 number the bodies are left out of Exploration. Systems that the game's early journals name without an address are
@@ -57,7 +59,9 @@ next system copied after a jump, and HUD & cockpit's "the game is running". The 
 game by themselves when a game starts or changes commander, and each start of Elite Nexus shows the commander in the
 game, or the one who played last. With two copies of the game running at once, the pages stay on the commander you
 picked until you pick another. The first time a second commander is found, a band says where to switch; close it
-for good with its X. With one commander nothing changes: a click on the name opens the Dashboard.
+for good with its X. With one commander nothing changes: a click on the name opens the Dashboard. Only commanders
+who have played are listed and counted (and the one in the game, before their first login): a name your journals
+only mention, such as a new commander created and never loaded, isn't a second commander.
 
 **Legacy.** Legacy (the Horizons 3.8 game) has been a galaxy of its own since 29 November 2022, so a commander who
 plays it there is listed twice: **CMDR Name** for the live galaxy and **CMDR Name · Legacy** for Legacy, each with its

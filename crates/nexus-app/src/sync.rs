@@ -29,11 +29,13 @@ pub struct SyncService {
 
 /// The commanders the journals hold, for the uplink to tell whose EDSM account and Inara key is whose.
 /// Each carries what tells two of one name apart on Accounts & sync (when last played, in which ship): never the FID.
-/// Legacy profiles are left out: nothing of Legacy is uploaded, so it's never an account's owner nor a second commander
+/// The commanders the switcher lists ([`Model::listed`]: a name the journals only mention, never followed by a game, is
+/// none), but Legacy profiles: nothing of Legacy is uploaded, so it's never an account's owner nor a second commander
 /// to choose from (and its ship and last game must not stand for the live commander's).
 pub fn known_commanders(m: &Model) -> Vec<KnownCommander> {
-    m.commanders
-        .values()
+    m.listed()
+        .into_iter()
+        .map(|(_, gs)| gs)
         .filter(|gs| !gs.cmdr.legacy)
         .map(|gs| {
             let mut note = Vec::new();
@@ -293,6 +295,25 @@ mod tests {
         let known = known_commanders(&m);
         assert_eq!(known.iter().map(|k| (k.name.as_str(), k.fid.as_str())).collect::<Vec<_>>(), [("Jameson", "F1")]);
         assert!(known[0].note.ends_with("Caspian Explorer"), "the live ship, not Legacy's: {}", known[0].note);
+    }
+
+    /// A name the journals only mention (a new commander never loaded) is no second commander for EDSM's or Inara's card
+    /// to ask about: the uplink hears of the commanders the switcher lists.
+    #[test]
+    fn a_commander_never_played_is_no_upload_owner() {
+        use nexus_journal::{raw::scan_line, Event, EventCtx};
+        let mut m = Model::default();
+        let mut quiet = nexus_model::Alerts::disabled();
+        for line in [
+            r#"{ "timestamp":"2026-10-01T09:00:00Z", "event":"NewCommander", "FID":"F9", "Name":"AsmodeusBlack", "Package":"ImperialBundle" }"#,
+            r#"{ "timestamp":"2026-10-01T10:00:02Z", "event":"LoadGame", "FID":"F1", "Commander":"AsmoBlack", "Horizons":true, "Odyssey":true, "Ship":"explorer_nx", "ShipID":22, "ShipName":"", "ShipIdent":"", "GameMode":"Solo", "Credits":100, "Loan":0, "gameversion":"4.4.1.1", "build":"r332841/r0 " }"#,
+        ] {
+            let (ts, name) = scan_line(line).expect("a journal line");
+            let ev = Event::parse(name, line).expect("parses");
+            m.apply(&EventCtx { ts, name, line, live: false }, &ev, &mut quiet);
+        }
+        assert_eq!(m.commanders.len(), 2);
+        assert_eq!(known_commanders(&m).iter().map(|k| k.fid.as_str()).collect::<Vec<_>>(), ["F1"]);
     }
 
     /// Two copies of the game on one PC, through the app's own path (the core reading the journal folder, its model's

@@ -1915,6 +1915,34 @@ impl Model {
         self.active.as_ref().and_then(|k| self.commanders.get_mut(k))
     }
 
+    /// The commanders worth listing and counting (the commander switcher, the found band, the uploads' owners), by
+    /// key: those with a name who have played (a login, or time in the game), and the one the journal follows whatever
+    /// they did. A name the journals only mention (a `NewCommander` or `Commander` line never followed by a game) isn't
+    /// one; nor, once any of them has a FID, is a name from journals that give none ([`nexus_journal::fid_first`], the
+    /// rule uploads use): a veteran's name from before December 2018 that never came back with a FID. The states
+    /// themselves stay in [`Model::commanders`].
+    pub fn listed(&self) -> Vec<(&String, &GameState)> {
+        let active = self.active.as_ref();
+        let named: Vec<(&String, &GameState)> = self
+            .commanders
+            .iter()
+            .filter(|(k, g)| !g.cmdr.name.trim().is_empty() && (active == Some(*k) || !g.last_played().is_zero()))
+            .collect();
+        let mut out: Vec<(&String, &GameState)> = nexus_journal::fid_first(&named, |(_, g)| &g.cmdr.fid).into_iter().copied().collect();
+        // The one the journal follows is always there, a FID or not.
+        if let Some(&followed) = named.iter().find(|(k, _)| active == Some(*k))
+            && !out.iter().any(|(k, _)| Some(*k) == active)
+        {
+            out.push(followed);
+        }
+        out
+    }
+
+    /// `key` is one of [`Model::listed`]'s.
+    pub fn is_listed(&self, key: &str) -> bool {
+        self.listed().iter().any(|(k, _)| *k == key)
+    }
+
     fn switch_to(&mut self, fid: &str, name: &str, live: bool) {
         // Explicit identities always win. Use the historical lookup only for replay: a live
         // event without a FID must not acquire an identity from older journals for uploads.
