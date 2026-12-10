@@ -104,6 +104,10 @@ pub struct UplinkStatus {
     pub edastro: ServiceStatus,
     /// A second copy of the game is writing its own journal: nothing is taken from the companion files meanwhile.
     pub two_games: bool,
+    /// Nothing went anywhere from the last live line, and why: [`crate::session::CREW`] (crewing another commander's
+    /// ship), [`crate::session::CQC`] or [`crate::session::NOT_MAIN_GAME`] (an Operation, or a mode the game named that
+    /// isn't the main game). None when it could go (or nothing was played yet).
+    pub held_back: Option<&'static str>,
 }
 
 /// Live counters for one service (the `queued`/`enabled` fields are filled in at snapshot time).

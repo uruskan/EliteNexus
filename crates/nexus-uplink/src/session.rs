@@ -7,8 +7,15 @@
 
 use crate::context::UploadContext;
 use crate::geo::star_pos_matches_address;
-use crate::json::{Obj, get_bool, get_nonempty, get_star_pos, get_str, get_u64, is_beta_version};
+use crate::json::{Obj, get_bool, get_nonempty, get_star_pos, get_str, get_u64, is_beta_version, is_main_game};
 use nexus_journal::{Status, Timestamp};
+
+/// Why nothing is uploaded ([`Session::blocked`]): crewing another commander's ship (or a multicrew session's events).
+pub const CREW: &str = "multicrew";
+/// ... in CQC.
+pub const CQC: &str = "CQC";
+/// ... in an Operation, or a mode the game named that isn't the main game (or that Elite Nexus couldn't read).
+pub const NOT_MAIN_GAME: &str = "not in the main game";
 
 /// A star system with its coordinates.
 #[derive(Debug, Clone, PartialEq)]
@@ -57,11 +64,17 @@ pub struct Session {
     /// `(Horizons, Odyssey)` from LoadGame; each `None` if the key was absent.
     flags: Tracked<(Option<bool>, Option<bool>)>,
     location: Tracked<Location>,
-    /// Joined someone else's crew (`JoinACrew` with another captain).
-    joined_crew: bool,
+    /// Joined someone else's crew (`JoinACrew` with another captain), until `QuitACrew`, a login or `Shutdown`. Unknown
+    /// until the uplink sees one of them or a new game: the app's context says ([`UploadContext::crewing`], from the
+    /// history), so an app started as crew uploads nothing.
+    joined_crew: Tracked<bool>,
     /// Last `Multicrew` flag seen on an event ("inside another player's ship").
     multicrew_flag: bool,
-    game_mode: Option<String>,
+    /// The mode the game last switched to (`GameModeChange`). Cleared (the main game) by a new game's `Fileheader` and
+    /// by `Shutdown`; a login leaves it, as an Operation may load into one. Unknown until the uplink sees one of them:
+    /// the app's context says ([`UploadContext::game_mode`], from the history), so an app started inside an Operation
+    /// uploads nothing.
+    game_mode: Tracked<String>,
     cqc: bool,
     /// `(Body, BodyID)` from ApproachBody / Location, cleared on LeaveBody / FSDJump.
     journal_body: Option<(String, u64)>,
@@ -95,12 +108,19 @@ impl Session {
                     self.fid = Tracked::Cleared;
                     self.flags = Tracked::Cleared;
                     self.location = Tracked::Cleared;
-                    self.joined_crew = false;
+                    self.joined_crew = Tracked::Known(false);
                     self.multicrew_flag = false;
-                    self.game_mode = None;
+                    self.game_mode = Tracked::Cleared;
                     self.cqc = false;
                     self.journal_body = None;
                 }
+            }
+            // The game closed: whatever crew or mode it was in ended with it.
+            "Shutdown" => {
+                self.joined_crew = Tracked::Known(false);
+                self.multicrew_flag = false;
+                self.game_mode = Tracked::Cleared;
+                self.cqc = false;
             }
             "Commander" | "NewCommander" => {
                 if let Some(n) = get_nonempty(ev, "Name") {
@@ -123,7 +143,7 @@ impl Session {
                     self.version = Tracked::Known((gv.to_string(), build));
                 }
                 self.location = Tracked::Cleared;
-                self.joined_crew = false;
+                self.joined_crew = Tracked::Known(false);
                 self.multicrew_flag = get_bool(ev, "Multicrew").unwrap_or(false);
                 self.cqc = get_str(ev, "GameMode").is_some_and(|m| m.eq_ignore_ascii_case("CQC"));
                 self.journal_body = None;
@@ -150,16 +170,15 @@ impl Session {
                 self.location = Tracked::Cleared;
                 let captain = get_str(ev, "Captain").unwrap_or_default();
                 let me = self.cmdr.known().map(String::as_str).unwrap_or_default();
-                self.joined_crew = !captain.eq_ignore_ascii_case(me);
+                self.joined_crew = Tracked::Known(!captain.eq_ignore_ascii_case(me));
             }
             "QuitACrew" => {
                 self.location = Tracked::Cleared;
-                self.joined_crew = false;
+                self.joined_crew = Tracked::Known(false);
                 self.multicrew_flag = false;
             }
-            "GameModeChange" => {
-                self.game_mode = get_nonempty(ev, "GameMode").map(str::to_string);
-            }
+            // A mode it can't read (`""`) is none known to be the main game: blocked, rather than uploaded.
+            "GameModeChange" => self.game_mode = Tracked::Known(crate::json::game_mode(ev)),
             "ApproachBody" => {
                 if let (Some(b), Some(id)) = (get_nonempty(ev, "Body"), get_u64(ev, "BodyID")) {
                     self.journal_body = Some((b.to_string(), id));
@@ -250,23 +269,32 @@ impl Session {
         crate::json::game_major_version(self.game_version(ctx).0).is_some_and(|m| m >= 4)
     }
 
-    /// Why nothing from this event may be uploaded (crew in someone else's ship, CQC, an
-    /// Operation), or `None` if uploads are allowed.
-    pub fn blocked(&self, ev: Option<&Obj>) -> Option<&'static str> {
+    /// Why nothing from this event may be uploaded ([`CREW`]: crew in someone else's ship, [`CQC`], [`NOT_MAIN_GAME`]:
+    /// an Operation), or `None` if uploads are allowed. What the uplink hasn't seen itself since it started (crew, game
+    /// mode) comes from the app's context, so a start in the middle of a crew or an Operation is blocked too.
+    pub fn blocked(&self, ev: Option<&Obj>, ctx: &UploadContext) -> Option<&'static str> {
         use nexus_journal::companion::flags2;
-        if self.joined_crew || self.multicrew_flag || ev.and_then(|e| get_bool(e, "Multicrew")) == Some(true) {
-            return Some("multicrew");
+        let crewing = match self.joined_crew {
+            Tracked::Known(c) => c,
+            Tracked::Cleared => false,
+            Tracked::Unknown => ctx.crewing,
+        };
+        if crewing || self.multicrew_flag || ev.and_then(|e| get_bool(e, "Multicrew")) == Some(true) {
+            return Some(CREW);
         }
         if self.status.as_ref().is_some_and(|s| s.flags2 & flags2::IN_MULTICREW != 0) {
-            return Some("multicrew");
+            return Some(CREW);
         }
         if self.cqc {
-            return Some("CQC");
+            return Some(CQC);
         }
-        if let Some(m) = &self.game_mode
-            && m != "MainGame"
-        {
-            return Some("not in the main game");
+        let mode = match &self.game_mode {
+            Tracked::Known(m) => Some(m.as_str()),
+            Tracked::Cleared => None,
+            Tracked::Unknown => ctx.game_mode.as_deref(),
+        };
+        if mode.is_some_and(|m| !is_main_game(m)) {
+            return Some(NOT_MAIN_GAME);
         }
         None
     }
@@ -332,23 +360,80 @@ mod tests {
         assert_eq!(s.expansions(&ctx), (Some(true), None));
         apply(&mut s, r#"{ "timestamp":"2026-09-05T01:06:02Z", "event":"FSDJump", "Taxi":false, "Multicrew":false, "StarSystem":"Synuefe BR-L c24-23", "SystemAddress":6406446944978, "StarPos":[220.96875,-124.81250,-12.59375] }"#);
         assert_eq!(s.location(&ctx).unwrap().system_address, 6_406_446_944_978);
-        assert!(s.blocked(None).is_none());
+        assert!(s.blocked(None, &ctx).is_none());
     }
 
     #[test]
     fn crew_and_modes_block() {
         let mut s = Session::new();
+        let ctx = UploadContext::default();
         apply(&mut s, r#"{ "timestamp":"2026-09-05T00:13:30Z", "event":"LoadGame", "FID":"F1", "Commander":"Jameson", "Horizons":true, "Odyssey":true }"#);
         apply(&mut s, r#"{ "timestamp":"2026-09-05T00:14:30Z", "event":"JoinACrew", "Captain":"Someone" }"#);
-        assert_eq!(s.blocked(None), Some("multicrew"));
+        assert_eq!(s.blocked(None, &ctx), Some(CREW));
         apply(&mut s, r#"{ "timestamp":"2026-09-05T00:15:30Z", "event":"QuitACrew", "Captain":"Someone" }"#);
-        assert!(s.blocked(None).is_none());
+        assert!(s.blocked(None, &ctx).is_none());
         apply(&mut s, r#"{ "timestamp":"2026-09-05T00:16:30Z", "event":"GameModeChange", "GameMode":"Operation" }"#);
-        assert!(s.blocked(None).is_some());
+        assert_eq!(s.blocked(None, &ctx), Some(NOT_MAIN_GAME));
+        // A login inside it doesn't leave it: an Operation may load into one.
+        apply(&mut s, r#"{ "timestamp":"2026-09-05T00:16:40Z", "event":"LoadGame", "FID":"F1", "Commander":"Jameson", "Horizons":true, "Odyssey":true }"#);
+        assert_eq!(s.blocked(None, &ctx), Some(NOT_MAIN_GAME));
         apply(&mut s, r#"{ "timestamp":"2026-09-05T00:17:30Z", "event":"GameModeChange", "GameMode":"MainGame" }"#);
-        assert!(s.blocked(None).is_none());
+        assert!(s.blocked(None, &ctx).is_none());
         let ev = parse_object(r#"{"event":"Docked","Multicrew":true}"#).unwrap();
-        assert!(s.blocked(Some(&ev)).is_some());
+        assert!(s.blocked(Some(&ev), &ctx).is_some());
+        // A mode change that names no mode it can read is no main game.
+        apply(&mut s, r#"{ "timestamp":"2026-09-05T00:18:30Z", "event":"GameModeChange" }"#);
+        assert_eq!(s.blocked(None, &ctx), Some(NOT_MAIN_GAME));
+    }
+
+    /// An app started (or its journals read again) inside an Operation or as crew: the uplink has seen none of the
+    /// session's lines, so the app's context, from the history, says so. Once the uplink sees the session's own lines,
+    /// they say.
+    #[test]
+    fn a_start_inside_an_operation_or_a_crew_is_blocked() {
+        let operation = UploadContext { game_mode: Some("Operation".into()), ..Default::default() };
+        let crew = UploadContext { crewing: true, ..Default::default() };
+        let main = UploadContext { game_mode: Some("MainGame".into()), ..Default::default() };
+        let s = Session::new();
+        assert_eq!(s.blocked(None, &operation), Some(NOT_MAIN_GAME));
+        assert_eq!(s.blocked(None, &crew), Some(CREW));
+        assert!(s.blocked(None, &main).is_none());
+        assert!(s.blocked(None, &UploadContext::default()).is_none(), "no mode named since the game started: the main game");
+
+        // A later part of the session (after its Continued) tells nothing new: the context still says.
+        let mut s = Session::new();
+        apply(&mut s, r#"{ "timestamp":"2026-09-05T01:59:59Z", "event":"Continued", "Part":2 }"#);
+        apply(&mut s, r#"{ "timestamp":"2026-09-05T02:00:00Z", "event":"Fileheader", "part":2, "language":"English/UK", "Odyssey":true, "gameversion":"4.4.1.1", "build":"r332841/r0 " }"#);
+        assert_eq!(s.blocked(None, &operation), Some(NOT_MAIN_GAME));
+        // Neither does a login: the crew ends there, the mode doesn't.
+        apply(&mut s, r#"{ "timestamp":"2026-09-05T02:00:01Z", "event":"LoadGame", "FID":"F1", "Commander":"Jameson", "Horizons":true, "Odyssey":true }"#);
+        assert_eq!(s.blocked(None, &operation), Some(NOT_MAIN_GAME));
+        assert!(s.blocked(None, &crew).is_none(), "a login is never into another commander's ship");
+        // Leaving the Operation, seen live, is the uplink's own: the context's older word no longer counts.
+        apply(&mut s, r#"{ "timestamp":"2026-09-05T02:05:00Z", "event":"GameModeChange", "GameMode":"MainGame" }"#);
+        assert!(s.blocked(None, &operation).is_none());
+
+        // A new game, seen live, starts in the main game whatever the history said.
+        let mut s = Session::new();
+        apply(&mut s, r#"{ "timestamp":"2026-09-05T03:00:00Z", "event":"Fileheader", "part":1, "language":"English/UK", "Odyssey":true, "gameversion":"4.4.1.1", "build":"r332841/r0 " }"#);
+        assert!(s.blocked(None, &operation).is_none());
+        assert!(s.blocked(None, &crew).is_none());
+    }
+
+    /// The game's end ends its crew and its mode: they never hold back the next game's uploads.
+    #[test]
+    fn the_game_end_ends_crew_and_mode() {
+        let ctx = UploadContext::default();
+        let mut s = Session::new();
+        apply(&mut s, r#"{ "timestamp":"2026-09-05T00:13:30Z", "event":"LoadGame", "FID":"F1", "Commander":"Jameson", "Horizons":true, "Odyssey":true }"#);
+        apply(&mut s, r#"{ "timestamp":"2026-09-05T00:16:30Z", "event":"GameModeChange", "GameMode":"Operation" }"#);
+        apply(&mut s, r#"{ "timestamp":"2026-09-05T00:20:00Z", "event":"Shutdown" }"#);
+        assert!(s.blocked(None, &ctx).is_none());
+        apply(&mut s, r#"{ "timestamp":"2026-09-05T01:13:30Z", "event":"LoadGame", "FID":"F1", "Commander":"Jameson", "Horizons":true, "Odyssey":true }"#);
+        apply(&mut s, r#"{ "timestamp":"2026-09-05T01:14:30Z", "event":"JoinACrew", "Captain":"Someone" }"#);
+        apply(&mut s, r#"{ "timestamp":"2026-09-05T01:20:00Z", "event":"Shutdown" }"#);
+        let crew = UploadContext { crewing: true, ..Default::default() };
+        assert!(s.blocked(None, &crew).is_none(), "seen live: the context's older word no longer counts");
     }
 
     #[test]

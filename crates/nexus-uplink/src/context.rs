@@ -33,6 +33,13 @@ pub struct UploadContext {
     pub ship_id: Option<u64>,
     /// Beta/alpha game client.
     pub is_beta: bool,
+    /// Crewing another commander's ship (`JoinACrew` naming another captain, until `QuitACrew`, a login or the game's
+    /// end). Read until the uplink sees the session's own crew events: an app started as crew uploads nothing.
+    pub crewing: bool,
+    /// The mode the game session's last `GameModeChange` named ("MainGame", "Operation", ...; empty when it named none
+    /// that reads), None when there was none since the game started (the main game). Read until the uplink sees the
+    /// session's own: an app started inside an Operation uploads nothing.
+    pub game_mode: Option<String>,
 }
 
 /// Builds an [`UploadContext`] from journal events the way EDSM's reference `updateGameStatus`
@@ -75,8 +82,15 @@ impl ContextTracker {
                     c.odyssey = None;
                     clear_location(c);
                     c.ship_id = None;
+                    c.crewing = false;
+                    c.game_mode = None;
                 }
             }
+            "Shutdown" => {
+                c.crewing = false;
+                c.game_mode = None;
+            }
+            "GameModeChange" => c.game_mode = Some(crate::json::game_mode(ev)),
             "Commander" | "NewCommander" => {
                 if let Some(n) = get_nonempty(ev, "Name") {
                     c.cmdr = n.to_string();
@@ -101,6 +115,8 @@ impl ContextTracker {
                 }
                 c.ship_id = get_u64(ev, "ShipID");
                 clear_location(c);
+                // A login is never into another commander's ship.
+                c.crewing = false;
             }
             "Location" | "FSDJump" | "CarrierJump" | "Docked" => {
                 if let Some(sys) = get_nonempty(ev, "StarSystem") {
@@ -132,7 +148,14 @@ impl ContextTracker {
                 c.market_id = None;
                 c.station_name = None;
             }
-            "JoinACrew" | "QuitACrew" => clear_location(c),
+            "JoinACrew" => {
+                clear_location(c);
+                c.crewing = !get_str(ev, "Captain").unwrap_or_default().eq_ignore_ascii_case(&c.cmdr);
+            }
+            "QuitACrew" => {
+                clear_location(c);
+                c.crewing = false;
+            }
             "SetUserShipName" | "ShipyardSwap" | "Loadout" => {
                 if let Some(id) = get_u64(ev, "ShipID") {
                     c.ship_id = Some(id);
@@ -178,5 +201,32 @@ mod tests {
         apply(&mut t, r#"{ "timestamp":"2026-09-05T00:15:00Z", "event":"Undocked", "StationName":"Jameson Memorial", "MarketID":128666762 }"#);
         assert_eq!(t.context().market_id, None);
         assert_eq!(t.context().system_name, "Shinrarta Dezhra");
+    }
+
+    /// The crew and the game mode, by the rules the app's model reads them with from the history.
+    #[test]
+    fn tracks_crew_and_game_mode() {
+        let mut t = ContextTracker::new();
+        let header = r#"{ "timestamp":"2026-09-05T00:01:46Z", "event":"Fileheader", "part":1, "language":"English/UK", "Odyssey":true, "gameversion":"4.4.1.1", "build":"r332841/r0 " }"#;
+        let login = r#"{ "timestamp":"2026-09-05T00:13:30Z", "event":"LoadGame", "FID":"F1", "Commander":"Jameson", "Horizons":true, "Odyssey":true, "Credits":1, "Loan":0 }"#;
+        let mode = |m: &str| format!(r#"{{ "timestamp":"2026-09-05T00:20:00Z", "event":"GameModeChange", "GameMode":"{m}" }}"#);
+        apply(&mut t, header);
+        apply(&mut t, login);
+        assert_eq!((t.context().crewing, t.context().game_mode.as_deref()), (false, None));
+        apply(&mut t, r#"{ "timestamp":"2026-09-05T00:14:00Z", "event":"JoinACrew", "Captain":"Someone" }"#);
+        assert!(t.context().crewing);
+        apply(&mut t, r#"{ "timestamp":"2026-09-05T00:15:00Z", "event":"QuitACrew", "Captain":"Someone" }"#);
+        assert!(!t.context().crewing);
+        apply(&mut t, r#"{ "timestamp":"2026-09-05T00:16:00Z", "event":"JoinACrew", "Captain":"Jameson" }"#);
+        assert!(!t.context().crewing, "the captain named as themselves isn't crewing");
+        apply(&mut t, &mode("Operation"));
+        apply(&mut t, login);
+        assert_eq!(t.context().game_mode.as_deref(), Some("Operation"), "a login doesn't leave it");
+        apply(&mut t, r#"{ "timestamp":"2026-09-05T00:30:00Z", "event":"Shutdown" }"#);
+        assert_eq!(t.context().game_mode, None);
+        apply(&mut t, &mode("Operation"));
+        apply(&mut t, r#"{ "timestamp":"2026-09-05T00:31:00Z", "event":"JoinACrew", "Captain":"Someone" }"#);
+        apply(&mut t, header);
+        assert_eq!((t.context().crewing, t.context().game_mode.as_deref()), (false, None), "a new game");
     }
 }

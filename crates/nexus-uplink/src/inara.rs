@@ -5,11 +5,11 @@
 //! are coalesced in the queue; at most one POST per 35 s per key keeps us far from the
 //! "2 requests a minute" limit whose violation locks a user out for an hour.
 
-use crate::context::UploadContext;
-use crate::json::{Obj, fnv1a64, get_array, get_bool, get_f64, get_i64, get_nonempty, get_str, get_u64, strip_symbol};
+use crate::context::{ContextTracker, UploadContext};
+use crate::json::{Obj, fnv1a64, get_array, get_bool, get_f64, get_i64, get_nonempty, get_str, get_u64, parse_object, strip_symbol};
 use crate::session::Session;
 use crate::transport::HttpResponse;
-use nexus_journal::{Companion, CompanionKind, Timestamp};
+use nexus_journal::{Companion, CompanionKind, RawEvent, Timestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashSet};
@@ -59,7 +59,8 @@ impl InaraEvent {
 /// sync (`Uplink::sync_inara_profile`: at start, when sync is switched on, when it resumes after a pause) sends only
 /// these. The other "set" events record something done, such as a mission handed in, failed or abandoned, or a ship
 /// transfer: they go out live, never in a sync, which would send what happened before sync was on or while it was
-/// paused.
+/// paused. What the session did after a state event (a ship sold or transferred, a suit loadout deleted or changed)
+/// is applied to it before a sync sends it ([`ProfileSnapshot`]).
 pub const STATE_EVENTS: [&str; 17] = [
     "setCommanderShip",
     "setCommanderShipLoadout",
@@ -83,6 +84,145 @@ pub const STATE_EVENTS: [&str; 17] = [
 /// An event that describes the commander's present state (`STATE_EVENTS`), which a profile sync may send.
 pub fn is_state(name: &str) -> bool {
     STATE_EVENTS.contains(&name)
+}
+
+/// What a profile sync sends: the commander's state at the end of the session it replays ([`replay_profile`]). It keeps
+/// the state events ([`STATE_EVENTS`]), the newest of each that a later one replaces (as the queue does), and applies
+/// to them what the session did after: a ship sold takes that ship's set and loadout out, a ship transferred is placed
+/// where it was sent, a suit loadout deleted is taken out and one renamed or changed carries the change. The sale, the
+/// transfer, the deletion and the change aren't sent themselves (they record something done, perhaps before sync was
+/// on), and neither is a change to something the session states nothing about.
+#[derive(Debug, Default)]
+pub struct ProfileSnapshot {
+    events: Vec<InaraEvent>,
+}
+
+/// `e`'s `key` is `id` (which is there).
+fn same_id(e: &InaraEvent, key: &str, id: Option<&Value>) -> bool {
+    id.is_some() && e.data.get(key) == id
+}
+
+impl ProfileSnapshot {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Takes one event the mapper made of the replayed session, in the session's order.
+    pub fn add(&mut self, e: InaraEvent) {
+        match e.name.as_str() {
+            // Sold: the ship and its loadout are no longer the commander's.
+            "delCommanderShip" => {
+                let id = e.data.get("shipGameID").cloned();
+                self.events.retain(|k| !(matches!(k.name.as_str(), "setCommanderShip" | "setCommanderShipLoadout") && same_id(k, "shipGameID", id.as_ref())));
+            }
+            // Transferred: the ship is docked where it was sent, which is what `setCommanderShip`'s location says of a
+            // ship not being flown. Only that location changes, as of the transfer.
+            "setCommanderShipTransfer" => {
+                let id = e.data.get("shipGameID").cloned();
+                for k in self.events.iter_mut().filter(|k| k.name == "setCommanderShip" && same_id(k, "shipGameID", id.as_ref())) {
+                    if let Some(d) = k.data.as_object_mut() {
+                        for key in ["starsystemName", "stationName", "marketID"] {
+                            match e.data.get(key) {
+                                Some(v) => d.insert(key.to_string(), v.clone()),
+                                None => d.remove(key),
+                            };
+                        }
+                    }
+                    k.timestamp = e.timestamp.clone();
+                }
+            }
+            "delCommanderSuitLoadout" => {
+                let id = e.data.get("loadoutGameID").cloned();
+                self.events.retain(|k| !(k.name == "setCommanderSuitLoadout" && same_id(k, "loadoutGameID", id.as_ref())));
+            }
+            // Renamed, or a slot changed: the loadout as it is after.
+            "updateCommanderSuitLoadout" => {
+                let id = e.data.get("loadoutGameID").cloned();
+                let Some(k) = self.events.iter_mut().rev().find(|k| k.name == "setCommanderSuitLoadout" && same_id(k, "loadoutGameID", id.as_ref())) else {
+                    return;
+                };
+                let (Some(d), Some(change)) = (k.data.as_object_mut(), e.data.as_object()) else { return };
+                for key in ["loadoutName", "suitType", "suitGameID"] {
+                    if let Some(v) = change.get(key) {
+                        d.insert(key.to_string(), v.clone());
+                    }
+                }
+                for slot in change.get("suitLoadout").and_then(Value::as_array).into_iter().flatten() {
+                    let Some(slots) = d.entry("suitLoadout").or_insert_with(|| Value::Array(Vec::new())).as_array_mut() else { continue };
+                    match slots.iter_mut().find(|s| s.get("slotName").is_some() && s.get("slotName") == slot.get("slotName")) {
+                        Some(s) => *s = slot.clone(),
+                        None => slots.push(slot.clone()),
+                    }
+                }
+                k.timestamp = e.timestamp.clone();
+            }
+            name if is_state(name) => {
+                if let Some(key) = e.coalesce_key() {
+                    self.events.retain(|k| k.coalesce_key().as_deref() != Some(key.as_str()));
+                }
+                self.events.push(e);
+            }
+            _ => {}
+        }
+    }
+
+    /// A ship is on its way somewhere the replay can't name (a transfer asked where it knows no station): where the
+    /// session placed it before no longer holds, so nothing is said of where it is.
+    pub fn unplace_ship(&mut self, id: u64) {
+        self.events.retain(|k| !(k.name == "setCommanderShip" && k.data.get("shipGameID").and_then(Value::as_u64) == Some(id)));
+    }
+
+    /// Another game session starts: what was gathered is the session before's.
+    pub fn clear(&mut self) {
+        self.events.clear();
+    }
+
+    pub fn into_events(self) -> Vec<InaraEvent> {
+        self.events
+    }
+}
+
+/// Replays a game session's journal lines (a profile sync: `Uplink::sync_inara_profile`) through a fresh session and
+/// mapper, and returns the session as it ends with what the sync sends of it ([`ProfileSnapshot`]). Each line is read
+/// with the station and system the replayed lines had then, never today's: a ship stored or transferred earlier in the
+/// session is placed where that happened. What the game wrote as crew, in CQC or inside an Operation is left out, as it
+/// is live. A new game session (perhaps another commander's, whose `LoadGame` isn't written yet) starts afresh.
+pub fn replay_profile(events: &[RawEvent], ctx: &UploadContext) -> (Session, Vec<InaraEvent>) {
+    let mut session = Session::new();
+    let mut mapper = InaraMapper::new();
+    let mut then = ContextTracker::new();
+    let mut snapshot = ProfileSnapshot::new();
+    for raw in events {
+        let Some(ev) = parse_object(&raw.line) else { continue };
+        let name: &str = &raw.name;
+        session.apply(name, &ev);
+        then.apply_json(name, &ev);
+        if matches!(name, "Commander" | "NewCommander") || (name == "Fileheader" && get_u64(&ev, "part").unwrap_or(1) <= 1) {
+            snapshot.clear();
+        }
+        let j = then.context();
+        let at_the_time = UploadContext {
+            system_name: j.system_name.clone(),
+            system_address: j.system_address,
+            star_pos: j.star_pos,
+            market_id: j.market_id,
+            station_name: j.station_name.clone(),
+            ship_id: j.ship_id,
+            ..ctx.clone()
+        };
+        let produced = mapper.on_event(name, &ev, &session, &at_the_time);
+        if session.blocked(Some(&ev), &at_the_time).is_none() {
+            // A transfer asked where the replayed lines name no station makes no event: the ship's old place goes.
+            let unplaced = (name == "ShipyardTransfer" && !produced.iter().any(|e| e.name == "setCommanderShipTransfer")).then(|| get_u64(&ev, "ShipID")).flatten();
+            for e in produced {
+                snapshot.add(e);
+            }
+            if let Some(id) = unplaced {
+                snapshot.unplace_ship(id);
+            }
+        }
+    }
+    (session, snapshot.into_events())
 }
 
 /// One queued Inara event. The API key is never written to disk, only its fingerprint.
@@ -1303,16 +1443,173 @@ mod tests {
         evs.iter().map(|e| e.name.as_str()).collect()
     }
 
-    /// A profile sync sends the commander's state, never something done: of the "set" events, the mission and
-    /// ship-transfer ones aren't state.
+    /// A profile sync sends the commander's state as the session ended, never something done: of the "set" events, the
+    /// mission ones aren't state. A ship's sale or transfer and a suit loadout's deletion or change aren't sent by a
+    /// sync either, but they change what it states ([`ProfileSnapshot`]: the tests after this one).
     #[test]
     fn state_events_leave_out_what_was_done() {
-        for name in ["setCommanderCredits", "setCommanderShip", "setCommanderShipLoadout", "setCommanderTravelLocation", "setCommanderRankPilot", "setCommanderReputationMinorFaction", "setCommanderInventoryMaterials", "setCommunityGoal"] {
+        for name in ["setCommanderCredits", "setCommanderShip", "setCommanderShipLoadout", "setCommanderTravelLocation", "setCommanderRankPilot", "setCommanderReputationMinorFaction", "setCommanderInventoryMaterials", "setCommunityGoal", "setCommanderSuitLoadout"] {
             assert!(is_state(name), "{name}");
         }
-        for name in ["setCommanderMissionCompleted", "setCommanderMissionFailed", "setCommanderMissionAbandoned", "setCommanderShipTransfer", "addCommanderMission", "addCommanderTravelFSDJump", "delCommanderShip", "resetCommanderInventory"] {
+        for name in [
+            "setCommanderMissionCompleted",
+            "setCommanderMissionFailed",
+            "setCommanderMissionAbandoned",
+            "setCommanderShipTransfer",
+            "addCommanderMission",
+            "addCommanderTravelFSDJump",
+            "delCommanderShip",
+            "delCommanderSuitLoadout",
+            "updateCommanderSuitLoadout",
+            "resetCommanderInventory",
+        ] {
             assert!(!is_state(name), "{name}");
         }
+    }
+
+    const HEADER: &str = r#"{ "timestamp":"2026-10-12T06:29:30Z", "event":"Fileheader", "part":1, "language":"English/UK", "Odyssey":true, "gameversion":"4.4.1.1", "build":"r332841/r0 " }"#;
+    const LOGIN: &str = r#"{ "timestamp":"2026-10-12T06:29:40Z", "event":"LoadGame", "FID":"F1", "Commander":"Jameson", "Horizons":true, "Odyssey":true, "Ship":"explorer_nx", "ShipID":22, "ShipName":"", "ShipIdent":"", "GameMode":"Solo", "Credits":1000000, "Loan":0, "gameversion":"4.4.1.1", "build":"r332841/r0 " }"#;
+    const LOADOUT_22: &str = r#"{ "timestamp":"2026-10-12T06:29:45Z", "event":"Loadout", "Ship":"explorer_nx", "ShipID":22, "ShipName":"", "ShipIdent":"", "HullValue":1, "ModulesValue":1, "CargoCapacity":0, "MaxJumpRange":50.0, "Rebuy":1, "Modules":[] }"#;
+    const DOCKED_AT_BETA: &str = r#"{ "timestamp":"2026-10-12T06:29:50Z", "event":"Location", "Docked":true, "StationName":"Beta Hub", "StationType":"Coriolis", "MarketID":222, "StarSystem":"Beta", "SystemAddress":200, "StarPos":[10.0,0.0,0.0], "Population":5000 }"#;
+
+    /// What a profile sync sends of these lines, with the commander where `ctx` says now.
+    fn synced(lines: &[&str], ctx: &UploadContext) -> Vec<InaraEvent> {
+        let raws: Vec<RawEvent> = lines.iter().map(|l| RawEvent::new(l, Default::default()).expect("a journal line")).collect();
+        replay_profile(&raws, ctx).1
+    }
+
+    /// The ship events of a sync, by ship.
+    fn ship_events(evs: &[InaraEvent]) -> Vec<(&str, u64)> {
+        evs.iter().filter_map(|e| Some((e.name.as_str(), e.data.get("shipGameID")?.as_u64()?))).collect()
+    }
+
+    /// A ship sold later in the session (from the shipyard, traded in for a new one, or to pay a rebuy) is no longer the
+    /// commander's: the sync doesn't bring it back, nor its loadout, and doesn't send the sale either.
+    #[test]
+    fn a_sold_ship_is_not_brought_back() {
+        let new_python = [
+            r#"{ "timestamp":"2026-10-12T06:31:00Z", "event":"ShipyardNew", "ShipType":"python", "ShipType_Localised":"Python", "NewShipID":30 }"#,
+            r#"{ "timestamp":"2026-10-12T06:31:05Z", "event":"Loadout", "Ship":"python", "ShipID":30, "ShipName":"", "ShipIdent":"", "HullValue":1, "ModulesValue":1, "CargoCapacity":0, "MaxJumpRange":20.0, "Rebuy":1, "Modules":[] }"#,
+        ];
+        let stored_then_sold = [
+            r#"{ "timestamp":"2026-10-12T06:30:00Z", "event":"ShipyardBuy", "ShipType":"python", "ShipType_Localised":"Python", "ShipPrice":1, "StoreOldShip":"Explorer_NX", "StoreShipID":22, "MarketID":222 }"#,
+            new_python[0],
+            new_python[1],
+            r#"{ "timestamp":"2026-10-12T06:40:00Z", "event":"ShipyardSell", "ShipType":"explorer_nx", "SellShipID":22, "ShipPrice":1, "MarketID":222 }"#,
+        ];
+        let traded_in = [
+            r#"{ "timestamp":"2026-10-12T06:30:00Z", "event":"ShipyardBuy", "ShipType":"python", "ShipType_Localised":"Python", "ShipPrice":1, "SellOldShip":"Explorer_NX", "SellShipID":22, "SellPrice":1, "MarketID":222 }"#,
+            new_python[0],
+            new_python[1],
+        ];
+        for (what, lines) in [("stored, then sold", &stored_then_sold[..]), ("traded in", &traded_in[..])] {
+            let evs = synced(&[&[HEADER, LOGIN, LOADOUT_22, DOCKED_AT_BETA][..], lines].concat(), &UploadContext::default());
+            let ships = ship_events(&evs);
+            assert!(ships.iter().all(|(_, id)| *id != 22), "{what}: {ships:?}");
+            assert!(ships.contains(&("setCommanderShip", 30)) && ships.contains(&("setCommanderShipLoadout", 30)), "{what}: the ship flown now stays: {ships:?}");
+            assert!(evs.iter().all(|e| e.name != "delCommanderShip" && e.name != "addCommanderShip"), "{what}: what was done isn't sent: {:?}", names(&evs));
+        }
+
+        // A stored ship sold on the rebuy screen.
+        let evs = synced(
+            &[
+                HEADER,
+                LOGIN,
+                LOADOUT_22,
+                DOCKED_AT_BETA,
+                r#"{ "timestamp":"2026-10-12T06:30:00Z", "event":"StoredShips", "StationName":"Beta Hub", "MarketID":222, "StarSystem":"Beta", "ShipsHere":[ { "ShipID":4, "ShipType":"dolphin", "Value":1, "Hot":false } ], "ShipsRemote":[ ] }"#,
+                r#"{ "timestamp":"2026-10-12T06:50:00Z", "event":"SellShipOnRebuy", "ShipType":"dolphin", "System":"Beta", "SellShipId":4, "ShipPrice":1 }"#,
+            ],
+            &UploadContext::default(),
+        );
+        let ships = ship_events(&evs);
+        assert!(ships.iter().all(|(_, id)| *id != 4), "{ships:?}");
+        assert!(ships.contains(&("setCommanderShip", 22)), "{ships:?}");
+    }
+
+    /// A ship transferred later in the session is where it was sent (the station the transfer was asked from), not
+    /// where the shipyard listed it before, nor where the commander is when the sync runs; the transfer itself isn't
+    /// sent.
+    #[test]
+    fn a_transferred_ship_is_where_it_was_sent() {
+        let lines = [
+            HEADER,
+            LOGIN,
+            LOADOUT_22,
+            DOCKED_AT_BETA,
+            r#"{ "timestamp":"2026-10-12T06:30:00Z", "event":"StoredShips", "StationName":"Beta Hub", "MarketID":222, "StarSystem":"Beta", "ShipsHere":[ ], "ShipsRemote":[ { "ShipID":5, "ShipType":"asp", "ShipType_Localised":"Asp Explorer", "StarSystem":"Alpha", "ShipMarketID":111, "TransferPrice":1000, "TransferTime":356, "Value":1, "Hot":false } ] }"#,
+            r#"{ "timestamp":"2026-10-12T06:31:00Z", "event":"ShipyardTransfer", "ShipType":"asp", "ShipType_Localised":"Asp Explorer", "ShipID":5, "System":"Alpha", "ShipMarketID":111, "Distance":10.0, "TransferPrice":1000, "TransferTime":356, "MarketID":222 }"#,
+            r#"{ "timestamp":"2026-10-12T06:40:00Z", "event":"Undocked", "StationName":"Beta Hub", "MarketID":222 }"#,
+            r#"{ "timestamp":"2026-10-12T06:45:00Z", "event":"FSDJump", "StarSystem":"Sol", "SystemAddress":10477373803, "StarPos":[0.0,0.0,0.0], "Population":1, "JumpDist":10.0, "FuelUsed":1.0, "FuelLevel":10.0 }"#,
+        ];
+        let docked_elsewhere = UploadContext {
+            system_name: "Gamma".into(),
+            system_address: 300,
+            star_pos: Some([20.0, 0.0, 0.0]),
+            station_name: Some("Gamma Port".into()),
+            market_id: Some(333),
+            ..Default::default()
+        };
+        for (now, ctx) in [("docked elsewhere", docked_elsewhere), ("in flight", UploadContext::default())] {
+            let evs = synced(&lines, &ctx);
+            let asp: Vec<&InaraEvent> = evs.iter().filter(|e| e.data.get("shipGameID") == Some(&json!(5))).collect();
+            assert_eq!(asp.len(), 1, "{now}: {:?}", names(&evs));
+            assert_eq!(asp[0].name, "setCommanderShip", "{now}: the transfer isn't sent");
+            assert_eq!(asp[0].data["starsystemName"], "Beta", "{now}: {}", asp[0].data);
+            assert_eq!(asp[0].data["stationName"], "Beta Hub", "{now}: {}", asp[0].data);
+            assert_eq!(asp[0].data["marketID"], 222, "{now}: {}", asp[0].data);
+            assert_eq!(asp[0].timestamp, "2026-10-12T06:31:00Z", "{now}: as of the transfer");
+        }
+
+        // Asked where the lines name no station (on foot, out of the ship): no place is known, so the old one isn't sent.
+        let mut on_foot = lines;
+        on_foot[3] = r#"{ "timestamp":"2026-10-12T06:29:50Z", "event":"Location", "Docked":false, "OnFoot":true, "StarSystem":"Beta", "SystemAddress":200, "StarPos":[10.0,0.0,0.0], "Population":5000 }"#;
+        let evs = synced(&on_foot, &UploadContext::default());
+        assert!(evs.iter().all(|e| e.data.get("shipGameID") != Some(&json!(5))), "{:?}", names(&evs));
+    }
+
+    const SUIT: &str = r#""SuitID":1700000000000001, "SuitName":"utilitysuit_class1", "SuitName_Localised":"$UtilitySuit_Class1_Name;", "LoadoutID":4293000004"#;
+    const CREATE_SUIT_LOADOUT: &str = r#"{ "timestamp":"2026-10-12T06:30:00Z", "event":"CreateSuitLoadout", "SuitID":1700000000000001, "SuitName":"utilitysuit_class1", "SuitName_Localised":"$UtilitySuit_Class1_Name;", "SuitMods":[ ], "LoadoutID":4293000004, "LoadoutName":"Scout", "Modules":[ { "SlotName":"PrimaryWeapon1", "SuitModuleID":1, "ModuleName":"wpn_m_assaultrifle_kinetic_fauto", "ModuleName_Localised":"Karma AR-50", "Class":1, "WeaponMods":[ ] } ] }"#;
+
+    fn suit_events(evs: &[InaraEvent]) -> Vec<&InaraEvent> {
+        evs.iter().filter(|e| e.name.contains("SuitLoadout")).collect()
+    }
+
+    /// A suit loadout deleted later in the session isn't sent back, and the deletion isn't sent either.
+    #[test]
+    fn a_deleted_suit_loadout_is_not_brought_back() {
+        let delete = format!(r#"{{ "timestamp":"2026-10-12T06:40:00Z", "event":"DeleteSuitLoadout", {SUIT}, "LoadoutName":"Scout" }}"#);
+        let evs = synced(&[HEADER, LOGIN, CREATE_SUIT_LOADOUT, delete.as_str()], &UploadContext::default());
+        assert!(suit_events(&evs).is_empty(), "{:?}", names(&evs));
+    }
+
+    /// A suit loadout renamed or changed later in the session is sent as it is after: the kept loadout carries the new
+    /// name and the slot changed, as of the last change; the changes themselves aren't sent, and nothing about a
+    /// loadout the session states nothing about.
+    #[test]
+    fn a_changed_suit_loadout_is_sent_as_it_is_after() {
+        let rename = format!(r#"{{ "timestamp":"2026-10-12T06:35:00Z", "event":"RenameSuitLoadout", {SUIT}, "LoadoutName":"Pathfinder" }}"#);
+        let equip = |at: &str, slot: &str, module: &str, id: u64| {
+            format!(r#"{{ "timestamp":"{at}", "event":"LoadoutEquipModule", "LoadoutName":"Pathfinder", {SUIT}, "SlotName":"{slot}", "ModuleName":"{module}", "Class":3, "WeaponMods":[ ], "SuitModuleID":{id} }}"#)
+        };
+        let swap = equip("2026-10-12T06:36:00Z", "PrimaryWeapon1", "wpn_m_sniper_plasma_charged", 2);
+        let add = equip("2026-10-12T06:37:00Z", "SecondaryWeapon", "wpn_s_pistol_plasma_charged", 3);
+        let other = r#"{ "timestamp":"2026-10-12T06:38:00Z", "event":"RenameSuitLoadout", "SuitID":1700000000000002, "SuitName":"tacticalsuit_class1", "LoadoutID":4293000009, "LoadoutName":"Brawler" }"#;
+        let evs = synced(&[HEADER, LOGIN, CREATE_SUIT_LOADOUT, rename.as_str(), swap.as_str(), add.as_str(), other], &UploadContext::default());
+        let suits = suit_events(&evs);
+        assert_eq!(suits.len(), 1, "{:?}", names(&evs));
+        let s = suits[0];
+        assert_eq!(s.name, "setCommanderSuitLoadout");
+        assert_eq!(s.data["loadoutGameID"], 4_293_000_004u64);
+        assert_eq!(s.data["loadoutName"], "Pathfinder");
+        assert_eq!(s.timestamp, "2026-10-12T06:37:00Z", "as of the last change");
+        let slots: Vec<(&str, &str)> = s.data["suitLoadout"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|slot| (slot["slotName"].as_str().unwrap(), slot["itemName"].as_str().unwrap()))
+            .collect();
+        assert_eq!(slots, [("PrimaryWeapon1", "wpn_m_sniper_plasma_charged"), ("SecondaryWeapon", "wpn_s_pistol_plasma_charged")]);
     }
 
     #[test]

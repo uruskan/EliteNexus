@@ -235,6 +235,21 @@ pub fn is_beta_version(v: &str) -> bool {
     l.contains("alpha") || l.contains("beta")
 }
 
+/// The mode a `GameModeChange` names ("MainGame", "Operation", ...), or "" when it names none that reads: then it is no
+/// mode known to be the main game. The key is matched in any case (4.4.1.0 fixed a field name in this event).
+pub fn game_mode(ev: &Obj) -> String {
+    ev.iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("GameMode"))
+        .and_then(|(_, m)| m.as_str())
+        .map(|m| m.trim().to_string())
+        .unwrap_or_default()
+}
+
+/// The main game, by the name a `GameModeChange` gives it.
+pub fn is_main_game(mode: &str) -> bool {
+    mode.eq_ignore_ascii_case("MainGame")
+}
+
 /// Normalises a journal symbol such as `$gold_name;` or `$MARKET_category_metals;` by removing
 /// the `$`, a trailing `;`, and a trailing `_name`.
 pub fn strip_symbol(s: &str) -> &str {

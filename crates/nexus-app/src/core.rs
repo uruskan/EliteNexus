@@ -74,11 +74,17 @@ pub struct EventContext {
     pub market_id: Option<u64>,
     pub station_name: Option<String>,
     pub ship_id: Option<u64>,
+    /// Crewing another commander's ship (`JoinACrew` naming another captain, until `QuitACrew`, a login or the game's
+    /// end): nothing is uploaded meanwhile, from the history too.
+    pub crewing: bool,
+    /// The mode the game session's last `GameModeChange` named ([`Model::game_mode`]): nothing is uploaded outside the
+    /// main game, from the history too.
+    pub game_mode: Option<String>,
 }
 
 impl EventContext {
     pub fn capture(m: &Model) -> EventContext {
-        let Some(gs) = m.active() else { return EventContext::default() };
+        let Some(gs) = m.active() else { return EventContext { game_mode: m.game_mode.clone(), ..EventContext::default() } };
         let c = &gs.cmdr;
         let st = gs.location.station.as_ref().filter(|_| gs.location.docked);
         EventContext {
@@ -96,6 +102,9 @@ impl EventContext {
             // The journal's own spelling: uploads send what the game wrote.
             station_name: st.map(|s| s.journal_name.clone()),
             ship_id: gs.fleet.current_ship_id,
+            // The game's end (`Shutdown`) ends a crew too; the model clears it at the next login.
+            crewing: gs.location.crewing && !gs.game_closed,
+            game_mode: m.game_mode.clone(),
         }
     }
 }

@@ -221,6 +221,8 @@ fn upload_context(c: &EventContext) -> UploadContext {
         station_name: c.station_name.clone(),
         ship_id: c.ship_id,
         is_beta: nexus_uplink::json::is_beta_version(&c.game_version),
+        crewing: c.crewing,
+        game_mode: c.game_mode.clone(),
     }
 }
 
@@ -457,6 +459,131 @@ mod tests {
             }
         }
         assert!(posts(nexus_uplink::eddn::UPLOAD_URL).iter().all(|p| !p.body_text().contains("commodity")), "no market from the shared Market.json");
+        drop(core);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// What the uplink reads of the history when it hasn't seen the session's own lines: the crew and the game mode, as
+    /// the model has them, in the context every live line carries.
+    #[test]
+    fn the_context_says_crew_and_game_mode() {
+        use nexus_journal::{raw::scan_line, Event, EventCtx};
+        let mut m = Model::default();
+        let mut quiet = nexus_model::Alerts::disabled();
+        let mut feed = |m: &mut Model, line: &str| {
+            let (ts, name) = scan_line(line).expect("a journal line");
+            let ev = Event::parse(name, line).expect("parses");
+            m.apply(&EventCtx { ts, name, line, live: false }, &ev, &mut quiet);
+        };
+        let ctx = |m: &Model| upload_context(&EventContext::capture(m));
+        feed(&mut m, r#"{ "timestamp":"2026-10-01T10:00:00Z", "event":"Fileheader", "part":1, "language":"English/UK", "Odyssey":true, "gameversion":"4.4.1.1", "build":"r332841/r0 " }"#);
+        assert_eq!((ctx(&m).crewing, ctx(&m).game_mode), (false, None), "before any commander");
+        feed(&mut m, r#"{ "timestamp":"2026-10-01T10:00:02Z", "event":"LoadGame", "FID":"F1", "Commander":"Jameson", "Horizons":true, "Odyssey":true, "Ship":"explorer_nx", "ShipID":22, "ShipName":"", "ShipIdent":"", "GameMode":"Solo", "Credits":100, "Loan":0, "gameversion":"4.4.1.1", "build":"r332841/r0 " }"#);
+        feed(&mut m, r#"{ "timestamp":"2026-10-01T10:05:00Z", "event":"JoinACrew", "Captain":"Someone Else" }"#);
+        assert!(ctx(&m).crewing);
+        feed(&mut m, r#"{ "timestamp":"2026-10-01T10:06:00Z", "event":"Shutdown" }"#);
+        assert!(!ctx(&m).crewing, "the game's end ends the crew");
+        feed(&mut m, r#"{ "timestamp":"2026-10-01T11:00:00Z", "event":"Fileheader", "part":1, "language":"English/UK", "Odyssey":true, "gameversion":"4.4.1.1", "build":"r332841/r0 " }"#);
+        feed(&mut m, r#"{ "timestamp":"2026-10-01T11:00:01Z", "event":"GameModeChange", "GameMode":"Operation" }"#);
+        assert_eq!(ctx(&m).game_mode.as_deref(), Some("Operation"), "before the login too");
+        feed(&mut m, r#"{ "timestamp":"2026-10-01T11:00:02Z", "event":"LoadGame", "FID":"F1", "Commander":"Jameson", "Horizons":true, "Odyssey":true, "Ship":"explorer_nx", "ShipID":22, "ShipName":"", "ShipIdent":"", "GameMode":"Solo", "Credits":100, "Loan":0, "gameversion":"4.4.1.1", "build":"r332841/r0 " }"#);
+        assert_eq!(ctx(&m).game_mode.as_deref(), Some("Operation"));
+    }
+
+    /// Elite Nexus starts while the commander is inside an Operation, through the app's path (the core reading the
+    /// journal folder, its model's context, this module's forwarder, the uplink with a fake transport): the history
+    /// says so, so a jump made inside it goes nowhere and the uplink says why; once the game says it's back in the main
+    /// game, the next jump goes.
+    #[test]
+    fn a_start_inside_an_operation_uploads_nothing_until_it_ends() {
+        use nexus_uplink::transport::simulated_response;
+        use nexus_uplink::RecordingTransport;
+        use std::io::Write;
+        use std::time::{Duration, Instant};
+        Uplink::use_test_timing();
+        let root = std::env::temp_dir().join(format!("nexus-operation-{}-{}", std::process::id(), nexus_journal::Timestamp::now().0));
+        let (journals, data) = (root.join("journals"), root.join("data"));
+        for d in [&journals, &data] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let now = || nexus_journal::Timestamp::now().to_iso();
+        let line = |body: &str| format!("{{ \"timestamp\":\"{}\", {body} }}\n", now());
+        let header = r#""event":"Fileheader", "part":1, "language":"English/UK", "Odyssey":true, "gameversion":"4.4.1.1", "build":"r332841/r0 ""#;
+        let load = r#""event":"LoadGame", "FID":"F1", "Commander":"Jameson", "Horizons":true, "Odyssey":true, "Ship":"explorer_nx", "ShipID":22, "ShipName":"", "ShipIdent":"", "GameMode":"Solo", "Credits":100, "Loan":0, "language":"English/UK", "gameversion":"4.4.1.1", "build":"r332841/r0 ""#;
+        let inside = r#""event":"FSDJump", "Taxi":false, "Multicrew":false, "StarSystem":"Synuefe BR-L c24-23", "SystemAddress":6406446944978, "StarPos":[220.96875,-124.8125,-12.59375], "Population":0, "JumpDist":9.8, "FuelUsed":0.4, "FuelLevel":7.5"#;
+        let after = r#""event":"FSDJump", "Taxi":false, "Multicrew":false, "StarSystem":"Sol", "SystemAddress":10477373803, "StarPos":[0.0,0.0,0.0], "Population":22780919531, "JumpDist":9.8, "FuelUsed":0.4, "FuelLevel":7.5"#;
+        let file = journals.join("Journal.2026-12-10T100000.01.log");
+        std::fs::write(&file, [line(header), line(load), line(r#""event":"GameModeChange", "GameMode":"Operation""#)].concat()).unwrap();
+        let append = |text: String| std::fs::OpenOptions::new().append(true).open(&file).unwrap().write_all(text.as_bytes()).unwrap();
+
+        let transport = RecordingTransport::new(simulated_response);
+        let cfg = UplinkConfig {
+            eddn: true,
+            eddn_test_mode: true,
+            edsm: Some(EdsmCredentials { commander_name: "Jameson".into(), api_key: "edsm-key".into() }),
+            ..UplinkConfig::default()
+        };
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        let uplink = Arc::new(Uplink::with_transport(cfg, &data, rt.handle(), transport.clone()));
+        let core = Core::start(Some(journals.clone()), || {}, None, Default::default(), Default::default());
+        let until = |what: &str, ok: &dyn Fn() -> bool| {
+            let end = Instant::now() + Duration::from_secs(60);
+            while !ok() {
+                assert!(Instant::now() < end, "timed out waiting for {what}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+        until("the journals to be read", &|| matches!(core.status.read().phase, Phase::Live));
+        forward(core.subscribe(), core.model.clone(), uplink.clone(), false);
+        // When the watcher starts following the file isn't known here: the game writes until a line is seen.
+        let write_until = |what: &str, text: &dyn Fn() -> String, seen: &dyn Fn() -> bool| {
+            let end = Instant::now() + Duration::from_secs(60);
+            while !seen() {
+                assert!(Instant::now() < end, "timed out waiting for {what}");
+                append(text());
+                uplink.flush();
+                let look = Instant::now() + Duration::from_millis(1500);
+                while !seen() && Instant::now() < look {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
+        };
+        let eddn_jumps_to = |system: &str| {
+            transport
+                .requests()
+                .iter()
+                .filter(|r| r.url == nexus_uplink::eddn::UPLOAD_URL)
+                .filter_map(|r| serde_json::from_str::<serde_json::Value>(&r.body_text()).ok())
+                .filter(|m| m["message"]["event"] == "FSDJump" && m["message"]["StarSystem"] == system)
+                .count()
+        };
+        let edsm_jumps_to = |system: &str| -> usize {
+            transport
+                .requests()
+                .iter()
+                .filter(|r| r.url == nexus_uplink::edsm::JOURNAL_URL)
+                .flat_map(|p| {
+                    let f = nexus_uplink::json::form_urldecode(&p.body_text());
+                    let msg = f.iter().find(|(k, _)| k == "message").map(|(_, v)| v.clone()).unwrap_or_default();
+                    serde_json::from_str::<Vec<serde_json::Value>>(&msg).unwrap_or_default()
+                })
+                .filter(|e| e["event"] == "FSDJump" && e["StarSystem"] == system)
+                .count()
+        };
+
+        write_until("the jump inside the Operation to be held back", &|| line(inside), &|| uplink.status().held_back == Some(nexus_uplink::session::NOT_MAIN_GAME));
+        append(line(r#""event":"GameModeChange", "GameMode":"MainGame""#));
+        write_until("the jump after it to go", &|| line(after), &|| eddn_jumps_to("Sol") > 0);
+        until("EDSM to get it", &|| {
+            uplink.flush();
+            edsm_jumps_to("Sol") > 0
+        });
+        std::thread::sleep(Duration::from_millis(500));
+        uplink.flush();
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(eddn_jumps_to("Synuefe BR-L c24-23"), 0, "nothing made inside the Operation went to EDDN");
+        assert_eq!(edsm_jumps_to("Synuefe BR-L c24-23"), 0, "nor to EDSM");
+        assert_eq!(uplink.status().held_back, None);
         drop(core);
         let _ = std::fs::remove_dir_all(&root);
     }
