@@ -8,7 +8,9 @@ game's NotProton, CrossOver or Whisky prefix (see [macOS](#macos)).
 
 Journals from before Elite Dangerous 3.3 (December 2018) name the commander without a Frontier ID. If the journals
 contain exactly one ID for that same name, Elite Nexus includes the older history in that commander's statistics.
-If no matching ID is known or the name has more than one ID, the name-only history stays separate. The original
+If no matching ID is known or the name has more than one ID, the name-only history stays separate; once your journals
+hold a commander with an ID, such a name isn't listed or counted among your commanders (uploads leave it out the same
+way). The original
 journal files are never changed, and historical events are not uploaded. Exploration files each scan under its system
 and the body's number: a scan that names no system goes to the system you were in, and scans from journals too old to
 number the bodies are left out of Exploration. Systems that the game's early journals name without an address are
@@ -46,7 +48,7 @@ under the tile, and the commander is a circle with your initials (hover for name
 the Dashboard's ship card.
 
 **Two commanders or more.** When your journals hold more than one commander, the name at the sidebar's foot shows an
-up-and-down arrow (on the icon rail, the number of commanders on the circle's corner), and a click opens a short list:
+up-and-down arrow (on the icon rail, how many the list holds on the circle's corner), and a click opens a short list:
 each commander with when they last played and their ship, the one in the game marked **In game**. Click one and every
 page shows that commander: credits, ships, materials, exploration, missions, statistics, the Logbook (Every event lists
 only their journal files) and Navigation's planned route (each commander keeps their own). While you look at someone
@@ -57,7 +59,21 @@ next system copied after a jump, and HUD & cockpit's "the game is running". The 
 game by themselves when a game starts or changes commander, and each start of Elite Nexus shows the commander in the
 game, or the one who played last. With two copies of the game running at once, the pages stay on the commander you
 picked until you pick another. The first time a second commander is found, a band says where to switch; close it
-for good with its X. With one commander nothing changes: a click on the name opens the Dashboard.
+for good with its X. With one commander nothing changes: a click on the name opens the Dashboard. Only commanders
+who have played are listed and counted (and the one in the game, before their first login): a name your journals
+only mention, such as a new commander created and never loaded, isn't a second commander.
+
+**Legacy.** Legacy (the Horizons 3.8 game) has been a galaxy of its own since 29 November 2022, so a commander who
+plays it there is listed twice: **CMDR Name** for the live galaxy and **CMDR Name · Legacy** for Legacy, each with its
+own credits, ships, unsold data, missions, statistics and Logbook files. A death, a sale or a jump in Legacy never
+touches the live galaxy's pages, nor the other way round, and settings kept per commander (a cleared list, a reward
+marked received) are kept apart too. The list then shows even for one commander, and the band the first time says why
+Legacy is apart. Elite Nexus tells a Legacy session by its journal file's first line: a game version before 4.0,
+written on or after the split. Journals from before the split are your commander's history in the one galaxy there
+was, whatever their version, and stay with your commander as they always did. Legacy play is never sent to EDSM, Inara
+or EDAstro, and a Legacy commander is never offered as an account's owner on Accounts & sync nor counted as a second
+commander there. EDDN, if you share with it, gets Legacy's game data marked with Legacy's game version, as EDDN asks,
+so that its listeners keep the two galaxies apart.
 
 Each page starts with its **header bar**, one panel level with the top of the sidebar: the page's title, beside it a
 line with your own figures where the page has one ("Docked at … in …", "5 engineers unlocked", where your route goes;

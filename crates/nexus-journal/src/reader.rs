@@ -69,6 +69,16 @@ impl CommanderIds {
     }
 }
 
+/// The commanders worth counting among `known`, one rule for uploads' owners and the commander switcher. Journals from
+/// before December 2018 name a commander without a Frontier ID, and a name from them that never comes back with one
+/// (renamed in game since, or reset under a new name) stays FID-less beside the FID'd commander it may well be. So once
+/// any of `known` has a FID (`fid` reads it), the FID-less ones are left out; journals that hold no FID at all keep
+/// their names.
+pub fn fid_first<T>(known: &[T], fid: impl Fn(&T) -> &str) -> Vec<&T> {
+    let fidded: Vec<&T> = known.iter().filter(|&k| !fid(k).is_empty()).collect();
+    if fidded.is_empty() { known.iter().collect() } else { fidded }
+}
+
 /// One complete journal line from a bulk load.
 #[derive(Debug, Clone)]
 pub struct LoadedEvent {

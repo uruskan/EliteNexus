@@ -325,11 +325,7 @@ pub fn journal_line_useful(event: &str, line: &str) -> bool {
 /// `gameversion` of a Legacy-galaxy (Horizons 3.x) client.
 fn is_legacy_galaxy(game_version: &str) -> bool {
     let v = game_version.trim();
-    v.starts_with("CAPI-Legacy")
-        || v.split('.')
-            .next()
-            .and_then(|major| major.parse::<u32>().ok())
-            .is_some_and(|major| major < 4)
+    v.starts_with("CAPI-Legacy") || nexus_journal::game_major_version(v).is_some_and(|major| major < 4)
 }
 
 /// A planet or moon `Scan` that can matter: landable, Earth-like / water / ammonia world or

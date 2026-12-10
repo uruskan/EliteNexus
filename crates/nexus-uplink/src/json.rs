@@ -225,10 +225,9 @@ pub fn form_urlencode(pairs: &[(&str, &str)]) -> String {
     out
 }
 
-/// Semantic "major version" of a game version string (`"4.4.1.1"` → 4).
-pub fn game_major_version(v: &str) -> Option<u32> {
-    v.trim().split('.').next()?.trim().parse().ok()
-}
+/// Semantic "major version" of a game version string (`"4.4.1.1"` → 4): the journal crate's, which the model's Legacy
+/// profiles use too.
+pub use nexus_journal::game_major_version;
 
 /// EDMC's rule: a client is alpha/beta if its `gameversion` says so.
 pub fn is_beta_version(v: &str) -> bool {

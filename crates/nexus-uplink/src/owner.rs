@@ -50,10 +50,10 @@ impl KnownCommander {
 /// from them that never comes back with one (renamed in game since, or reset under a new name) stays FID-less beside the
 /// FID'd commander it may well be. So once any commander has a FID, the FID-less names are left out: they never count
 /// towards "two commanders" and are never picked as the owner. Every commander playing since then has a FID, and only
-/// a live player's events are ever sent. Journals that hold no FID at all keep their names.
+/// a live player's events are ever sent. Journals that hold no FID at all keep their names. The commander switcher
+/// counts by the same rule ([`nexus_journal::fid_first`]).
 pub(crate) fn candidates(known: &[KnownCommander]) -> Vec<&KnownCommander> {
-    let fidded: Vec<&KnownCommander> = known.iter().filter(|k| !k.fid.is_empty()).collect();
-    if fidded.is_empty() { known.iter().collect() } else { fidded }
+    nexus_journal::fid_first(known, |k| &k.fid)
 }
 
 /// Commander names compare as the game does: trimmed, case ignored.

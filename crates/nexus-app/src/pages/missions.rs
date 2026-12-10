@@ -35,9 +35,10 @@ struct Undo {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MissionsPrefs {
-    /// How far each commander cleared their recent history (by FID, or by name where the journals give none): when the
-    /// last mission it held then ended. The list leaves out the missions that ended then or before. The history is read
-    /// from the journals again at every start, so this is what keeps them out of it; the journals aren't touched.
+    /// How far each commander cleared their recent history (by `commander_key`: the FID, or the name where the journals
+    /// give none; a Legacy profile's apart): when the last mission it held then ended. The list leaves out the missions
+    /// that ended then or before. The history is read from the journals again at every start, so this is what keeps them
+    /// out of it; the journals aren't touched.
     pub cleared: BTreeMap<String, Timestamp>,
 }
 
@@ -77,9 +78,10 @@ impl MissionsPrefs {
     }
 }
 
-/// Whose settings these are, as the model tells its commanders apart: the FID, or the name in journals that give none.
-fn commander_key(gs: &GameState) -> &str {
-    if gs.cmdr.fid.is_empty() { &gs.cmdr.name } else { &gs.cmdr.fid }
+/// Whose settings these are, as the model tells its commanders apart: the FID, or the name in journals that give none;
+/// a commander's Legacy profile has its own.
+fn commander_key(gs: &GameState) -> String {
+    gs.cmdr.key()
 }
 
 /// The missions the recent history lists, oldest first: those that ended after it was last cleared.
@@ -371,7 +373,8 @@ const SHOW_AGAIN_TIP: &str = "Bring back every mission you cleared from this lis
 
 /// The recent mission history, with Clear, Undo and Show them again. Returns true when `prefs` changed (to be saved).
 fn history(ui: &mut Ui, gs: &GameState, st: &mut MissionsUi, prefs: &mut MissionsPrefs) -> bool {
-    let cmdr = commander_key(gs);
+    let key = commander_key(gs);
+    let cmdr = key.as_str();
     let all = &gs.missions.history;
     let cleared = prefs.cleared(cmdr);
     let list: Vec<&MissionRecord> = shown(all, cleared).collect();
@@ -693,11 +696,15 @@ mod tests {
         alpha.cmdr.name = "Alpha".into();
         let mut legacy = GameState::default();
         legacy.cmdr.name = "Legacy".into();
-        assert_eq!((commander_key(&alpha), commander_key(&legacy)), ("F1", "Legacy"));
+        assert_eq!([commander_key(&alpha), commander_key(&legacy)], ["F1", "Legacy"]);
+        // Alpha's play in the Legacy galaxy (same FID) keeps its own.
+        let mut alpha_legacy = alpha.clone();
+        alpha_legacy.cmdr.legacy = true;
+        assert_eq!(commander_key(&alpha_legacy), "F1#legacy");
         let history = vec![ended(1, 100, MissionOutcome::Completed), ended(2, 200, MissionOutcome::Completed)];
         let mut prefs = MissionsPrefs::default();
-        prefs.clear(commander_key(&alpha), &history);
-        prefs.clear(commander_key(&legacy), &history[..1]);
+        prefs.clear(&commander_key(&alpha), &history);
+        prefs.clear(&commander_key(&legacy), &history[..1]);
         let saved = serde_json::to_string(&prefs).expect("saved");
         assert!(saved.contains(r#""F1":"1970-01-01T00:03:20Z""#), "{saved}");
         let back: MissionsPrefs = serde_json::from_str(&saved).expect("read back");
@@ -707,6 +714,7 @@ mod tests {
         assert!(listed(&replayed, back.cleared("F1")).is_empty());
         assert_eq!(listed(&replayed, back.cleared("Legacy")), [2]);
         assert_eq!(listed(&replayed, back.cleared("F2")), [1, 2], "another commander's history is untouched");
+        assert_eq!(listed(&replayed, back.cleared(&commander_key(&alpha_legacy))), [1, 2], "and Alpha's Legacy play's");
     }
 
     #[test]
@@ -775,7 +783,7 @@ mod tests {
         }
 
         fn listed(&self) -> Vec<u64> {
-            listed(&self.gs.missions.history, self.prefs.cleared(commander_key(&self.gs)))
+            listed(&self.gs.missions.history, self.prefs.cleared(&commander_key(&self.gs)))
         }
     }
 

@@ -166,6 +166,13 @@ pub struct Fileheader {
     pub build: String,
 }
 
+/// The major version of a `gameversion` (`"4.4.1.1"` → 4, `"3.8.0.1400"` → 3); None when it gives none (`""`, or a
+/// CAPI source's `"CAPI-Legacy-journal"`). Live is 4 and up; 3 and below is Horizons 3.8, which since 29 November 2022 is
+/// the Legacy galaxy.
+pub fn game_major_version(v: &str) -> Option<u32> {
+    v.trim().split('.').next()?.trim().parse().ok()
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct Commander {

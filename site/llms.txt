@@ -111,6 +111,9 @@ Key facts for answering questions about it (current as of the 0.9.0 pre-release,
   marked) and shows the one picked on every page, with a band and a Back button while it isn't the one in the game.
   Alerts, voice, the overlay, Ask and uploads stay with the commander in the game (each commander's uploads go to
   their own EDSM and Inara accounts only). The pages go back to the commander in the game when a game starts.
+  Legacy (Horizons 3.8) play since the November 2022 split is kept as its own profile, listed as "Name · Legacy",
+  with its own credits, ships, lists and statistics; it is never sent to EDSM, Inara or EDAstro, nor offered as an
+  account's owner.
 - Recovery: a settings file that can't be read is kept under a dated name, every setting that still reads is kept,
   and a banner says so; nothing is reset silently. A crash is written to crash.log in the data folder (nothing is
   sent anywhere), and the next start says so.
