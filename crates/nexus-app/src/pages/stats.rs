@@ -786,9 +786,10 @@ fn why_empty(gs: &GameState, w: Window) -> Option<String> {
         None => Some("Elite Nexus hasn't read a journal of yours yet.".into()),
         Some(f) if f >= w.end => Some("Your journals start after it.".into()),
         _ if played => None,
-        Some(f) if f > w.start => Some(format!("Your journals start on {}: earlier days aren't covered.", f.to_local_string(ONE_DATE))),
+        // Each one line in an empty state (`widgets::empty` wraps at 380 pt), so the date never sits on a line alone.
+        Some(f) if f > w.start => Some(format!("Your journals only go back to {}.", f.to_local_string(ONE_DATE))),
         _ => Some(match h.play.iter().rev().find(|p| p.start < w.start) {
-            Some(p) => format!("You didn't play in it: your last session before it was on {}.", p.start.to_local_string(ONE_DATE)),
+            Some(p) => format!("You last played on {}.", p.start.to_local_string(ONE_DATE)),
             None => "You didn't play in it.".into(),
         }),
     }
