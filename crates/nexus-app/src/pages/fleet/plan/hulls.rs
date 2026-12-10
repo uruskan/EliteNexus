@@ -100,13 +100,13 @@ pub fn table(ui: &mut Ui) -> Option<&'static Hull> {
                         widgets::td_num(ui, format!("{:.0} / {:.0}", h.speed, h.boost)).on_hover_text("Top speed and boost the hull is rated for, m/s");
                     });
                     row.col(|ui| {
-                        widgets::td_num(ui, format!("{:.0}", h.base_shield));
+                        widgets::td_num(ui, widgets::grouped(h.base_shield, 0));
                     });
                     row.col(|ui| {
-                        widgets::td_num(ui, format!("{:.0}", h.base_armour));
+                        widgets::td_num(ui, widgets::grouped(h.base_armour, 0));
                     });
                     row.col(|ui| {
-                        widgets::td_num(ui, format!("{:.0}\u{a0}t", h.hull_mass));
+                        widgets::td_num(ui, format!("{}\u{a0}t", widgets::grouped(h.hull_mass, 0)));
                     });
                     row.col(|ui| {
                         widgets::td_num(ui, capacity(h, &weapons).0.to_string()).on_hover_text(hardpoints(h));

@@ -92,7 +92,8 @@ pub fn group_digits(v: i64) -> String {
     if neg { format!("-{out}") } else { out }
 }
 
-/// Compact credits: 3.89 B, 12.3 M, 450 k.
+/// Compact credits: 3.89 B, 12.3 M, 450 k; under 10,000 every digit, grouped as an exact amount reads ("6,600", not
+/// "6600").
 pub fn compact_credits(v: i64) -> String {
     let a = v.unsigned_abs() as f64;
     let sign = if v < 0 { "-" } else { "" };
@@ -103,7 +104,7 @@ pub fn compact_credits(v: i64) -> String {
     } else if a >= 1e4 {
         format!("{sign}{:.0} k", a / 1e3)
     } else {
-        format!("{sign}{a:.0}")
+        group_digits(v)
     }
 }
 
@@ -119,6 +120,11 @@ mod tests {
         assert_eq!(group_digits(3_889_591_046), "3,889,591,046");
         assert_eq!(group_digits(-1200), "-1,200");
         assert_eq!(compact_credits(3_889_591_046), "3.89 B");
+        // Audit 2026-12-10: "6600 Cr" for a module, "1535 Cr" of ammunition.
+        assert_eq!(compact_credits(6_600), "6,600");
+        assert_eq!(compact_credits(-1_535), "-1,535");
+        assert_eq!(compact_credits(999), "999");
+        assert_eq!(compact_credits(12_345), "12 k");
     }
 
     #[test]

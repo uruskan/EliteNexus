@@ -798,7 +798,7 @@ fn instruments(hull: &Hull, f: &Figures, against: Option<&Figures>, preview: Opt
         shields.text = Some("None".into());
         shields.unit.clear();
     }
-    let armour = tile(3, "Armour", v.armour, 0, "", change(&|x| x.armour, 0, true), format!("hull {:.0} · hardness {:.0}", hull.base_armour, v.hardness));
+    let armour = tile(3, "Armour", v.armour, 0, "", change(&|x| x.armour, 0, true), format!("hull {} · hardness {:.0}", widgets::grouped(hull.base_armour, 0), v.hardness));
     let plant = v.power_generated.max(0.01);
     let share = v.power_deployed / plant;
     let over = v.power_deployed > v.power_generated + 1e-9;
@@ -822,7 +822,7 @@ fn instruments(hull: &Hull, f: &Figures, against: Option<&Figures>, preview: Opt
         Some(p) => credits_change(p.total_cost(), f.total_cost()),
         None => against.and_then(|b| credits_change(f.total_cost(), b.total_cost())),
     };
-    let cost = tile(5, "Cost", total / scale, decimals, unit, cost_change, format!("mass {:.1} t · rebuy {}", v.unladen_mass, short_credits(v.rebuy() as i64)));
+    let cost = tile(5, "Cost", total / scale, decimals, unit, cost_change, format!("mass {} t · rebuy {}", widgets::grouped(v.unladen_mass, 1), short_credits(v.rebuy() as i64)));
     vec![range, speed, shields, armour, power, cost]
 }
 
@@ -1173,10 +1173,11 @@ fn top_row(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &Hull, plan: &Pla
         (None, true) => capitalise(&format!("changes to {}", st.source.trim_start_matches("your "))),
         (None, false) => capitalise(&st.source),
     };
+    // Each part a fact of its own, as Fleet › Ships' line under a ship's name has them ("Small pad"), not a sentence.
     let pad = match hull.pad {
-        'S' => "small pad",
-        'M' => "medium pad",
-        _ => "large pad",
+        'S' => "Small pad",
+        'M' => "Medium pad",
+        _ => "Large pad",
     };
     let sub = format!("{} · {pad}", hull.manufacturer);
     let new = new_count(Some(&st.reference(hull)), plan);
@@ -1562,10 +1563,9 @@ fn figure_line(live: &Live) -> String {
     let m = live.m;
     let g = |k: &str| live.get(k);
     let main = match m.grp.as_str() {
-        "fsd" => format!("optimal mass {:.0}\u{a0}t, {:.1}\u{a0}t of fuel a jump", g("optmass"), g("maxfuel")),
+        "fsd" => format!("optimal mass {}\u{a0}t, {:.1}\u{a0}t of fuel a jump", widgets::grouped(g("optmass"), 0), g("maxfuel")),
         "pp" => format!("{:.1}\u{a0}MW", g("pgen")),
-        "t" => format!("optimal mass {:.0}\u{a0}t", g("optmass")),
-        "sg" | "bsg" | "psg" => format!("optimal mass {:.0}\u{a0}t", g("optmass")),
+        "t" | "sg" | "bsg" | "psg" => format!("optimal mass {}\u{a0}t", widgets::grouped(g("optmass"), 0)),
         "pd" => format!("weapons {:.0}\u{a0}MJ, {:.1}\u{a0}MW", g("wepcap"), g("weprate")),
         "ft" => format!("{:.0}\u{a0}t of fuel", g("fuel")),
         "sb" => format!("+{:.1}\u{a0}% shields", g("shieldboost") * 100.0),

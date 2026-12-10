@@ -227,7 +227,7 @@ fn compared(now: f64, before: f64, period: &str) -> Option<(String, Option<bool>
     }
     let pct = (now - before) / before.abs() * 100.0;
     let text = if pct.abs() >= 1_000.0 {
-        format!("{:.0} times the {period} before", now / before)
+        format!("{} times the {period} before", widgets::grouped(now / before, 0))
     } else {
         format!("{}{:.0}% on the {period} before", if pct >= 0.0 { "+" } else { "\u{2212}" }, pct.abs())
     };
@@ -1222,7 +1222,7 @@ fn by_day(ui: &mut Ui, gs: &GameState, p: &Period) {
                 }
                 let row = |i: usize| {
                     let (day, d) = list[i];
-                    vec![LocalDays::label(*day, "%d %b %Y"), group_digits(i64::from(d.jumps)), format!("{:.0}", d.ly), earned(d.earned), career::duration(d.play_secs)]
+                    vec![LocalDays::label(*day, "%d %b %Y"), group_digits(i64::from(d.jumps)), group_digits(d.ly.round() as i64), earned(d.earned), career::duration(d.play_secs)]
                 };
                 charts::table(ui, "stats-by-day", &["Day", "Jumps", "Light years", "Earned", "Time"], list.len(), &row, 236.0);
                 return;
@@ -1239,7 +1239,7 @@ fn by_day(ui: &mut Ui, gs: &GameState, p: &Period) {
             let label = |i: usize| LocalDays::label(first + i as i64, "%d %b");
             let mark = |i: usize| match metric {
                 0 => group_digits(values[i].round() as i64),
-                1 => format!("{:.0} ly", values[i]),
+                1 => format!("{} ly", group_digits(values[i].round() as i64)),
                 2 => short_credits(values[i].round() as i64),
                 _ => format!("{:.1} h", values[i]),
             };
@@ -1250,7 +1250,7 @@ fn by_day(ui: &mut Ui, gs: &GameState, p: &Period) {
                     Some(d) => {
                         let all = [
                             Some(plural(d.jumps as usize, "jump", "jumps")),
-                            (d.ly > 0.0).then(|| format!("{:.0} ly", d.ly)),
+                            (d.ly > 0.0).then(|| format!("{} ly", group_digits(d.ly.round() as i64))),
                             (d.earned != 0).then(|| format!("{} earned", earned(d.earned))),
                             (d.play_secs > 0).then(|| format!("{} in the game", career::duration(d.play_secs))),
                         ];
@@ -1264,7 +1264,7 @@ fn by_day(ui: &mut Ui, gs: &GameState, p: &Period) {
             let axis = |v: f64| match metric {
                 2 => compact_credits(v.round() as i64),
                 3 => format!("{} h", (v * 10.0).round() / 10.0),
-                _ => format!("{}", v.round() as i64),
+                _ => group_digits(v.round() as i64),
             };
             let y = charts::Y { log: false, unit: if metric == 3 { 0.1 } else { 1.0 }, reach: None, label: &axis };
             let name = format!("{} by day", METRICS[usize::from(metric)].1);
@@ -1913,7 +1913,7 @@ mod tests {
         // A climb over powers of ten is labelled at 1, 2 and 5 times one, else at powers of ten.
         assert_eq!(labels((1.5e6, 9e6), true), ["1.0 M", "2.0 M", "5.0 M", "10.0 M"]);
         assert_eq!(labels((1e6, 3e7), true), ["1.0 M", "10.0 M", "100.0 M"]);
-        assert_eq!(labels((1e3, 1e9), true), ["1000", "100 k", "10.0 M", "1.00 B"]);
+        assert_eq!(labels((1e3, 1e9), true), ["1,000", "100 k", "10.0 M", "1.00 B"]);
         // From 100 Cr to a trillion, flat or climbing up to ten thousandfold: two labels at least, all different.
         let mut v = 100.0;
         while v < 1e12 {

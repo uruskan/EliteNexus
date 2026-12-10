@@ -156,7 +156,7 @@ fn diff(now: f64, was: Option<f64>, decimals: usize, more_is_better: bool, unit:
     if !d.is_finite() || d.abs() < 0.5 * 10f64.powi(-(decimals as i32)) {
         return None;
     }
-    Some((format!("{}{d:.prec$}{unit}", if d > 0.0 { "+" } else { "" }, prec = decimals), (d > 0.0) == more_is_better))
+    Some((format!("{}{}{unit}", if d > 0.0 { "+" } else { "" }, widgets::grouped(d, decimals)), (d > 0.0) == more_is_better))
 }
 
 /// The main figures as tiles: how each changed against `before` (what the plan is measured against; `compared` says
@@ -173,7 +173,7 @@ pub fn overview(ui: &mut Ui, hull: &Hull, plan: &Plan, f: &Figures, before: Opti
             Some(why) => tile(ui, "Jump range", "No figures", true, None, compared, &[why]),
             None => tile(ui, "Jump range", &format!("{:.2} ly", f.max_range), false, diff(f.max_range, before.map(|b| b.max_range), 2, true, " ly"), compared, &[
                 format!("Full tank {:.2} ly · laden {:.2} ly", f.full_tank_range, f.laden_range),
-                format!("{:.0} ly on one tank", f.total_range),
+                format!("{} ly on one tank", widgets::grouped(f.total_range, 0)),
                 game.map(|g| says(g.range, " ly", 2)).unwrap_or_default(),
             ]),
         });
@@ -185,9 +185,9 @@ pub fn overview(ui: &mut Ui, hull: &Hull, plan: &Plan, f: &Figures, before: Opti
             }
         });
         c.add(|ui| match f.shield {
-            Some(s) => tile(ui, "Shields", &format!("{:.0} MJ", s.strength), false, diff(s.strength, before.and_then(|b| b.shield).map(|b| b.strength), 0, true, " MJ"), compared, &[
+            Some(s) => tile(ui, "Shields", &format!("{} MJ", widgets::grouped(s.strength, 0)), false, diff(s.strength, before.and_then(|b| b.shield).map(|b| b.strength), 0, true, " MJ"), compared, &[
                 res_line(&s.res, false),
-                if s.cells > 0.0 { format!("Shield cells add {:.0} MJ", s.cells) } else { String::new() },
+                if s.cells > 0.0 { format!("Shield cells add {} MJ", widgets::grouped(s.cells, 0)) } else { String::new() },
             ]),
             None => tile(ui, "Shields", "None", true, None, compared, &["No shield generator fitted, or it's switched off".into()]),
         });
@@ -199,9 +199,9 @@ pub fn overview(ui: &mut Ui, hull: &Hull, plan: &Plan, f: &Figures, before: Opti
         });
         c.add(|ui| power_tile(ui, f));
         c.add(|ui| {
-            tile(ui, "Mass, unladen", &format!("{:.1} t", f.unladen_mass), false, diff(f.unladen_mass, before.map(|b| b.unladen_mass), 1, false, " t"), compared, &[
-                format!("Laden {:.1} t", f.unladen_mass + f.fuel + f.cargo),
-                format!("Cargo {:.0} t · fuel {:.0} t{}", f.cargo, f.fuel, if f.passengers > 0.0 { format!(" · {:.0} passengers", f.passengers) } else { String::new() }),
+            tile(ui, "Mass, unladen", &format!("{} t", widgets::grouped(f.unladen_mass, 1)), false, diff(f.unladen_mass, before.map(|b| b.unladen_mass), 1, false, " t"), compared, &[
+                format!("Laden {} t", widgets::grouped(f.unladen_mass + f.fuel + f.cargo, 1)),
+                format!("Cargo {} t · fuel {:.0} t{}", widgets::grouped(f.cargo, 0), f.fuel, if f.passengers > 0.0 { format!(" · {:.0} passengers", f.passengers) } else { String::new() }),
                 game.map(|g| says(g.mass, " t", 1)).unwrap_or_default(),
             ]);
         });
@@ -337,7 +337,7 @@ pub fn defence(ui: &mut Ui, f: &Figures) {
 
 fn shields_card(ui: &mut Ui, f: &Figures, s: &Shield) {
     card(ui, "Shields", |ui| {
-        let (strength, regen, broken) = (format!("{:.0} MJ", s.strength), format!("{:.1} MJ/s", s.regen), format!("{:.1} MJ/s", s.broken_regen));
+        let (strength, regen, broken) = (format!("{} MJ", widgets::grouped(s.strength, 0)), format!("{:.1} MJ/s", s.regen), format!("{:.1} MJ/s", s.broken_regen));
         widgets::figure_row(ui, &[Figure::new(&strength, "Strength"), Figure::new(&regen, "Regenerates"), Figure::new(&broken, "While broken")]);
         let mut parts = vec![format!("generator {} MJ", widgets::grouped(s.generator, 0))];
         if s.boosters > 0.0 {
@@ -347,7 +347,7 @@ fn shields_card(ui: &mut Ui, f: &Figures, s: &Shield) {
             parts.push(format!("Guardian reinforcement {} MJ", widgets::grouped(s.addition, 0)));
         }
         if s.cells > 0.0 {
-            parts.push(format!("and {:.0} MJ of shield cells", s.cells));
+            parts.push(format!("and {} MJ of shield cells", widgets::grouped(s.cells, 0)));
         }
         note(ui, role::SECONDARY, &capitalise(&parts.join(" · ")));
         widgets::block_gap(ui);
@@ -386,7 +386,7 @@ fn armour_card(ui: &mut Ui, f: &Figures) {
         widgets::block_gap(ui);
         note(ui, role::BODY, &format!("Hardness {:.0}: weapons that pierce less do less to the hull", f.hardness));
         if f.module_protection > 0.0 {
-            note(ui, role::BODY, &format!("Module reinforcements take {:.0} % of the damage to modules, {:.0} in all", f.module_protection * 100.0, f.module_armour));
+            note(ui, role::BODY, &format!("Module reinforcements take {:.0} % of the damage to modules, {} in all", f.module_protection * 100.0, widgets::grouped(f.module_armour, 0)));
         }
     });
 }
@@ -416,7 +416,7 @@ fn damage_table(ui: &mut Ui, id: &str, rows: &[(&str, f64, f64)], what: &str) {
                         widgets::td_num(ui, RichText::new(format!("{:.1} %", res * 100.0)).color(if *res < 0.0 { pal::BAD_TEXT } else { pal::TEXT }));
                     });
                     row.col(|ui| {
-                        widgets::td_num(ui, if total.is_finite() { format!("{total:.0}") } else { "all of it".into() });
+                        widgets::td_num(ui, if total.is_finite() { widgets::grouped(*total, 0) } else { "all of it".into() });
                     });
                 });
             });
@@ -514,7 +514,7 @@ pub fn weapons(ui: &mut Ui, f: &Figures, target: &mut String, chosen: Option<(&s
                             format!("Full damage to {} m", widgets::grouped(w.range, 0))
                         };
                         row.col(|ui| {
-                            let under = if narrow && w.range > 0.0 { format!("{} · {:.0}\u{a0}m", w.dist.describe(), w.range) } else { w.dist.describe() };
+                            let under = if narrow && w.range > 0.0 { format!("{} · {}\u{a0}m", w.dist.describe(), widgets::grouped(w.range, 0)) } else { w.dist.describe() };
                             ui.vertical(|ui| {
                                 ui.spacing_mut().item_spacing.y = 1.0;
                                 ui.add(Label::new(outfitting::display_name(&w.item)).truncate());
@@ -548,7 +548,7 @@ pub fn weapons(ui: &mut Ui, f: &Figures, target: &mut String, chosen: Option<(&s
                         row.col(|ui| {
                             // Clip and reserve over how long they last firing and the reload; the whole of it on hover.
                             let reload = if w.reload > 0.0 { format!(" · {}\u{a0}reload", seconds(w.reload)) } else { String::new() };
-                            let whole = format!("Clip {:.0}, reserve {:.0}{}{}", w.clip, w.ammo, w.time_to_empty.map(|t| format!(": {} of firing", widgets::duration(t.round() as i64))).unwrap_or_default(), if w.reload > 0.0 { format!(", reloading in {}", seconds(w.reload)) } else { String::new() });
+                            let whole = format!("Clip {}, reserve {}{}{}", widgets::grouped(w.clip, 0), widgets::grouped(w.ammo, 0), w.time_to_empty.map(|t| format!(": {} of firing", widgets::duration(t.round() as i64))).unwrap_or_default(), if w.reload > 0.0 { format!(", reloading in {}", seconds(w.reload)) } else { String::new() });
                             let r = match w.time_to_empty {
                                 Some(t) => two(ui, format!("{} + {}", widgets::grouped(w.clip, 0), widgets::grouped(w.ammo, 0)), format!("{}{reload}", widgets::duration(t.round() as i64))),
                                 None if w.clip > 0.0 => two(ui, "Unlimited".into(), format!("clip {:.0}{reload}", w.clip)),
@@ -597,12 +597,12 @@ fn against_card(ui: &mut Ui, f: &Figures, text: &mut String, chosen: Option<(&st
         ui.label(role::PANEL_TITLE.text(label));
         let shields = match (t.shield, a.shield_secs) {
             (None, _) => "None".to_string(),
-            (Some(s), Some(secs)) => format!("{:.0} MJ, broken in {}", s.strength, span(secs)),
-            (Some(s), None) => format!("{:.0} MJ, nothing gets through", s.strength),
+            (Some(s), Some(secs)) => format!("{} MJ, broken in {}", widgets::grouped(s.strength, 0), span(secs)),
+            (Some(s), None) => format!("{} MJ, nothing gets through", widgets::grouped(s.strength, 0)),
         };
         let hull = match a.hull_secs {
-            Some(secs) => format!("{:.0}, then destroyed in {}", t.armour, span(secs)),
-            None => format!("{:.0}, nothing gets through", t.armour),
+            Some(secs) => format!("{}, then destroyed in {}", widgets::grouped(t.armour, 0), span(secs)),
+            None => format!("{}, nothing gets through", widgets::grouped(t.armour, 0)),
         };
         let total = match (t.shield.is_some(), a.shield_secs, a.hull_secs) {
             (false, _, Some(h)) => Some(h),
@@ -803,13 +803,13 @@ pub fn travel(ui: &mut Ui, f: &Figures) {
                 let range = format!("{:.2} ly", f.range_carrying);
                 widgets::figure_row(ui, &[Figure::new(&range, "With what's carried")]);
                 ui.spacing_mut().item_spacing.y = space::S4;
-                note(ui, role::SECONDARY, &format!("With {:.0} t of cargo and {:.1} t of fuel", f.setup.cargo.min(f.cargo), f.setup.fuel.unwrap_or(f.fuel).min(f.fuel)));
+                note(ui, role::SECONDARY, &format!("With {} t of cargo and {:.1} t of fuel", widgets::grouped(f.setup.cargo.min(f.cargo), 0), f.setup.fuel.unwrap_or(f.fuel).min(f.fuel)));
                 widgets::block_gap(ui);
                 facts(ui, &[
                     ("The game's maximum", format!("{:.2} ly", f.max_range)),
                     ("Full tank, empty hold", format!("{:.2} ly", f.full_tank_range)),
                     ("Full tank, full hold", format!("{:.2} ly", f.laden_range)),
-                    ("On one tank", format!("{:.0} ly", f.total_range)),
+                    ("On one tank", format!("{} ly", widgets::grouped(f.total_range, 0))),
                     ("Fuel a jump, at most", format!("{:.2} t", f.max_fuel_per_jump)),
                 ]);
                 // One jump boosted: a neutron star's or white dwarf's cone supercharges the drive, FSD injection
@@ -890,15 +890,15 @@ pub fn travel(ui: &mut Ui, f: &Figures) {
         });
         c.add(|ui| {
             card(ui, "Mass and hold", |ui| {
-                let mass = format!("{:.1} t", f.unladen_mass);
+                let mass = format!("{} t", widgets::grouped(f.unladen_mass, 1));
                 widgets::figure_row(ui, &[Figure::new(&mass, "Unladen")]);
                 ui.spacing_mut().item_spacing.y = space::S4;
                 note(ui, role::SECONDARY, "Hull and modules, no fuel or cargo");
                 widgets::block_gap(ui);
                 facts(ui, &[
-                    ("The hull alone", format!("{:.1} t", f.hull_mass)),
-                    ("Laden, full tank and hold", format!("{:.1} t", f.unladen_mass + f.fuel + f.cargo)),
-                    ("Cargo", format!("{:.0} t", f.cargo)),
+                    ("The hull alone", format!("{} t", widgets::grouped(f.hull_mass, 1))),
+                    ("Laden, full tank and hold", format!("{} t", widgets::grouped(f.unladen_mass + f.fuel + f.cargo, 1))),
+                    ("Cargo", format!("{} t", widgets::grouped(f.cargo, 0))),
                     ("Fuel", format!("{:.0} t", f.fuel)),
                     ("Passengers", format!("{:.0}", f.passengers)),
                     ("Crew seats", format!("{}", f.crew)),
