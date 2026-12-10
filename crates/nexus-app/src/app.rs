@@ -1268,7 +1268,7 @@ impl NexusApp {
         let route = if page == Page::GalaxyMap { pages::navigation::active_route(gs, self.nav.planned.as_ref()) } else { Vec::new() };
         let mut body = |ui: &mut Ui| match page {
             Page::Dashboard => dashboard_goto = pages::dashboard::show(ui, gs, &self.settings.colonisation.hidden, high_value),
-            Page::Exploration => follow = pages::exploration::show(ui, gs, &mut self.explo, high_value, &self.spansh, self.rt.handle()),
+            Page::Exploration => follow = pages::exploration::show(ui, gs, &mut self.explo, high_value, &self.spansh, self.rt.handle(), self.market.db.as_ref()),
             Page::Exobiology => match pages::exobio::show(ui, gs, &mut self.exo, &self.spansh, self.rt.handle(), self.market.db.as_ref()) {
                 Some(pages::exobio::ExoAction::PlotTo(s)) => map_action = Some(pages::galaxy_map::MapAction::PlotTo(s)),
                 Some(pages::exobio::ExoAction::Follow(r)) => follow = Some(r),
@@ -1487,12 +1487,12 @@ impl NexusApp {
                 self.nav.tab = pages::navigation::Tab::Routes;
             }
             Some(pages::community_goals::CgAction::Pin(pin)) => {
-                let before = self.market_ui.prefs.pins.len();
-                self.market_ui.prefs.toggle_pin(pin);
-                // Neither pinned nor unpinned: the pins are full (Market's own pin buttons say so in their tooltip).
-                if self.market_ui.prefs.pins.len() == before {
-                    widgets::toast_refused(ui.ctx(), format!("No room for another pin: {before} pins at most. Unpin one on the Market page first."));
+                // Not pinned and no room for another: the click changes nothing (Market's own pin buttons say so in their
+                // tooltip).
+                if self.market_ui.prefs.no_room_for(&pin) {
+                    widgets::toast_refused(ui.ctx(), format!("No room for another pin: {} pins at most. Unpin one on the Market page first.", pages::market::MAX_PINS));
                 }
+                self.market_ui.prefs.toggle_pin(pin);
                 self.settings.market.clone_from(&self.market_ui.prefs);
                 self.settings_dirty = Some(Instant::now());
             }
@@ -2439,6 +2439,8 @@ impl eframe::App for NexusApp {
     fn on_exit(&mut self) {
         // Close open batches; whatever the rate limits hold back stays queued on disk.
         self.sync.flush();
+        // The galaxy database's last commit and WAL checkpoint, on a thread of its own (main.rs gives it up to a second).
+        self.market.settle_at_exit();
         // A normal exit: the next start has nothing to report.
         if self.shot.is_none() {
             crate::notices::clean_exit(&self.data_dir);

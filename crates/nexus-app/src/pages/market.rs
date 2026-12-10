@@ -252,7 +252,7 @@ impl MarketPrefs {
 const RECENT: usize = 8;
 
 /// Pins kept at most (the run planner tries every stop order up to eight stations).
-const MAX_PINS: usize = 24;
+pub(crate) const MAX_PINS: usize = 24;
 
 /// Markets open side by side on the Station tab, at most.
 const MAX_TILES: usize = 8;
@@ -362,6 +362,11 @@ impl MarketPrefs {
     /// No room for another pin ([`MAX_PINS`]): [`toggle_pin`](Self::toggle_pin) would only unpin.
     fn pins_full(&self) -> bool {
         self.pins.len() >= MAX_PINS
+    }
+
+    /// [`toggle_pin`](Self::toggle_pin) would refuse `pin`: it isn't pinned, and there's no room for another.
+    pub(crate) fn no_room_for(&self, pin: &Pin) -> bool {
+        self.pins_full() && !self.is_pinned(pin.market_id, &pin.symbol, pin.sell_here)
     }
 }
 
@@ -6829,7 +6834,10 @@ fn database_tab(ui: &mut Ui, svc: &mut MarketService, st: &mut MarketUi, rt: &to
                     sources_explain(ui);
                 }
                 None => {
-                    empty(ui, icon::DATABASE, "No statistics yet", "They're counted a moment after the database opens.");
+                    match svc.db_stats_error() {
+                        Some(why) => empty(ui, icon::DATABASE, "No statistics", &format!("Counting them {why}. It's tried again every {} seconds.", crate::market::STATS_EVERY.as_secs())),
+                        None => empty(ui, icon::DATABASE, "No statistics yet", "They're counted a moment after the database opens."),
+                    }
                     sources_explain(ui);
                 }
             });
@@ -8214,6 +8222,25 @@ mod tests {
         assert!(pins_full_tip().contains("24 pins at most"), "{}", pins_full_tip());
         p.toggle_pin(Pin { market_id: 100, symbol: "silver".into(), ..Default::default() });
         assert!(!p.pins_full(), "unpinning makes room");
+    }
+
+    /// Community goals' pin says "no room" only when its click changed nothing: it inferred that from the count staying
+    /// the same, and the check is now the one toggling makes.
+    #[test]
+    fn no_room_only_for_a_pin_that_would_be_added() {
+        let mut p = MarketPrefs::default();
+        let pin = |id: u64| Pin { market_id: id, symbol: "gold".into(), sell_here: false, ..Default::default() };
+        for id in 0..MAX_PINS as u64 - 1 {
+            p.toggle_pin(pin(id));
+        }
+        assert!(!p.no_room_for(&pin(500)), "room for the last one");
+        p.toggle_pin(pin(500));
+        assert_eq!(p.pins.len(), MAX_PINS, "pinned, and now full");
+        assert!(p.no_room_for(&pin(600)), "another one has no room");
+        assert!(!p.no_room_for(&pin(500)), "unpinning one that's pinned works when full");
+        assert!(p.no_room_for(&Pin { sell_here: true, ..pin(500) }), "the other side of the same market is another pin");
+        p.toggle_pin(pin(600));
+        assert_eq!(p.pins.len(), MAX_PINS, "refused: nothing changed");
     }
 
     /// Trade routes' cargo space follows the ship's hold until the commander sets one; older settings have none.

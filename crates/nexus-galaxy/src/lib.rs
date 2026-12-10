@@ -294,6 +294,19 @@ impl GalaxyDb {
         rx.recv().map_err(|_| GalaxyError::WriterGone)
     }
 
+    /// Commits everything queued before this call and folds the WAL into the database file, waiting at most `within`:
+    /// true once both are done. For a process about to end, whose threads keep their handles to the last, so the writer
+    /// never closes by itself (the last handle's drop commits and checkpoints, but waits for the writer without a bound).
+    /// Never waits longer than `within`, whatever holds the writer up (an import's batch, the price index build, a search
+    /// the checkpoint has to wait for); the handle stays usable, and SQLite recovers what's unfinished at the next open.
+    pub fn settle(&self, within: Duration) -> bool {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        if self.send(WriterMsg::Checkpoint(tx)).is_err() {
+            return false;
+        }
+        rx.recv_timeout(within).unwrap_or(false)
+    }
+
     /// Items waiting for the writer thread.
     pub fn pending(&self) -> usize {
         self.inner.tx.as_ref().map_or(0, Sender::len)

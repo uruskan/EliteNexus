@@ -55,6 +55,8 @@ pub fn reveal(dir: &std::path::Path) {
 #[derive(Default)]
 pub struct Picker {
     job: Option<Job<Option<PathBuf>>>,
+    /// The last picker ended without an answer: its thread panicked (crash.log has why).
+    lost: bool,
 }
 
 impl Picker {
@@ -63,6 +65,7 @@ impl Picker {
         if self.job.is_some() {
             return;
         }
+        self.lost = false;
         let title = title.to_owned();
         self.job = Some(Job::spawn(ctx, move || {
             let dialog = rfd::FileDialog::new().set_title(title);
@@ -80,11 +83,21 @@ impl Picker {
     }
 
     /// The folder picked, in the frame the picker closes with one. A picker whose thread panicked counts as closed with
-    /// none, so its button works again.
+    /// none, so its button works again, and [`Self::lost_note`] says so.
     pub fn poll(&mut self) -> Option<PathBuf> {
-        let picked = self.job.as_mut()?.poll_or(|| None)?;
+        let mut lost = false;
+        let picked = self.job.as_mut()?.poll_or(|| {
+            lost = true;
+            None
+        })?;
         self.job = None;
+        self.lost = lost;
         picked
+    }
+
+    /// What to say under the button when the last picker ended without an answer, until it's opened again.
+    pub fn lost_note(&self) -> Option<&'static str> {
+        self.lost.then_some("The folder picker stopped unexpectedly (crash.log in the data folder says why): type or paste the folder instead.")
     }
 }
 
@@ -120,6 +133,8 @@ impl FolderField {
                 ui.spinner();
                 ui.label(crate::theme::role::SECONDARY.text("Pick the folder in the window that opened…"));
             });
+        } else if let Some(note) = self.picker.lost_note() {
+            ui.add(egui::Label::new(crate::theme::role::SECONDARY.with_color(pal::WARN).text(note)).wrap());
         }
         entered
     }
@@ -191,6 +206,9 @@ pub fn choose_game_folder(ui: &mut Ui, picker: &mut Picker, game_dir: &mut Optio
         set_game_dir(game_dir, Some(dir));
         changed = true;
     }
+    if let Some(note) = picker.lost_note() {
+        ui.add(egui::Label::new(RichText::new(note).color(pal::WARN)).wrap());
+    }
     widgets::footnote(ui, GAME_FOLDER_HINT);
     changed
 }
@@ -222,5 +240,32 @@ mod tests {
         // A Linux file manager's quoting; an apostrophe inside a name stays.
         assert_eq!(parse_folder("'/home/cmdr/Games/elite dangerous'"), Some(PathBuf::from("/home/cmdr/Games/elite dangerous")));
         assert_eq!(parse_folder("/home/cmdr/Cmdr's games"), Some(PathBuf::from("/home/cmdr/Cmdr's games")));
+    }
+
+    /// A picker whose thread panicked lets its button work again, and a line under it says why nothing was picked; the
+    /// next picker that answers clears it.
+    #[test]
+    fn a_lost_picker_says_so() {
+        use std::time::{Duration, Instant};
+        let ctx = egui::Context::default();
+        let wait = |p: &mut Picker| {
+            let start = Instant::now();
+            loop {
+                if let Some(dir) = p.poll() {
+                    return Some(dir);
+                }
+                if !p.busy() {
+                    return None;
+                }
+                assert!(start.elapsed() < Duration::from_secs(5), "still waiting");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let mut p = Picker { job: Some(Job::spawn(&ctx, || -> Option<PathBuf> { std::panic::resume_unwind(Box::new("boom")) })), lost: false };
+        assert_eq!(wait(&mut p), None);
+        assert!(!p.busy() && p.lost_note().is_some_and(|n| n.contains("crash.log")));
+        p.job = Some(Job::spawn(&ctx, || Some(PathBuf::from("picked"))));
+        assert_eq!(wait(&mut p), Some(PathBuf::from("picked")));
+        assert_eq!(p.lost_note(), None);
     }
 }

@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// How often the database counters are counted again while a page shows them.
-const STATS_EVERY: Duration = Duration::from_secs(10);
+pub(crate) const STATS_EVERY: Duration = Duration::from_secs(10);
 
 /// Daily Spansh dump of every system with stations: services, pads, markets (about 4.5 GB gzip).
 pub const SPANSH_STATIONS_URL: &str = "https://downloads.spansh.co.uk/galaxy_stations.json.gz";
@@ -98,8 +98,10 @@ pub struct MarketService {
     /// The last database counters, counted on a worker thread: the counts scan big tables, which froze the window
     /// for a second or more while the live feed was filling them.
     stats: Option<DbStats>,
-    stats_job: Option<Job<Option<DbStats>>>,
+    stats_job: Option<Job<Result<DbStats, String>>>,
     stats_at: Option<Instant>,
+    /// Why the last count gave no figures, as a clause ("failed: …"); cleared by the next that does.
+    stats_error: Option<String>,
     import: Option<ImportJob>,
     watch: Arc<RwLock<WatchState>>,
     /// Price alerts raised by the watcher thread (drained by the app with the core's alerts).
@@ -148,7 +150,7 @@ impl MarketService {
             tracing::error!("galaxy: cannot start the thread that opens the database: {e}");
             slot.set(Err(format!("Cannot open the market database: {e}")));
         }
-        MarketService { db: None, db_error: None, slot, listen: false, watches: Vec::new(), eddn: None, stats: None, stats_job: None, stats_at: None, import: None, watch, alerts, ctx: ctx.clone() }
+        MarketService { db: None, db_error: None, slot, listen: false, watches: Vec::new(), eddn: None, stats: None, stats_job: None, stats_at: None, stats_error: None, import: None, watch, alerts, ctx: ctx.clone() }
     }
 
     /// Call every frame: takes the database once it's open (or why it couldn't be), then applies what was asked for
@@ -289,10 +291,13 @@ impl MarketService {
     /// The last database counters; asking counts them again on a worker thread every [`STATS_EVERY`] at most.
     pub fn db_stats(&mut self) -> Option<&DbStats> {
         if let Some(job) = self.stats_job.as_mut() {
-            // A count whose thread died keeps the last figures, and the next is asked for on time.
-            if let Some(s) = job.poll_or(|| None) {
+            // A count that failed, or whose thread died, keeps the last figures and says why; the next is asked for on time.
+            if let Some(s) = job.poll_or(|| Err("stopped unexpectedly; crash.log in the data folder says why".into())) {
                 self.stats_job = None;
-                self.stats = s.or(self.stats.take());
+                match s {
+                    Ok(s) => (self.stats, self.stats_error) = (Some(s), None),
+                    Err(e) => self.stats_error = Some(e),
+                }
             } else if job.elapsed() > Duration::from_secs(120) {
                 // Never answered (stuck): count again.
                 self.stats_job = None;
@@ -303,14 +308,58 @@ impl MarketService {
             && let Some(db) = self.db.clone()
         {
             self.stats_at = Some(Instant::now());
-            self.stats_job = Some(Job::spawn(&self.ctx, move || db.stats().ok()));
+            self.stats_job = Some(Job::spawn(&self.ctx, move || db.stats().map_err(|e| format!("failed: {e}"))));
         }
         self.stats.as_ref()
+    }
+
+    /// Why the last count of the database's figures gave none, as a clause ("failed: …", "stopped unexpectedly; …").
+    pub fn db_stats_error(&self) -> Option<&str> {
+        self.stats_error.as_deref()
     }
 
     pub fn feed_snapshot(&self) -> Option<EddnStatsSnapshot> {
         self.eddn.as_ref().map(|h| h.stats().snapshot())
     }
+
+    /// As the window closes (the app's `on_exit`): has the database's writer commit what it still holds and fold the WAL
+    /// into the file ([`GalaxyDb::settle`]), on a thread of its own, so the window closes as fast as ever; [`wait_settled`]
+    /// gives it the rest of [`SETTLE_AT_EXIT`] at the end of the run. Nothing when the database isn't open (still opening,
+    /// or it couldn't be).
+    pub fn settle_at_exit(&self) {
+        let Some(db) = self.db.clone() else { return };
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        let started = Instant::now();
+        let spawned = std::thread::Builder::new().name("galaxy-settle".into()).spawn(move || {
+            let settled = db.settle(SETTLE_AT_EXIT);
+            tracing::info!(settled, ms = started.elapsed().as_millis() as u64, "galaxy database at exit");
+            let _ = tx.send(settled);
+        });
+        match spawned {
+            Ok(_) => {
+                if let Ok(mut s) = SETTLING.lock() {
+                    *s = Some((rx, started + SETTLE_AT_EXIT));
+                }
+            }
+            Err(e) => tracing::warn!("galaxy: cannot settle the database at exit: {e}"),
+        }
+    }
+}
+
+/// How long the end of a run gives the galaxy database to settle ([`MarketService::settle_at_exit`]), from when the window
+/// starts closing. The commit and checkpoint take a fraction of it; a database busier than that (an import's batch, a
+/// long search the checkpoint waits for) is left to SQLite's recovery at the next start, as every exit was before.
+const SETTLE_AT_EXIT: Duration = Duration::from_secs(1);
+
+/// The settling begun as the window closed, and until when the end of the run waits for it.
+static SETTLING: std::sync::Mutex<Option<(Receiver<bool>, Instant)>> = std::sync::Mutex::new(None);
+
+/// At the very end of a run (main.rs; never on an update's exit, which puts the new version in place at once): waits
+/// for [`MarketService::settle_at_exit`] until [`SETTLE_AT_EXIT`] after it began at most, then lets the process end,
+/// whatever the database is doing.
+pub fn wait_settled() {
+    let Some((rx, until)) = SETTLING.lock().ok().and_then(|mut s| s.take()) else { return };
+    let _ = rx.recv_deadline(until);
 }
 
 /// A thread that parses (event, json) pairs and hands them to the database writer, once it's open.

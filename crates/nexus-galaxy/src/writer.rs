@@ -30,8 +30,8 @@ pub(crate) enum WriterMsg {
     Import(ImportBatch),
     /// Reply once everything sent before it is committed.
     Flush(Sender<()>),
-    /// Commit, then `PRAGMA wal_checkpoint(TRUNCATE)`.
-    Checkpoint(Sender<()>),
+    /// Commit, then `PRAGMA wal_checkpoint(TRUNCATE)`; the reply says whether the checkpoint went through.
+    Checkpoint(Sender<bool>),
     /// The minor factions to keep the history of, and the tick hour (UTC) their days start at
     /// ([`crate::GalaxyDb::follow_factions`]).
     Follow(Vec<String>, u32),
@@ -443,19 +443,35 @@ impl Writer {
         if elapsed > Duration::from_secs(2) {
             tracing::debug!(ms = elapsed.as_millis() as u64, "long galaxy transaction");
         }
-        if !checkpoints.is_empty()
-            && let Err(e) = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
-        {
-            tracing::warn!(error = %e, "WAL checkpoint failed");
-        }
-        for f in flushers.into_iter().chain(checkpoints) {
+        let checkpointed = !checkpoints.is_empty() && self.checkpoint();
+        for f in flushers {
             let _ = f.send(());
+        }
+        for c in checkpoints {
+            let _ = c.send(checkpointed);
         }
         for (done, mut ack) in acks {
             ack.committed = committed;
             let _ = done.send(ack);
         }
         self.ctx.maybe_prune(&mut self.conn);
+    }
+
+    /// `PRAGMA wal_checkpoint(TRUNCATE)`: the whole WAL into the database file, and the WAL emptied. False when it failed,
+    /// or when a reader kept it from finishing (SQLite waits for readers for the busy timeout, then gives up and says so
+    /// in its answer rather than as an error).
+    fn checkpoint(&self) -> bool {
+        match self.conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get::<_, i64>(0)) {
+            Ok(0) => true,
+            Ok(_) => {
+                tracing::info!("WAL checkpoint held up by a reader; the next one catches up");
+                false
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "WAL checkpoint failed");
+                false
+            }
+        }
     }
 }
 

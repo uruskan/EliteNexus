@@ -147,6 +147,51 @@ pub struct ExplorationUi {
     reveal: bool,
     /// Pick the system's most valuable body on the first frame (screenshot runs: `--tab body`).
     pick_best: bool,
+    /// Whether the system shown from History or Unsold data is populated.
+    populated: Populated,
+}
+
+/// Whether a system opened from History or Unsold data is populated: the first-logged bonus never came in one. The
+/// journal's record of the visit doesn't keep it; the galaxy database does (your own jumps are stored there with their
+/// population, none included). Asked once per system, off the window's thread; a "no figure" again after
+/// [`ASK_AGAIN`], as the journals' history reaches the database after the start.
+#[derive(Default)]
+struct Populated {
+    /// The system, the database's answer (None: no figure for it), and when it came.
+    known: Option<(u64, Option<bool>, std::time::Instant)>,
+    asking: Option<(u64, crate::jobs::Job<Option<bool>>)>,
+}
+
+/// How long the galaxy database's "no figure" for a system stands before it's asked again.
+const ASK_AGAIN: std::time::Duration = std::time::Duration::from_secs(5);
+
+impl Populated {
+    /// Whether the system at `address` is populated; None while that's asked, and when the database can't tell (it has
+    /// no figure for it yet, or isn't open).
+    fn of(&mut self, ctx: &egui::Context, db: Option<&nexus_galaxy::GalaxyDb>, address: u64) -> Option<bool> {
+        if let Some((asked, job)) = self.asking.as_mut()
+            && let Some(answer) = job.poll_or(|| None)
+        {
+            self.known = Some((*asked, answer, std::time::Instant::now()));
+            self.asking = None;
+        }
+        match self.known {
+            Some((known, Some(answer), _)) if known == address => return Some(answer),
+            Some((known, None, at)) if known == address && at.elapsed() < ASK_AGAIN => {
+                // Asked again then, whether or not anything else draws the page meanwhile.
+                ctx.request_repaint_after(ASK_AGAIN.saturating_sub(at.elapsed()));
+                return None;
+            }
+            _ => {}
+        }
+        if self.asking.as_ref().is_none_or(|(asked, _)| *asked != address)
+            && let Some(db) = db.cloned()
+        {
+            let job = crate::jobs::Job::spawn(ctx, move || db.system_by_id(address).ok().flatten().and_then(|s| s.population).map(|p| p > 0));
+            self.asking = Some((address, job));
+        }
+        None
+    }
 }
 
 impl ExplorationUi {
@@ -181,7 +226,7 @@ impl ExplorationUi {
 pub const TABS: [(Tab, &str); 5] = [(Tab::Current, "Current system"), (Tab::Find, "Find valuable bodies"), (Tab::Unsold, "Unsold data"), (Tab::History, "History"), (Tab::Codex, "Codex")];
 
 /// Returns a route to follow when the commander picks one.
-pub fn show(ui: &mut Ui, gs: &GameState, st: &mut ExplorationUi, high_value: i64, spansh: &nexus_spansh::Spansh, rt: &tokio::runtime::Handle) -> Option<PlannedRoute> {
+pub fn show(ui: &mut Ui, gs: &GameState, st: &mut ExplorationUi, high_value: i64, spansh: &nexus_spansh::Spansh, rt: &tokio::runtime::Handle, db: Option<&nexus_galaxy::GalaxyDb>) -> Option<PlannedRoute> {
     let mut follow = None;
     if let Some(t) = widgets::page_tabs(ui, st.tab, &TABS) {
         st.tab = t;
@@ -194,7 +239,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut ExplorationUi, high_value: i64
             let addr = st.system.or(gs.exploration.current);
             // The whole tab scrolls (the bodies table draws only the rows in view), each system from its top.
             widgets::page_scroll(ui, ("current-system", addr), |ui| match addr.and_then(|a| gs.exploration.systems.get(&a)) {
-                Some(sys) => system_view(ui, gs, sys, st, high_value),
+                Some(sys) => system_view(ui, gs, sys, st, high_value, db),
                 None => nothing_scanned(ui, gs, None, st),
             });
         }
@@ -817,10 +862,11 @@ const DETAIL_W: f32 = 360.0;
 const SIDE_BY_SIDE: f32 = 1080.0;
 
 /// A scanned system: its cards, its bodies (with the one picked beside or above them) and its signals.
-fn system_view(ui: &mut Ui, gs: &GameState, sys: &SystemScan, st: &mut ExplorationUi, high_value: i64) {
+fn system_view(ui: &mut Ui, gs: &GameState, sys: &SystemScan, st: &mut ExplorationUi, high_value: i64, db: Option<&nexus_galaxy::GalaxyDb>) {
     let here = sys.address == gs.location.system_address;
-    // The first-logged bonus never came in a populated system; a system browsed from History has no population kept.
-    let populated = here && gs.location.info.population > 0;
+    // The first-logged bonus never came in a populated system. Where you are, the game says whether it is; a system
+    // browsed from History or Unsold data, the galaxy database, when it can tell (None: not known).
+    let populated = if here { Some(gs.location.info.population > 0) } else { st.populated.of(ui.ctx(), db, sys.address) };
     if sys.bodies.values().all(|b| b.kind == BodyKind::BeltCluster) {
         // Nothing scanned: cards of zeros would only look broken.
         nothing_scanned(ui, gs, Some(sys), st);
@@ -1076,7 +1122,7 @@ fn order_card(ui: &mut Ui, st: &mut ExplorationUi, bodies: &[&Body]) {
 }
 
 /// The system's bodies in a table, with what its values mean under it.
-fn bodies_panel(ui: &mut Ui, sys: &SystemScan, bodies: &[&Body], st: &mut ExplorationUi, high_value: i64, populated: bool) {
+fn bodies_panel(ui: &mut Ui, sys: &SystemScan, bodies: &[&Body], st: &mut ExplorationUi, high_value: i64, populated: Option<bool>) {
     let note = match st.body_order {
         BodyOrder::SystemMap => "In system-map order, moons under their planet. Pick one to see everything known about it.",
         BodyOrder::NewestFirst => "The latest scan or mapping first, with what it was and when. Pick one to see everything known about it.",
@@ -1378,9 +1424,21 @@ fn interest_color(i: Interest) -> Color32 {
 const HIGH_G: f64 = 1.5;
 const VERY_HIGH_G: f64 = 2.5;
 
+/// Whether the values count the first-logged bonus (5×) for a body's species. A system not known to be unpopulated
+/// (`populated` None) gets none: a populated one never paid it.
+fn first_logged_bonus(b: &Body, populated: Option<bool>) -> bool {
+    nexus_data::bio_predict::first_logged_bonus_likely(b.was_footfalled, populated != Some(false), None)
+}
+
+/// Why a body's values leave out a first-logged bonus it may have: whether its system is populated isn't known.
+fn bonus_unknown(b: &Body, sys: &SystemScan, populated: Option<bool>) -> Option<String> {
+    (populated.is_none() && nexus_data::bio_predict::first_logged_bonus_likely(b.was_footfalled, false, None))
+        .then(|| format!("Without the first-logged bonus (5×): the galaxy database doesn't say whether {} is populated, and a populated system never pays it", sys.name))
+}
+
 /// What's notable about a body, as tags (text, colour, tooltip): whether you can land there (green once you've walked
 /// there), a gravity to mind, its signals, and why it's worth a look.
-fn body_tags(b: &Body, sys: &SystemScan, high_value: i64, populated: bool) -> Vec<(String, Color32, String)> {
+fn body_tags(b: &Body, sys: &SystemScan, high_value: i64, populated: Option<bool>) -> Vec<(String, Color32, String)> {
     let interests = interesting(b, sys, high_value);
     let mut out = Vec::new();
     if b.footfall {
@@ -1397,13 +1455,16 @@ fn body_tags(b: &Body, sys: &SystemScan, high_value: i64, populated: bool) -> Ve
         out.push((format!("{} {word}", icon::WARNING), color, tip));
     }
     if b.bio_signals > 0 {
-        let bonus = nexus_data::bio_predict::first_logged_bonus_likely(b.was_footfalled, populated, None);
+        let bonus = first_logged_bonus(b, populated);
         let v = b.predicted_value(bonus);
         let text = if v > 0 { format!("{} {} ≈{}", icon::PLANT, b.bio_signals, nexus_data::names::compact_credits(v)) } else { format!("{} {}", icon::PLANT, b.bio_signals) };
         let mut tip = count(b.bio_signals as usize, "biological signal", "biological signals");
         if v > 0 {
             let first = if bonus { ", with the first-logged bonus (5×) where it's likely" } else { "" };
             tip.push_str(&format!(": about {} at Vista Genomics, each predicted species weighed by its chance{first}", short_credits(v)));
+            if let Some(why) = bonus_unknown(b, sys, populated) {
+                tip.push_str(&format!(". {why}"));
+            }
         }
         let likely: Vec<String> = b.likely_species().iter().map(|p| format!("{} ({:.0}%)", p.species, p.likelihood * 100.0)).collect();
         if !likely.is_empty() {
@@ -1428,7 +1489,7 @@ const INDENT: f32 = 14.0;
 
 /// The bodies, one a row: name over kind, distance, value now and once mapped, gravity, temperature and what's notable,
 /// the row as tall as its tags need. A click picks a body; a second click puts it back.
-fn body_table(ui: &mut Ui, sys: &SystemScan, bodies: &[&Body], st: &mut ExplorationUi, high_value: i64, populated: bool) {
+fn body_table(ui: &mut Ui, sys: &SystemScan, bodies: &[&Body], st: &mut ExplorationUi, high_value: i64, populated: Option<bool>) {
     // Newest First adds a Last scan column after the body's name, and lists moons as the rest, without the tree.
     let recent = st.body_order == BodyOrder::NewestFirst;
     let lead = if recent { 1 } else { 0 };
@@ -1593,7 +1654,7 @@ fn body_cell(ui: &mut Ui, sys: &SystemScan, b: &Body, under: &str, tree: bool) {
 
 /// Everything the scans say about a body: what it is and its tags, its value, its physical facts, then its signals,
 /// biology, predicted species, materials and rings.
-fn body_detail(ui: &mut Ui, sys: &SystemScan, b: &Body, st: &mut ExplorationUi, high_value: i64, populated: bool) {
+fn body_detail(ui: &mut Ui, sys: &SystemScan, b: &Body, st: &mut ExplorationUi, high_value: i64, populated: Option<bool>) {
     let mut close = false;
     widgets::card_with(
         ui,
@@ -1634,7 +1695,7 @@ fn body_detail(ui: &mut Ui, sys: &SystemScan, b: &Body, st: &mut ExplorationUi, 
             let predicted: Vec<&nexus_data::bio_predict::Prediction> = b.predictions.iter().filter(|p| p.likelihood >= 0.05).take(10).collect();
             if !predicted.is_empty() {
                 section(ui, "Predicted species");
-                let bonus = nexus_data::bio_predict::first_logged_bonus_likely(b.was_footfalled, populated, None);
+                let bonus = first_logged_bonus(b, populated);
                 ui.scope(|ui| {
                     ui.spacing_mut().item_spacing.y = space::S4;
                     for p in predicted {
@@ -1644,6 +1705,9 @@ fn body_detail(ui: &mut Ui, sys: &SystemScan, b: &Body, st: &mut ExplorationUi, 
                 if bonus {
                     ui.add_space(space::S8);
                     footnote(ui, "Values include the likely first-logged bonus (5×).");
+                } else if let Some(why) = bonus_unknown(b, sys, populated) {
+                    ui.add_space(space::S8);
+                    footnote(ui, &format!("{why}."));
                 }
             }
             if !b.materials.is_empty() {
@@ -1981,5 +2045,56 @@ mod tests {
     fn kinds_list_the_rare_first_and_carriers_last() {
         assert!(SignalKind::Station < SignalKind::Combat && SignalKind::Combat < SignalKind::FleetCarrier);
         assert!(SignalKind::SquadronCarrier < SignalKind::FleetCarrier);
+    }
+
+    /// A system opened from History counted as unpopulated, as its record keeps no population: a populated one's planets
+    /// showed the first-logged bonus (5×), which a populated system never pays. The galaxy database says (your own jumps
+    /// are stored with their population, none included); where it can't, no bonus is counted, and the page says why.
+    #[test]
+    fn a_browsed_system_is_populated_as_the_galaxy_database_says() {
+        let t = crate::testutil::TempDb::new("explo-populated");
+        let db = t.db();
+        let jump = |name: &str, id: u64, population: u64| {
+            serde_json::json!({"timestamp": Timestamp::now().to_iso(), "event": "FSDJump", "StarSystem": name, "SystemAddress": id, "StarPos": [1.0, 2.0, 3.0], "Population": population})
+        };
+        db.ingest_journal("FSDJump", &jump("Busy", 1001, 25_000));
+        db.ingest_journal("FSDJump", &jump("Empty", 1002, 0));
+        db.flush().expect("flush");
+        let ctx = egui::Context::default();
+        let mut p = Populated::default();
+        let answer = |p: &mut Populated, address: u64| {
+            let start = std::time::Instant::now();
+            loop {
+                let known = p.of(&ctx, Some(db), address);
+                if known.is_some() || p.asking.is_none() {
+                    return known;
+                }
+                assert!(start.elapsed() < std::time::Duration::from_secs(5), "still asking");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        assert_eq!(answer(&mut p, 1001), Some(true));
+        assert_eq!(answer(&mut p, 1002), Some(false), "your own jump into an empty system");
+        assert_eq!(answer(&mut p, 1003), None, "no figure: not known");
+        assert_eq!(answer(&mut p, 1001), Some(true), "asked again");
+        assert_eq!(Populated::default().of(&ctx, None, 1001), None, "the database not open yet: not known");
+        // The journals' history reaches the database after the start: a "no figure" is asked again a moment later.
+        assert_eq!(answer(&mut p, 1003), None);
+        db.ingest_journal("FSDJump", &jump("Late", 1003, 0));
+        db.flush().expect("flush");
+        assert_eq!(answer(&mut p, 1003), None, "not at once");
+        if let Some((_, _, at)) = p.known.as_mut() {
+            *at = std::time::Instant::now().checked_sub(ASK_AGAIN).expect("a moment ago");
+        }
+        assert_eq!(answer(&mut p, 1003), Some(false), "then it is");
+
+        let mut gs = GameState::default();
+        gs.exploration.system_mut(7, "Browsed", Timestamp(1)).body_mut(1, "Browsed 1").was_footfalled = Some(false);
+        let sys = &gs.exploration.systems[&7];
+        let b = &sys.bodies[&1];
+        assert!(first_logged_bonus(b, Some(false)));
+        assert!(!first_logged_bonus(b, Some(true)) && !first_logged_bonus(b, None), "populated, or not known: no bonus counted");
+        assert!(bonus_unknown(b, sys, None).is_some_and(|why| why.contains("whether Browsed is populated")));
+        assert_eq!((bonus_unknown(b, sys, Some(false)), bonus_unknown(b, sys, Some(true))), (None, None));
     }
 }
