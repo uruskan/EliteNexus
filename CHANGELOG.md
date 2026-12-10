@@ -48,6 +48,10 @@ tried in the game.
   an Operation or crewing another commander's ship, nothing goes to EDDN, EDSM, Inara or EDAstro until the game says
   you're back in the main game, the crew ends or the game starts again. Before, such a start sent Operation play as
   main-galaxy play, and crew events under your name. Accounts & sync now says when nothing is uploaded, and why.
+- **Voice and alerts.** A planet's biological signals and mapped genera are announced once. The game writes them again
+  whenever you come near the planet (an approach, a login, stepping out of a lift at a station in its orbit), and
+  each time the voice read them out again, also on a planet you had finished (reported by NetworX on the Frontier
+  Forums).
 - **Uploads.** When a commander plays for the first time beside another, EDSM and Inara now always wait for you to
   say whose account it is. For a moment, the other commander's events queued just then could still go out as before,
   and the new commander's first events were dropped instead of waiting.
