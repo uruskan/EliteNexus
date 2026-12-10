@@ -311,8 +311,12 @@ impl GameState {
         match event {
             Event::Fileheader(h) => {
                 // A journal's first part: the game has just started, so any session before it is over.
+                // Nobody crews another commander's ship from the main menu either: a game that ended without a
+                // Shutdown while crewing would otherwise hold uploads back until the next LoadGame.
                 if h.part <= 1 {
                     self.history.logout();
+                    self.location.multicrew = false;
+                    self.location.crewing = false;
                 }
                 self.apply_header(h)
             }

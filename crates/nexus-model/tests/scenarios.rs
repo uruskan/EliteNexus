@@ -122,6 +122,20 @@ fn the_game_mode_comes_from_the_journal() {
     assert_eq!(m.game_mode.as_deref(), Some("Operation"));
 }
 
+/// A game that ended without a Shutdown while crewing another commander's ship: the next game's first line ends
+/// the crew, so uploads aren't held back at its main menu.
+#[test]
+fn a_new_game_ends_a_crew_the_last_one_never_closed() {
+    let mut m = Model::default();
+    feed(&mut m, LOGIN);
+    feed(&mut m, &[r#"{ "timestamp":"2026-10-01T10:05:00Z", "event":"JoinACrew", "Captain":"Someone" }"#]);
+    assert!(m.active().unwrap().location.crewing);
+    feed(&mut m, &[r#"{ "timestamp":"2026-10-01T10:06:01Z", "event":"Fileheader", "part":2, "language":"English/UK", "Odyssey":true, "gameversion":"4.4.1.1", "build":"r332841/r0 " }"#]);
+    assert!(m.active().unwrap().location.crewing, "a later part goes on with the session");
+    feed(&mut m, &[r#"{ "timestamp":"2026-10-02T09:00:00Z", "event":"Fileheader", "part":1, "language":"English/UK", "Odyssey":true, "gameversion":"4.4.1.1", "build":"r332841/r0 " }"#]);
+    assert!(!m.active().unwrap().location.crewing);
+}
+
 #[test]
 fn unsold_data_and_sale_skipping() {
     let mut m = Model::default();
