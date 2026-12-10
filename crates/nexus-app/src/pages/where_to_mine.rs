@@ -718,13 +718,7 @@ fn along_route(
 #[allow(clippy::too_many_arguments)]
 fn route_results(ui: &mut Ui, gs: &GameState, found: &Found, q: &Query, stops_asked: u32, took: Option<std::time::Duration>, cache: &mut Option<RouteStops>, action: &mut Option<Action>) {
     let Around::Route { from, to } = &q.around else { return };
-    let mined = gs.mining.sites.len();
-    if cache.as_ref().is_none_or(|c| c.mined != mined) {
-        let stops = sf::route_stops(found, stops_asked as usize, q.material);
-        let tags = stops.iter().map(|s| stop_tags(gs, s, q.material)).collect();
-        *cache = Some(RouteStops { mined, stops, tags });
-    }
-    let Some(RouteStops { stops, tags, .. }) = cache.as_ref() else { return };
+    let RouteStops { stops, tags, .. } = route_stops(cache, gs, found, stops_asked, q.material);
     let length = found.ends.map_or(0.0, |(a, b)| nexus_model::location::distance(a, b));
     if stops.is_empty() {
         widgets::card(ui, "", |ui| {
@@ -827,10 +821,34 @@ fn stop_height(ctx: &egui::Context, bodies: &[Vec<(String, Color32)>], more: boo
 /// A route's stops with each one's bodies as tags ([`stop_tags`]), kept between frames: the result holds up to 2,000
 /// bodies, too many to sort and format again every frame.
 struct RouteStops {
-    /// How many sites the commander had mined when the tags were made (they mark the bodies mined).
-    mined: usize,
+    /// The bodies the commander had mined when the tags were made ([`mined_bodies`]): they mark those Mined.
+    mined: u64,
     stops: Vec<RouteStop>,
     tags: Vec<Vec<Vec<(String, Color32)>>>,
+}
+
+/// The bodies the commander's Rhino refined at, as one number: what the Mined tags of a route's stops depend on. The
+/// count of sites alone was the same for two commanders who had mined as many, so after a switch one's tags stayed.
+fn mined_bodies(gs: &GameState) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    for k in gs.mining.sites.keys() {
+        (k.system_address, k.body_id).hash(&mut h);
+    }
+    h.finish()
+}
+
+/// The route's stops and their tags from `cache`, made again when the bodies mined change (a new result clears it).
+fn route_stops<'a>(cache: &'a mut Option<RouteStops>, gs: &GameState, found: &Found, stops_asked: u32, material: Option<&str>) -> &'a RouteStops {
+    let mined = mined_bodies(gs);
+    if cache.as_ref().is_some_and(|c| c.mined != mined) {
+        *cache = None;
+    }
+    cache.get_or_insert_with(|| {
+        let stops = sf::route_stops(found, stops_asked as usize, material);
+        let tags = stops.iter().map(|s| stop_tags(gs, s, material)).collect();
+        RouteStops { mined, stops, tags }
+    })
 }
 
 fn stops_table(ui: &mut Ui, stops: &[RouteStop], tags: &[Vec<Vec<(String, Color32)>>], action: &mut Option<Action>) {
@@ -1094,5 +1112,31 @@ mod tests {
         let idle = WhereUi::new(Some("where-idle"), true);
         assert!(idle.mode == Mode::Near && !idle.autorun, "waits for Search");
         assert!(!WhereUi::new(Some("find"), true).autorun, "another page's tab starts nothing here");
+    }
+
+    /// The route's stops are kept between frames with their Mined tags, which were made again only when the number of
+    /// sites mined changed: after a switch to a commander who had mined as many elsewhere, the other's tags stayed.
+    #[test]
+    fn mined_tags_follow_the_commander_shown() {
+        use nexus_model::mining::{SiteKey, SurfaceSite};
+        let body: nexus_spansh::BodyRecord = serde_json::from_value(serde_json::json!({
+            "id64": 1, "body_id": 3, "name": "Alpha B 2", "subtype": "Rocky body", "volcanism_type": "Minor Rocky Magma",
+            "signals": [{"name": "Planetary Mining Location", "count": 6}], "system_name": "Alpha", "system_id64": 77,
+            "system_x": 50.0, "system_y": 0.0, "system_z": 0.0, "distance": 1.0, "distance_to_arrival": 120.0
+        }))
+        .expect("body");
+        let found = Found { list: vec![sf::candidate(body)], ends: Some(([0.0; 3], [1000.0, 0.0, 0.0])), ..Found::default() };
+        let commander = |system_address: u64, body_id: u32| {
+            let mut gs = GameState::default();
+            let key = SiteKey { system_address, body_id, location: Some(1) };
+            gs.mining.sites.insert(key, SurfaceSite::new(key, "Alpha", "Alpha B 2"));
+            gs
+        };
+        let (miner, other) = (commander(77, 3), commander(99, 1));
+        let mined = |s: &RouteStops| s.tags.iter().flatten().flatten().any(|(t, _)| t == "Mined");
+        let mut cache = None;
+        assert!(mined(route_stops(&mut cache, &miner, &found, 4, None)), "worked by the commander shown");
+        assert!(!mined(route_stops(&mut cache, &other, &found, 4, None)), "one site mined too, elsewhere: not this body");
+        assert!(mined(route_stops(&mut cache, &miner, &found, 4, None)), "and back");
     }
 }
