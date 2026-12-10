@@ -76,8 +76,10 @@ impl SyncService {
         }
         {
             let m = core.model.read();
-            if self.told != Some(m.commanders.len()) {
-                self.told = Some(m.commanders.len());
+            // By the list, not the model's states: a commander's first game lists them without a new state.
+            let n = m.listed().len();
+            if self.told != Some(n) {
+                self.told = Some(n);
                 u.set_commanders(known_commanders(&m));
             }
         }
@@ -187,7 +189,7 @@ fn forward(rx: Receiver<LiveMsg>, model: Arc<RwLock<Model>>, uplink: Arc<Uplink>
             // Live events come after the history is read: the model holds every commander. The uplink hears of them
             // before the first event and of a new one before its first event, so it never has to guess (`tick` also
             // tells it, for when the game isn't running).
-            let n = model.read().commanders.len();
+            let n = model.read().listed().len();
             if told != Some(n) {
                 told = Some(n);
                 uplink.set_commanders(known_commanders(&model.read()));
