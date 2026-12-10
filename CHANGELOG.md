@@ -39,6 +39,22 @@ community descriptions of its journal; not yet checked against a journal from a 
 A code audit of everything since 0.8.2, before the test in the game. Found by reading and by test runs; not yet
 tried in the game.
 
+- **Uploads.** When Elite Nexus starts, starts again after an update or reads the journals again while you're inside
+  an Operation or crewing another commander's ship, nothing goes to EDDN, EDSM, Inara or EDAstro until the game says
+  you're back in the main game, the crew ends or the game starts again. Before, such a start sent Operation play as
+  main-galaxy play, and crew events under your name. Accounts & sync now says when nothing is uploaded, and why.
+- **Inara.** The profile sync no longer brings back a ship you sold earlier in the session, no longer puts a
+  transferred ship back at its old station, and no longer re-creates a deleted suit loadout or undoes a rename. It
+  sends your state as the session ended.
+- **Ask.** Picking another provider under Other providers and model now removes the saved key, so a key only goes to
+  the service it was saved for. It used to be sent to the new one: to Anthropic, to a local model's address, or to any
+  address typed. Changing another service's Address to a different host or port removes its key too; changing only
+  the path keeps it. A local model is never sent a key, and its card says "Nothing leaves this computer" only while
+  its address is this computer.
+- **Cockpit lights.** An install that finds a file in its way (such as a d3dcompiler_47.dll left by an EDHM removed by
+  hand) now changes nothing and names that file. One that fails part-way takes back what it added. A 3Dmigoto
+  d3d11.dll left without its configuration by an earlier failed install is named as such instead of being taken for
+  another mod.
 - **Commanders.** Playing both the live galaxy and Legacy (Horizons 3.8, a galaxy of its own since November 2022) no
   longer mixes the two. Legacy play since then is its own profile, "CMDR Name · Legacy" in the commander list, with
   its own credits, ships, unsold data, missions and statistics: a death in Legacy no longer clears your live unsold
