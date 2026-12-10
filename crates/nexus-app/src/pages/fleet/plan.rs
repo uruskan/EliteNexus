@@ -303,7 +303,8 @@ impl PlanUi {
 
     /// For a screenshot run, a state of the map no click of the run's can make: `armour` (the bulkheads' card), `weapon`
     /// (the first hardpoint's), `pick` (the first empty optional slot's list of what fits; the last optional slot's
-    /// where none is empty), `buy` (what to buy), `save` (the name to save under), `preview` (the frame shift drive's
+    /// where none is empty; `pick:<words>` with those words in its search, so a kind far down the list shows),
+    /// `buy` (what to buy), `save` (the name to save under), `preview` (the frame shift drive's
     /// card with its best rating held as if pointed at, so the strip shows what it would do), `same` (heavy duty
     /// planned for the first hull reinforcement package, "Same on the others" held), `core` (Lightest (D) held).
     pub fn demo(&mut self, what: &str) {
@@ -312,7 +313,7 @@ impl PlanUi {
         match what {
             "armour" => self.select(Some(map::ARMOUR.into())),
             "weapon" => self.select(hull.slots.iter().find(|s| s.kind == SlotKind::Hardpoint).map(|s| s.name.clone())),
-            "pick" => {
+            w if w == "pick" || w.starts_with("pick:") => {
                 let optional = |s: &&SlotDef| s.kind == SlotKind::Optional;
                 // The first empty optional slot; where none is, the last one emptied.
                 let empty = hull.slots.iter().filter(optional).find(|s| plan.module_in(&s.name).is_none());
@@ -321,6 +322,9 @@ impl PlanUi {
                     self.commit(card::with_module(self.start.as_ref(), &plan, &s.name, None));
                 }
                 self.select(slot.map(|s| s.name.clone()));
+                if let Some(words) = w.strip_prefix("pick:") {
+                    self.filter = words.to_string();
+                }
             }
             "buy" => {
                 // Something to buy: the lightest core modules.

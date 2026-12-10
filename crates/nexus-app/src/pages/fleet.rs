@@ -53,7 +53,8 @@ impl FleetUi {
     /// `--tab plan` opens Plan a loadout with the current ship, as its map; `--tab plan-fsd` with its frame shift
     /// drive's card open and engineering planned for it; `--tab plan-new` at its start (a hull, a ship, a saved build
     /// or a pasted build to start from, and every hull); `--tab plan-hull` with a new Python, `plan-hull:<name>` with
-    /// any hull by a part of its name (`plan-hull:panther`); `--tab plan-overview`, `plan-defence`, `plan-weapons`,
+    /// any hull by a part of its name (`plan-hull:panther`), `plan-hull:<name>,<state>` with a state of `PlanUi::demo`
+    /// too (`plan-hull:python,pick:shield`); `--tab plan-overview`, `plan-defence`, `plan-weapons`,
     /// `plan-power`, `plan-travel`, `plan-compare` with the current ship and that detail open in the map's place
     /// (Compare: beside the hull as a shipyard sells it; Weapons: against an Anaconda as sold); `--tab plan-armour`,
     /// `plan-weapon`, `plan-pick`, `plan-buy`, `plan-save`, `plan-preview`, `plan-same`, `plan-core`: the states of
@@ -83,7 +84,12 @@ impl FleetUi {
             }
             Some(p) if p == "plan-hull" || p.starts_with("plan-hull:") => {
                 st.tab = Tab::Plan;
-                st.plan.start_new(p.strip_prefix("plan-hull:").unwrap_or("python"));
+                // `plan-hull:<name>,<state>`: that hull with one of `PlanUi::demo`'s states (`plan-hull:python,pick:shield`).
+                let (hull, state) = p.split_once(',').map_or((p, None), |(h, s)| (h, Some(s)));
+                st.plan.start_new(hull.strip_prefix("plan-hull:").unwrap_or("python"));
+                if let Some(s) = state {
+                    st.plan.demo(s);
+                }
             }
             Some("buy") => {
                 st.tab = Tab::Buy;
