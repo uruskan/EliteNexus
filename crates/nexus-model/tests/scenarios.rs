@@ -92,6 +92,36 @@ fn login_sets_commander_and_location() {
     assert_eq!(gs.fleet.current_ship_id, Some(22));
 }
 
+/// The game mode the journal last named (`GameModeChange`, which no typed event reads) is the model's, from the history
+/// as from live lines: the uploads stop inside an Operation even when the app starts in one. A new game or the game's
+/// end leaves it; a later part of the journal goes on with it.
+#[test]
+fn the_game_mode_comes_from_the_journal() {
+    let mut m = Model::default();
+    feed(&mut m, LOGIN);
+    assert_eq!(m.game_mode, None, "no GameModeChange yet: the main game");
+    let mode = |mode: &str| format!(r#"{{ "timestamp":"2026-10-01T10:05:00Z", "event":"GameModeChange", "GameMode":"{mode}" }}"#);
+    feed(&mut m, &[&mode("Operation")]);
+    assert_eq!(m.game_mode.as_deref(), Some("Operation"));
+    feed(&mut m, &[
+        r#"{ "timestamp":"2026-10-01T10:06:00Z", "event":"Continued", "Part":2 }"#,
+        r#"{ "timestamp":"2026-10-01T10:06:01Z", "event":"Fileheader", "part":2, "language":"English/UK", "Odyssey":true, "gameversion":"4.4.1.1", "build":"r332841/r0 " }"#,
+    ]);
+    assert_eq!(m.game_mode.as_deref(), Some("Operation"), "a later part goes on with the session");
+    feed(&mut m, &[&mode("MainGame")]);
+    assert_eq!(m.game_mode.as_deref(), Some("MainGame"));
+    feed(&mut m, &[&mode("Operation"), r#"{ "timestamp":"2026-10-01T10:09:00Z", "event":"Shutdown" }"#]);
+    assert_eq!(m.game_mode, None, "the game closed");
+    feed(&mut m, &[&mode("Operation")]);
+    feed(&mut m, LOGIN);
+    assert_eq!(m.game_mode, None, "a crash in an Operation, then a new game");
+    // A mode it can't read is none known to be the main game; the key is read in any case.
+    feed(&mut m, &[r#"{ "timestamp":"2026-10-01T10:10:00Z", "event":"GameModeChange" }"#]);
+    assert_eq!(m.game_mode.as_deref(), Some(""));
+    feed(&mut m, &[r#"{ "timestamp":"2026-10-01T10:11:00Z", "event":"GameModeChange", "Gamemode":"Operation" }"#]);
+    assert_eq!(m.game_mode.as_deref(), Some("Operation"));
+}
+
 #[test]
 fn unsold_data_and_sale_skipping() {
     let mut m = Model::default();

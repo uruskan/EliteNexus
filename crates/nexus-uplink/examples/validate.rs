@@ -243,7 +243,7 @@ fn main() -> ExitCode {
 
             let mut out = builder.on_event(&mut session, &ctx, &name, &ev, true);
             // EDSM / Inara / EDAstro dry run (same gates as the live uplink).
-            let sync_ok = session.blocked(Some(&ev)).is_none() && !session.is_beta(&ctx) && session.is_live_galaxy(&ctx);
+            let sync_ok = session.blocked(Some(&ev), &ctx).is_none() && !session.is_beta(&ctx) && session.is_live_galaxy(&ctx);
             let inara_events = inara.on_event(&name, &ev, &session, &ctx);
             if sync_ok {
                 dry.inara(inara_events);

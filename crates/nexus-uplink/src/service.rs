@@ -240,6 +240,8 @@ struct Shared {
     inara_nameless_refused: AtomicBool,
     /// A second game is writing its own journal (see [`Uplink::set_two_games`]).
     two_games: AtomicBool,
+    /// Why the last live line went nowhere ([`Session::blocked`]: crew, CQC, an Operation), None when it could go.
+    held_back: Mutex<Option<&'static str>>,
     /// The commanders the journals hold, and whether the app has said so yet.
     commanders: RwLock<Commanders>,
     /// Which commander each EDSM/Inara key uploads for (`bindings.json`).
@@ -453,6 +455,7 @@ impl Uplink {
             inara_needs_name: AtomicBool::new(false),
             inara_nameless_refused: AtomicBool::new(false),
             two_games: AtomicBool::new(false),
+            held_back: Mutex::new(None),
             commanders: RwLock::new(Commanders::default()),
             bindings: Mutex::new(bindings),
         });
@@ -543,6 +546,7 @@ impl Uplink {
             },
             edastro: s.edastro.counters.snapshot(cfg.edastro_enabled(), s.edastro.queue.lock().len()),
             two_games: s.two_games.load(Ordering::Relaxed),
+            held_back: *s.held_back.lock(),
         }
     }
 
@@ -777,7 +781,12 @@ impl Processor {
 
     /// Common gate for EDSM/Inara/EDAstro: live, not beta, Live galaxy, not crew/CQC/Operation.
     fn journal_sync_allowed(&self, ctx: &UploadContext, ev: Option<&Obj>, live: bool) -> bool {
-        live && self.session.blocked(ev).is_none() && !self.session.is_beta(ctx) && self.session.is_live_galaxy(ctx)
+        live && self.session.blocked(ev, ctx).is_none() && !self.session.is_beta(ctx) && self.session.is_live_galaxy(ctx)
+    }
+
+    /// Keeps for Accounts & sync why nothing goes now (crew, CQC, an Operation), or that it can.
+    fn note_held_back(&self, ev: Option<&Obj>, ctx: &UploadContext) {
+        *self.shared.held_back.lock() = self.session.blocked(ev, ctx);
     }
 
     fn on_event(&mut self, raw: &RawEvent, ctx: &UploadContext) {
@@ -798,6 +807,9 @@ impl Processor {
         }
         let msgs = self.eddn.on_event(&mut self.session, ctx, name, &ev, self.cfg.eddn_enabled() && live);
         self.queue_eddn(msgs, now);
+        if live {
+            self.note_held_back(Some(&ev), ctx);
+        }
 
         let allowed = self.journal_sync_allowed(ctx, Some(&ev), live);
         let cmdr = self.session.cmdr(ctx).map(str::to_string);
@@ -897,6 +909,10 @@ impl Processor {
 
         let msgs = self.eddn.on_companion(&mut self.session, ctx, c, self.cfg.eddn_enabled());
         self.queue_eddn(msgs, now);
+        // Status.json says when a crew starts or ends.
+        if matches!(c, Companion::Status(_)) {
+            self.note_held_back(None, ctx);
+        }
 
         let inara_events = self.inara.on_companion(c);
         if !inara_events.is_empty() && self.journal_sync_allowed(ctx, None, true) {
@@ -934,6 +950,7 @@ impl Processor {
         // The new core's watcher starts with one game and says when a second one writes.
         self.two_games = false;
         self.shared.two_games.store(false, Ordering::Relaxed);
+        *self.shared.held_back.lock() = None;
     }
 
     /// EDSM's transient fields: the app's context, but while two games run the station from the journal alone.
@@ -1000,10 +1017,15 @@ impl Processor {
             if matches!(&*raw.name, "Commander" | "NewCommander") || (&*raw.name == "Fileheader" && get_u64(&ev, "part").unwrap_or(1) <= 1) {
                 out.clear();
             }
-            out.extend(mapper.on_event(&raw.name, &ev, &session, ctx).into_iter().filter(|e| inara::is_state(&e.name)));
+            let produced = mapper.on_event(&raw.name, &ev, &session, ctx);
+            // What the game wrote as someone's crew, in CQC or inside an Operation is no state of the commander's in the
+            // galaxy: left out, as it is live (an Operation left before the sync, or one the game closed in).
+            if session.blocked(Some(&ev), ctx).is_none() {
+                out.extend(produced.into_iter().filter(|e| inara::is_state(&e.name)));
+            }
         }
-        // The same rules as live syncing: Live galaxy only, no beta, not as someone's crew.
-        if session.is_beta(ctx) || !session.is_live_galaxy(ctx) || session.blocked(None).is_some() {
+        // The same rules as live syncing: Live galaxy only, no beta, not as someone's crew, not inside an Operation.
+        if session.is_beta(ctx) || !session.is_live_galaxy(ctx) || session.blocked(None, ctx).is_some() {
             return;
         }
         // The events go as the commander playing now (`queue_inara`): the snapshot's must be that one's, else nothing goes.

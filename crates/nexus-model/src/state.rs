@@ -1835,6 +1835,17 @@ fn spoken_body(short: &str) -> String {
     short.to_string()
 }
 
+/// The mode a `GameModeChange` line names ("MainGame", "Operation", ...), or "" when it names none that reads: then it is
+/// no mode known to be the main game. The key is matched in any case (4.4.1.0 fixed a field name in this event).
+fn game_mode_named(line: &str) -> String {
+    let v: serde_json::Value = serde_json::from_str(line).unwrap_or_default();
+    v.as_object()
+        .and_then(|o| o.iter().find(|(k, _)| k.eq_ignore_ascii_case("GameMode")))
+        .and_then(|(_, m)| m.as_str())
+        .map(|m| m.trim().to_string())
+        .unwrap_or_default()
+}
+
 /// All commanders seen in the journals, plus which one is active. A commander who plays Legacy since its split from the
 /// live galaxy has a second profile for it, under their key with [`crate::commander::LEGACY_KEY_SUFFIX`]: its own
 /// credits, ships, lists and statistics, which the live profile never sees, nor it the live one's.
@@ -1846,6 +1857,11 @@ pub struct Model {
     /// The journal file being read is a Legacy session's, as its `Fileheader` said ([`is_legacy_session`]): its
     /// commander's lines go to their Legacy profile. Kept per file: a later part of the file goes on with it.
     legacy_file: bool,
+    /// The game mode the last `GameModeChange` of the game session named ("MainGame", "Operation", ...; empty when it
+    /// named none Elite Nexus could read), None when there was none since the game started. Kept for the journal, not
+    /// per commander: a new game's `Fileheader` comes before its commander is known, and ends the mode, as `Shutdown`
+    /// does. The uploads stop outside the main game, from the history too (an app started inside an Operation).
+    pub game_mode: Option<String>,
     commander_ids: CommanderIds,
     pub events_applied: u64,
     pub last_event: Timestamp,
@@ -1989,12 +2005,18 @@ impl Model {
             Event::Fileheader(h) => {
                 self.legacy_file = is_legacy_session(h, ctx.ts);
                 self.pending_header = Some((**h).clone());
+                if h.part <= 1 {
+                    self.game_mode = None;
+                }
             }
             Event::Commander(c) | Event::NewCommander(c) => self.switch_to(&c.fid, &c.name, ctx.live),
             Event::LoadGame(l) => {
                 self.switch_to(&l.fid, &l.commander, ctx.live);
                 self.sessions += 1;
             }
+            Event::Shutdown(_) => self.game_mode = None,
+            // Not a typed event: nothing else reads it.
+            _ if ctx.name == "GameModeChange" => self.game_mode = Some(game_mode_named(ctx.line)),
             _ => {}
         }
         let legacy_file = self.legacy_file;

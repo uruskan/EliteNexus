@@ -425,7 +425,7 @@ impl EddnBuilder {
 
     /// Whether anything may be sent for this event at all.
     fn gate(&mut self, session: &Session, ctx: &UploadContext, ev: Option<&Obj>, what: &str) -> bool {
-        if let Some(reason) = session.blocked(ev) {
+        if let Some(reason) = session.blocked(ev, ctx) {
             self.note_drop(what, reason);
             return false;
         }

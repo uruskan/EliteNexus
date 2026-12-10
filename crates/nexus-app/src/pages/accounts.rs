@@ -322,6 +322,16 @@ fn inara_refused(s: &ServiceStatus) -> bool {
     s.last_error.as_deref().is_some_and(|e| e.to_ascii_lowercase().contains("no access allowed"))
 }
 
+/// Why the last line the game wrote went nowhere ([`nexus_uplink::UplinkStatus::held_back`]), after "Nothing is uploaded
+/// right now:".
+fn held_back_words(why: &str) -> &'static str {
+    match why {
+        nexus_uplink::session::CREW => "you're in a multicrew session, where what happens isn't only yours. Uploads go on once the crew ends and you're back in your own ship.",
+        nexus_uplink::session::CQC => "you're in CQC, the arena, which isn't the galaxy. Uploads go on once you're back in the main game.",
+        _ => "the game says you're not in the main game: inside an Operation, or in a mode Elite Nexus can't tell is the main game. Uploads go on when the game says you're back in it, or when it starts again.",
+    }
+}
+
 /// Returns true if settings changed.
 pub fn show(ui: &mut Ui, acc: &mut Accounts, st: &mut AccountsUi, cmdr_name: &str, status: &StatusView) -> bool {
     let mut changed = false;
@@ -348,6 +358,12 @@ pub fn show(ui: &mut Ui, acc: &mut Accounts, st: &mut AccountsUi, cmdr_name: &st
             "Elite Nexus follows the one started last and uploads only what its journal says. The files both games overwrite (cargo, ship locker, market, status) could be either's, so nothing from them is uploaded until one game has been closed for two minutes.",
             widgets::GAP,
         );
+    }
+    // The game is in a multicrew session, CQC or an Operation: nothing goes anywhere while it lasts, and the page says why.
+    let sharing = [&status.uplink.eddn, &status.uplink.edsm, &status.uplink.inara, &status.uplink.edastro].iter().any(|s| s.enabled);
+    if sharing && let Some(why) = status.uplink.held_back {
+        widgets::state_banner(ui, "accounts.held-back", "Nothing is uploaded right now:", held_back_words(why));
+        widgets::page_gap(ui);
     }
     let gap = widgets::GAP;
     let two = avail >= 2.0 * CARD_MIN + gap;
@@ -661,6 +677,7 @@ pub fn show_sample(ui: &mut Ui, st: &mut AccountsUi, tab: &str) {
             ..Default::default()
         },
         two_games: false,
+        held_back: None,
     };
     let mut uplink = uplink;
     if variant == "sync-one" {
@@ -703,8 +720,9 @@ pub fn show_sample(ui: &mut Ui, st: &mut AccountsUi, tab: &str) {
         uplink.inara.owner = Some(KeyOwner { cmdr: Some("Test Pilot".into()), cmdr_fid: Some("F1".into()), how: Some(OwnerHow::Chosen), commanders: twins, fids, notes, ..Default::default() });
         uplink.inara.skipped_cmdr = Some("Test Pilot".into());
     }
-    // `,games`: two copies of the game running.
+    // `,games`: two copies of the game running; `,held`: the last line held back, inside an Operation.
     uplink.two_games = mods.contains(&"games");
+    uplink.held_back = mods.contains(&"held").then_some(nexus_uplink::session::NOT_MAIN_GAME);
     let status = StatusView { eddn_feed: Some("63 msgs/min · 2,140 received · 812 updates stored".into()), uplink };
     st.inara_first = to_inara;
     show(ui, &mut acc, st, "Test Pilot", &status);

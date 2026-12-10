@@ -463,6 +463,144 @@ fn multicrew_is_never_uploaded() {
     assert_eq!(edsm_events, 0);
 }
 
+// ---- A start in the middle of an Operation or a crew ------------------------------------------
+
+const OPERATION: &str = r#""event":"GameModeChange", "GameMode":"Operation""#;
+const MAIN_GAME: &str = r#""event":"GameModeChange", "GameMode":"MainGame""#;
+const JOIN_CREW: &str = r#""event":"JoinACrew", "Captain":"Someone Else""#;
+const SHUTDOWN: &str = r#""event":"Shutdown""#;
+/// A jump somewhere else than `FSDJUMP`'s system, to tell what went before a change from what went after it.
+const SOL_JUMP: &str = r#""event":"FSDJump", "Taxi":false, "Multicrew":false, "StarSystem":"Sol", "SystemAddress":10477373803, "StarPos":[0.00000,0.00000,0.00000], "SystemAllegiance":"Federation", "Population":22780919531, "Body":"Sol", "BodyID":0, "BodyType":"Star", "JumpDist":9.851, "FuelUsed":0.484949, "FuelLevel":7.515051"#;
+
+impl Harness {
+    /// Journal lines the app read before the uplink started (or before its core started again): its model has them, so
+    /// they reach the uplink only as the context of the next live line, never as lines of their own.
+    fn history(&mut self, bodies: &[&str]) {
+        let at = Timestamp(Timestamp::now().0 - 600);
+        for b in bodies {
+            self.tracker.apply(&live_event(b, at).raw);
+        }
+    }
+
+    /// Waits until the uplink has handled a live line that went nowhere, for this reason.
+    fn held_back(&self, why: &str) {
+        let st = wait_until(|| self.uplink().status(), |s| s.held_back == Some(why));
+        assert_eq!(st.held_back, Some(why));
+    }
+}
+
+/// FSDJump events EDDN got, by system.
+fn eddn_jumps_to(reqs: &[HttpRequest], system: &str) -> usize {
+    eddn_bodies(reqs).iter().filter(|m| m["message"]["event"] == "FSDJump" && m["message"]["StarSystem"] == system).count()
+}
+
+fn edsm_jumps_to(reqs: &[HttpRequest], system: &str) -> usize {
+    edsm_posts(reqs).iter().flat_map(|(_, evs)| evs.iter()).filter(|e| e["event"] == "FSDJump" && e["StarSystem"] == system).count()
+}
+
+/// Elite Nexus starts (or starts again after an update or a crash) while the commander is inside an Operation. The
+/// uplink has seen none of the session's lines, but the history the app read says so: nothing goes to EDDN, EDSM, Inara
+/// or EDAstro, and Accounts & sync can say why, until the game says it's back in the main game.
+#[test]
+fn a_start_inside_an_operation_uploads_nothing_until_it_ends() {
+    let cfg = UplinkConfig { eddn: true, eddn_test_mode: true, edsm: edsm_cfg().edsm, inara: inara_cfg().inara, edastro: true, ..UplinkConfig::default() };
+    let mut h = Harness::new(cfg, RecordingTransport::simulated());
+    h.history(&[FILEHEADER, LOADGAME, OPERATION]);
+    h.send(FSDJUMP);
+    h.send(DISCOVERY);
+    h.send(ORGANIC);
+    h.uplink().flush();
+    h.held_back(crate::session::NOT_MAIN_GAME);
+    h.settle();
+    let reqs = h.transport.requests();
+    assert!(eddn_bodies(&reqs).is_empty(), "EDDN: {:?}", eddn_bodies(&reqs));
+    assert!(edsm_events(&reqs).is_empty(), "EDSM: {:?}", edsm_events(&reqs));
+    assert!(inara_uploads(&reqs).is_empty(), "Inara: {:?}", inara_uploads(&reqs));
+    assert!(!reqs.iter().any(|r| r.url == edastro::JOURNAL_URL), "EDAstro");
+
+    // The game says it's back in the main game: what follows goes, and only that.
+    h.send(MAIN_GAME);
+    h.send(SOL_JUMP);
+    h.send(ORGANIC);
+    h.uplink().flush();
+    assert!(h.wait_for(|r| eddn_jumps_to(r, "Sol") == 1
+        && edsm_jumps_to(r, "Sol") == 1
+        && inara_events(r).iter().any(|e| e == "addCommanderTravelFSDJump")
+        && r.iter().any(|q| q.url == edastro::JOURNAL_URL)));
+    h.settle();
+    let reqs = h.transport.requests();
+    assert_eq!(eddn_jumps_to(&reqs, "Synuefe BR-L c24-23"), 0, "the jump inside the Operation never goes");
+    assert_eq!(edsm_jumps_to(&reqs, "Synuefe BR-L c24-23"), 0);
+    assert!(!edsm_events(&reqs).iter().any(|e| e == "FSSDiscoveryScan"), "{:?}", edsm_events(&reqs));
+    assert_eq!(inara_events(&reqs).iter().filter(|e| *e == "addCommanderTravelFSDJump").count(), 1);
+    assert_eq!(h.uplink().status().held_back, None);
+}
+
+/// The same as crew in another commander's ship: the game doesn't mark every line `Multicrew`, but the history's
+/// `JoinACrew` says so, and nothing goes under the commander's name until the crew ends.
+#[test]
+fn a_start_as_crew_uploads_nothing_until_it_ends() {
+    let cfg = UplinkConfig { eddn: true, eddn_test_mode: true, edsm: edsm_cfg().edsm, ..UplinkConfig::default() };
+    let mut h = Harness::new(cfg, RecordingTransport::simulated());
+    h.history(&[FILEHEADER, LOADGAME, JOIN_CREW]);
+    h.send(FSDJUMP);
+    h.send(DISCOVERY);
+    h.uplink().flush();
+    h.held_back(crate::session::CREW);
+    h.settle();
+    let reqs = h.transport.requests();
+    assert!(eddn_bodies(&reqs).is_empty(), "EDDN: {:?}", eddn_bodies(&reqs));
+    assert!(edsm_events(&reqs).is_empty(), "EDSM: {:?}", edsm_events(&reqs));
+
+    h.send(r#""event":"QuitACrew", "Captain":"Someone Else""#);
+    h.send(SOL_JUMP);
+    h.uplink().flush();
+    assert!(h.wait_for(|r| eddn_jumps_to(r, "Sol") == 1 && edsm_jumps_to(r, "Sol") == 1));
+    h.settle();
+    let reqs = h.transport.requests();
+    assert_eq!(eddn_jumps_to(&reqs, "Synuefe BR-L c24-23") + edsm_jumps_to(&reqs, "Synuefe BR-L c24-23"), 0, "nothing of the crew's");
+}
+
+/// The app's core starts again (Reload journals, another journal folder) while the commander is inside an Operation:
+/// the uplink forgets what it saw, and the new history's word holds it back.
+#[test]
+fn a_reset_inside_an_operation_uploads_nothing() {
+    let mut h = Harness::new(eddn_cfg(), RecordingTransport::simulated());
+    h.session();
+    h.uplink().flush();
+    assert!(h.wait_for(|r| eddn_jumps_to(r, "Synuefe BR-L c24-23") == 1));
+
+    h.uplink().reset_session();
+    h.tracker = ContextTracker::new();
+    h.history(&[FILEHEADER, LOADGAME, OPERATION]);
+    h.send(SOL_JUMP);
+    h.uplink().flush();
+    h.held_back(crate::session::NOT_MAIN_GAME);
+    h.settle();
+    assert_eq!(eddn_jumps_to(&h.transport.requests(), "Sol"), 0);
+}
+
+/// What ended before Elite Nexus started holds nothing back: an Operation left, or a game closed or crashed inside one
+/// and started again.
+#[test]
+fn an_operation_that_ended_before_holds_nothing_back() {
+    let cases: [(&str, &[&str], &[&str]); 3] = [
+        ("left before the start", &[FILEHEADER, LOADGAME, OPERATION, MAIN_GAME], &[FSDJUMP]),
+        ("closed inside it, then a new game", &[FILEHEADER, LOADGAME, OPERATION, SHUTDOWN], &[FILEHEADER, LOADGAME, FSDJUMP]),
+        ("crashed inside it, then a new game", &[FILEHEADER, LOADGAME, OPERATION], &[FILEHEADER, LOADGAME, FSDJUMP]),
+    ];
+    for (what, history, live) in cases {
+        let mut h = Harness::new(eddn_cfg(), RecordingTransport::simulated());
+        h.history(history);
+        for b in live {
+            h.send(b);
+        }
+        h.uplink().flush();
+        assert!(h.wait_for(|r| eddn_jumps_to(r, "Synuefe BR-L c24-23") == 1), "{what}");
+        assert_eq!(h.uplink().status().held_back, None, "{what}");
+    }
+}
+
 // ---- Two commanders, one EDSM account and one Inara key ------------------------------------
 
 const ALT_LOADGAME: &str = r#""event":"LoadGame", "FID":"F2", "Commander":"Alt Account", "Horizons":true, "Odyssey":true, "Ship":"explorer_nx", "ShipID":3, "ShipName":"", "ShipIdent":"", "GameMode":"Solo", "Credits":100, "Loan":0, "language":"English/UK", "gameversion":"4.4.1.1", "build":"r332841/r0 ""#;
@@ -1401,6 +1539,28 @@ fn a_profile_sync_never_sends_a_past_mission() {
     h.settle();
     let sent = inara_events(&h.transport.requests());
     assert!(!sent.iter().any(|e| e.contains("Mission")), "nothing from before sync was on: {sent:?}");
+}
+
+/// A profile sync leaves out what the game wrote inside an Operation, as live syncing does: an Operation left before
+/// the sync, or one the game was closed in.
+#[test]
+fn a_profile_sync_leaves_out_what_happened_inside_an_operation() {
+    let at = Timestamp(Timestamp::now().0 - 120);
+    let cases: [(&str, &[&str]); 2] = [
+        ("left before the sync", &[FILEHEADER, LOADGAME, OPERATION, RANKS[0], RANKS[1], MAIN_GAME, FSDJUMP]),
+        ("closed inside it", &[FILEHEADER, LOADGAME, FSDJUMP, OPERATION, RANKS[0], RANKS[1], SHUTDOWN]),
+    ];
+    for (what, session) in cases {
+        let mut h = Harness::new(inara_cfg(), RecordingTransport::simulated());
+        h.history(session);
+        let lines: Vec<RawEvent> = session.iter().map(|b| live_event(b, at).raw).collect();
+        h.uplink().sync_inara_profile(lines, h.tracker.context());
+        h.uplink().flush();
+        assert!(h.wait_for(|r| inara_events(r).iter().any(|e| e == "setCommanderReputationMinorFaction")), "{what}: the profile is synced");
+        h.settle();
+        let sent = inara_events(&h.transport.requests());
+        assert!(!sent.iter().any(|e| e == "setCommanderRankPilot"), "{what}: the ranks written inside the Operation stay out: {sent:?}");
+    }
 }
 
 /// Pausing drops what was queued but not sent yet, as switching a service off does.
