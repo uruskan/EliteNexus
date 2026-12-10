@@ -29,9 +29,12 @@ pub struct SyncService {
 
 /// The commanders the journals hold, for the uplink to tell whose EDSM account and Inara key is whose.
 /// Each carries what tells two of one name apart on Accounts & sync (when last played, in which ship): never the FID.
+/// Legacy profiles are left out: nothing of Legacy is uploaded, so it's never an account's owner nor a second commander
+/// to choose from (and its ship and last game must not stand for the live commander's).
 pub fn known_commanders(m: &Model) -> Vec<KnownCommander> {
     m.commanders
         .values()
+        .filter(|gs| !gs.cmdr.legacy)
         .map(|gs| {
             let mut note = Vec::new();
             if gs.last_event.0 > 0 {
@@ -265,6 +268,31 @@ mod tests {
         assert!(!config(&acc).any_enabled(), "nothing is sent");
         acc.pause_uploads(false);
         assert!(config(&acc).edsm_enabled() && config(&acc).eddn_enabled() && config(&acc).edastro_enabled());
+    }
+
+    /// A commander who plays the live galaxy and Legacy (one FID), and one who plays Legacy alone: the uplink hears of the
+    /// live commander only, with the live profile's ship, so EDSM's and Inara's cards never ask which of two.
+    #[test]
+    fn legacy_profiles_are_no_upload_owners() {
+        use nexus_journal::{raw::scan_line, Event, EventCtx};
+        let mut m = Model::default();
+        let mut quiet = nexus_model::Alerts::disabled();
+        for line in [
+            r#"{ "timestamp":"2026-10-01T10:00:00Z", "event":"Fileheader", "part":1, "language":"English/UK", "Odyssey":true, "gameversion":"4.4.1.1", "build":"r332841/r0 " }"#,
+            r#"{ "timestamp":"2026-10-01T10:00:02Z", "event":"LoadGame", "FID":"F1", "Commander":"Jameson", "Horizons":true, "Odyssey":true, "Ship":"explorer_nx", "ShipID":22, "ShipName":"", "ShipIdent":"", "GameMode":"Solo", "Credits":100, "Loan":0, "gameversion":"4.4.1.1", "build":"r332841/r0 " }"#,
+            r#"{ "timestamp":"2026-10-02T10:00:00Z", "event":"Fileheader", "part":1, "language":"English/UK", "Odyssey":false, "gameversion":"3.8.0.407", "build":"r269000/r0 " }"#,
+            r#"{ "timestamp":"2026-10-02T10:00:02Z", "event":"LoadGame", "FID":"F1", "Commander":"Jameson", "Horizons":true, "Ship":"SideWinder", "ShipID":1, "GameMode":"Solo", "Credits":70, "Loan":0 }"#,
+            r#"{ "timestamp":"2026-10-03T10:00:00Z", "event":"Fileheader", "part":1, "language":"English/UK", "Odyssey":false, "gameversion":"3.8.0.407", "build":"r269000/r0 " }"#,
+            r#"{ "timestamp":"2026-10-03T10:00:02Z", "event":"LoadGame", "FID":"F7", "Commander":"Old Timer", "Horizons":true, "Ship":"SideWinder", "ShipID":1, "GameMode":"Solo", "Credits":9, "Loan":0 }"#,
+        ] {
+            let (ts, name) = scan_line(line).expect("a journal line");
+            let ev = Event::parse(name, line).expect("parses");
+            m.apply(&EventCtx { ts, name, line, live: false }, &ev, &mut quiet);
+        }
+        assert_eq!(m.commanders.len(), 3, "the live profile and two Legacy ones");
+        let known = known_commanders(&m);
+        assert_eq!(known.iter().map(|k| (k.name.as_str(), k.fid.as_str())).collect::<Vec<_>>(), [("Jameson", "F1")]);
+        assert!(known[0].note.ends_with("Caspian Explorer"), "the live ship, not Legacy's: {}", known[0].note);
     }
 
     /// Two copies of the game on one PC, through the app's own path (the core reading the journal folder, its model's

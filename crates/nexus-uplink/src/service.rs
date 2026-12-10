@@ -802,8 +802,13 @@ impl Processor {
         let allowed = self.journal_sync_allowed(ctx, Some(&ev), live);
         let cmdr = self.session.cmdr(ctx).map(str::to_string);
         let fid = self.session.fid(ctx).unwrap_or_default().to_string();
-        // Whoever plays counts among the journals' commanders, even before the app's list says so.
-        if let Some(c) = &cmdr {
+        // Whoever plays counts among the journals' commanders, even before the app's list says so; not in a Legacy
+        // session (a 3.x client), whose play is never uploaded: a Legacy-only commander is no account's owner, nor a
+        // second commander to choose from.
+        let legacy = crate::json::game_major_version(self.session.game_version(ctx).0).is_some_and(|m| m < 4);
+        if let Some(c) = &cmdr
+            && !legacy
+        {
             self.shared.saw(KnownCommander::new(c, &fid));
         }
         let (game_version, game_build) = {

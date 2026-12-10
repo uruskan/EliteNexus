@@ -5,7 +5,7 @@ use crate::bgs::{Bgs, BgsKind, Here};
 use crate::carrier::{Carrier, CarrierKind};
 use crate::colonisation::Colonisation;
 use crate::community_goals::{At, CommunityGoals};
-use crate::commander::{Commander, PowerplayStatus, Squadron, SquadronFaction};
+use crate::commander::{is_legacy_session, profile_key, Commander, PowerplayStatus, Squadron, SquadronFaction};
 use crate::exobio::{ExoBio, ScanOutcome};
 use crate::exploration::{is_high_value, notable_kinds, BodyKind, Exploration, Interest};
 use crate::fleet::{Fleet, Ship, ShipLocation, ShipPlace};
@@ -1835,12 +1835,17 @@ fn spoken_body(short: &str) -> String {
     short.to_string()
 }
 
-/// All commanders seen in the journals, plus which one is active.
+/// All commanders seen in the journals, plus which one is active. A commander who plays Legacy since its split from the
+/// live galaxy has a second profile for it, under their key with [`crate::commander::LEGACY_KEY_SUFFIX`]: its own
+/// credits, ships, lists and statistics, which the live profile never sees, nor it the live one's.
 #[derive(Debug, Clone, Default)]
 pub struct Model {
     pub commanders: BTreeMap<String, GameState>,
     pub active: Option<String>,
     pending_header: Option<ev::Fileheader>,
+    /// The journal file being read is a Legacy session's, as its `Fileheader` said ([`is_legacy_session`]): its
+    /// commander's lines go to their Legacy profile. Kept per file: a later part of the file goes on with it.
+    legacy_file: bool,
     commander_ids: CommanderIds,
     pub events_applied: u64,
     pub last_event: Timestamp,
@@ -1851,8 +1856,8 @@ pub struct Model {
     /// state starts with them.
     pub mining_drops: BTreeMap<Timestamp, SiteKey>,
     /// How far each commander cleared their unsold exobiology list (by the key [`Model::commanders`] uses: the FID, or
-    /// the name in journals that give none), set before the journal is read: each commander's state starts with theirs
-    /// ([`ExoBio::cleared`]).
+    /// the name in journals that give none; a Legacy profile's has its own), set before the journal is read: each
+    /// commander's state starts with theirs ([`ExoBio::cleared`]).
     pub exobio_cleared: BTreeMap<String, Timestamp>,
     /// The community goals each commander said they have the reward of (by the same key), set before the journal is
     /// read: each commander's state starts with theirs ([`CommunityGoals::with_received`]).
@@ -1913,20 +1918,24 @@ impl Model {
     fn switch_to(&mut self, fid: &str, name: &str, live: bool) {
         // Explicit identities always win. Use the historical lookup only for replay: a live
         // event without a FID must not acquire an identity from older journals for uploads.
-        let key = if !fid.is_empty() {
+        let base = if !fid.is_empty() {
             fid
         } else if !live {
             self.commander_ids.unique_fid(name).unwrap_or(name)
         } else {
             name
-        }.to_string();
-        if key.is_empty() {
+        };
+        if base.is_empty() {
             return;
         }
+        // A Legacy session's commander plays a galaxy of their own: their Legacy profile.
+        let legacy = self.legacy_file;
+        let key = profile_key(base, legacy);
         let drops = &self.mining_drops;
         let cleared = self.exobio_cleared.get(&key).copied();
         let received = &self.cg_received;
         let gs = self.commanders.entry(key.clone()).or_insert_with(|| GameState {
+            cmdr: Commander { legacy, ..Default::default() },
             mining: Mining { drops: drops.clone(), ..Default::default() },
             exobio: ExoBio { cleared, ..Default::default() },
             community_goals: CommunityGoals::with_received(received.get(&key).cloned().unwrap_or_default()),
@@ -1950,6 +1959,7 @@ impl Model {
         self.last_event = ctx.ts;
         match event {
             Event::Fileheader(h) => {
+                self.legacy_file = is_legacy_session(h, ctx.ts);
                 self.pending_header = Some((**h).clone());
             }
             Event::Commander(c) | Event::NewCommander(c) => self.switch_to(&c.fid, &c.name, ctx.live),
@@ -1959,7 +1969,19 @@ impl Model {
             }
             _ => {}
         }
+        let legacy_file = self.legacy_file;
         if let Some(gs) = self.active_mut() {
+            // A file of the other galaxy than the profile still followed, before it names its commander: its lines are
+            // nobody's yet, so a Legacy session's never reach the live profile (its version, its main menu), nor the
+            // other way. Its first part's header still ends that profile's time in the game: a new game has started.
+            if gs.cmdr.legacy != legacy_file {
+                if let Event::Fileheader(h) = event
+                    && h.part <= 1
+                {
+                    gs.history.logout();
+                }
+                return;
+            }
             gs.apply(ctx, event, alerts);
         }
     }

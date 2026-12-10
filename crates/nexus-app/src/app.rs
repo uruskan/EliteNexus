@@ -131,8 +131,8 @@ pub struct NexusApp {
     // Command-line overrides: applied at runtime, never written to settings.json.
     overrides: Overrides,
     shot: Option<ScreenshotJob>,
-    /// The commander (FID) and their number of jumps at the last look: one more is a jump, which puts the next system
-    /// on the clipboard (`jumped`). None until the first look after the journals are read.
+    /// The commander (the model's key) and their number of jumps at the last look: one more is a jump, which puts the
+    /// next system on the clipboard (`jumped`). None until the first look after the journals are read.
     last_jump_count: Option<(String, usize)>,
     /// What the commander was doing at the last Status.json update or journal event (Settings › Follow my flight).
     flight: crate::follow::Follower,
@@ -454,7 +454,8 @@ impl NexusApp {
     fn remember_deposits(&mut self) {
         let model = self.core.model.read();
         let Some(gs) = model.active() else { return };
-        let rev = (gs.cmdr.fid.clone(), gs.mining.spots_rev, gs.mining.drops_rev);
+        // By the model's key: a commander's Legacy profile has their FID too.
+        let rev = (model.active.clone().unwrap_or_default(), gs.mining.spots_rev, gs.mining.drops_rev);
         if self.deposits_rev == rev {
             return;
         }
@@ -477,7 +478,8 @@ impl NexusApp {
                 p.advance(carrier.unwrap_or(&gs.location.system));
             }
             // Counted with the setting off too, so switching it on never acts on an old jump.
-            let jumped = jumped(&mut self.last_jump_count, &gs.cmdr.fid, gs.history.jumps.len());
+            // By the model's key, not the FID: a Legacy login with fewer jumps than the live profile isn't a jump.
+            let jumped = jumped(&mut self.last_jump_count, key.unwrap_or_default(), gs.history.jumps.len());
             if !(jumped && self.settings.auto_copy_next_system) {
                 return;
             }
@@ -702,7 +704,7 @@ impl NexusApp {
             let list = crate::cmdr_switch::entries(&model, live);
             // With one commander, the foot opens the Dashboard as it always did; with more, the list.
             let count = if list.len() > 1 { list.len() } else { 0 };
-            let resp = commander_foot(ui, foot, gs, live && !other, wide, count, other);
+            let resp = commander_foot(ui, foot, gs, live && !other, wide, (count, &crate::cmdr_switch::holds(&model)), other);
             if count == 0 {
                 if resp.clicked() {
                     self.page = Page::Dashboard;
@@ -1094,27 +1096,24 @@ impl NexusApp {
             let status = self.core.status.read();
             (matches!(status.phase, Phase::Live), status.last_live)
         };
-        let (count, looking) = {
-            let model = self.core.model.read();
-            let count = crate::cmdr_switch::count(&model);
-            let looking = self.switcher.other(&model).then(|| {
-                let shown = self.switcher.shown(&model).map(|g| g.cmdr.name.clone()).unwrap_or_default();
-                let playing = model.active().map(|g| g.cmdr.name.clone()).unwrap_or_default();
-                (shown, playing, game_live(live.0, live.1, model.active()))
-            });
-            (count, looking)
-        };
-        if count < 2 {
+        let model = self.core.model.read();
+        if crate::cmdr_switch::count(&model) < 2 {
             return;
         }
+        let looking = self.switcher.other(&model).then(|| {
+            let shown = self.switcher.shown(&model).map(crate::cmdr_switch::label).unwrap_or_default();
+            let playing = model.active().map(crate::cmdr_switch::label).unwrap_or_default();
+            (shown, playing, game_live(live.0, live.1, model.active()))
+        });
         match looking {
             Some((shown, playing, live)) => {
+                drop(model);
                 if crate::cmdr_switch::banner(ui, &shown, &playing, live) {
                     self.switcher.back();
                 }
                 ui.add_space(space::S12);
             }
-            None => crate::cmdr_switch::found_banner(ui, count),
+            None => crate::cmdr_switch::found_banner(ui, &model),
         }
     }
 
@@ -2016,10 +2015,10 @@ fn toolbar_button(ui: &mut Ui, glyph: &str, tip: &str, on: bool, news: bool) -> 
 
 /// A jump since the last look (`last`): one more than then, by the same commander. The first look (after the journals
 /// are read, or read again) and another commander only take the count, so loading one with more jumps copies nothing.
-fn jumped(last: &mut Option<(String, usize)>, fid: &str, jumps: usize) -> bool {
-    let more = last.as_ref().is_some_and(|(f, n)| f == fid && jumps > *n);
-    if last.as_ref().is_none_or(|(f, n)| *n != jumps || f != fid) {
-        *last = Some((fid.to_string(), jumps));
+fn jumped(last: &mut Option<(String, usize)>, cmdr: &str, jumps: usize) -> bool {
+    let more = last.as_ref().is_some_and(|(f, n)| f == cmdr && jumps > *n);
+    if last.as_ref().is_none_or(|(f, n)| *n != jumps || f != cmdr) {
+        *last = Some((cmdr.to_string(), jumps));
     }
     more
 }
@@ -2121,8 +2120,11 @@ impl NavFit {
 
 /// The commander at the foot of the sidebar: their initials, name, and whether the game is running and where. Hover for
 /// the ship and what they're doing, click for the Dashboard. With `count` commanders (two or more; 0 with one) a click
-/// opens the commander switcher (cmdr_switch.rs), and `other` marks a commander shown who isn't the one in the game.
-fn commander_foot(ui: &mut Ui, foot: Rect, gs: &nexus_model::GameState, live: bool, wide: bool, count: usize, other: bool) -> egui::Response {
+/// opens the commander switcher (cmdr_switch.rs), whose tooltip says what the journals hold (`holds`), and `other`
+/// marks a commander shown who isn't the one in the game.
+fn commander_foot(ui: &mut Ui, foot: Rect, gs: &nexus_model::GameState, live: bool, wide: bool, (count, holds): (usize, &str), other: bool) -> egui::Response {
+    // "Jameson", or "Jameson · Legacy" for their Legacy profile.
+    let label = crate::cmdr_switch::label(gs);
     let line = foot.top() + 20.0;
     ui.painter().hline(foot.x_range(), line + 0.5, Stroke::new(1.0, pal::SEPARATOR));
     let hit = Rect::from_min_max(egui::pos2(foot.left(), line + 7.0), egui::pos2(foot.right(), foot.bottom() + 7.0));
@@ -2145,7 +2147,7 @@ fn commander_foot(ui: &mut Ui, foot: Rect, gs: &nexus_model::GameState, live: bo
             job.wrap = egui::text::TextWrapping::truncate_at_width(width);
             p.layout_job(job)
         };
-        let name = one_line(format!("CMDR {}", gs.cmdr.name), role::SECONDARY.semibold().with_color(pal::TEXT), width);
+        let name = one_line(format!("CMDR {label}"), role::SECONDARY.semibold().with_color(pal::TEXT), width);
         let status = one_line(format!("{state} · {}", gs.location.system), SMALL, width - 12.0);
         let top = avatar.y - (name.size().y + status.size().y) / 2.0;
         let below = top + name.size().y;
@@ -2156,12 +2158,12 @@ fn commander_foot(ui: &mut Ui, foot: Rect, gs: &nexus_model::GameState, live: bo
     if count > 1 {
         crate::cmdr_switch::foot_marks(ui, hit, avatar, wide, count, other);
     }
-    let mut tip = if wide { format!("{ship}\n{} · {}", gs.location.system, gs.location.situation()) } else { format!("CMDR {}\n{ship}\n{state} · {}", gs.cmdr.name, gs.location.system) };
+    let mut tip = if wide { format!("{ship}\n{} · {}", gs.location.system, gs.location.situation()) } else { format!("CMDR {label}\n{ship}\n{state} · {}", gs.location.system) };
     if count > 1 {
-        tip.push_str(&format!("\n\nYour journals hold {count} commanders: click to switch"));
+        tip.push_str(&format!("\n\n{holds}: click to switch"));
     }
     let what = if count > 1 { "switch commander" } else { "open the Dashboard" };
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("CMDR {}: {what}", gs.cmdr.name)));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("CMDR {label}: {what}")));
     resp.on_hover_text(tip)
 }
 

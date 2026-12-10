@@ -49,8 +49,9 @@ impl Flight {
 
 /// What Follow my flight compares from one Status.json update or journal event to the next.
 struct Snapshot {
-    /// The commander it was taken for (`cmdr.fid`).
+    /// The commander it was taken for (`cmdr.fid`), and whether it was their Legacy profile (which has their FID too).
     fid: String,
+    legacy: bool,
     /// The Status.json the model held when this was taken, compared by pointer (`Arc::ptr_eq`): the model makes a
     /// new `Arc` for every update, while the timestamp inside has one-second resolution and could miss one.
     status: Option<Arc<Status>>,
@@ -84,18 +85,19 @@ impl Follower {
             (None, None) => true,
             _ => false,
         };
-        if self.last.as_ref().is_some_and(|p| p.events == gs.events_applied && same_status(p) && p.fid == gs.cmdr.fid) {
+        let same_cmdr = |p: &Snapshot| p.fid == gs.cmdr.fid && p.legacy == gs.cmdr.legacy;
+        if self.last.as_ref().is_some_and(|p| p.events == gs.events_applied && same_status(p) && same_cmdr(p)) {
             return None;
         }
         let cx = Context::of(gs);
-        let was = self.last.as_ref().filter(|p| p.fid == gs.cmdr.fid).map(|p| p.flight);
+        let was = self.last.as_ref().filter(|p| same_cmdr(p)).map(|p| p.flight);
         let flight = Flight::of(&cx, gs.status.as_ref().and_then(|s| s.altitude), planet_m, was);
         let system = gs.exploration.current_system();
         let done = system.is_some_and(|s| s.fully_explored(high_value));
-        let prev = self.last.replace(Snapshot { fid: gs.cmdr.fid.clone(), status: gs.status.clone(), events: gs.events_applied, flight, done });
+        let prev = self.last.replace(Snapshot { fid: gs.cmdr.fid.clone(), legacy: gs.cmdr.legacy, status: gs.status.clone(), events: gs.events_applied, flight, done });
         // The first look at a commander only takes the snapshot: another commander's says nothing about this one (an
         // alt loaded in a finished system didn't just finish it).
-        let prev = prev.filter(|p| p.fid == gs.cmdr.fid)?;
+        let prev = prev.filter(same_cmdr)?;
         if flight != prev.flight {
             // A system with nothing left to do is Navigation's: Exploration would only show it finished.
             let explore = if done { Page::Navigation } else { Page::Exploration };

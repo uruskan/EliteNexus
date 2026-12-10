@@ -6,6 +6,9 @@
 //! by itself when a game session starts (a `LoadGame`, [`Model::sessions`]): the pages go back to the commander in the
 //! game. While two copies of the game write journals at once, nothing ends a pick by itself, so the pages never flip
 //! between them; without a pick they follow the journal the watcher follows.
+//!
+//! A commander who plays Legacy since its split from the live galaxy (November 2022) has a second profile for it
+//! (`GameState::cmdr.legacy`): it's listed as "Name · Legacy", and counts as play, not as another commander.
 
 use crate::theme::{corner, pal, role, size, Role, Weight};
 use crate::widgets;
@@ -18,15 +21,27 @@ use nexus_model::{GameState, Model};
 /// One commander in the switcher's list.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
-    /// The key `Model::commanders` uses: the FID, or the name in journals that give none.
+    /// The key `Model::commanders` uses: the FID, or the name in journals that give none (a Legacy profile's with its
+    /// suffix).
     pub key: String,
     pub name: String,
+    /// The commander's play in the Legacy galaxy, a profile of its own.
+    pub legacy: bool,
     /// The ship they flew last, as the Fleet page names it.
     pub ship: String,
     /// Their last journal line.
     pub last_played: Timestamp,
     /// In the game now: the commander the journal follows, while the game runs.
     pub playing: bool,
+}
+
+/// How a profile is named after "CMDR": the commander's name, with " · Legacy" for their Legacy profile.
+pub fn label(gs: &GameState) -> String {
+    named(&gs.cmdr.name, gs.cmdr.legacy)
+}
+
+fn named(name: &str, legacy: bool) -> String {
+    if legacy { format!("{name} · Legacy") } else { name.to_string() }
 }
 
 #[derive(Default)]
@@ -135,6 +150,7 @@ pub fn entries(m: &Model, live: bool) -> Vec<Entry> {
         .map(|(k, g)| Entry {
             key: k.clone(),
             name: g.cmdr.name.clone(),
+            legacy: g.cmdr.legacy,
             ship: g.fleet.current().map(|s| s.display_name()).unwrap_or_default(),
             last_played: g.last_played(),
             playing: live && active == Some(k),
@@ -144,9 +160,26 @@ pub fn entries(m: &Model, live: bool) -> Vec<Entry> {
     list
 }
 
-/// How many commanders the switcher lists (those with a name): two or more show it.
+/// How many commanders the switcher lists (those with a name; a Legacy profile is one more): two or more show it.
 pub fn count(m: &Model) -> usize {
     m.commanders.values().filter(|g| !g.cmdr.name.trim().is_empty()).count()
+}
+
+/// What the journals hold, as the found band and the sidebar's foot say it: "Your journals hold 3 commanders". Legacy
+/// profiles are play, not commanders: a commander with one is counted once.
+pub fn holds(m: &Model) -> String {
+    let named = || m.commanders.iter().filter(|(_, g)| !g.cmdr.name.trim().is_empty());
+    let people = named().map(|(k, _)| k.strip_suffix(nexus_model::commander::LEGACY_KEY_SUFFIX).unwrap_or(k)).collect::<std::collections::BTreeSet<_>>().len();
+    match (named().any(|(_, g)| g.cmdr.legacy), people) {
+        (false, n) => format!("Your journals hold {n} commanders"),
+        (true, 0 | 1) => "Your journals hold Legacy play too".into(),
+        (true, n) => format!("Your journals hold {n} commanders, and Legacy play"),
+    }
+}
+
+/// The journals hold Legacy play (a profile the found band explains).
+fn has_legacy(m: &Model) -> bool {
+    m.commanders.values().any(|g| g.cmdr.legacy && !g.cmdr.name.trim().is_empty())
 }
 
 /// "AB" for "Alpha Bravo".
@@ -216,7 +249,7 @@ pub fn popup(foot: &egui::Response, open: &mut bool, wide: bool, list: &[Entry],
 /// One commander: initials, name, in the game or when they last played, and their ship; a check on the one shown.
 fn row(ui: &mut Ui, e: &Entry, shown: bool) -> bool {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 48.0), Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, shown, format!("CMDR {}", e.name)));
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, shown, format!("CMDR {}", named(&e.name, e.legacy))));
     let p = ui.painter();
     if shown {
         p.rect_filled(rect, corner::CONTROL, pal::CARD_HI);
@@ -233,7 +266,7 @@ fn row(ui: &mut Ui, e: &Entry, shown: bool) -> bool {
         job.wrap = egui::text::TextWrapping::truncate_at_width(width);
         p.layout_job(job)
     };
-    let name = one_line(format!("CMDR {}", e.name), role::SECONDARY.semibold().with_color(pal::TEXT), width);
+    let name = one_line(format!("CMDR {}", named(&e.name, e.legacy)), role::SECONDARY.semibold().with_color(pal::TEXT), width);
     let (dot, state) = if e.playing { (pal::GOOD, "In game".to_string()) } else { (pal::GRAY, played(e.last_played)) };
     let status = one_line(if e.ship.is_empty() { state } else { format!("{state} · {}", e.ship) }, SMALL, width - 12.0);
     let top = rect.center().y - (name.size().y + status.size().y) / 2.0;
@@ -282,15 +315,16 @@ pub fn banner(ui: &mut Ui, shown: &str, playing: &str, live: bool) -> bool {
     back
 }
 
-/// The first time the journals hold two commanders or more: where to switch, once, closed for good.
-pub fn found_banner(ui: &mut Ui, count: usize) {
-    widgets::info_banner(
-        ui,
-        "cmdr.found",
-        &format!("Your journals hold {count} commanders."),
-        "Click the commander at the foot of the sidebar to see another one's pages. Alerts, voice, the overlay, Ask and uploads stay with the commander in the game.",
-        crate::theme::space::S12,
-    );
+/// The first time the journals hold two commanders or more: where to switch, once, closed for good. Legacy play has its
+/// own band (closed on its own), which says why it's apart and that it isn't uploaded.
+pub fn found_banner(ui: &mut Ui, m: &Model) {
+    let switch = "Click the commander at the foot of the sidebar to see another one's pages. Alerts, voice, the overlay, Ask and uploads stay with the commander in the game.";
+    if has_legacy(m) {
+        let detail = format!("Legacy (Horizons 3.8) has been a galaxy of its own since November 2022, so its play is listed apart, as \"CMDR … · Legacy\", with its own credits, ships, lists and statistics, and is never uploaded to EDSM, Inara or EDAstro. {switch}");
+        widgets::info_banner(ui, "cmdr.found.legacy", &format!("{}.", holds(m)), &detail, crate::theme::space::S12);
+    } else {
+        widgets::info_banner(ui, "cmdr.found", &format!("{}.", holds(m)), switch, crate::theme::space::S12);
+    }
 }
 
 #[cfg(test)]
@@ -423,6 +457,31 @@ mod tests {
         assert_eq!(name(&s, &m), "Vega Thorne");
         assert!(s.tick(&m, false), "the pages change commander, and let go of what they kept");
         assert_eq!(name(&s, &m), "Orion Vale");
+    }
+
+    /// A Legacy (3.8 client) session of `fid`, after the split.
+    fn legacy_session(m: &mut Model, fid: &str, name: &str) {
+        let load = format!(r#""event":"LoadGame", "FID":"{fid}", "Commander":"{name}", "Horizons":true, "Ship":"SideWinder", "ShipID":1, "ShipName":"", "ShipIdent":"", "FuelLevel":2.0, "FuelCapacity":2.0, "GameMode":"Solo", "Credits":70, "Loan":0"#);
+        feed(m, false, &[r#""event":"Fileheader", "part":1, "Odyssey":false, "gameversion":"3.8.0.407", "build":"r269000/r0 ""#, &format!(r#""event":"Commander", "FID":"{fid}", "Name":"{name}""#), &load]);
+    }
+
+    /// A commander who plays Legacy too: listed twice, the Legacy profile named so, and counted as one commander.
+    #[test]
+    fn legacy_play_is_listed_apart_and_counted_once() {
+        let mut m = two();
+        assert_eq!(holds(&m), "Your journals hold 2 commanders", "no Legacy, as ever");
+        let mut solo = Model::default();
+        session(&mut solo, false, "F1", "Orion Vale", "Krait_MkII", "Alpha");
+        legacy_session(&mut solo, "F1", "Orion Vale");
+        assert_eq!(count(&solo), 2, "the list shows");
+        assert_eq!(holds(&solo), "Your journals hold Legacy play too");
+        let list = entries(&solo, true);
+        assert_eq!(list.iter().map(|e| (e.key.as_str(), e.legacy, e.playing)).collect::<Vec<_>>(), [("F1#legacy", true, true), ("F1", false, false)]);
+        assert_eq!(solo.active().map(label).as_deref(), Some("Orion Vale · Legacy"));
+        assert_eq!(label(&solo.commanders["F1"]), "Orion Vale");
+        legacy_session(&mut m, "F1", "Orion Vale");
+        assert_eq!(holds(&m), "Your journals hold 2 commanders, and Legacy play");
+        assert_eq!(count(&m), 3);
     }
 
     #[test]

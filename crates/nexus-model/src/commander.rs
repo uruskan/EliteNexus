@@ -140,9 +140,39 @@ pub struct Commander {
     /// When the game wrote `statistics` (at a login).
     pub statistics_at: Timestamp,
     pub last_login: Timestamp,
+    /// This profile is the commander's play in the Legacy galaxy since it split from the live one ([`is_legacy_session`]):
+    /// kept apart from their live profile, under [`profile_key`]'s key, and never an upload owner. Set when the profile
+    /// is made, never from the game version, which headers and logins rewrite.
+    pub legacy: bool,
+}
+
+/// When Legacy (the Horizons 3.8 client) became a galaxy of its own (Update 14, 29 November 2022, 00:00 UTC). 3.x play
+/// before it is the live galaxy's history, and stays with the commander's live profile.
+pub const LEGACY_SPLIT: Timestamp = Timestamp(1_669_680_000);
+
+/// What a Legacy profile's key in [`crate::Model::commanders`] adds to the commander's own key.
+pub const LEGACY_KEY_SUFFIX: &str = "#legacy";
+
+/// A journal file of a Legacy session: its `Fileheader` (written at `ts`, the header's own timestamp, never the clock)
+/// names a client older than 4.0, on or after [`LEGACY_SPLIT`]. A header without a version is not; nor is any file
+/// before the split. Legacy's `LoadGame` may carry no version at all, so the header decides, file by file.
+pub fn is_legacy_session(header: &ev::Fileheader, ts: Timestamp) -> bool {
+    ts >= LEGACY_SPLIT && nexus_journal::game_major_version(&header.gameversion).is_some_and(|major| major < 4)
+}
+
+/// The key a profile goes under in [`crate::Model::commanders`]: the commander's own (`base`: the FID, or the name in
+/// journals that give none), with [`LEGACY_KEY_SUFFIX`] for their Legacy profile.
+pub fn profile_key(base: &str, legacy: bool) -> String {
+    if legacy { format!("{base}{LEGACY_KEY_SUFFIX}") } else { base.to_string() }
 }
 
 impl Commander {
+    /// This profile's key as the commander knows it ([`profile_key`]: the FID, or the name where the journals give none),
+    /// for settings kept per commander.
+    pub fn key(&self) -> String {
+        profile_key(if self.fid.is_empty() { &self.name } else { &self.fid }, self.legacy)
+    }
+
     pub fn on_load_game(&mut self, l: &ev::LoadGame, ts: Timestamp) {
         if !l.commander.is_empty() {
             self.name = l.commander.clone();
@@ -216,11 +246,6 @@ impl Commander {
         if let Some(v) = r.independent {
             self.reputation.independent = v;
         }
-    }
-
-    /// Legacy (Horizons 3.8) clients write 3.x versions; Live is 4.x.
-    pub fn is_legacy(&self) -> bool {
-        self.game_version.starts_with("3.")
     }
 
     pub fn rank_name(&self, k: RankKind) -> &'static str {

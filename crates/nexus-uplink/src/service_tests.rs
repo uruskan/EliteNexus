@@ -522,6 +522,39 @@ fn owner_of(st: &ServiceStatus) -> Option<(String, Option<OwnerHow>)> {
     st.owner.as_ref().and_then(|o| o.cmdr.clone().map(|c| (c, o.how)))
 }
 
+/// A Legacy session (the 3.8 client: a 3.x header, a `LoadGame` without `gameversion`) by a commander the live journals
+/// don't hold. Nothing of it reaches EDSM, Inara or EDAstro, and its commander is neither offered on Accounts & sync nor
+/// counted as a second commander: EDSM's account stays Jameson's, the one commander, and his live play uploads after.
+#[test]
+fn a_legacy_session_is_no_owner_and_sends_nothing() {
+    const LEGACY_FILEHEADER: &str = r#""event":"Fileheader", "part":1, "language":"English/UK", "Odyssey":false, "gameversion":"3.8.0.407", "build":"r269000/r0 ""#;
+    const LEGACY_LOADGAME: &str = r#""event":"LoadGame", "FID":"F7", "Commander":"Old Timer", "Horizons":true, "Ship":"SideWinder", "ShipID":1, "ShipName":"", "ShipIdent":"", "GameMode":"Solo", "Credits":100, "Loan":0"#;
+    let cfg = UplinkConfig {
+        edsm: Some(EdsmCredentials { commander_name: "jameson_on_edsm".into(), api_key: "k".into() }),
+        inara: Some(InaraCredentials { api_key: "inara-secret".into() }),
+        edastro: true,
+        ..UplinkConfig::default()
+    };
+    let mut h = Harness::new(cfg, RecordingTransport::simulated());
+    for body in [LEGACY_FILEHEADER, LEGACY_LOADGAME, FSDJUMP, DISCOVERY] {
+        h.send(body);
+    }
+    h.uplink().flush();
+    h.settle();
+    let st = h.uplink().status();
+    assert_eq!(owner_of(&st.edsm), Some(("Jameson".into(), Some(OwnerHow::Only))), "{st:?}");
+    assert_eq!(st.edsm.owner.map(|o| o.commanders), Some(vec!["Jameson".to_string()]), "the Legacy commander isn't offered");
+    let reqs = h.transport.requests();
+    assert!(edsm_posts(&reqs).is_empty(), "nothing of Legacy went to EDSM");
+    assert!(inara_uploads(&reqs).is_empty(), "nor to Inara");
+    assert!(reqs.iter().all(|r| !r.body_text().contains("Old Timer")), "the Legacy commander's name went nowhere");
+    assert_eq!(h.uplink().status().edastro.sent, 0);
+
+    h.session();
+    h.uplink().flush();
+    assert!(h.wait_for(|r| edsm_logins(r) == ["Jameson"]), "Jameson's live play uploads as before");
+}
+
 /// The report's first case: the EDSM name is Jameson's, the alt plays first. Its events never reach EDSM, and Jameson
 /// still uploads after.
 #[test]
