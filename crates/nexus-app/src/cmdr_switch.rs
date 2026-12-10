@@ -13,7 +13,8 @@
 use crate::theme::{corner, pal, role, size, Role, Weight};
 use crate::widgets;
 use egui::text::LayoutJob;
-use egui::{Align2, Rect, Sense, Stroke, Ui, Vec2};
+use egui::{Align2, Galley, Rect, Sense, Stroke, Ui, Vec2};
+use std::sync::Arc;
 use egui_phosphor::regular as icon;
 use nexus_journal::Timestamp;
 use nexus_model::{GameState, Model};
@@ -268,18 +269,46 @@ fn row(ui: &mut Ui, e: &Entry, shown: bool) -> bool {
         job.wrap = egui::text::TextWrapping::truncate_at_width(width);
         p.layout_job(job)
     };
-    let name = one_line(format!("CMDR {}", named(&e.name, e.legacy)), role::SECONDARY.semibold().with_color(pal::TEXT), width);
+    let name = NameLine::new(p, &e.name, e.legacy, role::SECONDARY.semibold().with_color(pal::TEXT), width);
     let (dot, state) = if e.playing { (pal::GOOD, "In game".to_string()) } else { (pal::GRAY, played(e.last_played)) };
     let status = one_line(if e.ship.is_empty() { state } else { format!("{state} · {}", e.ship) }, SMALL, width - 12.0);
-    let top = rect.center().y - (name.size().y + status.size().y) / 2.0;
-    let below = top + name.size().y;
+    let top = rect.center().y - (name.height() + status.size().y) / 2.0;
+    let below = top + name.height();
     p.circle_filled(egui::pos2(x + 3.0, below + status.size().y / 2.0), 3.0, dot);
-    p.galley(egui::pos2(x, top), name, pal::TEXT);
+    name.paint(p, egui::pos2(x, top));
     p.galley(egui::pos2(x + 12.0, below), status, pal::DIM);
     if shown {
         p.text(egui::pos2(rect.right() - 16.0, rect.center().y), Align2::CENTER_CENTER, icon::CHECK, egui::FontId::proportional(size::BODY + 2.0), pal::ACCENT);
     }
     resp.on_hover_text(row_tip(e)).clicked()
+}
+
+/// "CMDR Name" on one line, cut with "…" to its width, and on a Legacy profile " · Legacy" after it, kept whole however
+/// long the name: the list's rows and the sidebar's foot.
+pub struct NameLine {
+    name: Arc<Galley>,
+    legacy: Option<Arc<Galley>>,
+}
+
+impl NameLine {
+    pub fn new(p: &egui::Painter, name: &str, legacy: bool, look: Role, width: f32) -> NameLine {
+        let legacy = legacy.then(|| p.layout_job(LayoutJob::single_section(" · Legacy".into(), look.format())));
+        let mut job = LayoutJob::single_section(format!("CMDR {name}"), look.format());
+        job.wrap = egui::text::TextWrapping::truncate_at_width((width - legacy.as_ref().map_or(0.0, |g| g.size().x)).max(0.0));
+        NameLine { name: p.layout_job(job), legacy }
+    }
+
+    pub fn height(&self) -> f32 {
+        self.name.size().y
+    }
+
+    pub fn paint(self, p: &egui::Painter, at: egui::Pos2) {
+        let after = at + Vec2::new(self.name.size().x, 0.0);
+        p.galley(at, self.name, pal::TEXT);
+        if let Some(g) = self.legacy {
+            p.galley(after, g, pal::TEXT);
+        }
+    }
 }
 
 /// A row's tooltip: in the game now, when they last played, or not yet (never the clock's zero, 1 January 1970).
@@ -332,7 +361,7 @@ pub fn banner(ui: &mut Ui, shown: &str, playing: &str, live: bool) -> bool {
 pub fn found_banner(ui: &mut Ui, m: &Model) {
     let switch = "Click the commander at the foot of the sidebar to see another one's pages. Alerts, voice, the overlay, Ask and uploads stay with the commander in the game.";
     if has_legacy(m) {
-        let detail = format!("Legacy (Horizons 3.8) has been a galaxy of its own since November 2022, so its play is listed apart, as \"CMDR … · Legacy\", with its own credits, ships, lists and statistics, and is never uploaded to EDSM, Inara or EDAstro. {switch}");
+        let detail = format!("Legacy (Horizons 3.8) has been a galaxy of its own since November 2022, so play there has pages of its own, marked Legacy after the commander's name, with its own credits, ships, lists and statistics. None of it is uploaded to EDSM, Inara or EDAstro. {switch}");
         widgets::info_banner(ui, "cmdr.found.legacy", &format!("{}.", holds(m)), &detail, crate::theme::space::S12);
     } else {
         widgets::info_banner(ui, "cmdr.found", &format!("{}.", holds(m)), switch, crate::theme::space::S12);

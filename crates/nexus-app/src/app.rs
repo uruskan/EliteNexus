@@ -2147,12 +2147,13 @@ fn commander_foot(ui: &mut Ui, foot: Rect, gs: &nexus_model::GameState, live: bo
             job.wrap = egui::text::TextWrapping::truncate_at_width(width);
             p.layout_job(job)
         };
-        let name = one_line(format!("CMDR {label}"), role::SECONDARY.semibold().with_color(pal::TEXT), width);
+        // " · Legacy" stays whole on a Legacy profile, however long the name.
+        let name = crate::cmdr_switch::NameLine::new(p, &gs.cmdr.name, gs.cmdr.legacy, role::SECONDARY.semibold().with_color(pal::TEXT), width);
         let status = one_line(format!("{state} · {}", gs.location.system), SMALL, width - 12.0);
-        let top = avatar.y - (name.size().y + status.size().y) / 2.0;
-        let below = top + name.size().y;
+        let top = avatar.y - (name.height() + status.size().y) / 2.0;
+        let below = top + name.height();
         p.circle_filled(egui::pos2(x + 3.0, below + status.size().y / 2.0), 3.0, dot);
-        p.galley(egui::pos2(x, top), name, pal::TEXT);
+        name.paint(p, egui::pos2(x, top));
         p.galley(egui::pos2(x + 12.0, below), status, pal::DIM);
     }
     if count > 1 {

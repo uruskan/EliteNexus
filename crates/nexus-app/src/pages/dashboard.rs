@@ -81,7 +81,7 @@ fn commander(ui: &mut Ui, gs: &GameState, goto: &mut Option<Goto>) {
             }
         },
         |ui| {
-            ui.add(egui::Label::new(role::HEADING.text(format!("CMDR {}", c.name))).wrap());
+            ui.add(egui::Label::new(role::HEADING.text(format!("CMDR {}", crate::cmdr_switch::label(gs)))).wrap());
             // 14 from the name to the figure, as the canvas has it.
             ui.add_space(14.0 - ui.spacing().item_spacing.y);
             let s = &gs.session;
