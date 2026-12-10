@@ -113,13 +113,59 @@ pub struct AiSettings {
 }
 
 impl AiSettings {
-    /// The provider configuration with the key unsealed (for one request; never logged).
+    /// The provider configuration with the key unsealed (for one request; never logged). A local model gets no key.
     pub fn provider(&self) -> nexus_ai::ProviderConfig {
-        nexus_ai::ProviderConfig { kind: self.provider, api_key: crate::secrets::open(&self.api_key), model: self.model.trim().to_string(), base_url: self.base_url.trim().to_string() }
+        let api_key = if self.provider.needs_key() { crate::secrets::open(&self.api_key) } else { String::new() };
+        nexus_ai::ProviderConfig { kind: self.provider, api_key, model: self.model.trim().to_string(), base_url: self.base_url.trim().to_string() }
     }
 
+    /// Where questions go: the address set, else the provider's own (a local model's is on this computer).
+    pub fn address(&self) -> String {
+        nexus_ai::ProviderConfig { kind: self.provider, base_url: self.base_url.clone(), ..Default::default() }.base_url()
+    }
+
+    /// A key is saved where the provider needs one.
     pub fn is_ready(&self) -> bool {
         !self.provider.needs_key() || !self.api_key.is_empty()
+    }
+
+    /// Picks the provider. The key, address and model belonged to the one before: a key is only ever sent to the
+    /// service it was saved for, so another provider starts without one. Picking the one set changes nothing. True
+    /// when it changed.
+    pub fn set_provider(&mut self, kind: nexus_ai::ProviderKind) -> bool {
+        if kind == self.provider {
+            return false;
+        }
+        self.provider = kind;
+        self.api_key.clear();
+        self.base_url.clear();
+        self.model.clear();
+        true
+    }
+
+    /// The address was edited, from `before`: a saved key goes with the service it was saved for, so it's removed
+    /// when the scheme, host or port now differ (a new path keeps it). An address with no host yet (empty, or without
+    /// a scheme) had no service to belong to: the key stays for the address being entered. True when it was removed.
+    pub fn address_edited(&mut self, before: &str) -> bool {
+        if self.api_key.is_empty() {
+            return false;
+        }
+        let Some(was) = nexus_ai::origin(before) else { return false };
+        if nexus_ai::origin(&self.base_url) == Some(was) {
+            return false;
+        }
+        self.api_key.clear();
+        true
+    }
+
+    /// Drops a key kept beside a provider that takes none (a local model): earlier versions kept the key when the
+    /// provider changed, and sent it along to the local model's address. True when one was dropped.
+    pub fn forget_stray_key(&mut self) -> bool {
+        if self.provider.needs_key() || self.api_key.is_empty() {
+            return false;
+        }
+        self.api_key.clear();
+        true
     }
 }
 
@@ -440,6 +486,14 @@ impl Settings {
     /// aside first, every setting that still reads is kept (from a file that isn't valid JSON at all, the API keys),
     /// and the problem says what happened. A file that can't even be read isn't saved over this run.
     pub fn load(dir: &Path) -> (Self, Option<LoadProblem>) {
+        let (mut settings, problem) = Self::load_file(dir);
+        // An Ask key beside a provider that takes none can't have been saved for it: it isn't kept to be sent anywhere.
+        settings.ai.forget_stray_key();
+        (settings, problem)
+    }
+
+    /// [`Settings::load`] as the file has it.
+    fn load_file(dir: &Path) -> (Self, Option<LoadProblem>) {
         let path = dir.join("settings.json");
         let bytes = match std::fs::read(&path) {
             Ok(b) => b,
@@ -632,6 +686,7 @@ fn recover_keys(text: &str) -> (Settings, Vec<&'static str>) {
     let provider = string_value(text, "provider").and_then(|p| serde_json::from_value::<nexus_ai::ProviderKind>(serde_json::Value::String(p)).ok());
     let base_url = string_value(text, "base_url").unwrap_or_default();
     if let (Some(api_key), Some(provider)) = (sealed("api_key"), provider)
+        && provider.needs_key()
         && (provider != nexus_ai::ProviderKind::Custom || !base_url.is_empty())
     {
         // AI agents stay off, as uploads do: the commander switches them back on.
@@ -1044,6 +1099,80 @@ mod tests {
         assert!(s.ai.api_key.is_empty());
         assert_eq!(s.tts_rate, 1.5);
         assert!(problem.expect("a problem").what.contains("ai.api_key and ai.provider are back at the default"));
+    }
+
+    #[test]
+    fn the_ask_key_stays_with_its_provider() {
+        use nexus_ai::ProviderKind;
+        let mut ai = AiSettings { provider: ProviderKind::Gemini, api_key: crate::secrets::seal("gemini-key"), model: "gemini-2.5-flash".into(), ..Default::default() };
+        assert!(ai.is_ready());
+        assert!(!ai.set_provider(ProviderKind::Gemini), "the same provider again changes nothing");
+        assert_eq!((crate::secrets::open(&ai.api_key).as_str(), ai.model.as_str()), ("gemini-key", "gemini-2.5-flash"));
+        // Another provider: the key was Google's, so Anthropic must not get it.
+        assert!(ai.set_provider(ProviderKind::Claude));
+        assert!(ai.api_key.is_empty() && ai.model.is_empty() && ai.base_url.is_empty());
+        assert!(!ai.is_ready(), "the card asks for a new key, and Done isn't offered");
+        assert!(ai.provider().api_key.is_empty());
+        // Another service: not ready until its own key is pasted.
+        let mut ai = AiSettings { provider: ProviderKind::Claude, api_key: crate::secrets::seal("claude-key"), ..Default::default() };
+        assert!(ai.set_provider(ProviderKind::Custom));
+        assert!(ai.api_key.is_empty() && !ai.is_ready());
+        ai.api_key = crate::secrets::seal("other-key");
+        assert!(ai.is_ready());
+        // A local model needs no key; one kept beside it is never handed out.
+        let mut ai = AiSettings { provider: ProviderKind::Gemini, api_key: crate::secrets::seal("gemini-key"), ..Default::default() };
+        assert!(ai.set_provider(ProviderKind::Local));
+        assert!(ai.api_key.is_empty() && ai.is_ready());
+        ai.api_key = crate::secrets::seal("stray");
+        assert!(ai.provider().api_key.is_empty());
+    }
+
+    #[test]
+    fn the_ask_key_stays_with_its_host() {
+        let saved = || AiSettings { provider: nexus_ai::ProviderKind::Custom, api_key: crate::secrets::seal("deepseek-key"), base_url: "https://api.deepseek.com/v1".into(), ..Default::default() };
+        // Only the path: the same service.
+        let mut ai = saved();
+        ai.base_url = "https://API.deepseek.com:443/beta/".into();
+        assert!(!ai.address_edited("https://api.deepseek.com/v1"));
+        assert_eq!(crate::secrets::open(&ai.api_key), "deepseek-key");
+        // Another host, port or scheme, or no address at all: the key isn't sent there.
+        for to in ["https://openrouter.ai/api/v1", "https://api.deepseek.com:8443/v1", "http://api.deepseek.com/v1", "h", ""] {
+            let mut ai = saved();
+            ai.base_url = to.into();
+            assert!(ai.address_edited("https://api.deepseek.com/v1"), "{to:?}");
+            assert!(ai.api_key.is_empty() && !ai.is_ready(), "{to:?}");
+        }
+        // A key pasted before any address: it stays for the address typed after it, letter by letter.
+        let mut ai = AiSettings { base_url: String::new(), ..saved() };
+        for typed in ["h", "https://a", "https://api.deepseek.com/v1"] {
+            ai.base_url = typed.into();
+            assert!(!ai.address_edited(""), "{typed:?}");
+        }
+        assert_eq!(crate::secrets::open(&ai.api_key), "deepseek-key");
+        // No key: nothing to remove.
+        let mut ai = AiSettings { api_key: String::new(), base_url: "https://openrouter.ai/api/v1".into(), ..saved() };
+        assert!(!ai.address_edited("https://api.deepseek.com/v1"));
+    }
+
+    #[test]
+    fn a_key_beside_the_local_model_is_dropped_on_load() {
+        let d = Dir::new("local-key");
+        let sealed = crate::secrets::seal("gemini-key");
+        // Left by an earlier version, which kept the key when the provider changed.
+        let text = format!(r#"{{ "tts_rate": 1.5, "ai": {{ "provider": "Local", "api_key": "{sealed}", "base_url": "http://192.168.1.20:11434/v1" }} }}"#);
+        std::fs::write(d.0.join("settings.json"), &text).expect("write");
+        let (s, problem) = Settings::load(&d.0);
+        assert!(problem.is_none(), "a valid file");
+        assert!(s.ai.api_key.is_empty());
+        assert_eq!((s.ai.provider, s.ai.base_url.as_str(), s.tts_rate), (nexus_ai::ProviderKind::Local, "http://192.168.1.20:11434/v1", 1.5));
+        // A key beside a service that takes one stays.
+        std::fs::write(d.0.join("settings.json"), text.replace("Local", "Custom")).expect("write");
+        assert_eq!(crate::secrets::open(&Settings::load(&d.0).0.ai.api_key), "gemini-key");
+        // A file that isn't JSON: no Ask key is recovered beside a local model, nor said to be.
+        std::fs::write(d.0.join("settings.json"), format!(r#"{{ "journal_dir": "\\PC\Elite", "ai": {{ "provider": "Local", "api_key": "{sealed}" }} }}"#)).expect("write");
+        let (s, problem) = Settings::load(&d.0);
+        assert!(s.ai.api_key.is_empty());
+        assert!(!problem.expect("a problem").what.contains("Ask"));
     }
 
     #[test]

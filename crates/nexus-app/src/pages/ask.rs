@@ -22,6 +22,8 @@ pub struct AskUi {
     pub preview: bool,
     /// What Ask can see and do, open.
     show_tools: bool,
+    /// The Address as it was when its edit began; `None` while it isn't being edited.
+    address_before: Option<String>,
 }
 
 impl AskUi {
@@ -110,7 +112,14 @@ fn setup(ui: &mut Ui, st: &mut AskUi, ai: &mut AiSettings) -> AskAction {
             hero(ui, "Ask Elite Nexus", "An AI co-pilot that knows your ship, cargo, journal and the live galaxy market. Ask things like “Where can I make the most money in the next hour?”");
             ui.add_space(space::S24);
             let kind = ai.provider;
-            let title = if kind.needs_key() { "Connect once" } else { "Connect to a model on this computer" };
+            let address = ai.address();
+            // A local model's address may be another machine: then questions leave this computer.
+            let here = nexus_ai::is_loopback(&address);
+            let title = match (kind.needs_key(), here) {
+                (true, _) => "Connect once",
+                (false, true) => "Connect to a model on this computer",
+                (false, false) => "Connect to your model",
+            };
             widgets::card_with(ui, "", |_| {}, |ui| {
                 ui.label(role::PANEL_TITLE.text(title));
                 ui.add_space(space::S12);
@@ -149,7 +158,12 @@ fn setup(ui: &mut Ui, st: &mut AskUi, ai: &mut AiSettings) -> AskAction {
                         });
                     }
                 } else {
-                    ui.add(Label::new(role::BODY.with_color(pal::DIM).text("Uses a model running on this computer: start Ollama or LM Studio with a model that supports tools.")).wrap());
+                    let how = if here {
+                        "Uses a model running on this computer: start Ollama or LM Studio with a model that supports tools."
+                    } else {
+                        "Uses the model at the address under Other providers and model: start Ollama or LM Studio there with a model that supports tools."
+                    };
+                    ui.add(Label::new(role::BODY.with_color(pal::DIM).text(how)).wrap());
                     ui.add_space(space::S12);
                     if widgets::primary_button(ui, "Connect").clicked() {
                         st.show_setup = false;
@@ -161,7 +175,8 @@ fn setup(ui: &mut Ui, st: &mut AskUi, ai: &mut AiSettings) -> AskAction {
                 let note = match kind {
                     ProviderKind::Gemini => format!("{kept} On Google's free tier, questions may be used to improve Google's models; paid use is not."),
                     ProviderKind::Claude => format!("{kept} Claude Haiku costs about a tenth of a cent per question."),
-                    ProviderKind::Local => "Nothing leaves this computer.".to_string(),
+                    ProviderKind::Local if here => "Nothing leaves this computer.".to_string(),
+                    ProviderKind::Local => format!("Your questions and the game data they need go to {address}."),
                     ProviderKind::Custom => kept,
                 };
                 widgets::footnote(ui, &note);
@@ -175,10 +190,10 @@ fn setup(ui: &mut Ui, st: &mut AskUi, ai: &mut AiSettings) -> AskAction {
                     widgets::labelled(ui, "Provider", |ui| {
                         widgets::select(ui, "ai-provider", ai.provider.label(), w - 2.0 * space::S12 - 20.0, |ui| {
                             for k in ProviderKind::ALL {
-                                if ui.selectable_value(&mut ai.provider, k, k.label()).changed() {
-                                    // The address and model belonged to the previous provider.
-                                    ai.base_url.clear();
-                                    ai.model.clear();
+                                // The key, address and model belong to the provider they were set for.
+                                if ui.selectable_label(ai.provider == k, k.label()).clicked() && ai.set_provider(k) {
+                                    st.key_input.clear();
+                                    st.address_before = None;
                                     action = AskAction::SettingsChanged;
                                 }
                             }
@@ -196,8 +211,17 @@ fn setup(ui: &mut Ui, st: &mut AskUi, ai: &mut AiSettings) -> AskAction {
                             u => u,
                         };
                         widgets::labelled(ui, "Address", |ui| {
-                            if widgets::text_field(ui, &mut ai.base_url, hint, w).changed() {
+                            let before = ai.base_url.clone();
+                            let field = widgets::text_field(ui, &mut ai.base_url, hint, w);
+                            if field.changed() {
+                                // Against the address the edit began from: a key saved for another host is removed,
+                                // and one pasted before any address was set stays while the address is typed.
+                                let from = st.address_before.get_or_insert(before);
+                                ai.address_edited(from);
                                 action = AskAction::SettingsChanged;
+                            }
+                            if !field.has_focus() {
+                                st.address_before = None;
                             }
                         });
                     }
