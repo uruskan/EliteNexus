@@ -2439,6 +2439,8 @@ impl eframe::App for NexusApp {
     fn on_exit(&mut self) {
         // Close open batches; whatever the rate limits hold back stays queued on disk.
         self.sync.flush();
+        // The galaxy database's last commit and WAL checkpoint, on a thread of its own (main.rs gives it up to a second).
+        self.market.settle_at_exit();
         // A normal exit: the next start has nothing to report.
         if self.shot.is_none() {
             crate::notices::clean_exit(&self.data_dir);

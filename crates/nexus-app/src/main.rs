@@ -334,6 +334,10 @@ fn main() -> eframe::Result {
     if let Some(plan) = update::take_exit_plan() {
         drop(_instance);
         update::finish_at_exit(plan, &data_dir_at_exit);
+    } else {
+        // The galaxy database's last commit and checkpoint, begun as the window closed: the rest of a second at most,
+        // with the instance lock still held. An update's exit never waits for it.
+        market::wait_settled();
     }
     result
 }

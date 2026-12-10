@@ -311,6 +311,45 @@ impl MarketService {
     pub fn feed_snapshot(&self) -> Option<EddnStatsSnapshot> {
         self.eddn.as_ref().map(|h| h.stats().snapshot())
     }
+
+    /// As the window closes (the app's `on_exit`): has the database's writer commit what it still holds and fold the WAL
+    /// into the file ([`GalaxyDb::settle`]), on a thread of its own, so the window closes as fast as ever; [`wait_settled`]
+    /// gives it the rest of [`SETTLE_AT_EXIT`] at the end of the run. Nothing when the database isn't open (still opening,
+    /// or it couldn't be).
+    pub fn settle_at_exit(&self) {
+        let Some(db) = self.db.clone() else { return };
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        let started = Instant::now();
+        let spawned = std::thread::Builder::new().name("galaxy-settle".into()).spawn(move || {
+            let settled = db.settle(SETTLE_AT_EXIT);
+            tracing::info!(settled, ms = started.elapsed().as_millis() as u64, "galaxy database at exit");
+            let _ = tx.send(settled);
+        });
+        match spawned {
+            Ok(_) => {
+                if let Ok(mut s) = SETTLING.lock() {
+                    *s = Some((rx, started + SETTLE_AT_EXIT));
+                }
+            }
+            Err(e) => tracing::warn!("galaxy: cannot settle the database at exit: {e}"),
+        }
+    }
+}
+
+/// How long the end of a run gives the galaxy database to settle ([`MarketService::settle_at_exit`]), from when the window
+/// starts closing. The commit and checkpoint take a fraction of it; a database busier than that (an import's batch, a
+/// long search the checkpoint waits for) is left to SQLite's recovery at the next start, as every exit was before.
+const SETTLE_AT_EXIT: Duration = Duration::from_secs(1);
+
+/// The settling begun as the window closed, and until when the end of the run waits for it.
+static SETTLING: std::sync::Mutex<Option<(Receiver<bool>, Instant)>> = std::sync::Mutex::new(None);
+
+/// At the very end of a run (main.rs; never on an update's exit, which puts the new version in place at once): waits
+/// for [`MarketService::settle_at_exit`] until [`SETTLE_AT_EXIT`] after it began at most, then lets the process end,
+/// whatever the database is doing.
+pub fn wait_settled() {
+    let Some((rx, until)) = SETTLING.lock().ok().and_then(|mut s| s.take()) else { return };
+    let _ = rx.recv_deadline(until);
 }
 
 /// A thread that parses (event, json) pairs and hands them to the database writer, once it's open.

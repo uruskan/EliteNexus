@@ -1784,3 +1784,46 @@ fn rare_goods_at_their_home_markets() {
     let brandy = home("lavianbrandy");
     assert!(brandy.station.is_none() && brandy.row.is_none() && brandy.market_id == Some(128_106_744));
 }
+
+fn wal_bytes(db: &GalaxyDb) -> u64 {
+    let mut wal = db.path().as_os_str().to_owned();
+    wal.push("-wal");
+    std::fs::metadata(&wal).map_or(0, |m| m.len())
+}
+
+/// At exit what the writer still holds is committed and the WAL folded into the file: Elite Nexus's threads keep their
+/// handles to the last, so the writer never closes by itself, and every start used to read through the WAL first.
+#[test]
+fn settle_commits_the_queue_and_empties_the_wal() {
+    let t = TempDb::new("settle");
+    let db = t.db();
+    populate(db);
+    assert!(wal_bytes(db) > 0, "the commits so far are in the WAL");
+    db.ingest(market(1, "Alpha", "A Port", now() - 10, &[("gold", 9_100, 9_000, 90, 0)]));
+    assert!(db.settle(std::time::Duration::from_secs(30)));
+    assert_eq!(wal_bytes(db), 0, "folded into the database file");
+    let gold = db.station_market(1).expect("market").and_then(|m| m.items.into_iter().find(|i| i.symbol == "gold")).expect("gold");
+    assert_eq!(gold.buy, 9_100, "the report queued last is in, with no flush");
+}
+
+/// A database busy at exit doesn't hold the exit up: with a search reading from before the last commit, the checkpoint
+/// has to wait for it, and settle gives up on time. Once the reader is done, it goes through.
+#[test]
+fn settle_gives_up_on_time_when_a_reader_holds_the_wal() {
+    let t = TempDb::new("settle-busy");
+    let db = t.db();
+    populate(db);
+    let reader = rusqlite::Connection::open(db.path()).expect("open");
+    reader.execute_batch("BEGIN").expect("begin");
+    let stations: i64 = reader.query_row("SELECT COUNT(*) FROM stations", [], |r| r.get(0)).expect("read");
+    assert_eq!(stations, 5);
+    db.ingest(market(1, "Alpha", "A Port", now() - 10, &[("gold", 9_100, 9_000, 90, 0)]));
+    let started = std::time::Instant::now();
+    assert!(!db.settle(std::time::Duration::from_millis(300)), "the reader holds the checkpoint up");
+    let took = started.elapsed();
+    assert!(took < std::time::Duration::from_secs(3), "gave up on time: {took:?}");
+    reader.execute_batch("COMMIT").expect("done reading");
+    drop(reader);
+    assert!(db.settle(std::time::Duration::from_secs(30)), "and goes through once it's done");
+    assert_eq!(wal_bytes(db), 0);
+}
