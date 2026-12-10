@@ -908,3 +908,16 @@ pub fn travel(ui: &mut Ui, f: &Figures) {
         });
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A change keeps its sign, which the tile turns into its arrow, and is grouped: "-0.25 ly", "+1,190 MJ".
+    #[test]
+    fn a_change_keeps_its_sign() {
+        assert_eq!(diff(19.39, Some(19.64), 2, true, " ly"), Some(("-0.25 ly".to_string(), false)));
+        assert_eq!(diff(2_380.0, Some(1_190.0), 0, true, " MJ"), Some(("+1,190 MJ".to_string(), true)));
+        assert_eq!(diff(5.0, Some(5.0), 0, true, ""), None);
+    }
+}
