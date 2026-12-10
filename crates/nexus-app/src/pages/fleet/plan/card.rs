@@ -248,6 +248,8 @@ pub fn show(ui: &mut Ui, rect: Rect, gs: &GameState, st: &mut PlanUi, hull: &'st
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body.translate(Vec2::new((1.0 - t) * 18.0, 0.0))).layout(Layout::top_down(Align::Min)));
     child.set_clip_rect(rect.intersect(ui.clip_rect()));
     child.multiply_opacity(t);
+    // The slot whose module card is shown (it says itself when it's one of two of a kind).
+    let shown_slot = part.clone().filter(|p| p != ARMOUR);
     let shown = egui::ScrollArea::vertical().id_salt(("plan-card", &key)).auto_shrink([false, false]).show(&mut child, |ui| {
         ui.set_width(ui.available_width());
         out = match (&st.side, part.as_deref()) {
@@ -278,17 +280,12 @@ pub fn show(ui: &mut Ui, rect: Rect, gs: &GameState, st: &mut PlanUi, hull: &'st
             let names: Vec<String> = figures.unknown.iter().map(|s| outfitting::display_name(s)).collect();
             widgets::callout(ui, Tone::Warn, &format!("No figures for {}:", names.join(", ")), "newer than this version's data, so their mass, power and the rest aren't counted. Their engineering can still be planned, for its materials.", "");
         }
-        // Two of a kind the game fits one of, as a build was saved or pasted: both stay, said plainly.
-        for (first, second) in doubled(plan) {
+        // Two of a kind the game fits one of, as a build was saved or pasted: both stay, said plainly (at the top of
+        // either one's own card).
+        let open = |f: &Fitted| shown_slot.as_deref().is_some_and(|s| f.slot.eq_ignore_ascii_case(s));
+        for (first, second) in doubled(plan).into_iter().filter(|(a, b)| !open(a) && !open(b)) {
             ui.add_space(space::S12);
-            let name = |f: &Fitted| format!("{} ({})", outfitting::display_name(&f.item), hull.slot(&f.slot).map(slot_label).unwrap_or_default().to_lowercase());
-            let shields = fitting::module(&first.item).is_some_and(|m| matches!(m.grp.as_str(), "sg" | "bsg" | "psg"));
-            let counted = plan.fitted.iter().filter(|f| f.on).find(|f| fitting::module(&f.item).is_some_and(|m| matches!(m.grp.as_str(), "sg" | "bsg" | "psg")));
-            let detail = match counted {
-                Some(c) if shields => format!("the game fits one of their kind a ship; empty one of the slots. Both count for mass and power; the shields are the {}'s, the first switched on.", outfitting::display_name(&c.item)),
-                _ => "the game fits one of their kind a ship; empty one of the slots. Both count for mass and power.".to_string(),
-            };
-            widgets::callout(ui, Tone::Warn, &format!("{} and {} can't both be fitted:", name(first), name(second)), &detail, "");
+            doubled_callout(ui, hull, plan, first, second);
         }
     });
     // How tall it all came to, for the narrow layout, where the card is as tall as its content.
@@ -363,10 +360,19 @@ fn others_like(plan: &Plan, slot: &str) -> Vec<String> {
         .collect()
 }
 
-/// The module in a slot other than `slot` of the kind `item` is, where that's a kind a ship takes one of.
+/// The kind a ship takes one of that the module in `f` is, if it is one.
+fn one_kind(f: &Fitted) -> Option<&'static [&'static str]> {
+    fitting::module(&f.item).and_then(fitting::one_per_ship)
+}
+
+/// The module in a slot other than `slot` of the kind `item` is, where that's a kind a ship takes one of and `slot`
+/// doesn't hold one of it already: a slot of a build saved with two still changes within its kind.
 fn kind_elsewhere<'a>(plan: &'a Plan, slot: &str, item: &str) -> Option<&'a Fitted> {
     let kind = fitting::module(item).and_then(fitting::one_per_ship)?;
-    plan.fitted.iter().filter(|f| !f.slot.eq_ignore_ascii_case(slot)).find(|f| fitting::module(&f.item).and_then(fitting::one_per_ship) == Some(kind))
+    if plan.module_in(slot).and_then(one_kind) == Some(kind) {
+        return None;
+    }
+    plan.fitted.iter().filter(|f| !f.slot.eq_ignore_ascii_case(slot)).find(|f| one_kind(f) == Some(kind))
 }
 
 /// Why "Put it back" can't put `slot`'s module back as the plan started: a ship takes one of its kind, and another slot
@@ -380,21 +386,34 @@ pub fn put_back_refused(start: &Plan, plan: &Plan, slot: &str) -> Option<String>
 /// Modules of a kind a ship takes one of that the plan holds more of (a build saved or pasted that way): each after the
 /// first of its kind in slot order, with that first one.
 pub(super) fn doubled(plan: &Plan) -> Vec<(&Fitted, &Fitted)> {
-    let kind = |f: &Fitted| fitting::module(&f.item).and_then(fitting::one_per_ship);
     plan.fitted
         .iter()
         .enumerate()
         .filter_map(|(i, f)| {
-            let k = kind(f)?;
-            plan.fitted[..i].iter().find(|o| kind(o) == Some(k)).map(|first| (first, f))
+            let k = one_kind(f)?;
+            plan.fitted[..i].iter().find(|o| one_kind(o) == Some(k)).map(|first| (first, f))
         })
         .collect()
 }
 
+/// Says that `first` and `second` can't both be fitted, and which counts.
+fn doubled_callout(ui: &mut Ui, hull: &Hull, plan: &Plan, first: &Fitted, second: &Fitted) {
+    let name = |f: &Fitted| format!("{} ({})", outfitting::display_name(&f.item), hull.slot(&f.slot).map(slot_label).unwrap_or_default().to_lowercase());
+    let is_sg = |f: &Fitted| fitting::module(&f.item).is_some_and(|m| matches!(m.grp.as_str(), "sg" | "bsg" | "psg"));
+    // As `fitting::figures` reads them: the first switched on, in slot order.
+    let counted = plan.fitted.iter().filter(|f| f.on).find(|f| is_sg(f));
+    let detail = match counted {
+        Some(c) if is_sg(first) => format!("the game fits one of their kind a ship; empty one of the slots. Both count for mass and power; the shields are the {}'s, the first switched on.", outfitting::display_name(&c.item)),
+        _ => "the game fits one of their kind a ship; empty one of the slots. Both count for mass and power.".to_string(),
+    };
+    widgets::callout(ui, Tone::Warn, &format!("{} and {} can't both be fitted:", name(first), name(second)), &detail, "");
+}
+
 /// The modules that fit `s` with what the rest of the plan holds: one shield generator, one fuel scoop, one Guardian FSD
-/// booster a ship.
+/// booster a ship. A slot holding one of those kinds lists that kind whatever else holds one (a build saved with two).
 pub(super) fn fits(hull: &'static Hull, plan: &Plan, s: &SlotDef) -> Vec<&'static ModuleData> {
-    let taken: Vec<&[&str]> = plan.fitted.iter().filter(|f| !f.slot.eq_ignore_ascii_case(&s.name)).filter_map(|f| fitting::module(&f.item)).filter_map(fitting::one_per_ship).collect();
+    let own = plan.module_in(&s.name).and_then(one_kind);
+    let taken: Vec<&[&str]> = plan.fitted.iter().filter(|f| !f.slot.eq_ignore_ascii_case(&s.name)).filter_map(one_kind).filter(|k| Some(*k) != own).collect();
     hull.fits(s).into_iter().filter(|m| fitting::one_per_ship(m).is_none_or(|kind| !taken.contains(&kind))).collect()
 }
 
@@ -423,6 +442,10 @@ fn module(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &'static Hull, pla
     if head(ui, &title, &format!("{}{was}", slot_label(s)), Some("Close (Esc)")) {
         st.open = None;
         return None;
+    }
+    for (first, second) in doubled(plan).into_iter().filter(|(a, b)| [a, b].iter().any(|f| f.slot.eq_ignore_ascii_case(&s.name))) {
+        doubled_callout(ui, hull, plan, first, second);
+        ui.add_space(space::S8);
     }
     if let Some(f) = fitted {
         if let Some(m) = data {

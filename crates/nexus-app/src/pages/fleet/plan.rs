@@ -305,7 +305,7 @@ impl PlanUi {
     /// (the first hardpoint's), `pick` (the first empty optional slot's list of what fits; the last optional slot's
     /// where none is empty; `pick:<words>` with those words in its search, so a kind far down the list shows),
     /// `buy` (what to buy), `save` (the name to save under), `doubled` (a second shield generator, as a build saved with
-    /// two holds it), `preview` (the frame shift drive's
+    /// two holds it, its card open), `preview` (the frame shift drive's
     /// card with its best rating held as if pointed at, so the strip shows what it would do), `same` (heavy duty
     /// planned for the first hull reinforcement package, "Same on the others" held), `core` (Lightest (D) held).
     pub fn demo(&mut self, what: &str) {
@@ -342,6 +342,7 @@ impl PlanUi {
                     let mut p = plan.clone();
                     p.set(&s.name, Some(&m.symbol));
                     self.commit(p);
+                    self.select(Some(s.name.clone()));
                 }
             }
             "preview" => {
@@ -2204,5 +2205,13 @@ mod tests {
         let (both, one) = (fitting::figures(&saved).expect("figures"), fitting::figures(&only_first).expect("figures"));
         assert_eq!(both.shield.map(|s| s.generator), one.shield.map(|s| s.generator), "the shields are {first}'s");
         assert!(both.unladen_mass > one.unladen_mass);
+        // Each of the two keeps its whole card: its own kind listed, a change within it taken, Put it back too.
+        for slot in [own, other] {
+            assert!(card::fits(hull, &saved, slot).iter().any(|m| is_sg(m)), "{}", slot.name);
+        }
+        let plain = hull.fits(other).into_iter().find(|m| m.grp == "sg").expect("a plain one fits there");
+        let changed = card::with_module(None, &saved, &other.name, Some(&plain.symbol));
+        assert_eq!(changed.module_in(&other.name).map(|f| f.item.as_str()), Some(plain.symbol.as_str()));
+        assert!(card::put_back_refused(&saved, &changed, &other.name).is_none());
     }
 }
