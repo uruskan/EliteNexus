@@ -2015,7 +2015,10 @@ impl Model {
     }
 
     pub fn apply_companion(&mut self, c: &Companion, live: bool, alerts: &mut Alerts) {
-        if let Some(gs) = self.active_mut() {
+        let legacy_file = self.legacy_file;
+        // The game of the other galaxy than the profile still followed, before its journal names the commander: its
+        // Status.json (its balance), Cargo.json and the rest are nobody's yet, as its journal lines are.
+        if let Some(gs) = self.active_mut().filter(|gs| gs.cmdr.legacy == legacy_file) {
             gs.apply_companion(c, live, alerts);
         }
     }

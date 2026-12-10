@@ -192,6 +192,35 @@ fn a_legacy_session_by_its_header() {
     assert!(!is_legacy_session(&header("4.4.1.1"), at("2026-12-01T10:00:00Z")));
 }
 
+/// Live, as the app follows it: a Legacy game starts after a live session. Its Status.json (its balance) written before
+/// its journal names the commander isn't the live profile's; once it does, it's the Legacy profile's.
+#[test]
+fn legacy_companion_files_never_reach_the_live_profile() {
+    use nexus_journal::{raw::scan_line, Companion, CompanionKind, Event};
+    let mut model = Model::default();
+    let mut alerts = Alerts::disabled();
+    let mut feed = |model: &mut Model, lines: &[&str]| {
+        for line in lines {
+            let (ts, name) = scan_line(line).expect("a journal line");
+            let ev = Event::parse(name, line).expect("parses");
+            model.apply(&EventCtx { ts, name, line, live: true }, &ev, &mut alerts);
+        }
+    };
+    let status = |balance: i64| {
+        let text = format!(r#"{{ "timestamp":"2026-10-02T10:00:03Z", "event":"Status", "Flags":16777240, "Flags2":0, "Balance":{balance} }}"#);
+        Companion::parse(CompanionKind::Status, &text).expect("a Status.json")
+    };
+    feed(&mut model, LIVE);
+    feed(&mut model, &LEGACY[..2]);
+    model.apply_companion(&status(70_000), true, &mut Alerts::disabled());
+    assert_eq!(model.active.as_deref(), Some("F1"), "the Legacy game hasn't named its commander yet");
+    assert_eq!(model.commanders["F1"].cmdr.credits, 5_000_000, "Legacy's balance isn't the live one's");
+    feed(&mut model, &LEGACY[2..4]);
+    model.apply_companion(&status(71_000), true, &mut Alerts::disabled());
+    assert_eq!(model.commanders["F1#legacy"].cmdr.credits, 71_000);
+    assert_eq!(model.commanders["F1"].cmdr.credits, 5_000_000);
+}
+
 /// A Legacy-only commander (another FID, nothing in the live galaxy) gets a Legacy profile of their own, beside the live
 /// commander: never merged into theirs.
 #[test]
