@@ -80,7 +80,9 @@
 #        data/supporters.txt sees it (other shots never show it).
 #        On any page: update, update-blocked, update-download, update-ready, update-failed,
 #        update-notes or updated shows the update banner in that state, for a made-up next
-#        version with notes from CHANGELOG.md (with -Page Settings, About's Updates row too).
+#        version (a beta build: the next beta) with notes from CHANGELOG.md (with -Page Settings,
+#        About's Updates row too). sidebar-full or sidebar-icons (-hover) combine with any of these
+#        or a page's own tab: update,sidebar-full.
 # -JournalDir: read a test journal folder instead of the real one (test runs never upload).
 # -Overlay: an overlay moment with sample content, compact and expanded (jump, hyperspace, route, arrival, fss, approach, approach-trade,
 #        sampling, close, mining, trade, trade-unlisted, idle, docking, docked, station, carrier, cooldown, carriers, two, two-cooldown, alert, quiet).

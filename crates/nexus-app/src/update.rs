@@ -35,6 +35,22 @@ const SWAP_ERROR: &str = "update-error.txt";
 /// Why a check, download or changelog that ended without an answer (its task panicked) failed.
 const LOST: &str = "it stopped unexpectedly; crash.log in the data folder says why";
 
+/// The made-up next version the screenshot states offer: a beta is offered the next beta (it asks for the newest of all
+/// releases: `0.9.0-beta.7` gets `0.9.0-beta.8`), so the long name the sidebar and the banner must fit shows; a release
+/// the next patch.
+fn demo_next(current: &Version) -> Version {
+    use nexus_update::version::Ident;
+    match current.pre.last() {
+        Some(Ident::Num(n)) => {
+            let mut pre = current.pre.clone();
+            pre.pop();
+            pre.push(Ident::Num(n + 1));
+            Version { pre, ..current.clone() }
+        }
+        _ => Version { patch: current.patch + 1, pre: Vec::new(), ..current.clone() },
+    }
+}
+
 /// An error as a sentence of its own: a capital first, a full stop last ("no connection to GitHub" and "The download
 /// isn't the file the release signed, so nothing was changed." both come back).
 fn sentence(e: &str) -> String {
@@ -295,7 +311,7 @@ impl Updater {
 
     /// Screenshot states (`--tab update` and its siblings), with the changelog's own sections as the notes.
     fn demo(&mut self, tab: &str) {
-        let next = Version { patch: self.current.patch + 1, pre: Vec::new(), ..self.current.clone() };
+        let next = demo_next(&self.current);
         let asset = Asset { name: format!("EliteNexus-v{next}-windows-x64.zip"), url: nexus_update::release_file(&format!("v{next}"), "x.zip"), size: 21_400_000, sha256: "0".repeat(64) };
         let manifest = Manifest { schema: 1, version: next.to_string(), tag: format!("v{next}"), date: String::new(), assets: [(nexus_update::manifest::this_platform(), asset)].into_iter().collect() };
         let found = Found { version: next.clone(), manifest };
@@ -492,6 +508,15 @@ impl Updater {
     /// The newer version to offer: not skipped, unless it's downloading or waiting already.
     fn offered(&self, prefs: &UpdatePrefs) -> Option<&Found> {
         self.found.as_ref().filter(|f| prefs.skipped != f.version.to_string() || self.ready.is_some() || self.download.is_some())
+    }
+
+    /// Whether the banner above the page draws a primary button now (Restart now, Update or Download), in
+    /// [`Self::banner`]'s order: a download, a closed banner and a failed update have none.
+    fn banner_has_primary(&self, prefs: &UpdatePrefs) -> bool {
+        if self.download.is_some() || self.banner_closed || self.failed.is_some() {
+            return false;
+        }
+        self.ready.is_some() || self.offered(prefs).is_some()
     }
 
     // -----------------------------------------------------------------------------------------
@@ -765,22 +790,26 @@ impl Updater {
         let two = self.download.is_none() && self.ready.is_none() && self.found.is_some();
         let stacked = two && g.ui.available_width() < 560.0;
         let failed = self.failed.is_some();
+        // One primary button a view (docs/DESIGN.md › Buttons): while the banner above the page shows its own, the same
+        // action here is a secondary button; with the banner closed, or the version skipped, this is the one.
+        let banner_primary = self.banner_has_primary(prefs);
+        let main = |ui: &mut Ui, text: &str| if banner_primary { widgets::button(ui, text) } else { widgets::primary_button(ui, text) };
         let buttons = |ui: &mut Ui| {
             if self.download.is_some() {
                 if widgets::button(ui, "Cancel").clicked() {
                     action = Some("cancel");
                 }
             } else if self.ready.is_some() {
-                if widgets::primary_button(ui, "Restart now").clicked() {
+                if main(ui, "Restart now").clicked() {
                     action = Some("restart");
                 }
             } else if let Some(f) = &self.found {
                 let can = self.installable.is_ok() && f.manifest.asset(&nexus_update::manifest::this_platform()).is_some();
                 // After a failed download, the banner's name for it.
-                if can && widgets::primary_button(ui, if failed { "Try again" } else { "Update" }).clicked() {
+                if can && main(ui, if failed { "Try again" } else { "Update" }).clicked() {
                     action = Some("update");
                 }
-                if !can && widgets::primary_button(ui, &format!("Download {}", icon::ARROW_SQUARE_OUT)).clicked() {
+                if !can && main(ui, &format!("Download {}", icon::ARROW_SQUARE_OUT)).clicked() {
                     action = Some("page");
                 }
                 if widgets::button(ui, "What's new").clicked() {
@@ -1152,6 +1181,37 @@ mod tests {
         assert_eq!(clause(signed), "the download isn't the file the release signed, so nothing was changed");
         assert_eq!(clause("GitHub didn't answer in time"), "GitHub didn't answer in time");
         assert_eq!(sentence(LOST), "It stopped unexpectedly; crash.log in the data folder says why.");
+    }
+
+    /// Audit 2026-12-10: with an update out, the banner's Update and Settings › About's were both primary buttons. About's
+    /// is primary only while the banner has none.
+    #[test]
+    fn about_is_primary_only_while_the_banner_has_no_primary() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+        let dir = std::env::temp_dir();
+        let state = |tab: &str| {
+            let mut prefs = UpdatePrefs::default();
+            let u = Updater::new(false, &mut prefs, None, &dir, rt.handle().clone(), Some(tab));
+            (u, prefs)
+        };
+        for (tab, banner) in [("update", true), ("update-blocked", true), ("update-ready", true), ("update-download", false), ("update-failed", false), ("updated", false)] {
+            let (u, prefs) = state(tab);
+            assert_eq!(u.banner_has_primary(&prefs), banner, "{tab}");
+        }
+        // Closed, or the version skipped: About's button is the view's primary again.
+        let (mut u, mut prefs) = state("update");
+        u.banner_closed = true;
+        assert!(!u.banner_has_primary(&prefs));
+        u.banner_closed = false;
+        prefs.skipped = u.found.as_ref().map(|f| f.version.to_string()).unwrap_or_default();
+        assert!(!u.banner_has_primary(&prefs));
+    }
+
+    #[test]
+    fn the_screenshot_states_offer_a_beta_the_next_beta() {
+        let next = |v: &str| Version::parse(v).map(|v| demo_next(&v).to_string());
+        assert_eq!(next("0.9.0-beta.7").as_deref(), Some("0.9.0-beta.8"));
+        assert_eq!(next("0.8.2").as_deref(), Some("0.8.3"));
     }
 
     #[test]
