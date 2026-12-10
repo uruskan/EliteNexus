@@ -199,6 +199,28 @@ impl NexusApp {
                 None
             }
         };
+        // `--tab ...,sidebar-full` / `sidebar-icons` (`-hover`: the edge's arrow drawn hovered): the sidebar for a
+        // screenshot, never saved; taken out the same way, so `update,sidebar-full` shows both.
+        let mut sidebar_shot = None;
+        if shot.is_some()
+            && let Some(t) = ov.tab.take()
+        {
+            use crate::settings::SidebarSize as S;
+            let rest: Vec<&str> = t
+                .split(',')
+                .filter(|p| {
+                    let (name, hover) = p.strip_suffix("-hover").map_or((*p, false), |n| (n, true));
+                    let size = match name {
+                        "sidebar-full" => S::Full,
+                        "sidebar-icons" => S::Icons,
+                        _ => return true,
+                    };
+                    sidebar_shot = Some((size, hover));
+                    false
+                })
+                .collect();
+            ov.tab = (!rest.is_empty()).then(|| rest.join(","));
+        }
         crate::theme::install(&cc.egui_ctx);
         crate::gpu::watch(cc.wgpu_render_state.as_ref());
         let (mut settings, settings_problem) = Settings::load(&data_dir);
@@ -301,15 +323,6 @@ impl NexusApp {
         let update = crate::update::Updater::new(live_run, &mut settings.updates, ov.updated_from.clone(), &data_dir, rt.handle().clone(), shot_tab.as_deref());
         // A copy started by an update, or after the last one lost its graphics device: the same sitting, no support card.
         let restarted = ov.updated_from.is_some() || ov.gpu_reset;
-        let sidebar_shot = shot.as_ref().and(ov.tab.as_deref()).and_then(|t| {
-            use crate::settings::SidebarSize as S;
-            let (name, hover) = t.strip_suffix("-hover").map_or((t, false), |n| (n, true));
-            match name {
-                "sidebar-full" => Some((S::Full, hover)),
-                "sidebar-icons" => Some((S::Icons, hover)),
-                _ => None,
-            }
-        });
         // `--tab header-roomy`: the Roomy header for a screenshot, never saved.
         let header_shot = shot.as_ref().and(ov.tab.as_deref()).filter(|t| *t == "header-roomy").map(|_| crate::settings::HeaderSize::Roomy);
         let data_dir_for_compass = data_dir.clone();

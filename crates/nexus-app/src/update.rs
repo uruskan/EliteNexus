@@ -35,6 +35,22 @@ const SWAP_ERROR: &str = "update-error.txt";
 /// Why a check, download or changelog that ended without an answer (its task panicked) failed.
 const LOST: &str = "it stopped unexpectedly; crash.log in the data folder says why";
 
+/// The made-up next version the screenshot states offer: a beta is offered the next beta (it asks for the newest of all
+/// releases: `0.9.0-beta.7` gets `0.9.0-beta.8`), so the long name the sidebar and the banner must fit shows; a release
+/// the next patch.
+fn demo_next(current: &Version) -> Version {
+    use nexus_update::version::Ident;
+    match current.pre.last() {
+        Some(Ident::Num(n)) => {
+            let mut pre = current.pre.clone();
+            pre.pop();
+            pre.push(Ident::Num(n + 1));
+            Version { pre, ..current.clone() }
+        }
+        _ => Version { patch: current.patch + 1, pre: Vec::new(), ..current.clone() },
+    }
+}
+
 /// An error as a sentence of its own: a capital first, a full stop last ("no connection to GitHub" and "The download
 /// isn't the file the release signed, so nothing was changed." both come back).
 fn sentence(e: &str) -> String {
@@ -295,7 +311,7 @@ impl Updater {
 
     /// Screenshot states (`--tab update` and its siblings), with the changelog's own sections as the notes.
     fn demo(&mut self, tab: &str) {
-        let next = Version { patch: self.current.patch + 1, pre: Vec::new(), ..self.current.clone() };
+        let next = demo_next(&self.current);
         let asset = Asset { name: format!("EliteNexus-v{next}-windows-x64.zip"), url: nexus_update::release_file(&format!("v{next}"), "x.zip"), size: 21_400_000, sha256: "0".repeat(64) };
         let manifest = Manifest { schema: 1, version: next.to_string(), tag: format!("v{next}"), date: String::new(), assets: [(nexus_update::manifest::this_platform(), asset)].into_iter().collect() };
         let found = Found { version: next.clone(), manifest };
@@ -1189,6 +1205,13 @@ mod tests {
         u.banner_closed = false;
         prefs.skipped = u.found.as_ref().map(|f| f.version.to_string()).unwrap_or_default();
         assert!(!u.banner_has_primary(&prefs));
+    }
+
+    #[test]
+    fn the_screenshot_states_offer_a_beta_the_next_beta() {
+        let next = |v: &str| Version::parse(v).map(|v| demo_next(&v).to_string());
+        assert_eq!(next("0.9.0-beta.7").as_deref(), Some("0.9.0-beta.8"));
+        assert_eq!(next("0.8.2").as_deref(), Some("0.8.3"));
     }
 
     #[test]
