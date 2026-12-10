@@ -13,6 +13,11 @@ the summary it opens with (the lines before its first group), with a link to the
   dragged when unlocked, and avoids stealing focus natively without needing `WAYLAND_DISPLAY= ./EliteNexus`. VR mode
   keeps a regular window so VR window pickers (such as WayVR) can mirror it, and `--no-layer-shell` switches
   layer-shell off. GNOME still needs XWayland for the overlay. Tried on KDE Plasma so far; with more than one screen, the desktop picks the screen.
+- **Overlay › Arrival names the planets with biology** (asked for by Gary Wimble, a supporter): the small island,
+  which stays in supercruise and normal space while you're in the system, now says which bodies still have biology to analyse ("Bio A 2 a · A 4 b ·
+  B 7", "+2" for those that don't fit) instead of "Bio on 3 bodies"; a body drops off once all its signals are
+  analysed. Open, it shows a chip per body with its number of signals, struck through once done. Once every body is
+  found, it also opens for biology still to do, not only for planets worth mapping.
 
 ### Changed
 

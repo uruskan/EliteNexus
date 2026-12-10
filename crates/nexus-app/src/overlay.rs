@@ -192,7 +192,8 @@ pub enum Row {
     Spread(Vec<Vec<Piece>>),
     /// A short list: lines like [`Row::Spread`], closer together.
     Lines(Vec<Vec<Vec<Piece>>>),
-    /// Small capsules (the genera on a body); done ones dimmed.
+    /// Small capsules (the genera on a body, the bodies with biology in a system); done ones dimmed. Those that don't
+    /// fit the row are counted ("+3").
     Chips(Vec<Chip>),
     /// A radar dial, lines beside it, and a ring of progress (done, of).
     Dial { dial: Dial, lines: Vec<Vec<Piece>>, ring: Option<(u8, u8)> },
@@ -364,7 +365,8 @@ pub struct Arrival {
     pub total: Option<u32>,
     /// What the system is worth once every planet worth mapping is mapped.
     pub value: i64,
-    pub bio_bodies: u32,
+    /// The bodies with biological signals: those still to do first, then the most signals, then by name.
+    pub bio: Vec<BioBody>,
     pub first_discovery: bool,
     /// The kinds of the notable worlds: Earth-like, water, ammonia.
     pub highlights: Vec<String>,
@@ -375,6 +377,21 @@ pub struct Arrival {
     pub to_map: Vec<WorthMapping>,
     /// The FSS found every body: the list is the system's whole.
     pub complete: bool,
+}
+
+/// A body with biological signals: its name without the system's, how many signals, and whether every one of them has
+/// been analysed (`Body::bio_done`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BioBody {
+    pub body: String,
+    pub signals: u32,
+    pub done: bool,
+}
+
+/// The bodies with biology in the order the island shows them: those still to do first, then the most signals, then by
+/// name.
+fn sort_bio(bio: &mut [BioBody]) {
+    bio.sort_by(|a, b| a.done.cmp(&b.done).then_with(|| b.signals.cmp(&a.signals)).then_with(|| a.body.cmp(&b.body)));
 }
 
 /// A planet worth mapping: its name without the system's, what it is, and what it's worth mapped.
@@ -718,12 +735,13 @@ fn summarise<'a>(stops: impl Iterator<Item = (&'a str, &'a str, u32, bool)>) -> 
 
 fn read_arrival(gs: &GameState, high_value: i64) -> Option<Arrival> {
     let sys = gs.exploration.current_system().filter(|s| s.address == gs.location.system_address)?;
-    let (mut valuable, mut first, mut bio_bodies) = (false, false, 0);
+    let (mut valuable, mut first) = (false, false);
     let mut highlights: Vec<String> = Vec::new();
     let mut to_map: Vec<WorthMapping> = Vec::new();
+    let mut bio: Vec<BioBody> = Vec::new();
     for b in sys.bodies.values() {
         if b.bio_signals > 0 {
-            bio_bodies += 1;
+            bio.push(BioBody { body: b.short_name(&sys.name).to_string(), signals: b.bio_signals, done: b.bio_done() });
         }
         if !b.has_scan {
             continue;
@@ -750,9 +768,12 @@ fn read_arrival(gs: &GameState, high_value: i64) -> Option<Arrival> {
         scanned: sys.scanned_bodies() as u32,
         total: sys.fss_body_count,
         value: sys.potential_value(),
-        bio_bodies,
+        worth_it: valuable || !bio.is_empty() || first || !highlights.is_empty(),
+        bio: {
+            sort_bio(&mut bio);
+            bio
+        },
         first_discovery: first,
-        worth_it: valuable || bio_bodies > 0 || first || !highlights.is_empty(),
         highlights,
         to_map: {
             to_map.sort_by(|a, b| b.value.cmp(&a.value).then_with(|| a.body.cmp(&b.body)));
@@ -1155,9 +1176,9 @@ impl Rhythm {
             self.seen.arrival = Some(a.system_address);
             offer(Moment::Arrival, OPEN_ARRIVAL);
         }
-        // Every body found, outside the FSS (as it closes, or found some other way): the planets worth mapping, once per
-        // system, when the island can show them.
-        if let Some(a) = i.arrival.as_ref().filter(|a| a.complete && !a.to_map.is_empty())
+        // Every body found, outside the FSS (as it closes, or found some other way): the planets worth mapping and the
+        // bodies with biology still to do, once per system, when the island can show them.
+        if let Some(a) = i.arrival.as_ref().filter(|a| a.complete && (!a.to_map.is_empty() || a.bio.iter().any(|b| !b.done)))
             && c.focus != GuiFocus::Fss
             && self.seen.listed != Some(a.system_address)
             && offer(Moment::Arrival, OPEN_LIST)
@@ -1476,15 +1497,39 @@ fn bio_words(n: u32) -> String {
     if n == 1 { "Bio on 1 body".into() } else { format!("Bio on {n} bodies") }
 }
 
+/// The most characters the small island's words about biology take: with the widest value beside them ("999.9 M") the
+/// capsule stays within its 300 pt, so no name is cut short (draw.rs measures it).
+const BIO_CHARS: usize = 24;
+
+/// The small island's words about the bodies with biology still to do, named as far as [`BIO_CHARS`] allows ("Bio 2 a
+/// · 4 b · 7"), the rest counted ("+2"); a name too long to show whole, the count alone. None when none is left to do.
+fn bio_compact(bio: &[BioBody]) -> Option<String> {
+    let todo: Vec<&str> = bio.iter().filter(|b| !b.done).map(|b| b.body.as_str()).collect();
+    if todo.is_empty() {
+        return None;
+    }
+    let named = |n: usize| {
+        let mut s = format!("Bio {}", todo[..n].join(" · "));
+        if n < todo.len() {
+            s.push_str(&format!(" +{}", todo.len() - n));
+        }
+        s
+    };
+    Some((1..=todo.len()).rev().map(named).find(|s| s.chars().count() <= BIO_CHARS).unwrap_or_else(|| bio_words(todo.len() as u32)))
+}
+
 fn arrival_card(a: &Arrival) -> Card {
-    let (word, tint) = if a.bio_bodies > 0 {
-        (bio_words(a.bio_bodies), Tint::Mint)
+    let (word, tint) = if let Some(w) = bio_compact(&a.bio) {
+        (w, Tint::Mint)
     } else if let Some(h) = a.highlights.first() {
         (h.clone(), Tint::Cyan)
     } else if !a.to_map.is_empty() {
         (format!("{} worth mapping", a.to_map.len()), Tint::Gold)
     } else if a.first_discovery {
         ("First discovery".into(), Tint::Gold)
+    } else if !a.bio.is_empty() {
+        // Every body with biology done, and nothing else to say.
+        (format!("Bio done on {}", plural(a.bio.len() as u64, "body", "bodies")), Tint::Dim)
     } else {
         (bodies_words(a), Tint::Dim)
     };
@@ -1496,26 +1541,32 @@ fn arrival_card(a: &Arrival) -> Card {
     let top = format!("{} · {}", if a.first_discovery { "New system" } else { "Arrived" }, bodies_words(a));
     let right = value.map(|v| vec![vec![text(v, Style::Figure, Tint::Gold)], vec![text("if mapped", Style::Caption, Tint::Dim)]]).unwrap_or_default();
     let mut spread: Vec<Vec<Piece>> = a.highlights.iter().take(2).map(|h| vec![text(h.clone(), Style::Label, Tint::Cyan)]).collect();
-    if a.bio_bodies > 0 {
-        spread.push(vec![text(bio_words(a.bio_bodies), Style::Label, Tint::Mint)]);
-    }
     if a.first_discovery {
         spread.push(vec![text("First discovery", Style::Label, Tint::Gold)]);
     }
     let mut rows = vec![Row::Header { lead: Some(icon(glyph::SPARKLE, Tint::Gold, 30)), top: span(top, Style::Caption, Tint::Dim), bottom: span(a.system.clone(), Style::Title, Tint::White), right }];
-    if !spread.is_empty() {
+    let spread_row = !spread.is_empty();
+    if spread_row {
         rows.push(Row::Spread(spread));
     }
+    // The bodies with biology, each with its signals ("2 a · 4"), struck through once every one is analysed.
+    if !a.bio.is_empty() {
+        rows.push(Row::Chips(a.bio.iter().map(|b| Chip { text: format!("{} · {}", b.body, b.signals), done: b.done }).collect()));
+    }
+    // Last, so VR's shorter panel leaves the list out before the rows above. Under both the spread and the chips only two
+    // lines fit the open island's height (draw.rs: TALLEST).
     if !a.to_map.is_empty() {
-        rows.push(Row::Lines(to_map_lines(&a.to_map)));
+        let max = if spread_row && !a.bio.is_empty() { TO_MAP_LINES - 1 } else { TO_MAP_LINES };
+        rows.push(Row::Lines(to_map_lines(&a.to_map, max)));
     }
     Card { moment: Moment::Arrival, compact, expanded: Some(Expanded { rows }) }
 }
 
-/// The planets worth mapping, as many as the open island has room for ([`TO_MAP_LINES`]): the rest in one line, how
-/// many and what they're worth together.
-fn to_map_lines(list: &[WorthMapping]) -> Vec<Vec<Vec<Piece>>> {
-    let shown = if list.len() > TO_MAP_LINES { TO_MAP_LINES - 1 } else { list.len() };
+/// The planets worth mapping in at most `max` lines (what the open island has room for, [`TO_MAP_LINES`] at most): the
+/// rest in one line, how many and what they're worth together.
+fn to_map_lines(list: &[WorthMapping], max: usize) -> Vec<Vec<Vec<Piece>>> {
+    let max = max.max(2);
+    let shown = if list.len() > max { max - 1 } else { list.len() };
     let mut lines: Vec<Vec<Vec<Piece>>> = list[..shown]
         .iter()
         .map(|w| {
@@ -1948,7 +1999,7 @@ fn compass_card(v: &CompassView) -> Card {
 
 /// The moments `--overlay` shows with sample data.
 pub const DEMOS: &[&str] = &[
-    "jump", "hyperspace", "route", "arrival", "fss", "approach", "approach-trade", "sampling", "close", "mining", "trade", "trade-unlisted", "idle", "docking", "docked", "station", "carrier", "cooldown", "carriers", "two", "two-cooldown", "alert", "quiet", "cg-vouchers", "cg-ending", "cg-reward",
+    "jump", "hyperspace", "route", "arrival", "fss", "bio", "approach", "approach-trade", "sampling", "close", "mining", "trade", "trade-unlisted", "idle", "docking", "docked", "station", "carrier", "cooldown", "carriers", "two", "two-cooldown", "alert", "quiet", "cg-vouchers", "cg-ending", "cg-reward",
     "compass-arrive", "compass-far", "compass-drop", "compass-glide", "compass-low", "compass-landed", "compass-srv", "compass-foot", "compass-return", "compass-stale", "compass-taxi",
 ];
 
@@ -2019,7 +2070,12 @@ pub fn demo(name: &str) -> Option<(IslandView, IslandView)> {
             scanned: 19,
             total: Some(31),
             value: 18_600_000,
-            bio_bodies: 3,
+            bio: vec![
+                BioBody { body: "A 2 a".into(), signals: 4, done: false },
+                BioBody { body: "A 4 b".into(), signals: 2, done: false },
+                BioBody { body: "B 7".into(), signals: 1, done: false },
+                BioBody { body: "A 3".into(), signals: 3, done: true },
+            ],
             first_discovery: true,
             highlights: vec!["Earth-like world".into()],
             worth_it: true,
@@ -2029,6 +2085,33 @@ pub fn demo(name: &str) -> Option<(IslandView, IslandView)> {
             ],
             complete: false,
         }),
+        // The most an arrival can show: eight bodies with biology (more chips than fit), two highlights, a first
+        // discovery and four planets worth mapping.
+        "bio" => arrival_card(&Arrival {
+            system_address: 3,
+            system: "Eol Prou PC-K c9-4321 Sector Far Away".into(),
+            scanned: 38,
+            total: Some(38),
+            value: 131_200_000,
+            bio: {
+                let mut bio: Vec<BioBody> = [("ABC 1 a", 5, false), ("ABC 2", 3, false), ("ABC 2 a", 2, false), ("B 4", 1, false), ("B 5 c", 6, true), ("C 1", 2, false), ("C 3 a", 4, true), ("ABC 7", 1, false)]
+                    .iter()
+                    .map(|(b, n, d)| BioBody { body: (*b).into(), signals: *n, done: *d })
+                    .collect();
+                sort_bio(&mut bio);
+                bio
+            },
+            first_discovery: true,
+            highlights: vec!["Earth-like world".into(), "Water world".into()],
+            worth_it: true,
+            to_map: vec![
+                WorthMapping { body: "ABC 3".into(), kind: "Earth-like world · terraformable".into(), value: 64_420_000 },
+                WorthMapping { body: "ABC 4".into(), kind: "Water world · terraformable".into(), value: 35_100_000 },
+                WorthMapping { body: "B 2".into(), kind: "High metal content".into(), value: 2_310_000 },
+                WorthMapping { body: "C 2".into(), kind: "Metal-rich".into(), value: 1_020_000 },
+            ],
+            complete: true,
+        }),
         // The FSS has found every body: more planets worth mapping than the island has room for, one with a long name.
         "fss" => arrival_card(&Arrival {
             system_address: 2,
@@ -2036,7 +2119,7 @@ pub fn demo(name: &str) -> Option<(IslandView, IslandView)> {
             scanned: 42,
             total: Some(42),
             value: 31_900_000,
-            bio_bodies: 0,
+            bio: Vec::new(),
             first_discovery: false,
             highlights: Vec::new(),
             worth_it: true,
@@ -2268,19 +2351,7 @@ mod tests {
     #[test]
     fn arrival_opens_for_five_seconds_then_settles_and_the_fss_keeps_it_open() {
         let mut r = Rhythm::default();
-        let arrival = Arrival {
-            system_address: 7,
-            system: "Brestla AB-C d1-23".into(),
-            scanned: 19,
-            total: Some(31),
-            value: 18_600_000,
-            bio_bodies: 3,
-            first_discovery: false,
-            highlights: Vec::new(),
-            worth_it: true,
-            to_map: Vec::new(),
-            complete: false,
-        };
+        let arrival = Arrival { bio: vec![bio("2 a", 4, false), bio("4 b", 2, false), bio("7", 1, false)], ..sample_arrival() };
         let mut i = Inputs { context: ctx(Activity::Supercruise), arrival: Some(arrival), ..Inputs::default() };
         prime(&mut r, &i);
         let v = r.view(&i, false, 10.0);
@@ -2288,7 +2359,7 @@ mod tests {
         assert_eq!(r.view(&i, false, 14.9).size, Size::Expanded);
         let v = r.view(&i, false, 15.0);
         assert_eq!(v.size, Size::Compact, "settles back after five seconds");
-        assert_eq!(compact_words(&v), ("Bio on 3 bodies".into(), "18.6 M".into()));
+        assert_eq!(compact_words(&v), ("Bio 2 a · 4 b · 7".into(), "18.6 M".into()));
         assert_eq!(r.view(&i, false, 60.0).size, Size::Compact, "once per system");
         i.context.focus = GuiFocus::Fss;
         assert_eq!(r.view(&i, false, 61.0).size, Size::Expanded, "the FSS lasts");
@@ -2432,6 +2503,8 @@ mod tests {
             scan(1, "High metal content body", "Terraformable", 0.4),
             scan(2, "Icy body", "", 0.01),
             scan(3, "Water world", "", 1.1),
+            r#"{ "timestamp":"2026-10-25T10:03:10Z", "event":"FSSBodySignals", "BodyName":"Alpha 2", "BodyID":2, "SystemAddress":100, "Signals":[{ "Type":"$SAA_SignalType_Biological;", "Type_Localised":"Biological", "Count":1 }] }"#.to_string(),
+            r#"{ "timestamp":"2026-10-25T10:03:20Z", "event":"FSSBodySignals", "BodyName":"Alpha 4 a", "BodyID":4, "SystemAddress":100, "Signals":[{ "Type":"$SAA_SignalType_Biological;", "Type_Localised":"Biological", "Count":3 }] }"#.to_string(),
             r#"{ "timestamp":"2026-10-25T10:04:00Z", "event":"FSSAllBodiesFound", "SystemName":"Alpha", "SystemAddress":100, "Count":4 }"#.to_string(),
         ];
         let mut alerts = Alerts::live();
@@ -2444,6 +2517,8 @@ mod tests {
         let a = read_arrival(gs, 1_000_000).expect("the system");
         assert!(a.complete);
         assert_eq!(a.to_map.iter().map(|w| (w.body.as_str(), w.kind.as_str())).collect::<Vec<_>>(), [("1", "High metal content · terraformable"), ("3", "Water world")], "above the threshold, the most valuable first; the icy body isn't");
+        // The bodies with biology, by their short names, the most signals first (one not scanned yet among them).
+        assert_eq!(a.bio, [bio("4 a", 3, false), bio("2", 1, false)]);
         // The FSS open, then closed: the island opens with the list, once.
         let mut r = Rhythm::default();
         let mut i = Inputs { context: Context { activity: Activity::Supercruise, focus: GuiFocus::Fss, ..Context::default() }, arrival: Some(a), ..Inputs::default() };
@@ -2636,11 +2711,87 @@ mod tests {
     #[test]
     fn a_long_list_of_planets_says_how_many_more() {
         let w = |n: u32| WorthMapping { body: format!("A {n}"), kind: "Rocky".into(), value: 1_000_000 };
-        let lines = to_map_lines(&[w(1), w(2), w(3)]);
+        let lines = to_map_lines(&[w(1), w(2), w(3)], TO_MAP_LINES);
         assert_eq!(lines.len(), 3, "three fit");
-        let lines = to_map_lines(&(1..=7).map(w).collect::<Vec<_>>());
+        let lines = to_map_lines(&(1..=7).map(w).collect::<Vec<_>>(), TO_MAP_LINES);
         assert_eq!(lines.len(), TO_MAP_LINES);
         assert_eq!(lines.last().map(|l| l.iter().map(|g| words(g)).collect::<Vec<_>>()), Some(vec!["5 more worth mapping".to_string(), "5.0 M".to_string()]));
+        // Two lines' room: one planet and the rest.
+        let lines = to_map_lines(&(1..=4).map(w).collect::<Vec<_>>(), 2);
+        assert_eq!(lines.iter().map(|l| words(&l[0])).collect::<Vec<_>>(), ["A 1 Rocky", "3 more worth mapping"]);
+    }
+
+    fn bio(body: &str, signals: u32, done: bool) -> BioBody {
+        BioBody { body: body.into(), signals, done }
+    }
+
+    /// Gary Wimble, a supporter: "when scanning a system the display shows what planets have bio signs and this stays in
+    /// the hud persistently when in the system". The small island names the bodies still to do, as many as fit whole.
+    #[test]
+    fn the_small_island_names_the_bodies_with_biology_still_to_do() {
+        let lead = |bio: Vec<BioBody>| {
+            let a = Arrival { bio, highlights: vec!["Earth-like world".into()], ..sample_arrival() };
+            words(&arrival_card(&a).compact.lead)
+        };
+        assert_eq!(lead(vec![bio("2 a", 4, false), bio("4 b", 2, false), bio("7", 1, false), bio("1", 3, true)]), "Bio 2 a · 4 b · 7", "the done one drops off");
+        assert_eq!(lead(vec![bio("A 2 a", 4, false), bio("A 4 b", 2, false), bio("B 7", 1, false), bio("B 8", 1, false), bio("C 1", 1, false)]), "Bio A 2 a · A 4 b +3", "the rest counted");
+        assert_eq!(lead(vec![bio("ABC 12 a", 3, true), bio("ABC 7", 1, true)]), "Earth-like world", "all done: the other words");
+        let a = Arrival { bio: vec![bio("2 a", 4, true), bio("4 b", 2, true)], ..sample_arrival() };
+        assert_eq!(words(&arrival_card(&a).compact.lead), "Bio done on 2 bodies", "all done, nothing else to say");
+        assert_eq!(lead(vec![bio("Very Long Planet Name 12 a", 4, false), bio("4 b", 2, false)]), "Bio on 2 bodies", "a name too long to show whole: the count");
+        // The order: still to do, then the most signals, then by name.
+        let mut list = vec![bio("1", 3, true), bio("7", 1, false), bio("4 b", 2, false), bio("2 a", 4, false), bio("3", 2, false)];
+        sort_bio(&mut list);
+        assert_eq!(list.iter().map(|b| b.body.as_str()).collect::<Vec<_>>(), ["2 a", "3", "4 b", "7", "1"]);
+    }
+
+    /// The open island: one chip per body with biology, its signals beside it, done ones struck through; no "Bio on N
+    /// bodies" in the spread.
+    #[test]
+    fn the_open_island_has_a_chip_per_body_with_biology() {
+        let a = Arrival { bio: vec![bio("2 a", 4, false), bio("1", 3, true)], ..sample_arrival() };
+        let rows = arrival_card(&a).expanded.expect("open").rows;
+        let Some(Row::Chips(chips)) = rows.iter().find(|r| matches!(r, Row::Chips(_))) else { panic!("the chips") };
+        assert_eq!(chips, &vec![Chip { text: "2 a · 4".into(), done: false }, Chip { text: "1 · 3".into(), done: true }]);
+        for r in &rows {
+            if let Row::Spread(g) = r {
+                assert!(g.iter().all(|g| !words(g).starts_with("Bio")), "{g:?}");
+            }
+        }
+        // No highlight, no first discovery: no spread row at all.
+        let plain = Arrival { highlights: Vec::new(), first_discovery: false, ..a };
+        assert!(!arrival_card(&plain).expanded.expect("open").rows.iter().any(|r| matches!(r, Row::Spread(_))));
+    }
+
+    /// Every body found with biology still to do and nothing to map: the island opens on the chips once.
+    #[test]
+    fn every_body_found_opens_on_the_biology_too() {
+        let mut r = Rhythm::default();
+        let a = Arrival { bio: vec![bio("2 a", 4, false)], to_map: Vec::new(), complete: true, ..sample_arrival() };
+        let i = Inputs { context: ctx(Activity::Supercruise), arrival: Some(a.clone()), ..Inputs::default() };
+        let v = r.view(&i, false, 0.0);
+        assert_eq!((v.moment, v.size), (Some(Moment::Arrival), Size::Expanded));
+        // All done there: nothing new to show, it doesn't open.
+        let mut r = Rhythm::default();
+        let done = Arrival { bio: vec![bio("2 a", 4, true)], ..a };
+        let i = Inputs { context: ctx(Activity::Supercruise), arrival: Some(done), ..Inputs::default() };
+        assert_eq!(r.view(&i, false, 0.0).size, Size::Compact);
+    }
+
+    fn sample_arrival() -> Arrival {
+        Arrival {
+            system_address: 7,
+            system: "Brestla AB-C d1-23".into(),
+            scanned: 19,
+            total: Some(31),
+            value: 18_600_000,
+            bio: Vec::new(),
+            first_discovery: false,
+            highlights: Vec::new(),
+            worth_it: true,
+            to_map: Vec::new(),
+            complete: false,
+        }
     }
 
     fn tritium() -> Trade {

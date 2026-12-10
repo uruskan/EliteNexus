@@ -3,7 +3,7 @@
 //! window of its own cut to the island's size ([`cutout`]), and on Windows to its shape; in VR an opaque black panel
 //! of fixed size. Both crossfade their content. Nothing here reads the model.
 
-use super::{CallLead, Compact, Expanded, Glyph, IslandView, Moment, Piece, Row, Side, Size, Span, Style, Tint};
+use super::{CallLead, Chip, Compact, Expanded, Glyph, IslandView, Moment, Piece, Row, Side, Size, Span, Style, Tint};
 use crate::theme::pal;
 use crate::widgets::island as paint;
 use egui::emath::TSTransform;
@@ -45,6 +45,8 @@ const CALL_ROW: f32 = 40.0;
 const TALL: f32 = 37.0;
 const MINIMAL_W: f32 = 126.0;
 const GAP: f32 = 7.0;
+/// The space between chips.
+const CHIP_GAP: f32 = 6.0;
 /// The side capsule's distance from the island.
 const SIDE_GAP: f32 = 8.0;
 /// The morph's length, and how long the island takes to fade in and out.
@@ -371,12 +373,14 @@ impl Lay {
                 }
             }
             Row::Chips(chips) => {
+                let n = self.chips_shown(chips, rect.width());
                 let mut x = rect.left();
-                for c in chips {
-                    if x >= rect.right() {
-                        break;
-                    }
-                    x += paint::chip(&self.p, Pos2::new(x, cy), &c.text, c.done, k, self.min) + 6.0 * k;
+                for c in &chips[..n] {
+                    x += paint::chip(&self.p, Pos2::new(x, cy), &c.text, c.done, k, self.min, true) + CHIP_GAP * k;
+                }
+                if n < chips.len() {
+                    let g = self.galley(&more_span(chips.len() - n), (rect.right() - x).max(0.0));
+                    self.p.galley(Pos2::new(x, cy - g.size().y / 2.0), g, pal::ISLAND_DIM);
                 }
             }
             Row::Call { lead, verb, figure } => {
@@ -458,6 +462,23 @@ impl Lay {
         }
     }
 
+    /// How many chips fit whole in `width`, from the first, with room after them for "+N" counting the rest (none when
+    /// they all fit).
+    fn chips_shown(&self, chips: &[Chip], width: f32) -> usize {
+        let k = self.k;
+        let widths: Vec<f32> = chips.iter().map(|c| paint::chip(&self.p, Pos2::ZERO, &c.text, c.done, k, self.min, false)).collect();
+        (1..=chips.len())
+            .rev()
+            .find(|&n| {
+                let mut w = widths[..n].iter().sum::<f32>() + CHIP_GAP * k * (n - 1) as f32;
+                if n < chips.len() {
+                    w += CHIP_GAP * k + self.galley(&more_span(chips.len() - n), f32::INFINITY).size().x;
+                }
+                w <= width + 0.5 * k
+            })
+            .unwrap_or(0)
+    }
+
     fn line_height(&self, pieces: &[Piece]) -> f32 {
         pieces
             .iter()
@@ -477,6 +498,11 @@ fn step_look(i: usize, now: usize) -> paint::StepLook {
         std::cmp::Ordering::Equal => paint::StepLook::Now,
         std::cmp::Ordering::Greater => paint::StepLook::Later,
     }
+}
+
+/// The chips that didn't fit, counted after the last one that did.
+fn more_span(n: usize) -> Span {
+    Span { text: format!("+{n}"), style: Style::Label, tint: Tint::Dim }
 }
 
 fn side_glyph(s: &Side) -> Glyph {
@@ -979,6 +1005,71 @@ mod tests {
                 assert_eq!(c.parts.len(), 2);
                 assert!(c.rect.min.x >= INSET - 0.5 && c.rect.max.x <= CANVAS.x - INSET + 0.5, "{anchor:?}: {:?}", c.rect);
             }
+        });
+        output.drop_without_applying_deltas();
+    }
+
+    /// The arrival with the most to say (bio chips, highlights, first discovery, more planets to map than fit) keeps its
+    /// list on the open island: its rows want no more than the tallest island. In VR's shorter panel the list goes and
+    /// the chips stay.
+    #[test]
+    fn the_fullest_arrival_keeps_its_list_and_vr_its_chips() {
+        let (_, open) = super::super::demo("bio").expect("demo");
+        let e = open.expanded.as_ref().expect("open");
+        assert!(e.rows.iter().any(|r| matches!(r, Row::Spread(_))) && e.rows.iter().any(|r| matches!(r, Row::Chips(_))));
+        assert!(matches!(e.rows.last(), Some(Row::Lines(l)) if l.len() == 2), "one planet and the rest: {:?}", e.rows.last());
+        let h = wanted_height(e);
+        assert!(h <= TALLEST, "its rows want {h}");
+        let rest: Vec<&Row> = e.rows.iter().filter(|r| !matches!(r, Row::Lines(_))).collect();
+        let vr: f32 = rest.iter().map(|r| row_height(r)).sum::<f32>() + ROW_GAP * rest.len().saturating_sub(1) as f32;
+        assert!(vr + 2.0 * VR_PAD_Y <= VR_CANVAS.y, "VR keeps the chips: {vr}");
+    }
+
+    /// Eight bodies with biology don't fit one row: the chips that fit whole, then "+N" for the rest, inside the row.
+    /// Four genera on a body all show, as before.
+    #[test]
+    fn chips_that_dont_fit_are_counted() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let chips = |name: &str| {
+            let (_, open) = super::super::demo(name).expect("demo");
+            open.expanded.expect("open").rows.into_iter().find_map(|r| if let Row::Chips(c) = r { Some(c) } else { None }).expect("chips")
+        };
+        let (bio, genera) = (chips("bio"), chips("approach"));
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for min in [12.0, 14.0] {
+                let lay = Lay { p: ui.painter().clone(), k: 1.0, min };
+                let width = WIDE - 2.0 * PAD_X;
+                let n = lay.chips_shown(&bio, width);
+                assert!((1..bio.len()).contains(&n), "{min}: {n} of {}", bio.len());
+                let used = bio[..n].iter().map(|c| paint::chip(&lay.p, Pos2::ZERO, &c.text, c.done, 1.0, min, false)).sum::<f32>()
+                    + CHIP_GAP * n as f32
+                    + lay.galley(&more_span(bio.len() - n), f32::INFINITY).size().x;
+                assert!(used <= width + 0.5, "{min}: {used} in {width}");
+                assert_eq!(lay.chips_shown(&genera, width), genera.len(), "{min}: every genus");
+            }
+        });
+        output.drop_without_applying_deltas();
+    }
+
+    /// The small island's words about biology are built to at most `BIO_CHARS` characters so that, beside the widest
+    /// value, the capsule needs no more than its 300 pt and no name is cut short.
+    #[test]
+    fn the_bio_words_fit_the_small_island_whole() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let lay = Lay { p: ui.painter().clone(), k: 1.0, min: 12.0 };
+            let (compact, _) = super::super::demo("bio").expect("demo");
+            let mut c = compact.compact.expect("compact");
+            // Capitals and digits, wider than most names.
+            let words = "Bio ABCD 12 · ABC 18 +88";
+            assert_eq!(words.chars().count(), super::super::BIO_CHARS);
+            let Some(Piece::Text(s)) = c.lead.get_mut(1) else { panic!("the words") };
+            s.text = words.into();
+            c.trail = vec![Piece::Text(Span { text: "999.9 M".into(), style: Style::Value, tint: Tint::Gold })];
+            let natural = 9.0 + 14.0 + 16.0 + lay.width(&c.lead) + lay.width(&c.trail);
+            assert!(natural <= 300.0, "wants {natural}");
         });
         output.drop_without_applying_deltas();
     }

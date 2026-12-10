@@ -199,12 +199,20 @@ What it shows depends on what you're doing:
   the route doesn't say what comes next.
 * **Arrival**: it opens for five seconds when you arrive somewhere worth it (a body worth at least the high-value
   setting, biology, an Earth-like, water or ammonia world, or a first discovery) and stays open while the FSS, system
-  map or orrery is; then it settles to the bodies with biology and what the system is worth once mapped. Open, it lists
-  the planets worth at least the high-value setting once mapped that you haven't mapped yet, the most valuable first,
-  with what each is and is worth ("A 4 · High metal content · terraformable · 2.3 M"): three lines at most, the last
-  saying how many more there are and what they're worth together. Once every body in the system is found (closing the
-  FSS, or found another way), it opens with that list for eight seconds, once per system; when the island is about
-  something else just then (a market pinned here, say), the list waits until it can show.
+  map or orrery is; then it settles to the small island, which stays in supercruise and normal space while you're in
+  the system (a market pinned here, a landing pad granted or the surface compass come before it): it names the bodies
+  with biology you haven't finished ("Bio A 2 a · A 4 b · B 7"; those with more signals first), as many as fit whole,
+  with "+2" for the rest, beside what the system is worth once mapped. A body drops off once every one of its signals
+  is analysed; when all are, it says what else is there (an Earth-like world, planets worth mapping) or "Bio done on 3
+  bodies"; a body name too long to fit leaves just the count ("Bio on 2 bodies"). Open, it shows one chip per body with
+  biology and its number of signals ("A 2 a · 4"), struck through once done, and lists the planets worth at least the
+  high-value setting once mapped that you haven't mapped yet, the most valuable first, with what each is and is worth
+  ("A 4 · High metal content · terraformable · 2.3 M"): three lines at most (two under the chips when there's also a
+  highlight or a first discovery), the last saying how many more there are and what they're worth together. Chips that
+  don't fit the row are counted ("+3"). Once every body in the system is found (closing the FSS, or found another way),
+  it opens for eight seconds, once per system, when there are planets worth mapping or biology still to do; when the
+  island is about something else just then (a market pinned here, say), it waits until it can show. In VR's shorter
+  panel the planets' list is left out before the chips.
 * **Approach**: open in orbital cruise and while gliding: the body's gravity, atmosphere and temperature, the genera
   there (struck through once analysed), what its biology is likely worth (×5 when the first-logged bonus is likely)
   and, when Elite Nexus knows one, where to land: the settlement you're approaching, the nearest deposit the Rhino

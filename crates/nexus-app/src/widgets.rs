@@ -5694,8 +5694,8 @@ pub mod island {
     }
 
     /// A small capsule whose left edge is at `left` (vertically centred there): mint, or dimmed and struck through
-    /// once done. Returns its width.
-    pub fn chip(p: &Painter, left: Pos2, text: &str, done: bool, k: f32, min: f32) -> f32 {
+    /// once done. With `paint` false it's only measured. Returns its width.
+    pub fn chip(p: &Painter, left: Pos2, text: &str, done: bool, k: f32, min: f32, paint: bool) -> f32 {
         let (fill, col) = if done { (Color32::from_rgb(20, 20, 20), pal::ISLAND_DIM) } else { (Color32::from_rgb(16, 34, 33), pal::MINT) };
         let mut format = TextFormat::simple(display(12.0_f32.max(min) * k), col);
         if done {
@@ -5705,9 +5705,11 @@ pub mod island {
         job.append(text, 0.0, format);
         let g = p.layout_job(job);
         let size = g.size() + Vec2::new(18.0 * k, 6.0 * k);
-        let rect = Rect::from_min_size(Pos2::new(left.x, left.y - size.y / 2.0), size);
-        p.rect_filled(rect, CornerRadius::same((size.y / 2.0).ceil().min(255.0) as u8), fill);
-        p.galley(rect.min + Vec2::new(9.0 * k, 3.0 * k), g, col);
+        if paint {
+            let rect = Rect::from_min_size(Pos2::new(left.x, left.y - size.y / 2.0), size);
+            p.rect_filled(rect, CornerRadius::same((size.y / 2.0).ceil().min(255.0) as u8), fill);
+            p.galley(rect.min + Vec2::new(9.0 * k, 3.0 * k), g, col);
+        }
         size.x
     }
 
