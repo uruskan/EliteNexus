@@ -136,6 +136,27 @@ fn a_new_game_ends_a_crew_the_last_one_never_closed() {
     assert!(!m.active().unwrap().location.crewing);
 }
 
+/// The game writes a body's signals again at every approach, login near it or step out of a lift in its orbit
+/// (a tester's report: the voice named the same planet's biology each time). Said once; again only for something new.
+#[test]
+fn a_bodys_signals_are_announced_once_not_at_every_visit() {
+    let mut m = Model::default();
+    feed(&mut m, LOGIN);
+    feed(&mut m, &[r#"{ "timestamp":"2026-10-01T10:01:00Z", "event":"FSDJump", "StarSystem":"Alpha", "SystemAddress":100, "StarPos":[0.0,0.0,0.0], "Population":0, "JumpDist":10.0, "FuelUsed":1.0, "FuelLevel":63.0 }"#]);
+    let fss = r#"{ "timestamp":"2026-10-01T10:02:00Z", "event":"FSSBodySignals", "BodyName":"Alpha 2", "BodyID":2, "SystemAddress":100, "Signals":[ { "Type":"$SAA_SignalType_Biological;", "Type_Localised":"Biological", "Count":2 } ] }"#;
+    let dss = r#"{ "timestamp":"2026-10-01T10:05:00Z", "event":"SAASignalsFound", "BodyName":"Alpha 2", "SystemAddress":100, "BodyID":2, "Signals":[ { "Type":"$SAA_SignalType_Biological;", "Type_Localised":"Biological", "Count":2 } ], "Genuses":[ { "Genus":"$Codex_Ent_Stratum_Genus_Name;", "Genus_Localised":"Stratum" }, { "Genus":"$Codex_Ent_Bacterial_Genus_Name;", "Genus_Localised":"Bacterium" } ] }"#;
+    let said = |alerts: Vec<nexus_model::Alert>| alerts.iter().filter(|a| a.title.contains("biological")).count();
+    assert_eq!(said(feed(&mut m, &[fss])), 1, "found by the FSS");
+    assert_eq!(said(feed(&mut m, &[fss])), 0, "the same line again");
+    assert_eq!(said(feed(&mut m, &[dss])), 1, "mapped: its genera are news");
+    assert_eq!(said(feed(&mut m, &[dss, fss, dss])), 0, "every later visit");
+    let feed_lines = m.active().unwrap().feed.iter().filter(|f| f.text.contains("Alpha 2") || f.text.contains("2:")).count();
+    assert!(feed_lines <= 2, "the activity feed isn't filled either: {feed_lines}");
+    // A count that changed is news again.
+    let more = fss.replace(r#""Count":2"#, r#""Count":3"#);
+    assert_eq!(said(feed(&mut m, &[&more])), 1);
+}
+
 #[test]
 fn unsold_data_and_sale_skipping() {
     let mut m = Model::default();

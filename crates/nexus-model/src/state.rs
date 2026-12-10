@@ -1526,9 +1526,14 @@ impl GameState {
         } else {
             b
         };
-        self.exploration.on_body_signals(b, dss, ts);
         let bio = b.signals.iter().find(|s| s.kind.to_ascii_lowercase().contains("biological")).map(|s| s.count).unwrap_or(0);
-        if bio == 0 {
+        // The game writes a body's signals again whenever the commander comes near it (an approach, a login or stepping
+        // out of a lift at a station in its orbit). A line that says nothing new is no news: said once, not at every visit.
+        let known = self.exploration.systems.get(&b.system_address).and_then(|s| s.bodies.get(&b.body_id)).is_some_and(|body| {
+            body.bio_signals == bio && if dss { !body.genus_symbols.is_empty() && b.genuses.iter().all(|g| body.genus_symbols.contains(&g.genus)) } else { true }
+        });
+        self.exploration.on_body_signals(b, dss, ts);
+        if bio == 0 || known {
             return;
         }
         let short = b.body_name.strip_prefix(&self.location.system).map(str::trim).unwrap_or(&b.body_name).to_string();
