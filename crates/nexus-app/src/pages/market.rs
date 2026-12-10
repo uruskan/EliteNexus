@@ -6834,7 +6834,10 @@ fn database_tab(ui: &mut Ui, svc: &mut MarketService, st: &mut MarketUi, rt: &to
                     sources_explain(ui);
                 }
                 None => {
-                    empty(ui, icon::DATABASE, "No statistics yet", "They're counted a moment after the database opens.");
+                    match svc.db_stats_error() {
+                        Some(why) => empty(ui, icon::DATABASE, "No statistics", &format!("Counting them {why}. It's tried again every {} seconds.", crate::market::STATS_EVERY.as_secs())),
+                        None => empty(ui, icon::DATABASE, "No statistics yet", "They're counted a moment after the database opens."),
+                    }
                     sources_explain(ui);
                 }
             });
