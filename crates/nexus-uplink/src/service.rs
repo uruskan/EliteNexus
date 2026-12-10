@@ -246,6 +246,9 @@ struct Shared {
     commanders: RwLock<Commanders>,
     /// Which commander each EDSM/Inara key uploads for (`bindings.json`).
     bindings: Mutex<Bindings>,
+    /// Tests only: run by the Inara sender just before it takes its queue, to hold it up there.
+    #[cfg(test)]
+    inara_before_batch: Mutex<Option<Box<dyn FnMut() + Send>>>,
 }
 
 /// The journals' commanders: what the app says ([`Uplink::set_commanders`]) and whoever plays live. Until the app has
@@ -458,6 +461,8 @@ impl Uplink {
             held_back: Mutex::new(None),
             commanders: RwLock::new(Commanders::default()),
             bindings: Mutex::new(bindings),
+            #[cfg(test)]
+            inara_before_batch: Mutex::new(None),
         });
         // Consent may have been withdrawn while the app was closed.
         clear_disabled_queues(&shared, &cfg);
@@ -1309,9 +1314,10 @@ async fn run_edsm(shared: Arc<Shared>) {
         let discard = shared.edsm_discard.read().set.clone();
         let fp = fingerprint(&[&creds.commander_name, &creds.api_key]);
         let now = Timestamp::now();
-        let owner = shared.owner(KeyService::Edsm);
-        let batch: Vec<(u64, EdsmItem)> = {
+        // Whose account it is is decided with the queue in hand (see `run_inara`).
+        let (owner, batch) = {
             let mut q = svc.queue.lock();
+            let owner = shared.owner(KeyService::Edsm);
             let removed = q.retain(|it| it.cred == fp && !edsm::is_discarded(&discard, &it.event) && now.0 - it.queued_at.0 < EDSM_TTL_SECS);
             let expired = removed.iter().filter(|it| it.cred == fp && now.0 - it.queued_at.0 >= EDSM_TTL_SECS).count();
             if expired > 0 {
@@ -1336,7 +1342,7 @@ async fn run_edsm(shared: Arc<Shared>) {
                     batch.push((e.id, e.item.clone()));
                 }
             }
-            batch
+            (owner, batch)
         };
         let Some((_, first)) = batch.first() else {
             // Nothing left, or nobody to send it for yet (Accounts & sync asks; choosing wakes this up).
@@ -1508,9 +1514,16 @@ async fn run_inara(shared: Arc<Shared>) {
         }
         let key = fingerprint(&[&creds.api_key]);
         let now = Timestamp::now();
-        let owner = shared.owner(KeyService::Inara);
-        let batch: Vec<(u64, InaraItem)> = {
+        #[cfg(test)]
+        if let Some(hook) = shared.inara_before_batch.lock().as_mut() {
+            hook();
+        }
+        // Whose key it is is decided with the queue in hand, never before taking it: a commander is told or seen before
+        // their events are queued, so the decision knows of everyone whose events it sends. Decided before, a second
+        // commander added meanwhile went unseen and the one commander's events queued after went out on the old answer.
+        let (owner, batch) = {
             let mut q = svc.queue.lock();
+            let owner = shared.owner(KeyService::Inara);
             let removed = q.retain(|it| it.key == key && now.0 - it.queued_at.0 < INARA_TTL_SECS && now.0 - it.event_time.0 < 29 * 86400);
             let expired = removed.iter().filter(|it| it.key == key).count();
             if expired > 0 {
@@ -1533,7 +1546,12 @@ async fn run_inara(shared: Arc<Shared>) {
                     batch.push((e.id, e.item.clone()));
                 }
             }
-            batch
+            // Nothing left for the owner: a flush is done with. Cleared with the queue in hand, so the flush of events
+            // queued a moment later is never lost. Events held for an owner to be named keep it.
+            if batch.is_empty() && owner.is_some() {
+                svc.flush.store(false, Ordering::Relaxed);
+            }
+            (owner, batch)
         };
         // Check on its own only when no eligible batch remains after expiry filtering, or when Inara's answer is what
         // says whose key it is: then nothing rides along with it.
@@ -1623,10 +1641,6 @@ async fn run_inara(shared: Arc<Shared>) {
             continue;
         }
         let Some((_, first)) = batch.first() else {
-            // Events held for an owner to be named keep a flush asked for meanwhile.
-            if owner.is_some() {
-                svc.flush.store(false, Ordering::Relaxed);
-            }
             idle(&svc.notify, Duration::from_secs(300)).await;
             continue;
         };

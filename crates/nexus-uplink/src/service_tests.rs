@@ -908,6 +908,46 @@ fn inara_naming_nobody_waits_for_a_choice() {
     assert!(inara_uploads(&h.transport.requests()).iter().all(|(cmdr, _)| cmdr == "Jameson"));
 }
 
+/// The ordering behind a rare failure of the test above. The journals hold Jameson alone, so the key is his; the Inara
+/// sender is held up just before it takes its queue, and meanwhile Alt Account is added and Jameson's play is queued and
+/// flushed. Two commanders and Inara naming neither: nothing goes until the user chooses. Deciding whose key it is
+/// before taking the queue sent that play as Jameson's, with the key check riding along.
+#[test]
+fn a_commander_added_as_inara_takes_its_queue_holds_the_events() {
+    let mut h = Harness::new(inara_cfg(), inara_naming("Somebody Else"));
+    let shared = h.uplink().shared.clone();
+    // The sender has decided once with Jameson alone: the key is the one commander's.
+    let bindings = h.dir.0.join("uplink").join("bindings.json");
+    assert!(until(|| bindings.exists()), "decided for the one commander");
+    let (reached_tx, reached_rx) = crossbeam_channel::bounded::<()>(1);
+    let (go_tx, go_rx) = crossbeam_channel::bounded::<()>(1);
+    let mut armed = true;
+    *shared.inara_before_batch.lock() = Some(Box::new(move || {
+        if std::mem::take(&mut armed) {
+            let _ = reached_tx.send(());
+            let _ = go_rx.recv_timeout(DEADLINE);
+        }
+    }));
+    shared.inara.wake();
+    reached_rx.recv_timeout(DEADLINE).expect("the sender comes round to its queue");
+    // Held up there: a second commander, Jameson's play, a flush.
+    h.two_commanders();
+    h.session();
+    h.uplink().flush();
+    assert!(until(|| shared.inara.flush.load(Ordering::Relaxed) && !shared.inara.queue.lock().is_empty()), "the play is queued and flushed");
+    go_tx.send(()).expect("the sender waits");
+    let st = wait_status(&h, |s| s.account.is_some() && s.owner.as_ref().is_some_and(|o| !o.asking_inara));
+    h.settle();
+    assert!(inara_uploads(&h.transport.requests()).is_empty(), "{:?}", inara_posts(&h.transport.requests()));
+    assert_eq!(st.owner.and_then(|o| o.cmdr), None);
+    // The check named nobody: neither commander's name nor Frontier ID went with the key.
+    assert!(inara_posts(&h.transport.requests()).iter().all(|(cmdr, _)| cmdr.is_empty()));
+
+    h.uplink().choose_commander(KeyService::Inara, Some("Jameson"));
+    assert!(h.wait_for(|r| !inara_uploads(r).is_empty()), "held events go once chosen");
+    assert!(inara_uploads(&h.transport.requests()).iter().all(|(cmdr, _)| cmdr == "Jameson"));
+}
+
 /// Inara refuses a key check that names no commander (its commander protection wants a name). Elite Nexus never retries
 /// with a commander's name: the page asks, Inara isn't stopped, and choosing Jameson asks again as Jameson, after which
 /// uploads go.
