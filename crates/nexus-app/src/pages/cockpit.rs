@@ -211,9 +211,10 @@ pub fn show(ui: &mut Ui, st: &mut CockpitUi, installs: &[GameInstall], playing: 
             (Some(Ok(files)), Some(folder)) => {
                 let config = HookConfig { dimmer: st.edit, ..HookConfig::default() };
                 // A fresh install starts with a calibration: the fixes are made from this game.
-                st.message = Some(match dimmer::install(&folder, &files, &config).and_then(|()| dimmer::start_recording(&folder)) {
+                let result = dimmer::install(&folder, &files, &config).map_err(|e| install_failed(&e)).and_then(|()| dimmer::start_recording(&folder).map_err(|e| e.to_string()));
+                st.message = Some(match result {
                     Ok(()) => (true, "Installed. One step left: calibrate (below), so Elite Nexus can find your game's light shader.".into()),
-                    Err(e) => (false, e.to_string()),
+                    Err(e) => (false, e),
                 });
                 st.confirm_install = false;
                 st.refresh(ui.ctx(), installs);
@@ -244,6 +245,23 @@ pub fn show(ui: &mut Ui, st: &mut CockpitUi, installs: &[GameInstall], playing: 
     widgets::split(ui, 0.5, PANE, |ui| controls(ui, st, installs, playing, game, rt), explain);
 }
 
+/// What a failed install says: what happened, a line break, then what it means and what to do ([`message`]).
+fn install_failed(e: &dimmer::DimmerError) -> String {
+    use dimmer::DimmerError;
+    match e {
+        // Found before anything was written.
+        DimmerError::UnknownFile(name) => format!(
+            "Not installed: {name} is already in the game folder, and it isn't the one Elite Nexus puts there.\nNothing in the folder was changed. That file belongs to another mod (often EDHM, removed by hand) or to none: move just that one file out of the game folder, somewhere you can get it back from, then install again."
+        ),
+        // A step failed once writing had begun, and what was written was taken back.
+        DimmerError::Io { .. } => format!("Not installed: {e}.\nElite Nexus took back everything it had added, so the game folder is as it was."),
+        DimmerError::NotUndone { error, left } => {
+            format!("Not installed: {error}.\nElite Nexus couldn't take back all it had added ({left}). Its list in the game folder names what's left, so Remove deletes it.")
+        }
+        _ => e.to_string(),
+    }
+}
+
 /// Finishes a calibration from what the game exported.
 fn finish(st: &mut CockpitUi, ctx: &egui::Context, installs: &[GameInstall], (version, build): GameBuild) {
     let Some(folder) = st.folder.clone() else { return };
@@ -270,10 +288,31 @@ fn banners(ui: &mut Ui, st: &CockpitUi, playing: bool) {
         widgets::banner(ui, Tone::Warn, "The dimmer goes into Elite Dangerous's folder.", why);
         shown = true;
     }
-    if let Some(Status::Foreign { edhm }) = st.status {
-        let what = if edhm { "EDHM is installed in the game folder." } else { "Another 3Dmigoto mod is installed in the game folder." };
-        widgets::banner(ui, Tone::Warn, what, "Elite Nexus leaves it alone: two mods can't share the game's d3d11.dll. To use Elite Nexus's dimmer instead, remove that mod first.");
-        shown = true;
+    match st.status {
+        Some(Status::Foreign { edhm }) => {
+            let what = if edhm { "EDHM is installed in the game folder." } else { "Another 3Dmigoto mod is installed in the game folder." };
+            widgets::banner(ui, Tone::Warn, what, "Elite Nexus leaves it alone: two mods can't share the game's d3d11.dll. To use Elite Nexus's dimmer instead, remove that mod first.");
+            shown = true;
+        }
+        Some(Status::StrayHook) => {
+            widgets::banner(
+                ui,
+                Tone::Warn,
+                "3Dmigoto's d3d11.dll is in the game folder without its configuration (d3dx.ini).",
+                "It may be left from an install of the dimmer that stopped part-way. Elite Nexus deletes only files it has listed as its own, and this one isn't listed, so it leaves it alone: with the game closed, delete d3d11.dll from the game folder yourself, then install the dimmer again.",
+            );
+            shown = true;
+        }
+        Some(Status::Incomplete) => {
+            widgets::banner(
+                ui,
+                Tone::Warn,
+                "Part of the dimmer is in the game folder without its configuration (d3dx.ini).",
+                &format!("An install stopped part-way, or the configuration was deleted. Remove what's left (below) deletes exactly the files Elite Nexus listed as its own in {}; then you can install again.", dimmer::MANIFEST),
+            );
+            shown = true;
+        }
+        _ => {}
     }
     if playing && st.confirm_install && matches!(st.status, Some(Status::None) | None) && st.folder.is_some() {
         widgets::state_banner(ui, "cockpit.game-running", "The game is running:", "calibrating starts with its next start, so quit it after installing.");
@@ -304,8 +343,67 @@ fn controls(ui: &mut Ui, st: &mut CockpitUi, installs: &[GameInstall], playing: 
                 message(ui, st);
             });
         }
+        Some(Status::StrayHook) => {
+            // What's there and what to do is said at the top of the tab; the commander deletes the file, not Elite Nexus.
+            card(ui, "Cockpit-light dimmer", |ui| {
+                folder_line(ui, &folder);
+                widgets::block_gap(ui);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = space::S8;
+                    if widgets::button(ui, &format!("{} Open the game folder", icon::FOLDER_OPEN)).clicked() {
+                        crate::folders::reveal(&folder);
+                    }
+                    if widgets::button(ui, &format!("{} Check again", icon::ARROW_CLOCKWISE)).on_hover_text("Look at the game folder again, once d3d11.dll is gone").clicked() {
+                        st.message = None;
+                        st.refresh(ui.ctx(), installs);
+                    }
+                });
+                message(ui, st);
+            });
+        }
+        Some(Status::Incomplete) => incomplete(ui, st, &folder, installs, playing),
         Some(Status::None) | None => not_installed(ui, st, &folder, rt),
     }
+}
+
+/// What an install that stopped part-way left (the banner says so): Remove deletes what its manifest lists.
+fn incomplete(ui: &mut Ui, st: &mut CockpitUi, folder: &Path, installs: &[GameInstall], playing: bool) {
+    card(ui, "Cockpit-light dimmer", |ui| {
+        folder_line(ui, folder);
+        if st.confirm_remove {
+            confirm_remove(ui, st, folder, installs, playing, "Remove what's left of the dimmer from the game folder?", "Removed what was left. You can install the dimmer again.");
+        } else {
+            widgets::block_gap(ui);
+            if widgets::destructive_button(ui, &format!("{} Remove what's left", icon::TRASH)).clicked() {
+                st.confirm_remove = true;
+                st.message = None;
+            }
+        }
+        message(ui, st);
+    });
+}
+
+/// Remove's question and its buttons, once Remove was clicked; `removed` is what a removal that kept nothing says.
+fn confirm_remove(ui: &mut Ui, st: &mut CockpitUi, folder: &Path, installs: &[GameInstall], playing: bool, question: &str, removed: &str) {
+    ui.add_space(space::S12);
+    widgets::callout(ui, Tone::Warn, question, "", "");
+    ui.add_space(space::S8);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = space::S8;
+        if widgets::destructive_button(ui, "Remove").clicked() {
+            st.message = Some(match dimmer::uninstall(folder) {
+                Ok(done) if done.kept.is_empty() => (true, removed.to_string()),
+                Ok(done) => (false, format!("Removed, except {}: changed since Elite Nexus installed it, so it was left in place.", done.kept.join(", "))),
+                Err(e) if playing => (false, format!("{e}. Quit the game first: it keeps these files open.")),
+                Err(e) => (false, e.to_string()),
+            });
+            st.confirm_remove = false;
+            st.refresh(ui.ctx(), installs);
+        }
+        if widgets::button(ui, "Cancel").clicked() {
+            st.confirm_remove = false;
+        }
+    });
 }
 
 /// The game folder the dimmer goes into, cut short with all of it in its tooltip.
@@ -314,11 +412,17 @@ fn folder_line(ui: &mut Ui, folder: &Path) {
     ui.add(egui::Label::new(role::SECONDARY.text(&path)).truncate()).on_hover_text(path);
 }
 
-/// What the last click did.
+/// What the last click did. An error with a line break leads with its first line, what to do after it
+/// ([`install_failed`]).
 fn message(ui: &mut Ui, st: &CockpitUi) {
     if let Some((ok, msg)) = &st.message {
         ui.add_space(space::S12);
-        outcome(ui, *ok, msg);
+        match msg.split_once('\n') {
+            Some((lead, detail)) if !*ok => {
+                widgets::callout(ui, Tone::Danger, lead, detail, "");
+            }
+            _ => outcome(ui, *ok, msg),
+        }
     }
 }
 
@@ -605,31 +709,15 @@ fn installed(ui: &mut Ui, st: &mut CockpitUi, folder: &Path, installs: &[GameIns
             });
         }
         if st.confirm_remove {
-            let question = if protecting {
-                "Remove 3Dmigoto from the game folder? The dimmer goes, and HUD colours stops keeping hostile red, friendly green and shield blue."
+            let (question, removed) = if protecting {
+                (
+                    "Remove 3Dmigoto from the game folder? The dimmer goes, and HUD colours stops keeping hostile red, friendly green and shield blue.",
+                    "Removed. From the next game start the cockpit lights are back to normal and your HUD theme colours every HUD colour again.",
+                )
             } else {
-                "Remove 3Dmigoto and the dimmer from the game folder?"
+                ("Remove 3Dmigoto and the dimmer from the game folder?", "Removed. The cockpit lights are back to normal the next time the game starts.")
             };
-            ui.add_space(space::S12);
-            widgets::callout(ui, Tone::Warn, question, "", "");
-            ui.add_space(space::S8);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = space::S8;
-                if widgets::destructive_button(ui, "Remove").clicked() {
-                    st.message = Some(match dimmer::uninstall(folder) {
-                        Ok(done) if done.kept.is_empty() && protecting => (true, "Removed. From the next game start the cockpit lights are back to normal and your HUD theme colours every HUD colour again.".into()),
-                        Ok(done) if done.kept.is_empty() => (true, "Removed. The cockpit lights are back to normal the next time the game starts.".into()),
-                        Ok(done) => (false, format!("Removed, except {}: changed since Elite Nexus installed it, so it was left in place.", done.kept.join(", "))),
-                        Err(e) if playing => (false, format!("{e}. Quit the game first: it keeps these files open.")),
-                        Err(e) => (false, e.to_string()),
-                    });
-                    st.confirm_remove = false;
-                    st.refresh(ui.ctx(), installs);
-                }
-                if widgets::button(ui, "Cancel").clicked() {
-                    st.confirm_remove = false;
-                }
-            });
+            confirm_remove(ui, st, folder, installs, playing, question, removed);
         }
         message(ui, st);
         let leftover = st.leftovers.last.unwrap_or(0);
@@ -771,5 +859,19 @@ mod tests {
         let now: Vec<String> = current_keys().into_iter().map(|(k, _)| k).collect();
         assert!(clashes(Some(&Bindings::default()), &now).is_empty());
         assert_eq!(key_names(), "F9, F7 and F8");
+    }
+
+    /// A failed install says which file is in the way, that nothing changed and what to do, as a lead and a detail.
+    #[test]
+    fn a_file_in_the_way_is_named_with_what_to_do() {
+        let text = install_failed(&dimmer::DimmerError::UnknownFile("d3dcompiler_47.dll".into()));
+        let (lead, detail) = text.split_once('\n').expect("a lead and what to do");
+        assert!(lead.contains("d3dcompiler_47.dll") && !detail.contains('\n'));
+        assert!(detail.contains("Nothing in the folder was changed") && detail.contains("move just that one file out"));
+        // Anything else that stopped it says it was taken back, or that Remove takes what's left.
+        let io = || dimmer::DimmerError::Io { path: "d3dx.elite-nexus-tmp".into(), source: std::io::Error::other("denied") };
+        assert!(install_failed(&io()).contains("so the game folder is as it was"));
+        let left = install_failed(&dimmer::DimmerError::NotUndone { error: Box::new(io()), left: "d3d11.dll".into() });
+        assert!(left.contains("(d3d11.dll)") && left.contains("Remove deletes it"));
     }
 }

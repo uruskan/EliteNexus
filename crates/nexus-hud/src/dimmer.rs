@@ -20,7 +20,9 @@
 //! the commander's PC from their own game and never leave it. 3Dmigoto itself (GPL-3.0) is
 //! downloaded from its official release and checked against pinned checksums. Everything Elite
 //! Nexus puts in the game folder is listed in a manifest there or has its own name, and removal
-//! deletes only what is Elite Nexus's.
+//! deletes only what is Elite Nexus's. An install is all or nothing ([`install`]): it looks at every
+//! file it would write before writing any, lists them in the manifest first, and takes back what it
+//! wrote when a later step fails.
 //!
 //! How it was found and tested: docs/research/hud-colours.md.
 
@@ -160,6 +162,13 @@ pub enum Status {
     Unmanaged { config: HookConfig },
     /// Another 3Dmigoto mod (EDHM or something else): left alone.
     Foreign { edhm: bool },
+    /// Elite Nexus's manifest without its config: an install that stopped part-way and couldn't take back all it
+    /// had written (or a config deleted by hand). [`uninstall`] deletes what the manifest lists, nothing else.
+    Incomplete,
+    /// 3Dmigoto's own `d3d11.dll` with no config and no manifest: perhaps left by an install that stopped
+    /// part-way (an earlier version's could). No manifest lists it, so Elite Nexus leaves it alone; the
+    /// commander can delete it and install again.
+    StrayHook,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -176,6 +185,11 @@ pub enum DimmerError {
     Foreign(bool),
     #[error("{0} in the game folder isn't the file Elite Nexus expects; it was left alone")]
     UnknownFile(String),
+    #[error("3Dmigoto's d3d11.dll is in the game folder without its d3dx.ini, and no list of Elite Nexus's names it, so it is left alone: delete it, then install again")]
+    StrayHook,
+    /// An install failed, and taking back what it had written failed too: the manifest lists what's left.
+    #[error("{error}; Elite Nexus couldn't take back all it had added ({left}): Remove deletes what's left")]
+    NotUndone { error: Box<DimmerError>, left: String },
     #[error("Elite Nexus didn't install 3Dmigoto in this folder")]
     NotOurs,
     #[error("no shaders were recorded: start the game, get into your cockpit, then quit to the desktop")]
@@ -221,6 +235,11 @@ pub fn extract(archive: &[u8]) -> Result<Vec<(&'static str, Vec<u8>)>, DimmerErr
 
 /// What is in `game` (the folder holding `EliteDangerous64.exe`).
 pub fn status(game: &Path) -> Status {
+    status_in(game, &MIGOTO_FILES)
+}
+
+/// [`status`], with the official files' checksums given (the tests' stand-ins for 3Dmigoto's DLLs).
+fn status_in(game: &Path, official: &[(&str, &str)]) -> Status {
     let config = std::fs::read_to_string(game.join(CONFIG)).ok();
     match config {
         Some(text) if text.starts_with(CONFIG_MARK) => {
@@ -228,48 +247,143 @@ pub fn status(game: &Path) -> Status {
             if game.join(MANIFEST).is_file() { Status::Installed { config } } else { Status::Unmanaged { config } }
         }
         Some(_) => Status::Foreign { edhm: game.join("EDHM-ini").is_dir() },
-        None if game.join("d3d11.dll").exists() => Status::Foreign { edhm: game.join("EDHM-ini").is_dir() },
-        None => Status::None,
+        // Elite Nexus's list of what it put here, without the config: an install that stopped part-way.
+        None if game.join(MANIFEST).is_file() => Status::Incomplete,
+        None => {
+            let hook = game.join("d3d11.dll");
+            if !hook.exists() {
+                Status::None
+            } else if official.iter().any(|(name, sum)| *name == "d3d11.dll" && matches_hash(&hook, sum)) {
+                // The official DLL is no other mod's own build (EDHM's is modified), whatever else is there.
+                Status::StrayHook
+            } else {
+                Status::Foreign { edhm: game.join("EDHM-ini").is_dir() }
+            }
+        }
     }
 }
 
 /// Installs 3Dmigoto (`files` from [`extract`]) with `config`, or takes over a hand-installed Elite
 /// Nexus config (then `files` may be empty: the DLLs there are checked instead).
+///
+/// All or nothing. Every file it would write is looked at first: one in the way (a DLL that isn't the official
+/// one, such as a d3dcompiler_47.dll left by a mod removed by hand) stops it before anything is written
+/// ([`DimmerError::UnknownFile`]); an official DLL already there stays as it is and is listed. Then the manifest
+/// goes in first, listing everything the install adds, then the DLLs, the ShaderFixes folder and the config last.
+/// When a step fails, what this install wrote is taken back (files that were there before keep what they held)
+/// and its error returned; when even that fails, the manifest stays, listing what's left, so [`uninstall`] can
+/// take it out ([`DimmerError::NotUndone`]).
 pub fn install(game: &Path, files: &[(&'static str, Vec<u8>)], config: &HookConfig) -> Result<(), DimmerError> {
-    match status(game) {
+    install_in(game, files, config, &MIGOTO_FILES)
+}
+
+/// [`install`], with the official files' names and checksums given (the tests' stand-ins).
+fn install_in(game: &Path, files: &[(&'static str, Vec<u8>)], config: &HookConfig, official: &[(&str, &str)]) -> Result<(), DimmerError> {
+    match status_in(game, official) {
         Status::Foreign { edhm } => return Err(DimmerError::Foreign(edhm)),
-        Status::None | Status::Installed { .. } | Status::Unmanaged { .. } => {}
+        Status::StrayHook => return Err(DimmerError::StrayHook),
+        Status::None | Status::Installed { .. } | Status::Unmanaged { .. } | Status::Incomplete => {}
     }
-    let mut manifest = Manifest { migoto_version: MIGOTO_VERSION.to_string(), files: Vec::new() };
-    for (name, expected) in MIGOTO_FILES {
+    // Look before writing anything. Each DLL: the bytes to write (None: the official file is there already) and
+    // its checksum for the manifest.
+    let mut dlls: Vec<(&str, Option<&[u8]>, String)> = Vec::new();
+    for &(name, expected) in official {
         let path = game.join(name);
-        let written = match files.iter().find(|(f, _)| *f == name) {
-            Some((_, bytes)) => {
-                if path.exists() && !matches_hash(&path, expected) {
-                    return Err(DimmerError::UnknownFile(name.to_string()));
-                }
-                write_atomic(&path, bytes)?;
-                sha256_hex(bytes)
-            }
-            // Taking over: the file must already be the official one.
-            None if matches_hash(&path, expected) => expected.to_string(),
-            None => return Err(DimmerError::UnknownFile(name.to_string())),
-        };
-        manifest.files.push((name.to_string(), written));
+        let there = path.symlink_metadata().is_ok();
+        match files.iter().find(|(f, _)| *f == name) {
+            Some((_, bytes)) if !there => dlls.push((name, Some(bytes.as_slice()), sha256_hex(bytes))),
+            // Already there, or taking over: it must be the official file.
+            _ if matches_hash(&path, expected) => dlls.push((name, None, expected.to_string())),
+            _ => return Err(DimmerError::UnknownFile(name.to_string())),
+        }
     }
-    let fixes = game.join(FIXES_DIR);
-    std::fs::create_dir_all(&fixes).map_err(io(&fixes))?;
-    // The pattern replaces the first test's hash-named fix (which holds the game's own shader code).
-    let legacy = fixes.join(LEGACY_FIX);
-    if legacy.is_file() {
-        std::fs::remove_file(&legacy).map_err(io(&legacy))?;
+    let (config_path, manifest_path, fixes) = (game.join(CONFIG), game.join(MANIFEST), game.join(FIXES_DIR));
+    for (path, name) in [(&config_path, CONFIG), (&manifest_path, MANIFEST)] {
+        if path.exists() && !path.is_file() {
+            return Err(DimmerError::UnknownFile(name.to_string()));
+        }
+    }
+    if fixes.exists() && !fixes.is_dir() {
+        return Err(DimmerError::UnknownFile(FIXES_DIR.to_string()));
     }
     let ini = render_config(config);
-    write_atomic(&game.join(CONFIG), ini.as_bytes())?;
+    let mut manifest = Manifest { migoto_version: MIGOTO_VERSION.to_string(), files: dlls.iter().map(|(name, _, sum)| (name.to_string(), sum.clone())).collect() };
     manifest.files.push((CONFIG.to_string(), sha256_hex(ini.as_bytes())));
-    let json = serde_json::to_vec_pretty(&manifest).unwrap_or_default();
-    // Written last: a manifest means the install is complete.
-    write_atomic(&game.join(MANIFEST), &json)?;
+    let mut done = Vec::new();
+    let mut steps = || -> Result<(), DimmerError> {
+        // The manifest first, so everything this install puts here is listed whatever happens next.
+        put(&mut done, &manifest_path, &serde_json::to_vec_pretty(&manifest).unwrap_or_default())?;
+        for (name, bytes, _) in &dlls {
+            if let Some(bytes) = bytes {
+                put(&mut done, &game.join(name), bytes)?;
+            }
+        }
+        if !fixes.is_dir() {
+            std::fs::create_dir(&fixes).map_err(io(&fixes))?;
+            done.push(Change::Made(fixes.clone()));
+        }
+        // The config last: with it the install is complete.
+        put(&mut done, &config_path, ini.as_bytes())?;
+        // The pattern replaces the first test's hash-named fix (which holds the game's own shader code). The one
+        // deletion, so it comes once everything else is in place.
+        let legacy = fixes.join(LEGACY_FIX);
+        if legacy.is_file() {
+            std::fs::remove_file(&legacy).map_err(io(&legacy))?;
+        }
+        Ok(())
+    };
+    let Err(error) = steps() else { return Ok(()) };
+    match undo(game, done, &manifest) {
+        Ok(()) => Err(error),
+        Err(left) => Err(DimmerError::NotUndone { error: Box::new(error), left }),
+    }
+}
+
+/// One change an install made, taken back if a later step fails.
+enum Change {
+    /// A file that wasn't there.
+    Created(PathBuf),
+    /// A folder that wasn't there.
+    Made(PathBuf),
+    /// A file that was there, with what it held.
+    Replaced(PathBuf, Vec<u8>),
+}
+
+/// Writes `bytes` to `path` for an install and notes in `done` what was there before.
+fn put(done: &mut Vec<Change>, path: &Path, bytes: &[u8]) -> Result<(), DimmerError> {
+    let before = if path.is_file() { Some(std::fs::read(path).map_err(io(path))?) } else { None };
+    write_atomic(path, bytes)?;
+    done.push(match before {
+        Some(held) => Change::Replaced(path.to_path_buf(), held),
+        None => Change::Created(path.to_path_buf()),
+    });
+    Ok(())
+}
+
+/// Takes back an install's changes, newest first: files it created and the folder it made go, files it replaced
+/// get what they held back, so the folder is as it was. At the first change it can't take back it stops, leaving
+/// that one and the older ones (the manifest is the oldest), and rewrites the manifest to list what of `manifest`
+/// is still there, so Remove finds it. Returns the names left then.
+fn undo(game: &Path, mut done: Vec<Change>, manifest: &Manifest) -> Result<(), String> {
+    while let Some(change) = done.last() {
+        let undone = match change {
+            Change::Created(path) => std::fs::remove_file(path).is_ok(),
+            Change::Made(path) => std::fs::remove_dir(path).is_ok(),
+            Change::Replaced(path, held) => write_atomic(path, held).is_ok(),
+        };
+        if !undone {
+            let left = Manifest { files: manifest.files.iter().filter(|(name, _)| game.join(name).exists()).cloned().collect(), ..manifest.clone() };
+            let _ = write_atomic(&game.join(MANIFEST), &serde_json::to_vec_pretty(&left).unwrap_or_default());
+            let names: Vec<String> = done
+                .iter()
+                .map(|c| match c {
+                    Change::Created(path) | Change::Made(path) | Change::Replaced(path, _) => path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+                })
+                .collect();
+            return Err(names.join(", "));
+        }
+        done.pop();
+    }
     Ok(())
 }
 
@@ -478,24 +592,14 @@ pub struct Removed {
 /// (only while they still match), 3Dmigoto's own by-products, and the frame captures made with it.
 pub fn uninstall(game: &Path) -> Result<Removed, DimmerError> {
     let manifest = match status(game) {
-        Status::Installed { .. } => std::fs::read(game.join(MANIFEST)).ok().and_then(|b| serde_json::from_slice::<Manifest>(&b).ok()).unwrap_or_default(),
+        Status::Installed { .. } => read_manifest(game),
         // A hand-installed config: the DLLs are recognised by their checksums alone.
         Status::Unmanaged { .. } => Manifest { migoto_version: MIGOTO_VERSION.to_string(), files: MIGOTO_FILES.iter().map(|(n, h)| (n.to_string(), h.to_string())).collect() },
+        Status::Incomplete => return remove_incomplete(game),
         _ => return Err(DimmerError::NotOurs),
     };
     let mut done = Removed::default();
-    for (name, expected) in &manifest.files {
-        let path = game.join(name);
-        if !path.exists() {
-            continue;
-        }
-        if name == CONFIG || matches_hash(&path, expected) {
-            std::fs::remove_file(&path).map_err(io(&path))?;
-            done.removed.push(name.clone());
-        } else {
-            done.kept.push(name.clone());
-        }
-    }
+    remove_listed(game, &manifest, &mut done)?;
     // A hand-installed config isn't in the list above.
     let config = game.join(CONFIG);
     if config.is_file() && std::fs::read_to_string(&config).is_ok_and(|t| t.starts_with(CONFIG_MARK)) {
@@ -551,11 +655,53 @@ pub fn uninstall(game: &Path) -> Result<Removed, DimmerError> {
         std::fs::remove_dir(&fixes).map_err(io(&fixes))?;
         done.removed.push(format!("{FIXES_DIR}\\"));
     }
-    let manifest_path = game.join(MANIFEST);
-    if manifest_path.is_file() {
-        std::fs::remove_file(&manifest_path).map_err(io(&manifest_path))?;
+    remove_manifest(game, &mut done)?;
+    Ok(done)
+}
+
+fn read_manifest(game: &Path) -> Manifest {
+    std::fs::read(game.join(MANIFEST)).ok().and_then(|b| serde_json::from_slice::<Manifest>(&b).ok()).unwrap_or_default()
+}
+
+/// Deletes the files `manifest` lists that are still as Elite Nexus wrote them (the config whatever it holds);
+/// the others are kept.
+fn remove_listed(game: &Path, manifest: &Manifest, done: &mut Removed) -> Result<(), DimmerError> {
+    for (name, expected) in &manifest.files {
+        let path = game.join(name);
+        if !path.exists() {
+            continue;
+        }
+        if name == CONFIG || matches_hash(&path, expected) {
+            std::fs::remove_file(&path).map_err(io(&path))?;
+            done.removed.push(name.clone());
+        } else {
+            done.kept.push(name.clone());
+        }
+    }
+    Ok(())
+}
+
+fn remove_manifest(game: &Path, done: &mut Removed) -> Result<(), DimmerError> {
+    let path = game.join(MANIFEST);
+    if path.is_file() {
+        std::fs::remove_file(&path).map_err(io(&path))?;
         done.removed.push(MANIFEST.to_string());
     }
+    Ok(())
+}
+
+/// Removal after an install that stopped part-way ([`Status::Incomplete`]): without its config 3Dmigoto never
+/// ran for Elite Nexus here, so captures, exports and 3Dmigoto's other files in the folder aren't its own. Only
+/// what the manifest lists goes, an empty ShaderFixes, and the manifest.
+fn remove_incomplete(game: &Path) -> Result<Removed, DimmerError> {
+    let mut done = Removed::default();
+    remove_listed(game, &read_manifest(game), &mut done)?;
+    let fixes = game.join(FIXES_DIR);
+    if std::fs::read_dir(&fixes).is_ok_and(|mut d| d.next().is_none()) {
+        std::fs::remove_dir(&fixes).map_err(io(&fixes))?;
+        done.removed.push(format!("{FIXES_DIR}\\"));
+    }
+    remove_manifest(game, &mut done)?;
     Ok(done)
 }
 
@@ -649,8 +795,12 @@ fn matches_hash(path: &Path, expected: &str) -> bool {
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), DimmerError> {
     let tmp = path.with_extension("elite-nexus-tmp");
-    std::fs::write(&tmp, bytes).map_err(io(&tmp))?;
-    std::fs::rename(&tmp, path).map_err(io(path))
+    let written = std::fs::write(&tmp, bytes).map_err(io(&tmp)).and_then(|()| std::fs::rename(&tmp, path).map_err(io(path)));
+    // A failed write leaves nothing behind (only a file: a folder of that name isn't Elite Nexus's).
+    if written.is_err() && tmp.is_file() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written
 }
 
 /// The settings in a config's `[Constants]` (defaults for anything missing).
@@ -1431,6 +1581,171 @@ mod tests {
             assert!(!game.join(gone).exists(), "{gone} should be gone: {done:?}");
         }
         assert!(game.join("d3dcompiler_47.dll").is_file() && game.join("EliteDangerous64.exe").is_file());
+        let _ = std::fs::remove_dir_all(&game);
+    }
+
+    /// Every file and folder under `dir`, with what each file holds: a folder before and after, to compare.
+    fn snapshot(dir: &Path) -> Vec<(String, Option<Vec<u8>>)> {
+        let mut out = Vec::new();
+        let mut todo = vec![dir.to_path_buf()];
+        while let Some(d) = todo.pop() {
+            for e in std::fs::read_dir(&d).unwrap().flatten() {
+                let path = e.path();
+                let name = path.strip_prefix(dir).unwrap().to_string_lossy().replace('\\', "/");
+                if e.file_type().unwrap().is_dir() {
+                    out.push((name, None));
+                    todo.push(path);
+                } else {
+                    out.push((name, Some(std::fs::read(&path).unwrap())));
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// The fakes' names and checksums, standing in for the official ones where a test needs a DLL that counts as
+    /// 3Dmigoto's own.
+    fn fake_sums() -> Vec<(&'static str, String)> {
+        fake_files().into_iter().map(|(name, bytes)| (name, sha256_hex(&bytes))).collect()
+    }
+
+    fn as_official<'a>(sums: &'a [(&'static str, String)]) -> Vec<(&'static str, &'a str)> {
+        sums.iter().map(|(name, sum)| (*name, sum.as_str())).collect()
+    }
+
+    /// M0004: a d3dcompiler_47.dll that wasn't 3Dmigoto's (left by an EDHM removed by hand) stopped the install
+    /// after d3d11.dll had gone in, with no config and no manifest, so the tab took it for another mod and couldn't
+    /// remove it. Now everything is looked at first.
+    #[test]
+    fn a_file_in_the_way_stops_the_install_before_anything_is_written() {
+        let game = temp_game("in-the-way");
+        std::fs::write(game.join("d3dcompiler_47.dll"), b"left by a mod removed by hand").unwrap();
+        std::fs::create_dir_all(game.join("EDHM-ini")).unwrap();
+        let before = snapshot(&game);
+        assert!(matches!(install(&game, &fake_files(), &HookConfig::default()), Err(DimmerError::UnknownFile(name)) if name == "d3dcompiler_47.dll"));
+        assert_eq!(snapshot(&game), before, "nothing written");
+        assert_eq!(status(&game), Status::None);
+        // A folder where a file goes, or a file where the fixes' folder goes: the same.
+        std::fs::remove_file(game.join("d3dcompiler_47.dll")).unwrap();
+        std::fs::create_dir_all(game.join("d3dcompiler_47.dll")).unwrap();
+        let before = snapshot(&game);
+        assert!(matches!(install(&game, &fake_files(), &HookConfig::default()), Err(DimmerError::UnknownFile(name)) if name == "d3dcompiler_47.dll"));
+        assert_eq!(snapshot(&game), before);
+        std::fs::remove_dir(game.join("d3dcompiler_47.dll")).unwrap();
+        std::fs::write(game.join(FIXES_DIR), b"a file").unwrap();
+        let before = snapshot(&game);
+        assert!(matches!(install(&game, &fake_files(), &HookConfig::default()), Err(DimmerError::UnknownFile(name)) if name == FIXES_DIR));
+        assert_eq!(snapshot(&game), before);
+        let _ = std::fs::remove_dir_all(&game);
+    }
+
+    /// A step that fails once writing has begun (here: a folder where a file's temporary copy goes, so writing it
+    /// fails) takes back what the install wrote: the folder is as it was, no manifest left.
+    #[test]
+    fn a_failed_install_leaves_the_folder_as_it_was() {
+        // Failing at the compiler (d3d11.dll and the manifest are in), at the config (the ShaderFixes folder too) and
+        // at the manifest (nothing in yet).
+        for blocked in ["d3dcompiler_47.elite-nexus-tmp", "d3dx.elite-nexus-tmp", "EliteNexus-3Dmigoto.elite-nexus-tmp"] {
+            let game = temp_game("undone");
+            std::fs::create_dir_all(game.join(blocked)).unwrap();
+            let before = snapshot(&game);
+            let result = install(&game, &fake_files(), &HookConfig::default());
+            assert!(matches!(result, Err(DimmerError::Io { .. })), "{blocked}: {result:?}");
+            assert_eq!(snapshot(&game), before, "{blocked}");
+            assert_eq!(status(&game), Status::None);
+            let _ = std::fs::remove_dir_all(&game);
+        }
+        // An official DLL that was there before stays as it was, and so do a hand-installed config and its fix.
+        let sums = fake_sums();
+        let official = as_official(&sums);
+        let game = temp_game("undone-kept");
+        std::fs::write(game.join("d3dcompiler_47.dll"), b"fake compiler").unwrap();
+        std::fs::create_dir_all(game.join(FIXES_DIR)).unwrap();
+        std::fs::write(game.join(FIXES_DIR).join(LEGACY_FIX), b"asm").unwrap();
+        std::fs::write(game.join(CONFIG), "; Elite Nexus: cockpit-light dimmer, test version.\n[Constants]\nx = 0.35\n").unwrap();
+        std::fs::create_dir_all(game.join("d3d11.elite-nexus-tmp")).unwrap();
+        let before = snapshot(&game);
+        assert!(matches!(install_in(&game, &fake_files(), &HookConfig::default(), &official), Err(DimmerError::Io { .. })));
+        assert_eq!(snapshot(&game), before);
+        // With the way clear it installs, keeping the compiler that was there and listing it.
+        std::fs::remove_dir(game.join("d3d11.elite-nexus-tmp")).unwrap();
+        install_in(&game, &fake_files(), &HookConfig::default(), &official).unwrap();
+        assert!(matches!(status(&game), Status::Installed { .. }) && !game.join(FIXES_DIR).join(LEGACY_FIX).exists());
+        let manifest = read_manifest(&game);
+        assert_eq!(manifest.files.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["d3d11.dll", "d3dcompiler_47.dll", CONFIG]);
+        let _ = std::fs::remove_dir_all(&game);
+    }
+
+    #[test]
+    fn a_clean_install_lists_every_file_it_adds_and_removal_takes_exactly_those() {
+        let game = temp_game("clean");
+        let before = snapshot(&game);
+        install(&game, &fake_files(), &HookConfig::default()).unwrap();
+        let added: Vec<String> = snapshot(&game).into_iter().map(|(n, _)| n).filter(|n| !before.iter().any(|(b, _)| b == n)).collect();
+        assert_eq!(added, ["EliteNexus-3Dmigoto.json", FIXES_DIR, "d3d11.dll", "d3dcompiler_47.dll", CONFIG]);
+        // The manifest lists every file added (the folder goes when it's empty), each with what it holds.
+        let manifest = read_manifest(&game);
+        assert_eq!(manifest.files.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["d3d11.dll", "d3dcompiler_47.dll", CONFIG]);
+        assert!(manifest.files.iter().all(|(n, sum)| matches_hash(&game.join(n), sum)));
+        let done = uninstall(&game).unwrap();
+        assert!(done.kept.is_empty(), "{done:?}");
+        assert_eq!(snapshot(&game), before);
+        let _ = std::fs::remove_dir_all(&game);
+    }
+
+    /// What the bug left: 3Dmigoto's own d3d11.dll, no config, no manifest. Named for what it is, and never deleted.
+    #[test]
+    fn a_lone_official_hook_is_named_and_left_alone() {
+        let sums = fake_sums();
+        let official = as_official(&sums);
+        let game = temp_game("stray");
+        std::fs::write(game.join("d3d11.dll"), b"fake d3d11").unwrap();
+        assert_eq!(status_in(&game, &official), Status::StrayHook);
+        // EDHM's d3d11.dll is a build of its own: an official one is a stray, EDHM's folder or not.
+        std::fs::create_dir_all(game.join("EDHM-ini")).unwrap();
+        assert_eq!(status_in(&game, &official), Status::StrayHook);
+        let before = snapshot(&game);
+        assert!(matches!(install_in(&game, &fake_files(), &HookConfig::default(), &official), Err(DimmerError::StrayHook)));
+        // Any other d3d11.dll is another mod's, as before.
+        assert_eq!(status(&game), Status::Foreign { edhm: true });
+        assert!(matches!(uninstall(&game), Err(DimmerError::NotOurs)));
+        assert_eq!(snapshot(&game), before);
+        let _ = std::fs::remove_dir_all(&game);
+    }
+
+    /// When taking an install back fails too, the manifest stays with what's left, and Remove takes exactly that.
+    #[test]
+    fn an_install_that_couldnt_be_taken_back_can_still_be_removed() {
+        let game = temp_game("not-undone");
+        std::fs::create_dir_all(game.join("ShaderCache")).unwrap();
+        std::fs::write(game.join("ShaderCache").join("x-ps.txt"), b"another mod's export").unwrap();
+        std::fs::write(game.join("d3dx_user.ini"), b"another mod's").unwrap();
+        let before = snapshot(&game);
+        let ini = render_config(&HookConfig::default());
+        let manifest = Manifest { migoto_version: MIGOTO_VERSION.into(), files: vec![("d3d11.dll".into(), sha256_hex(b"fake d3d11")), ("d3dcompiler_47.dll".into(), sha256_hex(b"fake compiler")), (CONFIG.into(), sha256_hex(ini.as_bytes()))] };
+        // As an install leaves it when the config fails: the manifest, a DLL and the fixes' folder in. The folder
+        // can't be taken back (something went into it), so undo stops there.
+        let mut done = Vec::new();
+        put(&mut done, &game.join(MANIFEST), &serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
+        put(&mut done, &game.join("d3d11.dll"), b"fake d3d11").unwrap();
+        std::fs::create_dir(game.join(FIXES_DIR)).unwrap();
+        done.push(Change::Made(game.join(FIXES_DIR)));
+        std::fs::write(game.join(FIXES_DIR).join("1111111111111111-ps.txt"), b"someone else's fix").unwrap();
+        assert_eq!(undo(&game, done, &manifest), Err(format!("{MANIFEST}, d3d11.dll, {FIXES_DIR}")));
+        // The manifest now lists only what's there.
+        assert_eq!(read_manifest(&game).files, vec![("d3d11.dll".to_string(), sha256_hex(b"fake d3d11"))]);
+        assert_eq!(status(&game), Status::Incomplete);
+        // Remove takes the listed files and the manifest; another mod's files and a folder that isn't empty stay.
+        let done = uninstall(&game).unwrap();
+        assert_eq!(done.removed, vec!["d3d11.dll".to_string(), MANIFEST.to_string()]);
+        std::fs::remove_dir_all(game.join(FIXES_DIR)).unwrap();
+        assert_eq!(snapshot(&game), before);
+        assert_eq!(status(&game), Status::None);
+        // A replaced file gets what it held back.
+        std::fs::write(game.join(CONFIG), b"new").unwrap();
+        assert_eq!(undo(&game, vec![Change::Replaced(game.join(CONFIG), b"old".to_vec())], &manifest), Ok(()));
+        assert_eq!(std::fs::read(game.join(CONFIG)).unwrap(), b"old");
         let _ = std::fs::remove_dir_all(&game);
     }
 

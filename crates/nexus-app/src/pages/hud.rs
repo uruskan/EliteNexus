@@ -621,6 +621,8 @@ fn protect_controls(ui: &mut Ui, st: &mut HudUi) {
         Some(Status::Unmanaged { .. }) => why_not(ui, Tone::Info, TITLE, "Needs Elite Nexus to manage the graphics hook in the game folder: Cockpit lights › Let Elite Nexus manage it.", true),
         Some(Status::Foreign { edhm: true }) => why_not(ui, Tone::Warn, TITLE, "Can't be used with EDHM: it needs Elite Nexus's graphics hook, and EDHM already holds the game's d3d11.dll.", false),
         Some(Status::Foreign { edhm: false }) => why_not(ui, Tone::Warn, TITLE, "Can't be used with the other 3Dmigoto mod in the game folder: it needs Elite Nexus's graphics hook, and the two can't share the game's d3d11.dll.", false),
+        Some(Status::Incomplete) => why_not(ui, Tone::Warn, TITLE, "Needs Elite Nexus's graphics hook, and an install of it stopped part-way: Remove on Cockpit lights deletes what's left, then install it again.", true),
+        Some(Status::StrayHook) => why_not(ui, Tone::Warn, TITLE, "Needs Elite Nexus's graphics hook. 3Dmigoto's d3d11.dll is in the game folder without its configuration: Cockpit lights says what to do.", true),
         None if nexus_hud::install::game_dir().is_some() => why_not(ui, Tone::Warn, TITLE, "Needs Elite Dangerous's folder.", false),
         None => why_not(ui, Tone::Warn, TITLE, &format!("Needs Elite Dangerous's folder. {}", crate::folders::game_not_found()), false),
     };
