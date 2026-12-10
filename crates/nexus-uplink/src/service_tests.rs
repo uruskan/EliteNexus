@@ -1541,6 +1541,33 @@ fn a_profile_sync_never_sends_a_past_mission() {
     assert!(!sent.iter().any(|e| e.contains("Mission")), "nothing from before sync was on: {sent:?}");
 }
 
+/// A ship sold before the profile sync (earlier in the session) isn't put back in the commander's Inara fleet, and the
+/// sale isn't sent: the sync states how the session ended.
+#[test]
+fn a_profile_sync_never_brings_back_a_sold_ship() {
+    let at = Timestamp(Timestamp::now().0 - 120);
+    let stored = r#""event":"StoredShips", "StationName":"Beta Hub", "MarketID":222, "StarSystem":"Beta", "ShipsHere":[ { "ShipID":4, "ShipType":"dolphin", "Value":1, "Hot":false }, { "ShipID":7, "ShipType":"cobramkiii", "Value":1, "Hot":false } ], "ShipsRemote":[ ]"#;
+    let sold = r#""event":"ShipyardSell", "ShipType":"dolphin", "SellShipID":4, "ShipPrice":1, "MarketID":222"#;
+    let session = [FILEHEADER, LOADGAME, FSDJUMP, stored, sold];
+    let mut h = Harness::new(inara_cfg(), RecordingTransport::simulated());
+    h.history(&session);
+    h.uplink().sync_inara_profile(session.iter().map(|b| live_event(b, at).raw).collect(), h.tracker.context());
+    h.uplink().flush();
+    let ships = |reqs: &[HttpRequest]| -> Vec<u64> {
+        reqs.iter()
+            .filter(|r| r.url == inara::API_URL)
+            .flat_map(|p| serde_json::from_str::<Value>(&p.body_text()).ok().and_then(|b| b["events"].as_array().cloned()).unwrap_or_default())
+            .filter(|e| e["eventName"] == "setCommanderShip")
+            .filter_map(|e| e["eventData"]["shipGameID"].as_u64())
+            .collect()
+    };
+    assert!(h.wait_for(|r| ships(r).contains(&7)), "the profile is synced");
+    h.settle();
+    let reqs = h.transport.requests();
+    assert!(!ships(&reqs).contains(&4), "the sold ship stays sold: {:?}", ships(&reqs));
+    assert!(!inara_events(&reqs).iter().any(|e| e == "delCommanderShip"), "the sale isn't sent: {:?}", inara_events(&reqs));
+}
+
 /// A profile sync leaves out what the game wrote inside an Operation, as live syncing does: an Operation left before
 /// the sync, or one the game was closed in.
 #[test]

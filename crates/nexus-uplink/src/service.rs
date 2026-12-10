@@ -16,7 +16,7 @@ use crate::eddn::{self, EddnBuilder, EddnMessage, EddnOptions, Schema};
 use crate::edastro::{self, EdastroItem};
 use crate::edsm::{self, EdsmItem, EdsmOutcome};
 use crate::inara::{self, InaraEvent, InaraItem, InaraMapper, InaraOutcome};
-use crate::json::{Obj, form_urlencode, get_u64, gzip, parse_object};
+use crate::json::{Obj, form_urlencode, gzip, parse_object};
 use crate::owner::{Bindings, KeyService, KnownCommander, OwnerHow, Resolution, ServiceName, merge, same_name};
 use crate::queue::DiskQueue;
 use crate::session::Session;
@@ -617,7 +617,9 @@ impl Uplink {
     /// commander as they are now are sent (`inara::STATE_EVENTS`: credits, ranks, reputation,
     /// ship, loadout, materials, cargo, location, …), so repeating it is harmless, and nothing done
     /// earlier in the session goes out (a mission handed in before sync was switched on, or while
-    /// it was paused); nothing goes to EDDN, EDSM or EDAstro.
+    /// it was paused); nothing goes to EDDN, EDSM or EDAstro. They say how the session ended
+    /// (`inara::replay_profile`): a ship sold later in it isn't sent back, one transferred is where it
+    /// was sent, a suit loadout deleted or changed is gone or as it was changed.
     pub fn sync_inara_profile(&self, session: Vec<RawEvent>, ctx: &UploadContext) {
         let _ = self.tx.send(Input::InaraSnapshot(session, Box::new(ctx.clone())));
     }
@@ -998,32 +1000,15 @@ impl Processor {
         self.queue_eddn_inner(held, now, false);
     }
 
-    /// Replays the current session through a fresh mapper and queues its state events
-    /// (`inara::is_state`): the commander's present state, sent at once. Past activity is left
-    /// out, the "add" events and the "set" events that record something done (missions handed in,
-    /// failed or abandoned, ship transfers) alike.
+    /// Replays the current session and queues the commander's state at its end (`inara::replay_profile`), sent at once.
+    /// Past activity is left out, the "add" events and the "set" events that record something done (missions handed in,
+    /// failed or abandoned, ship transfers) alike; what was sold, moved, deleted or changed later in the session is as
+    /// it ended, never as it was before.
     fn inara_snapshot(&mut self, events: &[RawEvent], ctx: &UploadContext) {
         if self.cfg.inara_sending().is_none() {
             return;
         }
-        let mut session = Session::new();
-        let mut mapper = InaraMapper::new();
-        let mut out: Vec<InaraEvent> = Vec::new();
-        for raw in events {
-            let Some(ev) = parse_object(&raw.line) else { continue };
-            session.apply(&raw.name, &ev);
-            // Another game session starts (perhaps another commander's, whose LoadGame isn't written yet): the state
-            // gathered so far is the session before's, never this one's.
-            if matches!(&*raw.name, "Commander" | "NewCommander") || (&*raw.name == "Fileheader" && get_u64(&ev, "part").unwrap_or(1) <= 1) {
-                out.clear();
-            }
-            let produced = mapper.on_event(&raw.name, &ev, &session, ctx);
-            // What the game wrote as someone's crew, in CQC or inside an Operation is no state of the commander's in the
-            // galaxy: left out, as it is live (an Operation left before the sync, or one the game closed in).
-            if session.blocked(Some(&ev), ctx).is_none() {
-                out.extend(produced.into_iter().filter(|e| inara::is_state(&e.name)));
-            }
-        }
+        let (session, out) = inara::replay_profile(events, ctx);
         // The same rules as live syncing: Live galaxy only, no beta, not as someone's crew, not inside an Operation.
         if session.is_beta(ctx) || !session.is_live_galaxy(ctx) || session.blocked(None, ctx).is_some() {
             return;
