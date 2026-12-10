@@ -249,9 +249,29 @@ pub(crate) fn auth_headers(cfg: &ProviderConfig) -> Vec<(&'static str, String)> 
     let key = cfg.api_key.trim();
     match cfg.kind {
         ProviderKind::Claude => vec![("x-api-key", key.to_string()), ("anthropic-version", "2023-06-01".to_string())],
+        // A local model takes no key: one left from another service would go to whatever address is set.
+        ProviderKind::Local => Vec::new(),
         _ if key.is_empty() => Vec::new(),
         _ => vec![("authorization", format!("Bearer {key}"))],
     }
+}
+
+/// Where an address sends requests, and a key with them: its scheme, host and port. "https://example.org/v1" and
+/// "HTTPS://Example.org:443/v2/" are both ("https", "example.org", 443). None for text that isn't such an address (yet):
+/// empty, without a scheme, without a host.
+pub fn origin(address: &str) -> Option<(String, String, u16)> {
+    let u = reqwest::Url::parse(address.trim()).ok()?;
+    let host = u.host_str().filter(|h| !h.is_empty())?.to_ascii_lowercase();
+    Some((u.scheme().to_string(), host, u.port_or_known_default()?))
+}
+
+/// An address on this computer: localhost, 127.0.0.0/8 or ::1. Anything else, and text that isn't an address, may be
+/// another machine.
+pub fn is_loopback(address: &str) -> bool {
+    let Ok(u) = reqwest::Url::parse(address.trim()) else { return false };
+    let Some(host) = u.host_str() else { return false };
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    host.eq_ignore_ascii_case("localhost") || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 #[cfg(test)]
@@ -293,6 +313,36 @@ mod tests {
         }
         let local = ProviderConfig { kind: ProviderKind::Local, base_url: "http://localhost:1234/v1".into(), ..Default::default() };
         assert_eq!(local.base_url(), "http://localhost:1234/v1/", "LM Studio's port is kept");
+    }
+
+    #[test]
+    fn a_local_model_is_sent_no_key() {
+        // A key kept from another service went out with every question, to an address that may be another machine.
+        let local = ProviderConfig { kind: ProviderKind::Local, api_key: "gemini-key".into(), base_url: "http://192.168.1.20:11434/v1".into(), ..Default::default() };
+        assert!(auth_headers(&local).is_empty());
+        let custom = ProviderConfig { kind: ProviderKind::Custom, api_key: "k".into(), ..Default::default() };
+        assert_eq!(auth_headers(&custom), vec![("authorization", "Bearer k".to_string())]);
+        let claude = ProviderConfig { kind: ProviderKind::Claude, api_key: "k".into(), ..Default::default() };
+        assert_eq!(auth_headers(&claude)[0], ("x-api-key", "k".to_string()));
+    }
+
+    #[test]
+    fn origins_and_this_computer() {
+        let deepseek = origin("https://api.deepseek.com/v1");
+        assert_eq!(deepseek, Some(("https".to_string(), "api.deepseek.com".to_string(), 443)));
+        assert_eq!(origin(" HTTPS://API.DeepSeek.com:443/beta/ "), deepseek, "case, the default port and the path don't count");
+        assert_ne!(origin("http://api.deepseek.com/v1"), deepseek, "scheme");
+        assert_ne!(origin("https://api.deepseek.com:8443/v1"), deepseek, "port");
+        assert_ne!(origin("https://openrouter.ai/api/v1"), deepseek, "host");
+        for none in ["", "   ", "localhost:11434/v1", "api.deepseek.com/v1", "https://"] {
+            assert_eq!(origin(none), None, "{none:?}");
+        }
+        for here in ["http://localhost:11434/v1/", "http://LOCALHOST:1234", "http://127.0.0.1:1234/v1", "http://127.8.9.10/", "http://[::1]:11434/v1/"] {
+            assert!(is_loopback(here), "{here}");
+        }
+        for away in ["http://192.168.1.20:11434/v1/", "https://example.org/v1", "http://localhost.example.org/", "http://[::2]/", "localhost:11434/v1", ""] {
+            assert!(!is_loopback(away), "{away}");
+        }
     }
 
     #[test]
