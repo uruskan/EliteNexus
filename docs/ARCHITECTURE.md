@@ -87,7 +87,7 @@ UI pages ──► background jobs (jobs.rs) ──► galaxy read pool / Spansh
   by the user's SID (`mcp/win.rs`: created with the user as owner and an owner-only DACL, opened at identification
   level and used only if the user owns it; off Windows a Unix socket in /run/user/<euid> or ~/.elite-nexus, found
   without the environment an MCP client may drop, both ends checking the other's uid: `mcp/unix.rs`); `McpService` answers with the read-only tools offered to agents, on one worker
-  thread, within a deadline and a calls-a-minute limit, with a Spansh client of its own. `finder.rs` holds market lookups shared by pages and tools (sell plan,
+  thread, within a deadline and a calls-a-minute limit, with a Spansh client of its own. `system_bodies.rs` holds what is known of a system's planets and moons before the commander scans them (galaxy database, Spansh's dump of the system, their own scans, merged per body, with likely species and footfall), behind the `system_bodies` tool. `finder.rs` holds market lookups shared by pages and tools (sell plan,
   colonisation suppliers, `shopping_trip`: the shortest trip it finds that buys several goods, with `trip_route` for
   Navigation; Market › Shopping trip runs it, and a page with a list of goods can too). `shopping.rs` is Fleet › Where to buy: it finds one ship or module by name (`find_item`,
   `suggest`, shared with Ask's tool) or reads a build (SLEF, journal `Loadout`, EDSY or Coriolis import link), lists

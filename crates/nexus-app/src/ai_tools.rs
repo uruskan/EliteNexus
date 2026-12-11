@@ -6,25 +6,25 @@
 //! caller allows ([`NexusTools::budget`]).
 
 use crate::finder;
+use crate::system_bodies::{self, Footfall, Planet, PlanetCtx, predictions};
 use crate::pages::navigation::{PlannedRoute, from_spansh, neutron_boost, neutron_summary, overcharges};
 use nexus_ai::{ToolHost, ToolSpec};
-use nexus_data::bio_predict::{self as bp, BodyFacts, ParentRef, Prediction, StarFacts, SystemStar};
+use nexus_data::bio_predict::{self as bp, ParentRef, Prediction};
 use nexus_data::names::compact_credits;
 use nexus_galaxy::{
-    BodyInfo, BodyUpdate, CommodityQuery, ConflictQuery, ConflictStatus, DealQuery, GalaxyDb, HotspotQuery, Ingest, MaterialTrader, Seen, Services, Sort,
-    Source, StationQuery, TechBroker, TradeMode, TradeQuery,
+    BodyInfo, CommodityQuery, ConflictQuery, ConflictStatus, DealQuery, GalaxyDb, HotspotQuery, MaterialTrader, Services, Sort, Source, StationQuery,
+    TechBroker, TradeMode, TradeQuery,
 };
 use nexus_journal::JournalIndex;
-use nexus_model::exploration::{Body as OwnBody, SystemScan};
+use nexus_model::exploration::SystemScan;
 use nexus_model::{GameState, Model};
 use nexus_spansh::{
     ExobiologyRouteRequest, GalaxyRouteRequest, NeutronRouteRequest, RichesRouteRequest, RouteWaypoints, ScanSystem, ShipProfile, Spansh, dump,
 };
 use parking_lot::{Mutex, RwLock};
 use serde_json::{Value, json};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Duration;
 use tokio::runtime::Handle;
 
 mod bodies;
@@ -912,7 +912,7 @@ impl NexusTools {
         };
         let mut place = self.locate_system(&query, &own_systems, &mut filter)?;
         let mut notes = vec![FOOTFALL_NOTE.to_string()];
-        let spansh = match self.spansh_system(place.id64) {
+        let spansh = match system_bodies::spansh_system(&self.spansh, &self.rt, place.id64) {
             Ok(s) => Some(s),
             Err(e) => {
                 notes.push(format!("Spansh is unavailable ({e}): physics and signals only from local data."));
@@ -939,24 +939,7 @@ impl NexusTools {
             model.active().and_then(|gs| gs.exploration.systems.get(&place.id64).cloned())
         };
         let populated = place.population.unwrap_or(0) > 0;
-
-        // One entry per body id, from whichever sources know it.
-        let mut ids: Vec<u32> = rows.iter().map(|b| b.body_id).collect();
-        ids.extend(spansh.iter().flat_map(|s| s.bodies.iter().map(|b| b.body_id)));
-        ids.extend(own.iter().flat_map(|s| s.bodies.keys().copied()));
-        ids.sort_unstable();
-        ids.dedup();
-        let planets: Vec<Planet> = ids
-            .into_iter()
-            .map(|id| Planet {
-                id,
-                db: rows.iter().find(|b| b.body_id == id),
-                sp: spansh.as_ref().and_then(|s| s.bodies.iter().find(|b| b.body_id == id)),
-                own: own.as_ref().and_then(|s| s.bodies.get(&id)).filter(|b| b.kind == nexus_model::exploration::BodyKind::Planet || b.bio_signals > 0),
-            })
-            .filter(|p| p.db.is_some() || p.sp.is_some() || p.own.is_some())
-            .filter(Planet::relevant)
-            .collect();
+        let planets: Vec<Planet> = system_bodies::planets(&rows, spansh.as_deref(), own.as_ref());
         let total = planets.len();
         let shown: Vec<&Planet> = match &filter {
             Some(f) => planets.iter().filter(|p| body_matches(&p.name(), &place.name, f)).collect(),
@@ -964,15 +947,7 @@ impl NexusTools {
         };
         let ctx = PlanetCtx { system: &place.name, pos: place.pos, region: region.as_deref(), populated, own: own.as_ref() };
         let preds: Vec<Vec<Prediction>> = shown.iter().map(|p| predictions(p, &ctx)).collect();
-        // Footfall, best source first: populated system, our journal / EDDN (galaxy database), archived
-        // EDDN messages online (on demand), Spansh having only pre-Odyssey data, else unknown.
-        let mut footfall: Vec<Footfall> = shown.iter().map(|p| Footfall::local(p, populated)).collect();
-        let looked_up = self.lookup_footfall(place.id64, &shown, &preds, &mut footfall);
-        for (p, f) in shown.iter().zip(footfall.iter_mut()) {
-            if matches!(f, Footfall::Unknown) {
-                *f = Footfall::pre_odyssey(p);
-            }
-        }
+        let (footfall, looked_up) = system_bodies::footfall(self.db.as_ref(), &self.rt, place.id64, &shown, &preds, populated);
         let mut entries: Vec<(bool, i64, f64, Value)> =
             shown.iter().zip(&footfall).zip(&preds).map(|((p, f), pr)| planet_json(p, f, pr, &ctx)).collect();
         // Biology first (most valuable first), then the rest by distance from the arrival star.
@@ -1050,29 +1025,6 @@ impl NexusTools {
         })
     }
 
-    /// Spansh's dump of a system in planet form, cached for a few minutes.
-    fn spansh_system(&self, id64: u64) -> Result<Arc<SpanshSystem>, String> {
-        {
-            let mut cache = SPANSH_SYSTEMS.lock();
-            cache.retain(|(_, t, _)| t.elapsed() < SPANSH_CACHE_TTL);
-            if let Some((_, _, s)) = cache.iter().find(|(id, _, _)| *id == id64) {
-                return Ok(s.clone());
-            }
-        }
-        let dumped = self
-            .rt
-            .block_on(async { tokio::time::timeout(SPANSH_TIMEOUT, self.spansh.dump(id64)).await })
-            .map_err(|_| "no answer in time".to_string())?
-            .map_err(|e| e.to_string())?;
-        let sys = Arc::new(SpanshSystem::from_dump(&dumped));
-        let mut cache = SPANSH_SYSTEMS.lock();
-        cache.push((id64, Instant::now(), sys.clone()));
-        if cache.len() > 8 {
-            cache.remove(0);
-        }
-        Ok(sys)
-    }
-
     /// Footfall of a route stop's listed bodies, where the galaxy database knows it.
     fn route_footfall(&self, s: &ScanSystem) -> Vec<Value> {
         let (Some(db), Some(id64)) = (&self.db, s.id64) else { return Vec::new() };
@@ -1090,58 +1042,6 @@ impl NexusTools {
             })
             .collect()
     }
-
-    /// Footfall step 4: archived EDDN scans (EDGalaxyData) for the most valuable shown biology bodies
-    /// whose footfall is still unknown, a few per call, one at a time. Every answer is cached in the
-    /// galaxy database (also "nothing found"), so a body is not asked about again within a day;
-    /// failures leave it unknown. Returns the number of bodies looked up.
-    fn lookup_footfall(&self, system_id64: u64, shown: &[&Planet], preds: &[Vec<Prediction>], footfall: &mut [Footfall]) -> usize {
-        // Without the database there is no cache, and the service would be asked again every time.
-        if !ONLINE_FOOTFALL_LOOKUP.load(Ordering::Relaxed) || self.db.is_none() {
-            return 0;
-        }
-        let Some(http) = EDGD_HTTP.as_ref() else { return 0 };
-        let now = nexus_journal::Timestamp::now().0;
-        let mut order: Vec<usize> = (0..shown.len())
-            .filter(|&i| matches!(footfall[i], Footfall::Unknown) && shown[i].bio() > 0 && shown[i].landable() != Some(false))
-            .filter(|&i| shown[i].db.and_then(|d| d.checked_online_unix).is_none_or(|t| now - t >= LOOKUP_AGAIN_AFTER_S))
-            .collect();
-        order.sort_by_key(|&i| std::cmp::Reverse(preds[i].iter().map(|p| bp::expected_value(p, false)).sum::<i64>()));
-        order.truncate(LOOKUPS_PER_CALL);
-        let started = Instant::now();
-        let mut done = 0;
-        for i in order {
-            if started.elapsed() > LOOKUP_BUDGET {
-                break;
-            }
-            let p = shown[i];
-            // One request at a time across Ask and AI agents too.
-            let one = EDGD_ONE_AT_A_TIME.lock();
-            let asked = self.rt.block_on(archive_footfall(http, system_id64, p.id));
-            drop(one);
-            let found = match asked {
-                Ok(found) => found,
-                Err(e) => {
-                    // unreachable or failing: don't keep knocking
-                    tracing::debug!("EDGalaxyData footfall lookup failed: {e}");
-                    break;
-                }
-            };
-            done += 1;
-            let mut update = found.unwrap_or_else(|| BodyUpdate { system_id64, body_id: p.id, source: Source::EddnArchive, ..BodyUpdate::default() });
-            update.checked_online = Some(now);
-            if update.name.is_none() {
-                update.name = p.known_name();
-            }
-            if let Some(value) = update.was_footfalled {
-                footfall[i] = Footfall::Known { seen: Seen { value, at_unix: update.timestamp }, source: Source::EddnArchive };
-            }
-            if let Some(db) = &self.db {
-                db.ingest(Ingest::Body(update));
-            }
-        }
-        done
-    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1154,44 +1054,9 @@ pub(crate) const STANDARD_G: f64 = 9.80665;
 pub(crate) const STANDARD_ATM: f64 = 101_325.0;
 /// Bodies listed by `system_bodies` at most (fewer when they don't fit the caller's reply).
 const MAX_BODIES: usize = 20;
-const SPANSH_TIMEOUT: Duration = Duration::from_secs(25);
-const SPANSH_CACHE_TTL: Duration = Duration::from_secs(600);
+pub(crate) const SPANSH_TIMEOUT: Duration = Duration::from_secs(25);
 
 const FOOTFALL_NOTE: &str = "Footfall (has anyone set foot on the body) is in no public database. It comes from the game's WasFootfalled flag in scans since game 4.2.1 (Sept 2025): the commander's own journal (authoritative), scans other commanders shared over EDDN, and archived EDDN scans looked up on demand (EDGalaxyData). Not every program that shares scans keeps the flag, so \"unknown\" is common. It is the state when that scan was made: give its age, and remember that whoever scanned a body often landed right after. \"probably unclaimed\" is a rule of thumb: Spansh has no data on the body since before Odyssey (May 2021). First footfall is impossible in populated systems.";
-
-/// Recently fetched Spansh dumps (the model often asks about the same system twice).
-static SPANSH_SYSTEMS: Mutex<Vec<(u64, Instant, Arc<SpanshSystem>)>> = Mutex::new(Vec::new());
-
-/// Footfall lookups in EDGalaxyData's EDDN index (archived EDDN messages per body), made on demand by
-/// `system_bodies` for biology bodies whose footfall is unknown locally. It is a Patreon-funded
-/// service without published limits, so: a few bodies per call, one request at a time, a day's
-/// cache. Store `false` to switch the lookups off (e.g. from a setting); off in unit tests.
-pub(crate) static ONLINE_FOOTFALL_LOOKUP: AtomicBool = AtomicBool::new(!cfg!(test));
-/// Held during each EDGalaxyData request: Ask and an AI agent never ask it at the same time.
-static EDGD_ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-const EDGD_URL: &str = "https://edgalaxydata.space/eddn-lookup-v2";
-/// `WasFootfalled` first appears in EDDN scans with game 4.2.1.0, on 2025-09-29.
-const FOOTFALL_KEY_SINCE: &str = "2025-09-29T00:00:00Z";
-const LOOKUPS_PER_CALL: usize = 6;
-/// Archived scans fetched per body at most (the newest that can carry the flag).
-const EXTRACTS_PER_BODY: usize = 2;
-const LOOKUP_AGAIN_AFTER_S: i64 = 86_400;
-const LOOKUP_BUDGET: Duration = Duration::from_secs(20);
-/// Uploaders that strip `WasFootfalled` (lower-case parts of `softwareName`).
-const STRIPS_FOOTFALL: [&str; 4] = ["eddiscovery", "eddlite", "materials helper", "edomh"];
-/// Odyssey's launch, 2021-05-19 (unix seconds): on-foot play, and so footfall, began then.
-const ODYSSEY_LAUNCH: i64 = 1_621_382_400;
-
-/// HTTP client for EDGalaxyData (TLS 1.3 only: rustls handles it, Windows 10's Schannel can't).
-static EDGD_HTTP: LazyLock<Option<reqwest::Client>> = LazyLock::new(|| {
-    reqwest::Client::builder()
-        .user_agent(concat!("EliteNexus/", env!("CARGO_PKG_VERSION")))
-        .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(8))
-        .build()
-        .inspect_err(|e| tracing::warn!("EDGalaxyData client: {e}"))
-        .ok()
-});
 
 /// The system `system_bodies` describes.
 struct Place {
@@ -1202,124 +1067,7 @@ struct Place {
     region: Option<String>,
 }
 
-/// The planets and moons of a Spansh system dump, in journal terms.
-#[derive(Debug, Clone)]
-struct SpanshSystem {
-    name: String,
-    population: Option<u64>,
-    pos: [f64; 3],
-    bodies: Vec<SpanshBody>,
-}
-
-#[derive(Debug, Clone)]
-struct SpanshBody {
-    body_id: u32,
-    name: String,
-    /// Journal `PlanetClass`.
-    class: Option<String>,
-    landable: bool,
-    distance_ls: Option<f64>,
-    /// Standard g.
-    gravity_g: Option<f64>,
-    temperature_k: Option<f64>,
-    /// Spansh's text ("Thin Carbon dioxide").
-    atmosphere: Option<String>,
-    /// Journal style ("minor rocky magma volcanism").
-    volcanism: Option<String>,
-    terraform: Option<String>,
-    bio: u32,
-    geo: u32,
-    genera: Vec<String>,
-    /// Newest data Spansh has on the body (unix seconds).
-    updated_unix: Option<i64>,
-    /// Prediction input (without the region, which comes from elsewhere).
-    facts: BodyFacts,
-}
-
-impl SpanshSystem {
-    fn from_dump(d: &dump::System) -> SpanshSystem {
-        let stars: Vec<SystemStar> = d
-            .bodies
-            .iter()
-            .filter(|b| b.is_star())
-            .filter_map(|b| {
-                Some(SystemStar {
-                    body_id: b.body_id?,
-                    parent: b.parents.first().map(parent_ref),
-                    distance_ls: b.distance_to_arrival.unwrap_or(0.0),
-                    facts: StarFacts {
-                        star_type: journal_star_type(b.sub_type.as_deref()?)?,
-                        luminosity: b.luminosity.clone(),
-                        subclass: b.spectral_class.as_deref().and_then(|c| c.chars().last()?.to_digit(10)),
-                    },
-                })
-            })
-            .collect();
-        let planets: Vec<&dump::Body> = d.bodies.iter().filter(|b| b.body_type.as_deref() == Some("Planet")).collect();
-        let classes: Vec<String> = planets.iter().filter_map(|b| b.sub_type.as_deref().map(journal_planet_class)).collect();
-        let pos = [d.coords.x, d.coords.y, d.coords.z];
-        let bodies = planets
-            .iter()
-            .filter_map(|b| {
-                let body_id = b.body_id.or_else(|| u32::try_from(b.id64 >> 55).ok().filter(|_| b.id64 > 0))?;
-                let class = b.sub_type.as_deref().map(journal_planet_class);
-                let volcanism = b
-                    .volcanism_type
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|v| !v.is_empty() && !v.eq_ignore_ascii_case("No volcanism"))
-                    .map(|v| format!("{} volcanism", v.to_ascii_lowercase()));
-                let (bio, geo) = (b.signal_count("Biological"), b.signal_count("Geological"));
-                let parents: Vec<ParentRef> = b.parents.iter().map(parent_ref).collect();
-                let facts = BodyFacts {
-                    planet_class: class.clone().unwrap_or_default(),
-                    atmosphere: b.atmosphere_type.clone(),
-                    atmosphere_composition: b.atmosphere_composition.iter().map(|(g, p)| (g.replace(' ', ""), *p)).collect(),
-                    gravity_g: b.gravity.map(|g| g * STANDARD_G / bp::JOURNAL_G_MS2),
-                    temperature_k: b.surface_temperature,
-                    pressure_atm: b.surface_pressure.map(|p| p * STANDARD_ATM / bp::JOURNAL_ATM_PA),
-                    volcanism: volcanism.clone(),
-                    landable: b.is_landable == Some(true),
-                    materials: b.materials.iter().map(|(m, p)| (m.to_ascii_lowercase(), *p)).collect(),
-                    parent_stars: bp::resolve_parent_stars(&parents, &stars),
-                    distance_from_arrival_ls: b.distance_to_arrival.unwrap_or(0.0),
-                    system_name: d.name.clone(),
-                    star_pos: Some(pos),
-                    bio_signal_count: (bio > 0).then_some(bio),
-                    system_stars: stars.iter().map(|s| s.facts.clone()).collect(),
-                    system_body_classes: classes.clone(),
-                    orbital_period_s: b.orbital_period.map(|days| days * 86_400.0),
-                    ..BodyFacts::default()
-                };
-                Some(SpanshBody {
-                    body_id,
-                    name: b.name.clone(),
-                    class,
-                    landable: b.is_landable == Some(true),
-                    distance_ls: b.distance_to_arrival,
-                    gravity_g: b.gravity,
-                    temperature_k: b.surface_temperature,
-                    atmosphere: b.atmosphere_type.clone().filter(|t| !t.eq_ignore_ascii_case("No atmosphere")),
-                    volcanism,
-                    terraform: b.terraforming_state.clone().filter(|t| nexus_galaxy::is_terraformable(Some(t))),
-                    bio,
-                    geo,
-                    genera: b.signals.as_ref().map(|s| s.genuses.clone()).unwrap_or_default(),
-                    updated_unix: [b.update_time.as_deref(), b.signals.as_ref().and_then(|s| s.update_time.as_deref())]
-                        .into_iter()
-                        .flatten()
-                        .chain(b.timestamps.values().map(String::as_str))
-                        .filter_map(nexus_spansh::parse_timestamp)
-                        .max(),
-                    facts,
-                })
-            })
-            .collect();
-        SpanshSystem { name: d.name.clone(), population: d.population, pos, bodies }
-    }
-}
-
-fn parent_ref(p: &dump::ParentRef) -> ParentRef {
+pub(crate) fn parent_ref(p: &dump::ParentRef) -> ParentRef {
     match p.kind.as_str() {
         "Star" => ParentRef::Star(p.body_id),
         "Planet" => ParentRef::Planet(p.body_id),
@@ -1350,7 +1098,7 @@ pub(crate) fn journal_planet_class(sub: &str) -> String {
 }
 
 /// Spansh star sub-type ("K (Yellow-Orange) Star", "White Dwarf (DA) Star") -> journal `StarType`.
-fn journal_star_type(sub: &str) -> Option<String> {
+pub(crate) fn journal_star_type(sub: &str) -> Option<String> {
     let s = sub.trim();
     let l = s.to_ascii_lowercase();
     let fixed = match l.as_str() {
@@ -1390,148 +1138,7 @@ fn journal_star_type(sub: &str) -> Option<String> {
     Some(giant.unwrap_or_else(|| class.to_string()))
 }
 
-/// One planet or moon as known from the galaxy database (footfall, discovery, signals: EDDN and the
-/// commander's journal), Spansh (physics, signals, parent stars) and the commander's own scans.
-struct Planet<'a> {
-    id: u32,
-    db: Option<&'a BodyInfo>,
-    sp: Option<&'a SpanshBody>,
-    own: Option<&'a OwnBody>,
-}
-
-impl Planet<'_> {
-    fn known_name(&self) -> Option<String> {
-        self.db
-            .and_then(|d| d.name.clone())
-            .or_else(|| self.sp.map(|s| s.name.clone()))
-            .or_else(|| self.own.map(|o| o.name.clone()))
-            .filter(|n| !n.is_empty())
-    }
-
-    fn name(&self) -> String {
-        self.known_name().unwrap_or_else(|| format!("body {}", self.id))
-    }
-
-    fn own_scan(&self) -> Option<&OwnBody> {
-        self.own.filter(|o| o.has_scan)
-    }
-
-    fn class(&self) -> Option<String> {
-        self.db
-            .and_then(|d| d.planet_class.clone())
-            .or_else(|| self.own_scan().and_then(|o| o.planet_class.clone()))
-            .or_else(|| self.sp.and_then(|s| s.class.clone()))
-    }
-
-    fn landable(&self) -> Option<bool> {
-        self.db.and_then(|d| d.landable).or_else(|| self.own_scan().map(|o| o.landable)).or_else(|| self.sp.map(|s| s.landable))
-    }
-
-    fn terraform(&self) -> Option<String> {
-        self.db
-            .and_then(|d| d.terraform_state.clone())
-            .or_else(|| self.own_scan().and_then(|o| o.terraform_state.clone()))
-            .or_else(|| self.sp.and_then(|s| s.terraform.clone()))
-            .filter(|t| nexus_galaxy::is_terraformable(Some(t)))
-    }
-
-    /// Signals found by anyone.
-    fn bio(&self) -> u32 {
-        let db = self.db.and_then(|d| d.bio_signals).unwrap_or(0);
-        db.max(self.own.map_or(0, |o| o.bio_signals)).max(self.sp.map_or(0, |s| s.bio))
-    }
-
-    fn geo(&self) -> u32 {
-        let db = self.db.and_then(|d| d.geo_signals).unwrap_or(0);
-        db.max(self.own.map_or(0, |o| o.geo_signals)).max(self.sp.map_or(0, |s| s.geo))
-    }
-
-    /// Genera revealed by a DSS scan (codex symbols or English names).
-    fn genera(&self) -> Vec<String> {
-        [
-            self.db.map(|d| d.genera.clone()),
-            self.own.map(|o| o.genera_for_prediction()),
-            self.sp.map(|s| s.genera.clone()),
-        ]
-        .into_iter()
-        .flatten()
-        .find(|g| !g.is_empty())
-        .unwrap_or_default()
-    }
-
-    fn notable(&self) -> bool {
-        self.class().is_some_and(|c| nexus_galaxy::is_notable_class(&c)) || self.terraform().is_some()
-    }
-
-    fn relevant(&self) -> bool {
-        self.landable() == Some(true) || self.bio() > 0 || self.geo() > 0 || self.notable()
-    }
-}
-
-/// Footfall of one body, from the best source that knows it.
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Footfall {
-    /// First footfall is impossible in populated systems (the game's flag stays false there).
-    Populated,
-    /// The game's `WasFootfalled` as observed: our journal or EDDN (galaxy database), an archive lookup.
-    Known { seen: Seen, source: Source },
-    /// The commander disembarked there (own scans; no time recorded).
-    Landed,
-    /// The commander took the first footfall: their first scan said nobody had landed, then they did
-    /// (unix seconds when that was first seen; 0 = unknown).
-    Yours { at: i64 },
-    /// Spansh's newest data on the body predates Odyssey (unix seconds of it).
-    PreOdyssey { last: i64 },
-    Unknown,
-}
-
 impl Footfall {
-    /// Steps 1-3: populated system; the galaxy database (our journal, authoritative, and EDDN);
-    /// else the commander's own scans.
-    fn local(p: &Planet, populated: bool) -> Footfall {
-        if populated {
-            return Footfall::Populated;
-        }
-        // The commander's first scan of the body (the model keeps the first one) and their landing.
-        let first_scan_unclaimed = p.own.is_some_and(|o| o.was_footfalled == Some(false));
-        let you_landed = p.own.is_some_and(|o| o.footfall);
-        if let Some(d) = p.db
-            && let Some(seen) = d.was_footfalled
-        {
-            if seen.value && first_scan_unclaimed && you_landed {
-                return Footfall::Yours { at: seen.at_unix };
-            }
-            return Footfall::Known { seen, source: d.footfall_source.unwrap_or_default() };
-        }
-        match p.own {
-            Some(_) if you_landed && first_scan_unclaimed => Footfall::Yours { at: 0 },
-            Some(_) if you_landed => Footfall::Landed,
-            Some(o) => o.was_footfalled.map_or(Footfall::Unknown, |value| Footfall::Known { seen: Seen { value, at_unix: o.scanned.0 }, source: Source::Journal }),
-            None => Footfall::Unknown,
-        }
-    }
-
-    /// Step 5, a rule of thumb: nobody has sent Spansh anything about the body since Odyssey
-    /// brought on-foot play, so probably nobody has walked on it.
-    fn pre_odyssey(p: &Planet) -> Footfall {
-        let seen_since = p.db.is_some_and(|d| d.updated_unix >= ODYSSEY_LAUNCH) || p.own.is_some();
-        match p.sp.and_then(|s| s.updated_unix) {
-            Some(last) if last < ODYSSEY_LAUNCH && !seen_since => Footfall::PreOdyssey { last },
-            _ => Footfall::Unknown,
-        }
-    }
-
-    /// Whether somebody else had set foot there before the commander could (the first-logged bonus
-    /// heuristic).
-    fn footfalled(self) -> Option<bool> {
-        match self {
-            Footfall::Known { seen, .. } => Some(seen.value),
-            Footfall::Landed => Some(true),
-            Footfall::Yours { .. } | Footfall::PreOdyssey { .. } => Some(false),
-            Footfall::Populated | Footfall::Unknown => None,
-        }
-    }
-
     /// `{"status", "as_of", "source"}`.
     fn json(self) -> Value {
         match self {
@@ -1566,118 +1173,6 @@ fn source_label(source: Source) -> &'static str {
         Source::EddnArchive => "EDDN archive (EDGalaxyData)",
         Source::Spansh => "Spansh",
     }
-}
-
-/// Footfall of one body in archived EDDN messages (EDGalaxyData's EDDN index, messages since the flag
-/// exists): the newest `ScanOrganic` (somebody was on foot there with a genetic sampler) or the newest
-/// `Scan` that kept `WasFootfalled`, as an observation to merge. `Ok(None)`: nothing usable;
-/// `Err`: the service didn't answer.
-async fn archive_footfall(http: &reqwest::Client, system_id64: u64, body_id: u32) -> Result<Option<BodyUpdate>, String> {
-    let url = format!("{EDGD_URL}/bodies/{system_id64}/{body_id}?minDate={FOOTFALL_KEY_SINCE}&limitMatches=5");
-    let list = get_json(http, &url).await?;
-    let mut matches: Vec<(i64, &Value)> = list
-        .as_array()
-        .into_iter()
-        .flatten()
-        .flat_map(|b| b.get("Matches").and_then(Value::as_array).into_iter().flatten())
-        .filter_map(|m| Some((nexus_spansh::parse_timestamp(m.get("Timestamp")?.as_str()?)?, m)))
-        .collect();
-    matches.sort_by_key(|m| std::cmp::Reverse(m.0));
-    let mut fetched = 0;
-    for (ts, m) in matches {
-        let text = |k: &str| m.get(k).and_then(Value::as_str).unwrap_or_default();
-        let event = text("EventType");
-        if event.eq_ignore_ascii_case("ScanOrganic") {
-            return Ok(Some(BodyUpdate { system_id64, body_id, was_footfalled: Some(true), timestamp: ts, source: Source::EddnArchive, ..BodyUpdate::default() }));
-        }
-        let software = text("SoftwareName").to_ascii_lowercase();
-        if !event.eq_ignore_ascii_case("Scan") || STRIPS_FOOTFALL.iter().any(|s| software.contains(s)) || !carries_footfall(text("GameVersion")) {
-            continue;
-        }
-        let extract = text("Extract");
-        if !extract.starts_with(EDGD_URL) {
-            continue;
-        }
-        if fetched == EXTRACTS_PER_BODY {
-            break;
-        }
-        fetched += 1;
-        let envelope = get_json(http, extract).await?;
-        let scan = Ingest::from_eddn(&envelope).into_iter().find_map(|i| match i {
-            Ingest::Body(b) if b.system_id64 == system_id64 && b.body_id == body_id && b.was_footfalled.is_some() => Some(b),
-            _ => None,
-        });
-        if let Some(mut b) = scan {
-            b.source = Source::EddnArchive;
-            return Ok(Some(b));
-        }
-    }
-    Ok(None)
-}
-
-async fn get_json(http: &reqwest::Client, url: &str) -> Result<Value, String> {
-    let resp = http.get(url).send().await.map_err(|e| e.to_string())?;
-    resp.error_for_status().map_err(|e| e.to_string())?.json::<Value>().await.map_err(|e| e.to_string())
-}
-
-/// A journal game version that writes `WasFootfalled` (4.2.1 or newer); unparsable ones get a try.
-fn carries_footfall(game_version: &str) -> bool {
-    let v: Vec<u32> = game_version.split('.').map_while(|p| p.trim().parse().ok()).take(3).collect();
-    v.len() < 2 || v >= vec![4, 2, 1]
-}
-
-/// What `planet_json` needs to know about the system.
-struct PlanetCtx<'a> {
-    system: &'a str,
-    pos: Option<[f64; 3]>,
-    region: Option<&'a str>,
-    populated: bool,
-    own: Option<&'a SystemScan>,
-}
-
-/// Likely species of a bio body: the commander's own predictions when they scanned it, else the
-/// prediction engine fed from Spansh (parent stars, materials) or the galaxy database.
-fn predictions(p: &Planet, ctx: &PlanetCtx) -> Vec<Prediction> {
-    let bio = p.bio();
-    if bio == 0 {
-        return Vec::new();
-    }
-    if let Some(o) = p.own
-        && !o.predictions.is_empty()
-    {
-        return o.predictions.clone();
-    }
-    let facts = if let Some(s) = p.sp {
-        let mut f = s.facts.clone();
-        // the journal's exact atmosphere type beats parsing Spansh's text
-        if let Some(t) = p.db.and_then(|d| d.atmosphere_type.clone()) {
-            f.atmosphere_type = Some(t);
-        }
-        Some(f)
-    } else if let Some(d) = p.db.filter(|d| d.planet_class.is_some()) {
-        Some(BodyFacts {
-            planet_class: d.planet_class.clone().unwrap_or_default(),
-            atmosphere_type: d.atmosphere_type.clone(),
-            atmosphere: d.atmosphere.clone(),
-            gravity_g: d.gravity_g.map(|g| g * STANDARD_G / bp::JOURNAL_G_MS2),
-            temperature_k: d.temperature_k,
-            pressure_atm: d.pressure_atm.map(|x| x * STANDARD_ATM / bp::JOURNAL_ATM_PA),
-            volcanism: d.volcanism.clone(),
-            distance_from_arrival_ls: d.distance_ls.unwrap_or(0.0),
-            system_name: ctx.system.to_string(),
-            star_pos: ctx.pos,
-            ..BodyFacts::default()
-        })
-    } else {
-        p.own.zip(ctx.own).and_then(|(o, sys)| nexus_model::exploration::body_facts(o, sys, None))
-    };
-    let Some(mut facts) = facts else { return Vec::new() };
-    facts.landable = true; // biology needs a surface
-    facts.bio_signal_count = Some(bio);
-    if facts.region.is_none() {
-        facts.region = ctx.region.map(str::to_string);
-    }
-    bp::predict(&facts, &p.genera())
 }
 
 /// (has biology, expected value, distance, JSON) of one body.
@@ -2568,7 +2063,12 @@ pub fn context_line(gs: &GameState) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::system_bodies::{ONLINE_FOOTFALL_LOOKUP, SpanshBody, carries_footfall};
     use crate::testutil::{TempDb, good, station};
+    use nexus_data::bio_predict::BodyFacts;
+    use nexus_galaxy::Seen;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Instant;
     use nexus_journal::{Event, EventCtx, raw::scan_line};
     use nexus_model::Alerts;
 
@@ -4362,6 +3862,8 @@ mod tests {
 #[cfg(test)]
 mod real_data {
     use super::*;
+    use crate::system_bodies::{EDGD_HTTP, ONLINE_FOOTFALL_LOOKUP, archive_footfall};
+    use std::sync::atomic::Ordering;
     use nexus_journal::{CommanderIds, EventCtx, list_journal_files, load_history};
     use nexus_model::Alerts;
 
