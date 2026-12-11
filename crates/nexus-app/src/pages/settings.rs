@@ -358,6 +358,7 @@ fn exploration(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
                 changed = true;
             }
         });
+        changed |= g.switch(&mut s.known_bodies, "Bodies known before you scan", "In an unpopulated system, Current system lists the planets and moons others have shared that you haven't scanned yet, with their likely species and footfall. Asks Spansh, and EDGalaxyData's archive of EDDN scans for a few biology bodies, once per system while the tab shows it.");
     });
     cx.changed |= changed;
 }

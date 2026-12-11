@@ -1,7 +1,7 @@
 //! The planets and moons known in a system before the commander scans them: the galaxy database (the commander's
 //! journal and EDDN), Spansh's dump of the system and the commander's own scans, merged per body, with the species
 //! likely to grow there and whether anybody has set foot on them. The assistant's `system_bodies` tool shapes the
-//! result into JSON.
+//! result into JSON; Exploration › Current system lists it on arrival ([`survey`]).
 //!
 //! Spansh and the archived EDDN scans (EDGalaxyData) are asked over the network and block: call from a worker thread.
 
@@ -239,6 +239,11 @@ impl Planet<'_> {
         .unwrap_or_default()
     }
 
+    /// Distance from the arrival star, ls.
+    fn distance_ls(&self) -> Option<f64> {
+        self.sp.and_then(|s| s.distance_ls).or_else(|| self.db.and_then(|d| d.distance_ls)).or_else(|| self.own_scan().map(|o| o.distance_ls))
+    }
+
     fn notable(&self) -> bool {
         self.class().is_some_and(|c| nexus_galaxy::is_notable_class(&c)) || self.terraform().is_some()
     }
@@ -425,8 +430,24 @@ pub(crate) fn predictions(p: &Planet, ctx: &PlanetCtx) -> Vec<Prediction> {
     bp::predict(&facts, &p.genera())
 }
 
+/// Why Spansh gave no dump of a system.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum NoDump {
+    /// Spansh doesn't know the system: nobody has sent it anything about it.
+    Unknown(String),
+    /// Spansh didn't answer, or not in time.
+    Failed(String),
+}
+
 /// Spansh's dump of a system in planet form, cached for a few minutes.
 pub(crate) fn spansh_system(spansh: &Spansh, rt: &Handle, id64: u64) -> Result<Arc<SpanshSystem>, String> {
+    spansh_dump(spansh, rt, id64).map_err(|e| match e {
+        NoDump::Unknown(text) | NoDump::Failed(text) => text,
+    })
+}
+
+/// [`spansh_system`], telling a system Spansh doesn't know from Spansh not answering.
+fn spansh_dump(spansh: &Spansh, rt: &Handle, id64: u64) -> Result<Arc<SpanshSystem>, NoDump> {
     {
         let mut cache = SPANSH_SYSTEMS.lock();
         cache.retain(|(_, t, _)| t.elapsed() < SPANSH_CACHE_TTL);
@@ -436,8 +457,11 @@ pub(crate) fn spansh_system(spansh: &Spansh, rt: &Handle, id64: u64) -> Result<A
     }
     let dumped = rt
         .block_on(async { tokio::time::timeout(SPANSH_TIMEOUT, spansh.dump(id64)).await })
-        .map_err(|_| "no answer in time".to_string())?
-        .map_err(|e| e.to_string())?;
+        .map_err(|_| NoDump::Failed("no answer in time".to_string()))?
+        .map_err(|e| match e {
+            nexus_spansh::Error::NotFound { .. } => NoDump::Unknown(e.to_string()),
+            e => NoDump::Failed(e.to_string()),
+        })?;
     let sys = Arc::new(SpanshSystem::from_dump(&dumped));
     let mut cache = SPANSH_SYSTEMS.lock();
     cache.push((id64, Instant::now(), sys.clone()));
@@ -531,6 +555,81 @@ fn lookup_footfall(db: Option<&GalaxyDb>, rt: &Handle, system_id64: u64, shown: 
         }
     }
     done
+}
+
+/// One planet or moon of a [`Survey`], as the Exploration page shows it.
+#[derive(Debug, Clone)]
+pub(crate) struct KnownPlanet {
+    pub(crate) id: u32,
+    pub(crate) name: String,
+    /// Journal `PlanetClass`.
+    pub(crate) class: Option<String>,
+    pub(crate) distance_ls: Option<f64>,
+    pub(crate) landable: Option<bool>,
+    pub(crate) terraformable: bool,
+    pub(crate) bio: u32,
+    pub(crate) geo: u32,
+    /// The likeliest species of each genus, the likeliest first, four at most.
+    pub(crate) species: Vec<Prediction>,
+    /// What its species are likely to pay together, with the first-logged bonus when `bonus`.
+    pub(crate) expected_cr: i64,
+    pub(crate) bonus: bool,
+    pub(crate) footfall: Footfall,
+}
+
+/// The planets and moons known in a system before the commander scans them.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Survey {
+    /// Biology first, the most valuable first, then by distance from the arrival star.
+    pub(crate) planets: Vec<KnownPlanet>,
+    /// Why Spansh had nothing to add; None when it answered.
+    pub(crate) spansh: Option<NoDump>,
+    /// Bodies whose footfall was looked up in archived EDDN scans.
+    pub(crate) looked_up: usize,
+}
+
+/// What is known of a system's planets and moons before the commander scans them: the galaxy database, Spansh and their
+/// own scans merged per body, with the likely species, their value and the footfall, as `system_bodies` finds them.
+pub(crate) fn survey(spansh: &Spansh, rt: &Handle, db: Option<&GalaxyDb>, system_id64: u64, ctx: &PlanetCtx) -> Survey {
+    let (dump, no_dump) = match spansh_dump(spansh, rt, system_id64) {
+        Ok(s) => (Some(s), None),
+        Err(e) => (None, Some(e)),
+    };
+    let rows: Vec<BodyInfo> = db.and_then(|d| d.bodies_in_system(system_id64).inspect_err(|e| tracing::warn!("galaxy database: {e}")).ok()).unwrap_or_default();
+    let found = planets(&rows, dump.as_deref(), ctx.own);
+    let shown: Vec<&Planet> = found.iter().collect();
+    let preds: Vec<Vec<Prediction>> = shown.iter().map(|p| predictions(p, ctx)).collect();
+    let (feet, looked_up) = footfall(db, rt, system_id64, &shown, &preds, ctx.populated);
+    let mut known: Vec<KnownPlanet> = shown.iter().zip(feet).zip(preds).map(|((p, f), pr)| KnownPlanet::new(p, f, pr, ctx.populated)).collect();
+    known.sort_by(|a, b| (b.bio > 0).cmp(&(a.bio > 0)).then(b.expected_cr.cmp(&a.expected_cr)).then(a.distance_ls.unwrap_or(f64::MAX).total_cmp(&b.distance_ls.unwrap_or(f64::MAX))));
+    Survey { planets: known, spansh: no_dump, looked_up }
+}
+
+impl KnownPlanet {
+    fn new(p: &Planet, footfall: Footfall, preds: Vec<Prediction>, populated: bool) -> KnownPlanet {
+        let bonus = bp::first_logged_bonus_likely(footfall.footfalled(), populated, None);
+        let expected_cr = preds.iter().map(|x| bp::expected_value(x, bonus)).sum();
+        let mut species: Vec<Prediction> = Vec::new();
+        for x in preds {
+            if species.len() < 4 && !species.iter().any(|s| s.genus == x.genus) {
+                species.push(x);
+            }
+        }
+        KnownPlanet {
+            id: p.id,
+            name: p.name(),
+            class: p.class(),
+            distance_ls: p.distance_ls(),
+            landable: p.landable(),
+            terraformable: p.terraform().is_some(),
+            bio: p.bio(),
+            geo: p.geo(),
+            species,
+            expected_cr,
+            bonus,
+            footfall,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -657,6 +756,40 @@ mod tests {
         assert_eq!(unpopulated, vec![Footfall::PreOdyssey { last: 1_558_000_000 }, Footfall::Unknown, Footfall::Unknown]);
         let (populated, _) = footfall(None, rt.handle(), SYS, &shown, &preds, true);
         assert!(populated.iter().all(|f| *f == Footfall::Populated));
+    }
+
+    /// The Exploration page's lookup with Spansh offline: the galaxy database's bodies, biology first, and Spansh's
+    /// silence told apart from a system it doesn't know.
+    #[test]
+    fn survey_lists_biology_first_with_spansh_offline() {
+        let t = crate::testutil::TempDb::new("survey");
+        let db = t.db();
+        let planet = |id: u32, class: &str, atmosphere: (&str, &str)| {
+            serde_json::json!({ "timestamp": "2026-12-01T10:02:00Z", "event": "Scan", "ScanType": "Detailed", "BodyName": format!("{SYSTEM} A {id}"), "BodyID": id,
+                "StarSystem": SYSTEM, "SystemAddress": SYS, "DistanceFromArrivalLS": 1209.4 + f64::from(id), "TerraformState": "", "PlanetClass": class,
+                "Atmosphere": atmosphere.0, "AtmosphereType": atmosphere.1, "Volcanism": "", "SurfaceGravity": 0.876, "SurfaceTemperature": 165.16,
+                "SurfacePressure": 1107.5, "Landable": true, "WasDiscovered": true, "WasMapped": false, "WasFootfalled": false })
+        };
+        db.ingest_journal("Scan", &planet(3, "Icy body", ("", "None")));
+        db.ingest_journal("Scan", &planet(4, "High metal content body", ("thin carbon dioxide atmosphere", "CarbonDioxide")));
+        db.ingest_journal("FSSBodySignals", &serde_json::json!({ "timestamp": "2026-12-01T10:03:00Z", "event": "FSSBodySignals", "BodyName": format!("{SYSTEM} A 4"),
+            "BodyID": 4, "SystemAddress": SYS, "Signals": [{ "Type": "$SAA_SignalType_Biological;", "Count": 2 }] }));
+        db.flush().expect("flush");
+        // multi-thread, like the app's: Handle::block_on can't drive IO on a current-thread runtime
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().expect("runtime");
+        let offline = Spansh::builder().base_url("http://127.0.0.1:9").connect_timeout(Duration::from_millis(500)).build().expect("client");
+        let ctx = PlanetCtx { system: SYSTEM, pos: Some([-28.8, -112.4, -96.9]), region: None, populated: false, own: None };
+        let found = survey(&offline, rt.handle(), Some(db), SYS, &ctx);
+        assert!(matches!(found.spansh, Some(NoDump::Failed(_))), "unreachable, not unknown: {:?}", found.spansh);
+        assert_eq!(found.planets.iter().map(|p| p.id).collect::<Vec<_>>(), vec![4, 3], "biology first");
+        let bio = &found.planets[0];
+        assert_eq!((bio.bio, bio.landable, bio.class.as_deref()), (2, Some(true), Some("High metal content body")));
+        assert!(!bio.species.is_empty() && bio.species.len() <= 4 && bio.expected_cr > 0, "{bio:?}");
+        assert!(bio.bonus, "nobody had landed, unpopulated: the first-logged bonus is counted");
+        assert!(matches!(bio.footfall, Footfall::Known { seen: Seen { value: false, .. }, source: Source::Journal }));
+        assert_eq!(found.looked_up, 0, "no lookups in unit tests");
+        let populated = survey(&offline, rt.handle(), Some(db), SYS, &PlanetCtx { populated: true, ..ctx });
+        assert!(populated.planets.iter().all(|p| p.footfall == Footfall::Populated && !p.bonus));
     }
 
     /// Species are predicted only with biology, from the commander's own predictions first.
