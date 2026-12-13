@@ -1,5 +1,7 @@
 //! `GameState` (one commander) and `Model` (all commanders found in the journals).
 
+mod jump;
+
 use crate::alerts::{Alert, AlertKind, Alerts, Priority, Topic};
 use crate::bgs::{Bgs, BgsKind, Here};
 use crate::carrier::{Carrier, CarrierKind};
@@ -115,6 +117,7 @@ pub struct GameState {
     pub at_main_menu: bool,
     pub legal_state: Option<String>,
     prev_flags: u32,
+    jump_voice: jump::JumpVoice,
     pending_star_class: Option<(String, String)>,
     /// The last payment of fines or bounties: when, and whether it was a 4.5 `CrimeBountyPayoff` (else `PayFines` or
     /// `PayBounties`), so a payment the game writes both ways is taken once.
@@ -308,6 +311,12 @@ impl GameState {
         if !matches!(event, Event::LoadGame(_) | Event::Fileheader(_)) {
             self.history.played(ts);
         }
+        if matches!(event, Event::LoadGame(_) | Event::Shutdown(_) | Event::Location(_)
+            | Event::CarrierJump(_) | Event::Died(_) | Event::SupercruiseEntry(_) | Event::Docked(_)
+            | Event::ApproachBody(_) | Event::Touchdown(_)) {
+            self.jump_voice = Default::default();
+            self.pending_star_class = None;
+        }
         match event {
             Event::Fileheader(h) => {
                 // A journal's first part: the game has just started, so any session before it is over.
@@ -494,13 +503,9 @@ impl GameState {
                 let star = self.pending_star_class.as_ref().filter(|(s, _)| *s == a.star_system).map(|(_, c)| nexus_data::exploration::star_description(c));
                 alerts.push_with(|| {
                     Alert::new(ts, AlertKind::Navigation, Priority::Low, format!("Arrived in {}", a.star_system)).about(Topic::Arrived)
-                        .detail(format!("{}{}", star.clone().unwrap_or_default(), if a.population > 0 { format!(" · population {}", compact_credits(a.population as i64)) } else { " · uninhabited".into() }))
-                        .speak(match &star {
-                            Some(s) => format!("Arrived in {}. {s}.", a.star_system),
-                            None => format!("Arrived in {}.", a.star_system),
-                        })
+                        .detail(format!("{}{}", star.unwrap_or_default(), if a.population > 0 { format!(" · population {}", compact_credits(a.population as i64)) } else { " · uninhabited".into() }))
                 });
-                self.pending_star_class = None;
+                self.finish_jump(ts, alerts);
                 if let Some(p) = a.star_pos {
                     self.reward_near(p, ts, alerts);
                 }
@@ -527,11 +532,10 @@ impl GameState {
             }
             Event::StartJump(s) => {
                 if s.jump_type == "Hyperspace" {
-                    self.location.hyperspace = true;
-                    if let (Some(sys), Some(class)) = (&s.star_system, &s.star_class) {
-                        self.pending_star_class = Some((sys.clone(), class.clone()));
-                        self.star_class_alert(ts, sys, class, alerts);
-                    }
+                    self.start_hyperspace(ts, s, alerts);
+                } else {
+                    self.jump_voice = Default::default();
+                    self.pending_star_class = None;
                 }
             }
             Event::FSDTarget(t) => {
@@ -541,6 +545,7 @@ impl GameState {
                     star_class: t.star_class.clone(),
                     remaining_jumps: t.remaining_jumps_in_route,
                 });
+                self.warn_while_charging(ts, alerts);
             }
             Event::SupercruiseEntry(_) => {
                 self.location.on_supercruise_entry();
@@ -1419,31 +1424,6 @@ impl GameState {
         }
     }
 
-    fn star_class_alert(&mut self, ts: Timestamp, system: &str, class: &str, alerts: &mut Alerts) {
-        let scoopable = nexus_data::exploration::is_scoopable(class);
-        let desc = nexus_data::exploration::star_description(class);
-        // Riding someone else's ship, their own tank doesn't matter to this jump.
-        let fuel_frac = self
-            .fleet
-            .current()
-            .filter(|s| s.fuel_main_capacity > 0.0 && !self.location.riding())
-            .map(|s| self.fleet.fuel_main / s.fuel_main_capacity)
-            .unwrap_or(1.0);
-        if matches!(class, "N" | "H") || class.starts_with('D') {
-            alerts.push_with(|| {
-                Alert::new(ts, AlertKind::Navigation, Priority::Normal, format!("Next: {desc}")).about(Topic::StarAhead)
-                    .detail(system.to_string())
-                    .speak(format!("Caution, {desc} ahead."))
-            });
-        } else if !scoopable && fuel_frac < 0.5 {
-            alerts.push_with(|| {
-                Alert::new(ts, AlertKind::Navigation, Priority::High, "Next star is not scoopable").about(Topic::NotScoopable)
-                    .detail(format!("{system} — {desc}; fuel {:.0}%", fuel_frac * 100.0))
-                    .speak("Warning. Next star is not scoopable.")
-            });
-        }
-    }
-
     /// The scan as Exploration can file it: under a system's address and the body's id. A scan that names no system
     /// (journals from before the game wrote it into each scan) belongs to the system the commander is in. None when it
     /// can't be filed: a scan without a body id (older journals still), or made where the journal gives the system no
@@ -1660,6 +1640,9 @@ impl GameState {
                     if self.nav_route.first().is_some_and(|h| h.system_address == self.location.system_address) {
                         self.nav_route.remove(0);
                     }
+                    if live {
+                        self.warn_while_charging(r.timestamp, alerts);
+                    }
                 }
             }
             Companion::ModulesInfo(m, _) => self.modules_info = Some(m.clone()),
@@ -1714,15 +1697,11 @@ impl GameState {
         let prev = self.prev_flags;
         let rising = |flag: u32| st.flags & flag != 0 && prev & flag == 0;
         // The first status after start-up has no "previous" state, so don't fire edge alerts.
+        if live {
+            self.jump_status(st, prev != 0 && rising(flags::LOW_FUEL), alerts);
+        }
         if live && prev != 0 {
             let ts = st.timestamp;
-            if rising(flags::LOW_FUEL) && !riding {
-                alerts.push(
-                    Alert::new(ts, AlertKind::Navigation, Priority::High, "Fuel low").about(Topic::FuelLow)
-                        .detail(format!("{:.1} t remaining", self.fleet.fuel_main))
-                        .speak("Warning. Fuel low."),
-                );
-            }
             if rising(flags::BEING_INTERDICTED) {
                 alerts.push(Alert::new(ts, AlertKind::Combat, Priority::High, "Being interdicted").about(Topic::BeingInterdicted).speak("Interdiction attempt."));
             }

@@ -1590,6 +1590,101 @@ fn jump(ts: &str, name: &str, addr: u64, x: f64) -> String {
     format!(r#"{{ "timestamp":"{ts}", "event":"FSDJump", "StarSystem":"{name}", "SystemAddress":{addr}, "StarPos":[{x:.1},0.0,0.0], "Population":0, "JumpDist":10.0, "FuelUsed":1.0, "FuelLevel":60.0 }}"#)
 }
 
+mod jump_voice {
+    use super::*;
+    use nexus_journal::{Companion, CompanionKind, companion::{flags, flags2}};
+    use nexus_model::{Alert, Priority, Topic};
+
+    fn status(m: &mut Model, seconds: u32, bits: u32, charging: bool) -> Vec<Alert> {
+        let flags = flags::IN_MAIN_SHIP | bits;
+        let extra = if charging { flags2::FSD_HYPERDRIVE_CHARGING } else { 0 };
+        let text = format!(r#"{{"timestamp":"2026-10-01T10:01:{seconds:02}Z","event":"Status","Flags":{flags},"Flags2":{extra}}}"#);
+        let mut alerts = Alerts::live();
+        m.apply_companion(&Companion::parse(CompanionKind::Status, &text).unwrap(), true, &mut alerts);
+        alerts.items
+    }
+
+    fn target(class: &str) -> String {
+        format!(r#"{{"timestamp":"2026-10-01T10:01:02Z","event":"FSDTarget","Name":"Beta","SystemAddress":200,"StarClass":"{class}","RemainingJumpsInRoute":1}}"#)
+    }
+
+    fn start(class: &str) -> String {
+        format!(r#"{{"timestamp":"2026-10-01T10:01:15Z","event":"StartJump","JumpType":"Hyperspace","StarSystem":"Beta","SystemAddress":200,"StarClass":"{class}"}}"#)
+    }
+
+    fn speech(items: &[Alert]) -> Vec<&str> {
+        items.iter().filter_map(|a| a.speech.as_deref()).collect()
+    }
+
+    #[test]
+    fn charge_entry_and_arrival_have_separate_lines() {
+        for (class, name) in [("N", "Neutron star"), ("H", "Black hole"), ("SupermassiveBlackHole", "Supermassive black hole"), ("DA", "White dwarf"), ("D", "White dwarf")] {
+            let mut m = Model::default();
+            feed(&mut m, LOGIN);
+            feed(&mut m, &[&target(class)]);
+            assert!(status(&mut m, 3, flags::FSD_CHARGING, false).is_empty(), "supercruise charge");
+            let warnings = status(&mut m, 4, flags::FSD_CHARGING, true);
+            assert_eq!(warnings.iter().map(|a| (a.topic, a.priority)).collect::<Vec<_>>(),
+                [(Topic::NotScoopable, Priority::High), (Topic::StarAhead, Priority::Normal)]);
+            assert_eq!(speech(&warnings), ["Warning. Next star is not scoopable.", &format!("Caution. {name} ahead.")]);
+            assert!(status(&mut m, 5, flags::FSD_CHARGING, true).is_empty());
+            let lines = feed(&mut m, &[&start(class), &start(class)]);
+            assert_eq!(speech(&lines), ["Arriving at Beta. This is the final jump."]);
+            assert_eq!((lines[0].topic, lines[0].priority), (Topic::Arrived, Priority::Low));
+            assert!(status(&mut m, 17, flags::FSD_JUMP | flags::LOW_FUEL, false).is_empty());
+            assert!(status(&mut m, 19, flags::FSD_JUMP | flags::LOW_FUEL, false).is_empty());
+            let landed = feed(&mut m, &[&jump("2026-10-01T10:01:35Z", "Beta", 200, 1.0)]);
+            assert_eq!(speech(&landed), ["Warning. Fuel low."]);
+            assert!(landed.iter().any(|a| a.topic == Topic::FuelLow && a.priority == Priority::High));
+            assert!(status(&mut m, 36, flags::SUPERCRUISE | flags::LOW_FUEL, false).is_empty());
+            assert_eq!(m.active().unwrap().jumping_to(), None);
+        }
+    }
+
+    #[test]
+    fn snapshot_route_at_entry_and_never_repeat_at_arrival() {
+        let mut m = Model::default();
+        feed(&mut m, LOGIN);
+        m.apply_companion(&nav_route(&[("Alpha", 100, 0.0), ("Beta", 200, 10.0), ("Gamma", 300, 20.0)]), true, &mut Alerts::live());
+        assert!(status(&mut m, 2, flags::FSD_CHARGING, true).is_empty());
+        let next = r#"{"timestamp":"2026-10-01T10:01:16Z","event":"FSDTarget","Name":"Gamma","SystemAddress":300,"StarClass":"L"}"#;
+        let lines = feed(&mut m, &[&start("K"), next]);
+        assert_eq!(speech(&lines), ["Arriving at Beta. This system has a scoopable star. One jump remaining after this."]);
+        assert!(status(&mut m, 17, flags::FSD_JUMP, false).is_empty());
+        assert!(speech(&feed(&mut m, &[&jump("2026-10-01T10:01:35Z", "Beta", 200, 10.0)])).is_empty());
+        let last = r#"{"timestamp":"2026-10-01T10:02:15Z","event":"StartJump","JumpType":"Hyperspace","StarSystem":"Gamma","SystemAddress":300,"StarClass":"F"}"#;
+        assert_eq!(speech(&feed(&mut m, &[last])), ["Arriving at Gamma. This system has a scoopable star. This is the final jump."]);
+    }
+
+    #[test]
+    fn late_target_cancel_and_retry() {
+        let mut m = Model::default();
+        feed(&mut m, LOGIN);
+        assert!(status(&mut m, 1, flags::FSD_CHARGING, true).is_empty());
+        let t = target("L");
+        assert_eq!(speech(&feed(&mut m, &[&t, &t])), ["Warning. Next star is not scoopable."]);
+        assert!(status(&mut m, 3, flags::FSD_CHARGING | flags::LOW_FUEL, true).is_empty());
+        assert_eq!(speech(&status(&mut m, 4, flags::LOW_FUEL, false)), ["Warning. Fuel low."]);
+        assert_eq!(speech(&status(&mut m, 5, flags::FSD_CHARGING, true)), ["Warning. Next star is not scoopable."]);
+        assert!(status(&mut m, 6, 0, false).is_empty());
+        let cruise = r#"{"timestamp":"2026-10-01T10:01:08Z","event":"StartJump","JumpType":"Supercruise"}"#;
+        assert!(feed(&mut m, &[cruise]).is_empty());
+    }
+
+    #[test]
+    fn no_route_never_guesses_final_or_warns_too_late() {
+        let mut m = Model::default();
+        feed(&mut m, LOGIN);
+        feed(&mut m, &[&target("Unknown")]);
+        assert!(status(&mut m, 3, flags::FSD_CHARGING, true).is_empty());
+        assert!(status(&mut m, 14, flags::FSD_JUMP, false).is_empty());
+        let other = r#"{"timestamp":"2026-10-01T10:01:15Z","event":"StartJump","JumpType":"Hyperspace","StarSystem":"Other","SystemAddress":300,"StarClass":"DB"}"#;
+        assert_eq!(speech(&feed(&mut m, &[other])), ["Caution. White dwarf ahead.", "Arriving at Other."]);
+        assert!(speech(&feed(&mut m, &[&jump("2026-10-01T10:01:35Z", "Other", 300, 1.0)])).is_empty());
+        assert_eq!(speech(&status(&mut m, 36, flags::SUPERCRUISE | flags::LOW_FUEL, false)), ["Warning. Fuel low."]);
+    }
+}
+
 fn route_names(m: &Model) -> Vec<String> {
     m.active().expect("commander").nav_route.iter().map(|h| h.star_system.clone()).collect()
 }

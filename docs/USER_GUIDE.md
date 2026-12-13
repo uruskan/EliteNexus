@@ -376,6 +376,14 @@ fresh process. If the download fails, choose **Install Piper** in Settings to tr
 when requested, even if you have heard it before. No audio clips are saved or reused. **Uninstall Piper**
 removes the voice and runtime. If Piper was selected, the app switches to the platform's default speech engine.
 
+For a hyperspace jump, **Next star can't be scooped** warns during hyperdrive charging if the target star is
+known and cannot supply fuel. **Neutron star, black hole or white dwarf next** names the hazard once, during
+charging or at jump start if only then identified. The two switches work independently and speech plays in order.
+**Arriving at a system** speaks at jump start. For example, “Arriving at Lave. This system has a scoopable star.
+This is the final jump.” A known route gives the number of jumps left. Without a route count the last sentence
+is omitted. Set **Speak from priority** to **Low** to hear this line. Arrival itself is visual. A **Fuel low**
+warning raised during the jump waits for arrival, unless the charge is cancelled or fuel is no longer low.
+
 Choose the minimum priority in Settings:
 * **Critical** — hull critical.
 * **High** — Earth-like/water/ammonia/terraformable worlds, gas giants with life and high-value bodies, analysis
@@ -385,7 +393,7 @@ Choose the minimum priority in Settings:
 * **Normal** — biological signals and genera mapped (worth less), sample 1 logged (+ distance to move), a neutron star,
   black hole or white dwarf next, the surface compass's calls, rich asteroids, a community goal reward nearby,
   promotions.
-* **Low** — arrival announcements, discovery-scan body counts, back at a mining location, EDDN going quiet or coming
+* **Low** — jump-start announcements, discovery-scan body counts, back at a mining location, EDDN going quiet or coming
   back.
 
 ### Voice commands
