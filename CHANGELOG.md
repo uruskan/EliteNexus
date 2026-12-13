@@ -12,6 +12,7 @@ the summary it opens with (the lines before its first group), with a link to the
 - **Voice commands on Windows and Linux x64** use the optional offline Vosk English Small model. Search the 55 presets, filter enabled commands and edit phrases, replies and hotkeys side by side. Added shorter commands and acknowledgements. Listening retries automatically after microphone or model failures. Game hotkeys work on Windows and X11.
 - **Voice packages** show download and installation progress for Piper and Vosk. Removing Vosk keeps your commands. Piper restarts an unresponsive voice process and retries the phrase once.
 
+- **Set course to a system** announces the destination selected in the galaxy map at Normal priority.
 - **Jump voice alerts** warn about the target star during hyperdrive charging. At jump start, **Arriving at a system**
   names the destination, mentions a scoopable star and counts down a known route. A low-fuel warning during the
   jump waits until arrival. Speech priorities are unchanged.

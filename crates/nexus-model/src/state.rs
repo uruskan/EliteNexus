@@ -539,6 +539,10 @@ impl GameState {
                 }
             }
             Event::FSDTarget(t) => {
+                let changed = self.location.fsd_target.as_ref().is_none_or(|old| old.name != t.name);
+                if ctx.live && changed && t.remaining_jumps_in_route.unwrap_or(0) <= 1 {
+                    self.course_set(ts, &t.name, alerts);
+                }
                 self.location.fsd_target = Some(crate::location::FsdTarget {
                     name: t.name.clone(),
                     system_address: t.system_address,
@@ -719,6 +723,7 @@ impl GameState {
             Event::DockFighter(_) | Event::FighterDestroyed(_) => self.location.in_fighter = false,
             // The route cleared in the galaxy map: its next hop is no longer the FSD's target.
             Event::NavRouteClear(_) => {
+                self.jump_voice.course = None;
                 self.nav_route.clear();
                 self.location.fsd_target = None;
             }
@@ -1641,6 +1646,9 @@ impl GameState {
                         self.nav_route.remove(0);
                     }
                     if live {
+                        if let Some(last) = r.route.last() {
+                            self.course_set(r.timestamp, &last.star_system, alerts);
+                        }
                         self.warn_while_charging(r.timestamp, alerts);
                     }
                 }

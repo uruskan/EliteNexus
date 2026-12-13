@@ -5,6 +5,7 @@ use nexus_journal::companion::{Status, flags2};
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct JumpVoice {
+    pub(super) course: Option<String>,
     charging: bool,
     warned: Option<String>,
     fuel_due: bool,
@@ -29,6 +30,20 @@ fn same_system(address: u64, name: &str, other: u64, other_name: &str) -> bool {
 }
 
 impl GameState {
+    pub(super) fn course_set(&mut self, ts: Timestamp, system: &str, alerts: &mut Alerts) {
+        use nexus_journal::companion::GuiFocus;
+        if !alerts.enabled || self.location.hyperspace || self.jump_voice.charging
+            || system.trim().is_empty() || system == self.location.system
+            || self.jump_voice.course.as_deref() == Some(system)
+            || !self.status.as_ref().is_some_and(|s| s.gui_focus() == GuiFocus::GalaxyMap) {
+            return;
+        }
+        self.jump_voice.course = Some(system.to_owned());
+        let title = format!("Set course to {system}");
+        alerts.push(Alert::new(ts, AlertKind::Navigation, Priority::Normal, &title)
+            .about(Topic::CourseSet).speak(format!("{title}.")));
+    }
+
     /// A target or route can arrive a few frames after charging started.
     pub(super) fn warn_while_charging(&mut self, ts: Timestamp, alerts: &mut Alerts) {
         if !alerts.enabled || !self.jump_voice.charging || self.location.hyperspace || self.location.riding() {

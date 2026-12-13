@@ -1657,6 +1657,23 @@ mod jump_voice {
     }
 
     #[test]
+    fn map_course_names_the_destination_once() {
+        let mut m = Model::default();
+        feed(&mut m, LOGIN);
+        let map = r#"{"timestamp":"2026-10-01T10:01:00Z","event":"Status","Flags":16777216,"GuiFocus":6}"#;
+        m.apply_companion(&Companion::parse(CompanionKind::Status, map).unwrap(), true, &mut Alerts::live());
+        let t = target("K");
+        assert_eq!(speech(&feed(&mut m, &[&t, &t])), ["Set course to Beta."]);
+        let route = nav_route(&[("Alpha", 100, 0.0), ("Beta", 200, 1.0), ("Gamma", 300, 2.0)]);
+        let mut alerts = Alerts::live();
+        m.apply_companion(&route, true, &mut alerts);
+        m.apply_companion(&route, true, &mut alerts);
+        assert_eq!(speech(&alerts.items), ["Set course to Gamma."]);
+        feed(&mut m, &[&start("K")]);
+        assert!(feed(&mut m, &[&t.replace("Beta", "Gamma")]).is_empty());
+    }
+
+    #[test]
     fn late_target_cancel_and_retry() {
         let mut m = Model::default();
         feed(&mut m, LOGIN);

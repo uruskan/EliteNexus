@@ -376,6 +376,9 @@ fresh process. If the download fails, choose **Install Piper** in Settings to tr
 when requested, even if you have heard it before. No audio clips are saved or reused. **Uninstall Piper**
 removes the voice and runtime. If Piper was selected, the app switches to the platform's default speech engine.
 
+**Set course to a system** (Normal) says “Set course to Lave.” when you choose Lave in the galaxy map.
+For a plotted route it names the final destination. Automatic hop changes stay silent.
+
 For a hyperspace jump, **Next star can't be scooped** warns during hyperdrive charging if the target star is
 known and cannot supply fuel. **Neutron star, black hole or white dwarf next** names the hazard once, during
 charging or at jump start if only then identified. The two switches work independently and speech plays in order.
