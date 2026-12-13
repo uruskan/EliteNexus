@@ -89,6 +89,10 @@ pub struct NexusApp {
     /// Every alert of this run, behind the bell in the toolbar.
     alert_history: crate::alert_history::AlertHistory,
     speaker: Speaker,
+    #[cfg(voice_commands)]
+    recognition: crate::recognition::Recognition,
+    #[cfg(voice_commands)]
+    speech_match: crate::recognition::SpeechMatch,
     applied_scale: f32,
     settings_dirty: Option<Instant>,
     explo: pages::exploration::ExplorationUi,
@@ -225,6 +229,13 @@ impl NexusApp {
         crate::gpu::watch(cc.wgpu_render_state.as_ref());
         let (mut settings, settings_problem) = Settings::load(&data_dir);
         crate::texts::install(&cc.egui_ctx, settings.texts.clone());
+        #[cfg(voice_commands)]
+        crate::recognition::presets::upgrade(&mut settings.recognition);
+        #[cfg(voice_commands)]
+        if !settings.recognition.presets_seeded {
+            crate::recognition::presets::add_missing(&mut settings.recognition.commands);
+            settings.recognition.presets_seeded = true;
+        }
         let settings_read_only = settings_problem.as_ref().is_some_and(|p| !p.can_save);
         let mut notices = Vec::new();
         if let Some(p) = settings_problem {
@@ -288,6 +299,12 @@ impl NexusApp {
             widgets::open_more_menu(&cc.egui_ctx);
         }
         let speaker = Speaker::start();
+        #[cfg(voice_commands)]
+        let recognition = crate::recognition::Recognition::start(data_dir.clone(), cc.egui_ctx.clone());
+        #[cfg(voice_commands)]
+        recognition.update_profile(&settings.recognition.commands);
+        #[cfg(voice_commands)]
+        recognition.configure(settings.recognition.enabled && live_run, &settings.recognition.microphone);
         speaker.set_rate(settings.tts_rate);
         speaker.set_volume(settings.tts_volume);
         speaker.set_voice(&settings.tts_voice);
@@ -350,6 +367,10 @@ impl NexusApp {
             },
             alert_history,
             speaker,
+            #[cfg(voice_commands)]
+            recognition,
+            #[cfg(voice_commands)]
+            speech_match: Default::default(),
             applied_scale: 0.0,
             // The version that ran last (and a waiting update) is saved soon, so a crash doesn't announce an update twice.
             settings_dirty: live_run.then(Instant::now),
@@ -1192,6 +1213,11 @@ impl NexusApp {
             widgets::page_scroll(ui, ("page", Page::Kit as u8), |ui| pages::kit::show(ui, &mut self.kit));
             return;
         }
+        #[cfg(voice_commands)]
+        if self.shot.is_some() && self.page == Page::Settings && self.overrides.tab.as_deref() == Some("commands") {
+            pages::settings::commands_preview(ui, &self.settings.recognition.commands);
+            return;
+        }
         let status = self.core.status.read().clone();
         // Settings with a journal problem draws its header bar (`before_commander`), and the banners under it.
         let settings_bar = self.page == Page::Settings && matches!(status.phase, Phase::Error(_));
@@ -1263,6 +1289,8 @@ impl NexusApp {
         let high_value = self.settings.high_value_threshold;
         let mut settings_changed = false;
         let mut test_voice = false;
+        #[cfg(any(windows, target_os = "linux"))]
+        let mut piper_action = None;
         let mut restart = false;
         let mut refresh_voices = false;
         let mut map_action = None;
@@ -1376,11 +1404,15 @@ impl NexusApp {
             Page::Settings => {
                 let mut cx = pages::settings::SettingsCtx {
                     settings: &mut self.settings,
+                    #[cfg(voice_commands)]
+                    recognition: &self.recognition,
                     ui: &mut self.settings_ui,
                     status: &status,
                     data_dir: &self.data_dir,
                     changed: false,
                     test_voice: false,
+                    #[cfg(any(windows, target_os = "linux"))]
+                    piper_action: None,
                     restart_core: false,
                     voice: self.speaker.status(),
                     voices: self.speaker.voices(),
@@ -1394,6 +1426,8 @@ impl NexusApp {
                 pages::settings::show(ui, &mut cx);
                 settings_changed = cx.changed;
                 test_voice = cx.test_voice;
+                #[cfg(any(windows, target_os = "linux"))]
+                { piper_action = cx.piper_action; }
                 restart = cx.restart_core;
                 refresh_voices = cx.refresh_voices;
             }
@@ -1576,6 +1610,10 @@ impl NexusApp {
             None => {}
         }
         self.after_settings(ui.ctx(), settings_changed, test_voice, restart);
+        #[cfg(any(windows, target_os = "linux"))]
+        if let Some(action) = piper_action {
+            self.speaker.piper_action(action);
+        }
     }
 
     /// Before a commander is loaded: the journal folder can't be read, or holds no commander yet. Settings opens as
@@ -1590,11 +1628,15 @@ impl NexusApp {
         }
         let mut cx = pages::settings::SettingsCtx {
             settings: &mut self.settings,
+            #[cfg(voice_commands)]
+            recognition: &self.recognition,
             ui: &mut self.settings_ui,
             status,
             data_dir: &self.data_dir,
             changed: false,
             test_voice: false,
+            #[cfg(any(windows, target_os = "linux"))]
+            piper_action: None,
             restart_core: false,
             voice: self.speaker.status(),
             voices: self.speaker.voices(),
@@ -1614,10 +1656,16 @@ impl NexusApp {
             }
         });
         let (changed, test_voice, restart) = (cx.changed, cx.test_voice, cx.restart_core);
+        #[cfg(any(windows, target_os = "linux"))]
+        let piper_action = cx.piper_action;
         if cx.refresh_voices {
             self.speaker.refresh_voices();
         }
         self.after_settings(ui.ctx(), changed, test_voice, restart);
+        #[cfg(any(windows, target_os = "linux"))]
+        if let Some(action) = piper_action {
+            self.speaker.piper_action(action);
+        }
     }
 
     /// Applies what the Settings page changed: services, voice, and reading the journals again from a new folder.
@@ -1638,7 +1686,7 @@ impl NexusApp {
             self.mcp.apply(on, || agent_tools(&self.core, self.market.db.clone(), self.rt.handle(), &self.agents_spansh), self.rt.handle());
         }
         if test_voice {
-            self.speaker.say("Elite Nexus voice check. All systems nominal, commander.");
+            self.speaker.test();
         }
         if restart {
             self.core = start_core(ctx, self.overrides.journal_dir.as_ref().or(self.settings.journal_dir.as_ref()), self.market.history_sink(), &self.settings);
@@ -2344,6 +2392,19 @@ impl eframe::App for NexusApp {
         }
         self.screenshot_tick(ctx);
         self.drain_alerts();
+        #[cfg(voice_commands)]
+        for update in self.recognition.hypotheses() {
+            let commands = &self.settings.recognition.commands;
+            if let Some(index) = self.speech_match.recognize(update, commands, self.settings.recognition.vosk_min_confidence)
+                && self.settings.recognition.enabled && self.recognition.status().listening
+            {
+                let command = &commands[index];
+                self.recognition.trigger_hotkey(&command.hotkeys);
+                if !self.overrides.mute && let Some(reply) = command.random_reply() {
+                    self.speaker.say(reply);
+                }
+            }
+        }
         self.assistant.poll();
         self.sync.tick(&self.core);
         self.sample_eddn();
@@ -2399,6 +2460,8 @@ impl eframe::App for NexusApp {
         }
         if let Some(t) = self.settings_dirty
             && t.elapsed() > Duration::from_millis(600) {
+                #[cfg(voice_commands)]
+                self.recognition.update_profile(&self.settings.recognition.commands);
                 self.save_settings();
                 self.settings_dirty = None;
             }
@@ -2427,6 +2490,11 @@ impl eframe::App for NexusApp {
         });
         if let Some(copied) = copied {
             self.nav.copied = copied;
+        }
+        #[cfg(voice_commands)]
+        if pages::settings::voice_commands(ui.ctx(), &mut self.settings_ui, &mut self.settings.recognition.commands) {
+            self.speech_match = Default::default();
+            self.settings_dirty = Some(Instant::now());
         }
         // A frame that took long goes to nexus.log with its page, so a report of the window freezing can be traced.
         if let Some(took) = self.frame_started.take().map(|t| t.elapsed())
