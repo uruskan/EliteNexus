@@ -5,8 +5,9 @@ just want to use the app, the [README](README.md) and the [user guide](docs/USER
 
 ## Building from source
 
-Elite Nexus is a Rust workspace. A stable toolchain from [rustup.rs](https://rustup.rs) is all it needs on Windows,
-Linux and macOS: CI builds on all three with nothing else installed.
+Use stable Rust from [rustup.rs](https://rustup.rs). On x64 Windows (MSVC) and x64 Linux (GNU), the build also
+uses a C++17 compiler (Visual Studio C++ Build Tools or g++) to embed the Piper and Vosk workers. Building does
+not download speech models. See [Voice](docs/USER_GUIDE.md#voice) for Linux playback and microphone requirements.
 
 ```sh
 cargo run -p nexus-app                 # debug build, started right away
@@ -55,6 +56,10 @@ CI (`.github/workflows/ci.yml`) runs both on `windows-latest`, `ubuntu-latest` a
 `cargo test -p nexus-app untouched -- --ignored --nocapture`. The Spansh planners can be exercised live with
 `cargo run -p nexus-spansh --example smoke -- --only riches,exobio` (all steps without `--only`).
 
+For the optional voice downloads on Windows or Linux x64, point ELITE_NEXUS_HOME at a new, empty test
+directory and run `cargo test -p nexus-app package_roundtrip -- --ignored --test-threads=1`. The tests
+install and remove both packages. They require internet access and do not open the microphone.
+
 ## Developer tools
 
 Each crate ships examples that work on your own journals and database:
@@ -84,8 +89,8 @@ and never in a test run. `--tab update` (and `update-blocked`, `update-download`
 
 ## How it stays fast
 
-Elite Nexus is pure Rust: no Python, no Node.js, no browser engine, one executable with a GPU-rendered interface
-(egui/wgpu). Measured on one development PC:
+Elite Nexus ships as one Rust executable with a GPU-rendered interface (egui/wgpu). The optional Piper and Vosk
+features run embedded C++ workers in separate processes. Measured on one development PC:
 
 | | Elite Nexus |
 |---|---|

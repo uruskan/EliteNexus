@@ -335,7 +335,7 @@ on this computer, through its notification API (UDP port 42069); with XSOverlay 
 
 ## Voice
 
-Alerts are spoken through Windows speech (on Linux through speech-dispatcher's `spd-say`, which most desktop
+By default, alerts are spoken through Windows speech (on Linux through speech-dispatcher's `spd-say`, which most desktop
 distributions include, or `espeak-ng` / `espeak` without it; with none of them alerts are shown, not spoken; on macOS
 through the system's `say`). Settings › **Test voice** says which one spoke, or why none could. Alerts are spoken one
 after another; a line that has waited more than half a minute behind others is left out (a critical one never is),
@@ -359,7 +359,7 @@ the Dashboard's "High value" tag counts from the same setting. Alerts shown on s
 only (docking, codex entries, carrier jumps, a completed system scan, ship destroyed) have nothing to say and aren't
 listed.
 
-On Windows, Settings › **Speech engine** chooses between **Windows speech** (the default: the voices of Windows
+On Windows, Settings › **Speech engine** offers **Windows speech** (the default: the voices of Windows
 Settings › Time & language › Speech) and **SAPI** (Windows' classic speech engine: its desktop voices and the voices
 other programs install for it, such as IVONA or CereProc, which Windows speech doesn't list). **Voice** picks one of
 the engine's voices; **Default** follows the voice chosen in Windows. Switching the engine goes back to its default
@@ -367,6 +367,25 @@ voice, since the two engines have different voices. If the chosen voice is unins
 speaks instead and Settings says so. A voice you install while Elite Nexus runs shows up in the list when you open
 Settings or the list. With SAPI, a new speed or volume applies at once, even to a line being spoken, and a new voice
 from the next line; lines waiting to be spoken keep their turn.
+
+On Windows and Linux x64, select **Piper (Kristin)** under **Settings → Voice and alerts → Speech engine** and
+choose **Install Piper** to confirm the 94 MB download. **Cancel** keeps the current engine. Once installed, the
+English neural voice works offline. On Linux, playback uses PulseAudio or PipeWire's PulseAudio compatibility
+layer. **Test voice** plays a sample. Piper keeps the voice loaded and retries a failed synthesis once with a
+fresh process. If the download fails, choose **Install Piper** in Settings to try again. Each line is generated
+when requested, even if you have heard it before. No audio clips are saved or reused. **Uninstall Piper**
+removes the voice and runtime. If Piper was selected, the app switches to the platform's default speech engine.
+
+**Set course to a system** (Normal) says “Set course to Lave.” when you choose Lave in the galaxy map.
+For a plotted route it names the final destination. Automatic hop changes stay silent.
+
+For a hyperspace jump, **Next star can't be scooped** warns during hyperdrive charging if the target star is
+known and cannot supply fuel. **Neutron star, black hole or white dwarf next** names the hazard once, during
+charging or at jump start if only then identified. The two switches work independently and speech plays in order.
+**Arriving at a system** speaks at jump start. For example, “Arriving at Lave. This system has a scoopable star.
+This is the final jump.” A known route gives the number of jumps left. Without a route count the last sentence
+is omitted. Set **Speak from priority** to **Low** to hear this line. Arrival itself is visual. A **Fuel low**
+warning raised during the jump waits for arrival, unless the charge is cancelled or fuel is no longer low.
 
 Choose the minimum priority in Settings:
 * **Critical** — hull critical.
@@ -377,8 +396,37 @@ Choose the minimum priority in Settings:
 * **Normal** — biological signals and genera mapped (worth less), sample 1 logged (+ distance to move), a neutron star,
   black hole or white dwarf next, the surface compass's calls, rich asteroids, a community goal reward nearby,
   promotions.
-* **Low** — arrival announcements, discovery-scan body counts, back at a mining location, EDDN going quiet or coming
+* **Low** — jump-start announcements, discovery-scan body counts, back at a mining location, EDDN going quiet or coming
   back.
+
+### Voice commands
+
+On Windows and Linux x64, open **Settings → Voice commands → Install Vosk**. Confirm **Install and enable**
+to download Vosk English Small (56.1 MB on Windows, 48.4 MB on Linux) and start the microphone.
+Both Vosk and Piper show download progress, verify the files, then extract and install them.
+Recognition runs locally and works without Piper. Say **voice check** for a reply from your selected voice.
+
+**Listen for commands** keeps Vosk loaded, even while the app is in the background. Silence is normal.
+If the microphone stops delivering audio or the model stops responding, the app retries automatically.
+Use **Restart listening** to reopen the input and reload Vosk. Raise **Vosk confidence** if uncertain
+matches trigger commands. Single words also require an independent recognition match.
+**Uninstall Vosk** stops listening and removes the package. It keeps commands, replies and hotkeys.
+
+Choose **Edit commands** to search by name, phrase or key. Filter by **Enabled** to see active commands.
+Choose a command on the left to edit its name, hotkey, phrases and replies on the right. Changes save
+automatically. Use **Add phrase** for another way to trigger it, or **Add reply** to add a spoken response.
+One non-empty reply is picked at random. Remove all replies for silence. Commands can match within a
+sentence. Stable early recognition fires only once per speech event.
+
+The 55 Elite presets start disabled. Try **toggle gear**, **engage boost** or **engage jump drive**.
+**Restore missing presets** keeps existing edits. **Add command** creates a custom command.
+Click **Record…** or an existing hotkey, press a key or combination, then release to save.
+**Esc** cancels recording. **Clear** removes the shortcut. Match the hotkey to the game's binding.
+Keys are sent only when the game is in front. A spoken reply confirms recognition only.
+
+Linux installation needs **unzip**. Microphone capture uses **parec** and device selection uses **pactl**
+(usually in **pulseaudio-utils**) with PulseAudio or PipeWire's PulseAudio compatibility layer.
+Hotkeys require X11 and **libXtst**. On Wayland, commands can trigger spoken replies only.
 
 ## Data & privacy
 
@@ -483,7 +531,7 @@ yet. Reports are collected in GitHub discussion #17 (github.com/uruskan/EliteNex
   (`~/.local/share/applications/elite-nexus.desktop` and icons under `~/.local/share/icons`, no root needed); Wayland
   docks then show its icon too. From a terminal: `./EliteNexus --install-desktop` (`--uninstall-desktop` takes it
   out). Move the program and the row says the menu still starts the old copy, with **Point it here**.
-* **Voice** uses `spd-say` (speech-dispatcher), else `espeak-ng` or `espeak`. Under **Test voice**, Settings says
+* **System speech** uses `spd-say` (speech-dispatcher), else `espeak-ng` or `espeak`. Under **Test voice**, Settings says
   which one spoke, that none is installed, or what went wrong (speech-dispatcher also needs an output module, such as
   `speech-dispatcher-espeak-ng` on Fedora and Nobara). **API keys** aren't encrypted (Linux has no DPAPI); the settings
   file that holds them is readable only by your user account.

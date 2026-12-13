@@ -9,7 +9,7 @@
 
 /// The game's window class on Windows.
 #[cfg(windows)]
-const GAME_CLASS: &str = "FrontierDevelopmentsAppWinClass";
+pub(crate) const GAME_CLASS: &str = "FrontierDevelopmentsAppWinClass";
 
 /// Asks the desktop about windows, keeping what it found between calls.
 #[derive(Default)]
@@ -450,7 +450,7 @@ mod win {
 }
 
 #[cfg(target_os = "linux")]
-mod x11 {
+pub(crate) mod x11 {
     use std::ffi::{c_char, c_int, c_ulong, c_void, CStr};
     use std::sync::atomic::{AtomicBool, Ordering};
     use x11_dl::xlib;
@@ -500,8 +500,8 @@ mod x11 {
 
     /// A connection to the X server (libX11 loaded at run time).
     pub struct Conn {
-        lib: xlib::Xlib,
-        display: *mut xlib::Display,
+        pub(crate) lib: xlib::Xlib,
+        pub(crate) display: *mut xlib::Display,
         active: xlib::Atom,
         pid: xlib::Atom,
         clients: xlib::Atom,
@@ -563,6 +563,17 @@ mod x11 {
                     let is_them = is_us || self.is_game_window(win);
                     active_verdict(false, is_them, wayland, game_running, false, own_focused)
                 })
+            }
+        }
+
+        /// Hotkeys require the game's own X11 window. Overlay focus is intentionally broader.
+        #[cfg(voice_commands)]
+        pub(crate) fn game_has_focus(&self) -> bool {
+            // SAFETY: this connection belongs to the hotkey thread on a native X11 desktop.
+            unsafe {
+                let root = (self.lib.XDefaultRootWindow)(self.display);
+                self.property(root, self.active, xlib::XA_WINDOW)
+                    .is_some_and(|win| win != 0 && self.is_game_window(win))
             }
         }
 

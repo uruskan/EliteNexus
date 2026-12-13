@@ -50,7 +50,11 @@ impl AlertHistory {
     /// Keeps an alert. False for a repeat, the same title and detail as one of the last few within 20 seconds: it
     /// isn't kept, nor shown as a banner again.
     pub fn push(&mut self, a: &Alert) -> bool {
-        let repeat = self.items.iter().rev().take(4).any(|(b, at)| b.title == a.title && b.detail == a.detail && at.elapsed() < Duration::from_secs(20));
+        // Cancelling and charging the same jump again needs another warning, even within 20 seconds.
+        let charge = matches!(a.topic, nexus_model::Topic::NotScoopable | nexus_model::Topic::StarAhead);
+        let repeat = self.items.iter().rev().take(4).any(|(b, at)| {
+            (!charge || a.ts == b.ts) && b.title == a.title && b.detail == a.detail && at.elapsed() < Duration::from_secs(20)
+        });
         if repeat {
             return false;
         }
@@ -170,6 +174,16 @@ mod tests {
 
     fn alert(title: &str) -> Alert {
         Alert::new(Timestamp::now(), AlertKind::Navigation, Priority::High, title).detail("12.5 t remaining")
+    }
+
+    #[test]
+    fn a_new_charge_can_warn_about_the_same_star() {
+        let mut h = AlertHistory::default();
+        let mut a = alert("Next star is not scoopable").about(nexus_model::Topic::NotScoopable);
+        assert!(h.push(&a));
+        assert!(!h.push(&a));
+        a.ts = Timestamp(a.ts.0 + 1);
+        assert!(h.push(&a));
     }
 
     #[test]

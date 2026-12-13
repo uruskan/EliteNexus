@@ -10,7 +10,12 @@ use crate::settings::Settings;
 use crate::theme::{pal, role, space};
 use crate::tts::{EngineKind, VoiceInfo};
 use crate::widgets::{self, Figure, Group, Steps, Tone, footnote};
-use egui::Ui;
+use egui::{Ui, RichText};
+
+#[cfg(voice_commands)]
+mod recognition;
+#[cfg(voice_commands)]
+pub use recognition::{commands_preview, voice_commands};
 use egui_phosphor::regular as icon;
 use nexus_journal::paths::JournalFolderCheck;
 use std::path::PathBuf;
@@ -25,6 +30,10 @@ pub struct SettingsCtx<'a> {
     pub data_dir: &'a std::path::Path,
     pub changed: bool,
     pub test_voice: bool,
+    #[cfg(voice_commands)]
+    pub recognition: &'a crate::recognition::Recognition,
+    #[cfg(any(windows, target_os = "linux"))]
+    pub piper_action: Option<crate::tts::PiperAction>,
     pub restart_core: bool,
     /// What happened the last time Elite Nexus spoke (shown under Test voice).
     pub voice: crate::tts::VoiceStatus,
@@ -67,6 +76,18 @@ pub struct SettingsUi {
     reveal_display: bool,
     /// The `voice` screenshot run: Speak these scrolled into view with its first group open, on the first frame.
     reveal_voice: bool,
+    confirm_piper_install: bool,
+    #[cfg(voice_commands)]
+    command_window: recognition::CommandWindow,
+    #[cfg(voice_commands)]
+    recognition_install: bool,
+    #[cfg(voice_commands)]
+    recognition_remove: bool,
+    #[cfg(any(windows, target_os = "linux"))]
+    piper_data_present: bool,
+    #[cfg(any(windows, target_os = "linux"))]
+    piper_status: crate::tts::VoiceStatus,
+
 }
 
 impl SettingsUi {
@@ -106,10 +127,16 @@ fn columns(n: usize) -> Vec<Vec<Section>> {
 const CARD_MIN: f32 = 380.0;
 
 pub fn show(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
+    let show_piper_confirmation = cx.ui.confirm_piper_install;
     // Opened just now: the voices are listed again, so one installed meanwhile is offered.
     let pass = ui.ctx().cumulative_pass_nr();
     if cx.ui.shown_pass.is_none_or(|p| p + 1 < pass) {
         cx.refresh_voices = true;
+    }
+    #[cfg(any(windows, target_os = "linux"))]
+    if cx.refresh_voices || std::mem::discriminant(&cx.ui.piper_status) != std::mem::discriminant(&cx.voice) {
+        cx.ui.piper_status = cx.voice.clone();
+        cx.ui.piper_data_present = EngineKind::PIPER_SUPPORTED && crate::tts::piper_data_present();
     }
     cx.ui.shown_pass = Some(pass);
     // The page's scroll (`widgets::page_scroll`) already keeps clear of its bar: the cards end where the header bar does.
@@ -126,7 +153,11 @@ pub fn show(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
         for s in column {
             match s {
                 Section::Journal => journal(&mut col, cx),
-                Section::Voice => voice(&mut col, cx),
+                Section::Voice => {
+                    voice(&mut col, cx);
+                    #[cfg(voice_commands)]
+                    recognition::show(&mut col, cx);
+                }
                 Section::Display => {
                     let card = col.scope(|ui| display(ui, cx)).response.rect;
                     if std::mem::take(&mut cx.ui.reveal_display) {
@@ -144,6 +175,36 @@ pub fn show(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
         bottom = bottom.max(col.min_rect().bottom());
     }
     ui.advance_cursor_after_rect(egui::Rect::from_min_max(origin, egui::pos2(origin.x + avail, bottom)));
+    if show_piper_confirmation {
+        let dialog = egui::Modal::new(egui::Id::new("piper_install"))
+            .frame(egui::Frame::new().fill(pal::SIDEBAR).corner_radius(egui::CornerRadius::same(18)).inner_margin(egui::Margin::same(24)))
+            .show(ui.ctx(), |ui| {
+                ui.set_width(330.0);
+                ui.label(role::PANEL_TITLE.text("Install Piper?"));
+                ui.add_space(4.0);
+                ui.label(RichText::new("Installing Piper requires a download of about 94 MB. Do you want to proceed?").color(pal::DIM));
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    let cancel = widgets::button(ui, "Cancel").clicked();
+                    let install = widgets::primary_button(ui, "Install Piper").clicked();
+                    (install, cancel)
+                }).inner
+            });
+        let (install, cancel) = dialog.inner;
+        if install {
+            cx.settings.tts_engine = EngineKind::Piper;
+            cx.settings.tts_voice.clear();
+            cx.changed = true;
+            #[cfg(any(windows, target_os = "linux"))]
+            { cx.piper_action = Some(crate::tts::PiperAction::Install); }
+        }
+        if install || cancel || dialog.should_close() {
+            cx.ui.confirm_piper_install = false;
+        }
+    } else if cx.ui.confirm_piper_install {
+        // Open on the next frame, after the selecting click has closed the dropdown.
+        ui.ctx().request_repaint();
+    }
 }
 
 /// A note in a card's row: a callout in its tone.
@@ -177,18 +238,30 @@ fn voice(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
             });
         });
         changed |= speak_these(g, s, reveal);
-        if cfg!(windows) {
-            g.row("Speech engine", "SAPI also has the voices other programs install for it.", |ui| {
-                widgets::select(ui, "ttsengine", s.tts_engine.label(), 150.0, |ui| {
-                    for e in EngineKind::ALL {
-                        if ui.selectable_value(&mut s.tts_engine, e, e.label()).changed() {
-                            // The engines have different voices: start from the new one's default.
-                            s.tts_voice.clear();
-                            changed = true;
+        if cfg!(windows) || EngineKind::PIPER_SUPPORTED {
+            g.row("Speech engine", "Piper generates each line locally as needed.", |ui| {
+                #[cfg(any(windows, target_os = "linux"))]
+                if matches!(cx.voice, crate::tts::VoiceStatus::PiperInstalling(_)) {
+                    ui.label("Installing Piper…");
+                    return;
+                }
+                widgets::select(ui, "ttsengine", s.tts_engine.effective().label(), 150.0, |ui| {
+                    for e in EngineKind::ALL.into_iter().filter(|e| e.available()) {
+                        if ui.selectable_label(s.tts_engine.effective() == e, e.label()).clicked() {
+                            ui.close();
+                            if e == EngineKind::Piper && !crate::tts::piper_installed() {
+                                cx.ui.confirm_piper_install = true;
+                            } else if s.tts_engine != e {
+                                s.tts_engine = e;
+                                s.tts_voice.clear();
+                                changed = true;
+                            }
                         }
                     }
                 });
             });
+        }
+        if cfg!(windows) && s.tts_engine.effective() != EngineKind::Piper {
             // Under its label, the card's width: a SAPI voice's name is long ("Microsoft Zira Desktop - English
             // (United States)").
             g.stacked("Voice", "", |ui| {
@@ -232,7 +305,19 @@ fn voice(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
         });
         g.content(|ui| {
             ui.spacing_mut().item_spacing.y = space::S12;
-            if widgets::button(ui, &format!("{} Test voice", icon::SPEAKER_HIGH)).clicked() {
+            #[cfg(any(windows, target_os = "linux"))]
+            if let crate::tts::VoiceStatus::PiperInstalling(progress) = cx.voice {
+                package_progress(ui, progress);
+                return;
+            }
+            #[cfg(any(windows, target_os = "linux"))]
+            let needs_install = s.tts_engine == EngineKind::Piper && matches!(cx.voice,
+                crate::tts::VoiceStatus::PiperNeedsInstall | crate::tts::VoiceStatus::PiperInstallFailed(_));
+            #[cfg(not(any(windows, target_os = "linux")))]
+            let needs_install = false;
+            if needs_install {
+                if widgets::button(ui, "Install Piper").clicked() { cx.ui.confirm_piper_install = true; }
+            } else if widgets::button(ui, &format!("{} Test voice", icon::SPEAKER_HIGH)).clicked() {
                 test = true;
             }
             if let Some((tone, text)) = voice_line(&cx.voice) {
@@ -243,6 +328,34 @@ fn voice(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
                 say(ui, Tone::Warn, &text);
             }
         });
+        #[cfg(any(windows, target_os = "linux"))]
+        if cx.ui.piper_data_present {
+            g.content(|ui| {
+                let confirm_id = ui.id().with("confirm_remove_piper");
+                let confirming = ui.data(|data| data.get_temp::<bool>(confirm_id)).unwrap_or(false);
+                if confirming {
+                    ui.label("Remove the Piper voice and runtime?");
+                    ui.horizontal(|ui| {
+                        if widgets::button(ui, "Remove Piper").clicked() {
+                            if s.tts_engine == EngineKind::Piper {
+                                s.tts_engine = EngineKind::WinRt;
+                                s.tts_voice.clear();
+                                changed = true;
+                            }
+                            cx.piper_action = Some(crate::tts::PiperAction::Remove);
+                            ui.data_mut(|data| data.remove::<bool>(confirm_id));
+                        }
+                        if widgets::button(ui, "Cancel").clicked() {
+                            ui.data_mut(|data| data.remove::<bool>(confirm_id));
+                        }
+                    });
+                } else if !matches!(cx.voice, crate::tts::VoiceStatus::PiperInstalling(_))
+                    && widgets::button(ui, "Uninstall Piper").clicked()
+                {
+                    ui.data_mut(|data| data.insert_temp(confirm_id, true));
+                }
+            });
+        }
     });
     cx.changed |= changed;
     cx.test_voice |= test;
@@ -644,6 +757,20 @@ fn voice_line(status: &crate::tts::VoiceStatus) -> Option<(Tone, String)> {
     use crate::tts::VoiceStatus;
     match status {
         VoiceStatus::Untried => None,
+        #[cfg(any(windows, target_os = "linux"))]
+        VoiceStatus::PiperNeedsInstall => Some((Tone::Info, "Piper needs to be installed before it can speak.".into())),
+        #[cfg(any(windows, target_os = "linux"))]
+        VoiceStatus::PiperInstalling(_) => None,
+        #[cfg(any(windows, target_os = "linux"))]
+        VoiceStatus::PiperReady => Some((Tone::Info, "Piper is installed. The voice works offline.".into())),
+        #[cfg(any(windows, target_os = "linux"))]
+        VoiceStatus::PiperInstallFailed(why) => Some((Tone::Warn, format!("Piper could not be installed. {why}"))),
+        #[cfg(any(windows, target_os = "linux"))]
+        VoiceStatus::PiperRemoved => Some((Tone::Info, "Piper was removed.".into())),
+        #[cfg(any(windows, target_os = "linux"))]
+        VoiceStatus::PiperNothingToRemove => Some((Tone::Info, "There are no Piper files to remove.".into())),
+        #[cfg(any(windows, target_os = "linux"))]
+        VoiceStatus::PiperRemoveFailed(why) => Some((Tone::Warn, format!("Piper could not be removed. {why}"))),
         VoiceStatus::Spoke(engine) => Some((Tone::Info, format!("Speaking through {}. Nothing heard? Check the volume of the sound device it uses.", program_name(engine)))),
         VoiceStatus::Missing if cfg!(target_os = "macos") => Some((Tone::Warn, "Voice uses macOS's own say (/usr/bin/say), which isn't there.".into())),
         VoiceStatus::Missing => Some((
@@ -933,4 +1060,16 @@ fn app_menu(g: &mut widgets::Group) {
     if let Some(Some(msg)) = ctx.data(|d| d.get_temp::<Option<String>>(msg_id)) {
         note(g, Tone::Danger, &msg);
     }
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn package_progress(ui: &mut Ui, p: crate::tts::piper_install::Progress) {
+    let fraction = p.received as f32 / p.total.max(1) as f32;
+    if p.total > 0 {
+        ui.label(format!("{} · {:.1} / {:.1} MB · {:.0}%", p.stage, p.received as f64 / 1e6, p.total as f64 / 1e6, fraction * 100.0));
+    } else {
+        ui.label(p.stage);
+    }
+    widgets::bar(ui, fraction, pal::ACCENT, 6.0, None);
+    ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
 }
