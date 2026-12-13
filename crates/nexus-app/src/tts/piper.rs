@@ -1,4 +1,3 @@
-use super::audio_cache::{Cache, MAX_WAV_BYTES, valid_wav};
 use std::io::{Read, Write};
 use crossbeam_channel::{bounded, Sender, Receiver};
 use std::time::Duration;
@@ -13,7 +12,6 @@ unsafe extern "system" {
 
 pub(super) struct Piper {
     folder: PathBuf,
-    cache: Cache,
     worker: Option<Worker>,
     rate: f32,
     volume: f32,
@@ -27,10 +25,9 @@ impl Piper {
         lock.try_lock_shared().map_err(|e| e.to_string())?;
         let folder = super::piper_install::installed().ok_or("Piper is not installed")?;
         let folder = std::path::absolute(folder).map_err(|e| e.to_string())?;
-        let cache = Cache::new(root.join("piper-audio"), folder.join("alerts"));
-        // Begin loading at selection, while cached alerts remain ready to play.
-        let worker = Worker::start(&folder).ok();
-        Ok(Self { folder, cache, worker, rate: 1.0, volume: 1.0, _install_lock: lock })
+        // Load the model at selection and keep it warm. Each utterance is synthesized on demand.
+        let worker = Some(Worker::start(&folder)?);
+        Ok(Self { folder, worker, rate: 1.0, volume: 1.0, _install_lock: lock })
     }
 
     pub(super) fn set_rate(&mut self, rate: f32) {
@@ -47,17 +44,8 @@ impl Piper {
         if text.is_empty() || self.volume == 0.0 {
             return Ok(());
         }
-        let key = Cache::key(text, self.rate);
-        if let Some(wav) = self.cache.read(&key) {
-            return play(&wav, self.volume);
-        }
         let wav = self.synthesize(text)?;
-        // Start the current alert before spending time compressing it for future sessions.
-        let result = play(&wav, self.volume);
-        if let Err(err) = self.cache.store(&key, &wav) {
-            tracing::debug!("Piper audio wasn't cached: {err}");
-        }
-        result
+        play(&wav, self.volume)
     }
 
     fn synthesize(&mut self, text: &str) -> Result<Vec<u8>, String> {
@@ -81,6 +69,22 @@ impl Piper {
     }
 }
 
+const MAX_WAV_BYTES: usize = 4 * 1024 * 1024;
+
+fn valid_wav(wav: &[u8]) -> bool {
+    if !(46..=MAX_WAV_BYTES).contains(&wav.len()) || !wav.len().is_multiple_of(2) {
+        return false;
+    }
+    let rate = u32::from_le_bytes([wav[24], wav[25], wav[26], wav[27]]);
+    &wav[..4] == b"RIFF"
+        && wav[4..8] == (wav.len() as u32 - 8).to_le_bytes()
+        && &wav[8..24] == b"WAVEfmt \x10\0\0\0\x01\0\x01\0"
+        && (8000..=48000).contains(&rate)
+        && wav[28..32] == (rate * 2).to_le_bytes()
+        && &wav[32..40] == b"\x02\0\x10\0data"
+        && wav[40..44] == (wav.len() as u32 - 44).to_le_bytes()
+}
+
 struct Worker {
     process: Child,
     requests: Sender<String>,
@@ -97,7 +101,7 @@ impl Worker {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0800_4000); // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
+            command.creation_flags(0x0800_0020); // CREATE_NO_WINDOW | NORMAL_PRIORITY_CLASS
         }
         let mut process = command
             .current_dir(folder)
@@ -156,7 +160,7 @@ impl Drop for Worker {
 
 #[cfg(windows)]
 fn play(wav: &[u8], volume: f32) -> Result<(), String> {
-    // Copy the header as is and scale PCM samples, leaving the cache independent of volume.
+    // Keep the header intact and scale only the PCM samples.
     let mut audio: Vec<u16> = wav.as_chunks::<2>().0.iter().copied().map(u16::from_le_bytes).collect();
     if volume < 1.0 {
         for sample in &mut audio[22..] {
@@ -190,9 +194,15 @@ mod tests {
         })?;
         assert!(last.0 > 0 && last.0 == last.1);
         let mut piper = Piper::open().map_err(anyhow::Error::msg)?;
-        assert!(valid_wav(&piper.synthesize("Voice check.").map_err(anyhow::Error::msg)?));
+        let pid = piper.worker.as_ref().expect("loaded").process.id();
+        for _ in 0..3 {
+            assert!(valid_wav(&piper.synthesize("Voice check.").map_err(anyhow::Error::msg)?));
+            assert_eq!(piper.worker.as_ref().expect("loaded").process.id(), pid);
+        }
+        assert!(!root.join("piper-audio").exists());
         piper.worker.as_mut().expect("loaded").process.kill()?;
-        assert!(valid_wav(&piper.synthesize("Back online.").map_err(anyhow::Error::msg)?));
+        assert!(valid_wav(&piper.synthesize("Voice check.").map_err(anyhow::Error::msg)?));
+        assert_ne!(piper.worker.as_ref().expect("restarted").process.id(), pid);
         assert!(piper_install::remove().is_err());
         drop(piper);
         assert!(piper_install::remove()?);

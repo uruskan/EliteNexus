@@ -31,7 +31,7 @@ pub(super) fn play(wav: &[u8], volume: f32) -> Result<(), String> {
     const PA_SAMPLE_S16LE: c_int = 3;
     const PA_STREAM_PLAYBACK: c_int = 1;
 
-    // Both the cache and the worker validate this fixed PCM WAV layout before calling play.
+    // The worker pipe validates this fixed PCM WAV layout before calling play.
     let spec = SampleSpec {
         format: PA_SAMPLE_S16LE,
         rate: u32::from_le_bytes([wav[24], wav[25], wav[26], wav[27]]),

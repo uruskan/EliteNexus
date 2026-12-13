@@ -8,7 +8,7 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ### Added
 
-- **Piper (Kristin)** is an optional offline English voice for Windows and Linux x64. Install it from Voice and alerts in Settings.
+- **Piper (Kristin)** is an optional offline English voice for Windows and Linux x64. Install it from Voice and alerts in Settings. The model stays loaded and generates each line on demand without storing audio.
 - **Voice commands on Windows and Linux x64** use the optional offline Vosk English Small model. Search the 55 presets, filter enabled commands and edit phrases, replies and hotkeys side by side. Added shorter commands and acknowledgements. Listening retries automatically after microphone or model failures. Game hotkeys work on Windows and X11.
 - **Voice packages** show download and installation progress for Piper and Vosk. Removing Vosk keeps your commands. Piper restarts an unresponsive voice process and retries the phrase once.
 

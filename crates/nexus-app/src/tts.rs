@@ -18,8 +18,6 @@ mod piper;
 pub(crate) mod piper_install;
 #[cfg(target_os = "linux")]
 mod piper_linux;
-#[cfg(any(windows, target_os = "linux"))]
-mod audio_cache;
 
 /// A line waiting longer than this to be spoken is dropped when its turn comes, unless it is urgent: the commander has
 /// moved on (the last system's bodies heard after arriving in the next).

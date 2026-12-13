@@ -372,11 +372,9 @@ On Windows and Linux x64, select **Piper (Kristin)** under **Settings → Voice 
 choose **Install Piper** to confirm the 94 MB download. **Cancel** keeps the current engine. Once installed, the
 English neural voice works offline. On Linux, playback uses PulseAudio or PipeWire's PulseAudio compatibility
 layer. **Test voice** plays a sample. Piper keeps the voice loaded and retries a failed synthesis once with a
-fresh process. If the download fails, choose **Install Piper** in Settings to try again. Elite Nexus saves
-generated phrases and rates as compressed audio in `nexus-data/piper-audio` and reuses them across restarts. The
-cache holds up to 1 GB and evicts the least recently used clips. **Uninstall Piper and clear its cache** removes
-both the voice and cached audio. If Piper was selected, the app switches to the platform's default speech
-engine.
+fresh process. If the download fails, choose **Install Piper** in Settings to try again. Each line is generated
+when requested, even if you have heard it before. No audio clips are saved or reused. **Uninstall Piper**
+removes the voice and runtime. If Piper was selected, the app switches to the platform's default speech engine.
 
 Choose the minimum priority in Settings:
 * **Critical** — hull critical.

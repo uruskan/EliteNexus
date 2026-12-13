@@ -9,6 +9,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <vector>
 #ifdef _WIN32
   #define NOMINMAX
   #include <windows.h>
@@ -17,7 +18,6 @@
   #include <io.h>
 #else
   #include <dlfcn.h>
-  #include <sys/resource.h>
 #endif
 
 int main() {
@@ -29,7 +29,6 @@ int main() {
         LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
     const auto symbol = [dll](const char* name) { return GetProcAddress(dll, name); };
 #else
-    setpriority(PRIO_PROCESS, 0, 5);
     // Load ONNX Runtime first by path so its SONAME resolves when loading sherpa-onnx.
     if (!dlopen("./libonnxruntime.so", RTLD_NOW | RTLD_LOCAL)) return 1;
     const auto dll = dlopen("./libsherpa-onnx-c-api.so", RTLD_NOW | RTLD_LOCAL);
@@ -84,10 +83,12 @@ int main() {
             write(uint16_t{16});
             std::cout.write("data", 4);
             write(size);
+            std::vector<int16_t> pcm(audio->n);
             for (int i = 0; i < audio->n; ++i) {
                 const auto sample = audio->samples[i] * volume;
-                write(static_cast<int16_t>(std::isfinite(sample) ? std::clamp(sample, -1.0f, 1.0f) * 32767 : 0));
+                pcm[i] = static_cast<int16_t>(std::isfinite(sample) ? std::clamp(sample, -1.0f, 1.0f) * 32767 : 0);
             }
+            std::cout.write(reinterpret_cast<const char*>(pcm.data()), size);
         }
         std::cout.flush();
         if (!std::cout) return 1;

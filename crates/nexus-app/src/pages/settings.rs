@@ -239,7 +239,7 @@ fn voice(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
         });
         changed |= speak_these(g, s, reveal);
         if cfg!(windows) || EngineKind::PIPER_SUPPORTED {
-            g.row("Speech engine", "Piper is an optional offline English voice.", |ui| {
+            g.row("Speech engine", "Piper generates each line locally as needed.", |ui| {
                 #[cfg(any(windows, target_os = "linux"))]
                 if matches!(cx.voice, crate::tts::VoiceStatus::PiperInstalling(_)) {
                     ui.label("Installing Piper…");
@@ -334,9 +334,9 @@ fn voice(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
                 let confirm_id = ui.id().with("confirm_remove_piper");
                 let confirming = ui.data(|data| data.get_temp::<bool>(confirm_id)).unwrap_or(false);
                 if confirming {
-                    ui.label("Remove the Piper voice and all its cached audio?");
+                    ui.label("Remove the Piper voice and runtime?");
                     ui.horizontal(|ui| {
-                        if widgets::button(ui, "Remove Piper and cache").clicked() {
+                        if widgets::button(ui, "Remove Piper").clicked() {
                             if s.tts_engine == EngineKind::Piper {
                                 s.tts_engine = EngineKind::WinRt;
                                 s.tts_voice.clear();
@@ -350,7 +350,7 @@ fn voice(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
                         }
                     });
                 } else if !matches!(cx.voice, crate::tts::VoiceStatus::PiperInstalling(_))
-                    && widgets::button(ui, "Uninstall Piper and clear its cache").clicked()
+                    && widgets::button(ui, "Uninstall Piper").clicked()
                 {
                     ui.data_mut(|data| data.insert_temp(confirm_id, true));
                 }
@@ -766,7 +766,7 @@ fn voice_line(status: &crate::tts::VoiceStatus) -> Option<(Tone, String)> {
         #[cfg(any(windows, target_os = "linux"))]
         VoiceStatus::PiperInstallFailed(why) => Some((Tone::Warn, format!("Piper could not be installed. {why}"))),
         #[cfg(any(windows, target_os = "linux"))]
-        VoiceStatus::PiperRemoved => Some((Tone::Info, "Piper and its cached audio were removed.".into())),
+        VoiceStatus::PiperRemoved => Some((Tone::Info, "Piper was removed.".into())),
         #[cfg(any(windows, target_os = "linux"))]
         VoiceStatus::PiperNothingToRemove => Some((Tone::Info, "There are no Piper files to remove.".into())),
         #[cfg(any(windows, target_os = "linux"))]

@@ -26,7 +26,7 @@ const LIBRARIES: &[&str] = &[
 const LIBRARIES: &[&str] = &["libsherpa-onnx-c-api.so", "libonnxruntime.so"];
 
 pub(super) fn installed() -> Option<PathBuf> {
-    // Keep existing portable Piper packages and their seeded audio working.
+    // Existing portable packages can supply the model and runtime.
     portable_folder().filter(|path| complete(path)).or_else(|| {
         let local = crate::settings::data_dir().join(INSTALL_DIR);
         complete(&local).then_some(local)
@@ -65,6 +65,7 @@ fn removable_folders(root: &Path) -> impl Iterator<Item = PathBuf> {
         Some(root.join(INSTALL_DIR)),
         Some(root.join(STAGING_DIR)),
         portable_folder().filter(|path| complete(path)),
+        // Uninstall also cleans up audio left by older builds.
         Some(root.join("piper-audio")),
     ]
     .into_iter()
