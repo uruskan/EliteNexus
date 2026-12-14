@@ -341,7 +341,12 @@ impl Location {
         if !st.is_in_game() {
             return;
         }
-        self.docked = st.has(flags::DOCKED);
+        // On foot inside a station, hangar or concourse (or aboard a carrier/ship interior: on foot without
+        // ON_FOOT_ON_PLANET or HAS_LAT_LONG), Status.json clears the ship's DOCKED flag while the commander is still
+        // at the station (`context::from_status` treats the same flags as Docked).
+        let on_foot_station = st.has2(flags2::ON_FOOT_IN_STATION | flags2::ON_FOOT_IN_HANGAR | flags2::ON_FOOT_SOCIAL_SPACE)
+            || (st.on_foot() && !st.has2(flags2::ON_FOOT_ON_PLANET) && !st.has(flags::HAS_LAT_LONG));
+        self.docked = st.has(flags::DOCKED) || on_foot_station;
         self.landed = st.has(flags::LANDED);
         self.supercruise = st.has(flags::SUPERCRUISE);
         self.in_srv = st.has(flags::IN_SRV);
@@ -476,5 +481,39 @@ mod tests {
         assert_eq!(denied_reason("RestrictedAccess"), "access is restricted (a carrier's owner decides who may dock)");
         assert_eq!(denied_reason(""), "no reason given");
         assert_eq!(denied_reason("SomethingNew"), "SomethingNew", "one the game adds later is passed on");
+    }
+
+    #[test]
+    fn on_foot_in_station_stays_docked() {
+        let mut loc = Location::default();
+        loc.on_docked(&ev::Docked {
+            station_name: "Jameson Memorial".into(),
+            star_system: "Shinrarta Dezhra".into(),
+            system_address: 1,
+            market_id: 128666762,
+            ..Default::default()
+        });
+        assert!(loc.docked);
+        assert_eq!(loc.situation(), "Docked at Jameson Memorial");
+
+        // Disembarking clears the ship's DOCKED bit and sets ON_FOOT + ON_FOOT_IN_HANGAR / ON_FOOT_IN_STATION.
+        let concourse = Status { flags: 0, flags2: flags2::ON_FOOT | flags2::ON_FOOT_IN_STATION | flags2::ON_FOOT_SOCIAL_SPACE, ..Default::default() };
+        loc.on_status(&concourse);
+        assert!(loc.docked && loc.on_foot);
+        assert_eq!(loc.situation(), "Docked at Jameson Memorial");
+
+        let hangar = Status { flags: flags::HAS_LAT_LONG, flags2: flags2::ON_FOOT | flags2::ON_FOOT_IN_HANGAR, ..Default::default() };
+        loc.on_status(&hangar);
+        assert!(loc.docked, "hangar at a planetary port still counts as docked");
+
+        // On foot on a planet surface is not docked.
+        let planet = Status { flags: flags::HAS_LAT_LONG, flags2: flags2::ON_FOOT | flags2::ON_FOOT_ON_PLANET, ..Default::default() };
+        loc.on_status(&planet);
+        assert!(!loc.docked && loc.on_foot);
+
+        // Flying in space after undocking clears docked.
+        let space = Status { flags: flags::IN_MAIN_SHIP, flags2: 0, ..Default::default() };
+        loc.on_status(&space);
+        assert!(!loc.docked && !loc.on_foot);
     }
 }

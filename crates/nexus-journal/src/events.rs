@@ -2353,6 +2353,32 @@ pub struct FactionEffect {
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
+pub struct MaterialReward {
+    #[serde(rename = "Name")]
+    pub name: String,
+    #[serde(rename = "Name_Localised")]
+    pub name_localised: Option<String>,
+    #[serde(rename = "Category")]
+    pub category: String,
+    #[serde(rename = "Category_Localised")]
+    pub category_localised: Option<String>,
+    #[serde(rename = "Count")]
+    pub count: i64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct CommodityReward {
+    #[serde(rename = "Name")]
+    pub name: String,
+    #[serde(rename = "Name_Localised")]
+    pub name_localised: Option<String>,
+    #[serde(rename = "Count")]
+    pub count: i64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct MissionCompleted {
     #[serde(rename = "Faction")]
     pub faction: String,
@@ -2374,6 +2400,10 @@ pub struct MissionCompleted {
     pub commodity: Option<String>,
     #[serde(rename = "Count")]
     pub count: Option<i64>,
+    #[serde(rename = "MaterialsReward")]
+    pub materials_reward: Vec<MaterialReward>,
+    #[serde(rename = "CommodityReward")]
+    pub commodity_reward: Vec<CommodityReward>,
     #[serde(rename = "FactionEffects")]
     pub faction_effects: Vec<FactionEffect>,
 }

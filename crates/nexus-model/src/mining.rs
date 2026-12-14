@@ -259,6 +259,14 @@ impl Mining {
             body: body.map(str::to_string),
             ..Default::default()
         });
+        if s.system.is_empty() && !system.is_empty() {
+            s.system = system.to_string();
+        }
+        if s.body.is_none()
+            && let Some(b) = body
+        {
+            s.body = Some(b.to_string());
+        }
         s.last_activity = ts;
         s
     }
@@ -426,13 +434,21 @@ impl Mining {
         self.session_mut(ts, system, body).cracked += 1;
     }
 
-    pub fn on_drone(&mut self, d: &ev::LaunchDrone, ts: Timestamp) {
+    pub fn on_drone(&mut self, d: &ev::LaunchDrone, ts: Timestamp, system: &str, body: Option<&str>) {
         if let Some(s) = self.session.as_mut() {
+            if s.system.is_empty() && !system.is_empty() {
+                s.system = system.to_string();
+            }
+            if s.body.is_none()
+                && let Some(b) = body
+            {
+                s.body = Some(b.to_string());
+            }
             *s.limpets.entry(d.kind.clone()).or_default() += 1;
             s.last_activity = ts;
         } else if d.kind == "Prospector" || d.kind == "Collection" {
-            // first limpet of a session: start tracking right away
-            let s = self.session.get_or_insert_with(|| MiningSession { start: ts, last_activity: ts, ..Default::default() });
+            // first limpet of a session: start tracking right away, recording where it started
+            let s = self.session_mut(ts, system, body);
             *s.limpets.entry(d.kind.clone()).or_default() += 1;
         }
     }
@@ -518,5 +534,25 @@ mod tests {
         assert_eq!(targeted_location("$SAA_Unknown_Signal:#type=$SAA_SignalType_Geological;:#index=9;", true), None);
         assert_eq!(targeted_location("$SAA_Unknown_Signal:#index=;", true), None);
         assert_eq!(targeted_location("TCG BARBAROS KFK-L3V", true), None);
+    }
+
+    #[test]
+    fn ring_session_started_by_limpet_records_system_and_ring() {
+        let mut m = Mining::default();
+        let drone = ev::LaunchDrone { kind: "Prospector".into() };
+        m.on_drone(&drone, Timestamp(100), "Omicron Capricorni B", Some("Omicron Capricorni B B 1 A Ring"));
+        let refined = ev::MiningRefined { kind: "$platinum_name;".into(), kind_localised: Some("Platinum".into()) };
+        m.on_refined(&refined, Timestamp(200), "Omicron Capricorni B", Some("Omicron Capricorni B B 1 A Ring"));
+        let s = m.session.as_ref().expect("live session");
+        assert_eq!(s.system, "Omicron Capricorni B");
+        assert_eq!(s.body.as_deref(), Some("Omicron Capricorni B B 1 A Ring"));
+
+        // Even if a limpet fired before the place was known, a later prospect/refine fills it in.
+        let mut late = Mining::default();
+        late.on_drone(&drone, Timestamp(100), "", None);
+        late.on_refined(&refined, Timestamp(200), "Borann", Some("Borann A 2 B Ring"));
+        let s = late.session.as_ref().expect("live session");
+        assert_eq!(s.system, "Borann");
+        assert_eq!(s.body.as_deref(), Some("Borann A 2 B Ring"));
     }
 }

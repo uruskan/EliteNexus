@@ -2223,3 +2223,76 @@ fn carrier_hold_correction_ignores_the_computer_clock() {
         assert_eq!(later.hold_count("steel", Some(&fix)), 350, "clock {what}");
     }
 }
+
+/// M0008 + M0011: a ring mining session started by a limpet records its system and ring, and ends on Shutdown /
+/// MainMenu / next LoadGame so offline hours are never merged into the next run in the same ring.
+#[test]
+fn ring_mining_session_records_place_and_ends_on_logout() {
+    let mut m = Model::default();
+    feed(&mut m, LOGIN);
+    feed(
+        &mut m,
+        &[
+            r#"{ "timestamp":"2026-10-01T10:09:00Z", "event":"FSDJump", "StarSystem":"Sol", "SystemAddress":10477373803, "StarPos":[0.0,0.0,0.0], "JumpDist":10.0, "FuelUsed":1.0, "FuelLevel":63.0 }"#,
+            r#"{ "timestamp":"2026-10-01T10:10:00Z", "event":"SupercruiseExit", "StarSystem":"Sol", "SystemAddress":10477373803, "Body":"Sol 6 A Ring", "BodyID":12, "BodyType":"PlanetaryRing" }"#,
+            r#"{ "timestamp":"2026-10-01T10:11:00Z", "event":"LaunchDrone", "Type":"Prospector" }"#,
+            r#"{ "timestamp":"2026-10-01T10:12:00Z", "event":"ProspectedAsteroid", "Materials":[ { "Name":"Platinum", "Proportion":45.0 } ], "Content":"$AsteroidMaterialContent_High;", "Remaining":100.0 }"#,
+            r#"{ "timestamp":"2026-10-01T10:20:00Z", "event":"MiningRefined", "Type":"$platinum_name;", "Type_Localised":"Platinum" }"#,
+            r#"{ "timestamp":"2026-10-01T10:25:00Z", "event":"Music", "MusicTrack":"MainMenu" }"#,
+            r#"{ "timestamp":"2026-10-01T10:25:10Z", "event":"Shutdown" }"#,
+        ],
+    );
+    let gs = m.active().unwrap();
+    assert!(gs.mining.session.is_none(), "logout ended the live mining session");
+    assert_eq!(gs.mining.history.len(), 1);
+    assert_eq!(gs.mining.history[0].system, "Sol");
+    assert_eq!(gs.mining.history[0].body.as_deref(), Some("Sol 6 A Ring"));
+    assert_eq!(gs.mining.history[0].duration_secs(), 9 * 60);
+
+    // Logging back in the next day in the same ring starts a separate session without counting the 24 h gap.
+    feed(
+        &mut m,
+        &[
+            r#"{ "timestamp":"2026-10-02T10:20:00Z", "event":"Fileheader", "part":1, "language":"English/UK", "Odyssey":true, "gameversion":"4.4.1.1", "build":"r332841/r0 " }"#,
+            r#"{ "timestamp":"2026-10-02T10:20:05Z", "event":"LoadGame", "FID":"F1", "Commander":"Test", "Horizons":true, "Odyssey":true, "Ship":"explorer_nx", "ShipID":22, "GameMode":"Solo", "Credits":1000000, "Loan":0 }"#,
+            r#"{ "timestamp":"2026-10-02T10:20:06Z", "event":"Location", "Docked":false, "StarSystem":"Sol", "SystemAddress":10477373803, "StarPos":[0.0,0.0,0.0], "Body":"Sol 6 A Ring", "BodyID":12, "BodyType":"PlanetaryRing" }"#,
+            r#"{ "timestamp":"2026-10-02T10:21:00Z", "event":"MiningRefined", "Type":"$platinum_name;", "Type_Localised":"Platinum" }"#,
+            r#"{ "timestamp":"2026-10-02T10:31:00Z", "event":"MiningRefined", "Type":"$platinum_name;", "Type_Localised":"Platinum" }"#,
+        ],
+    );
+    let gs = m.active().unwrap();
+    let live = gs.mining.session.as_ref().expect("second session is live");
+    assert_eq!(gs.mining.history.len(), 1);
+    assert_eq!(live.system, "Sol");
+    assert_eq!(live.body.as_deref(), Some("Sol 6 A Ring"));
+    assert_eq!(live.duration_secs(), 10 * 60);
+    assert_eq!(live.total_refined(), 2);
+}
+
+/// M0009: engineering material rewards and commodity rewards in MissionCompleted update inventory immediately, while
+/// Odyssey micro-resource rewards are not misfiled as ship engineering materials.
+#[test]
+fn mission_completed_material_and_commodity_rewards_update_inventory() {
+    let mut m = Model::default();
+    feed(&mut m, LOGIN);
+    feed(
+        &mut m,
+        &[
+            r#"{ "timestamp":"2026-10-01T10:05:00Z", "event":"Materials", "Raw":[ { "Name":"iron", "Count":10 } ], "Manufactured":[ { "Name":"biotechconductors", "Name_Localised":"Biotech Conductors", "Count":4 } ], "Encoded":[ ] }"#,
+            r#"{ "timestamp":"2026-10-01T10:15:00Z", "event":"MissionCompleted", "Faction":"Sol Workers", "Name":"Mission_Courier_name", "MissionID":42, "Reward":250000,
+                "MaterialsReward":[
+                    { "Name":"biotechconductors", "Name_Localised":"Biotech Conductors", "Category":"$MICRORESOURCE_CATEGORY_Manufactured;", "Category_Localised":"Manufactured", "Count":5 },
+                    { "Name":"$exquisitefocuscrystals_name;", "Name_Localised":"Exquisite Focus Crystals", "Category":"Manufactured", "Count":3 },
+                    { "Name":"suitschematic", "Name_Localised":"Suit Schematic", "Category":"$MICRORESOURCE_CATEGORY_Item;", "Category_Localised":"Items", "Count":2 }
+                ],
+                "CommodityReward":[
+                    { "Name":"$modularterminals_name;", "Name_Localised":"Modular Terminals", "Count":4 }
+                ] }"#,
+        ],
+    );
+    let gs = m.active().unwrap();
+    assert_eq!(gs.inventory.materials.count("biotechconductors"), 9);
+    assert_eq!(gs.inventory.materials.count("exquisitefocuscrystals"), 3);
+    assert_eq!(gs.inventory.materials.count("suitschematic"), 0, "Odyssey micro-resources stay out of ship materials");
+    assert_eq!(gs.inventory.cargo.count("modularterminals"), 4);
+}

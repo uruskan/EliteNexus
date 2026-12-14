@@ -47,6 +47,18 @@ community descriptions of its journal; not yet checked against a journal from a 
   `settings.json`, changing systems or logbook rows reuses fixed scroll IDs instead of leaking persisted scroll states,
   and Logbook (Activity, Travel, Docking, Ledger), Exploration (History, Unsold data), Missions history and the page
   header cache their work instead of rebuilding or relocking on every scroll frame.
+- **Docked on foot.** Walking around a station concourse, hangar or carrier interior no longer drops the docked status
+  when `Status.json` clears the ship's docked flag, so the Docked overlay, Vista Genomics / Universal Cartographics
+  reminders and station context stay accurate while on foot.
+- **Mining sessions.** Ring mining sessions started by launching a prospector or collector limpet now record their
+  system and ring instead of "Place not recorded". Active mining sessions also end on log-out, returning to the main
+  menu, ship destruction or starting a new game session, so offline hours between runs in the same ring are no longer
+  counted in the duration or tonnes per hour.
+- **Mission material and commodity rewards.** Ship engineering materials (`Raw`, `Manufactured`, `Encoded`) and
+  commodities earned from completing a mission now update your inventory immediately instead of waiting for the next
+  login.
+- **Massacre mission stacks.** Completing the oldest mission in a massacre stack no longer redirects the stack's hunting
+  system to the hand-in system while other missions in the stack still have kills to go.
 
 A code audit of everything since 0.8.2, before the test in the game. Found by reading and by test runs; not yet
 tried in the game.

@@ -315,6 +315,7 @@ impl GameState {
                 // Shutdown while crewing would otherwise hold uploads back until the next LoadGame.
                 if h.part <= 1 {
                     self.history.logout();
+                    self.mining.end_session();
                     self.location.multicrew = false;
                     self.location.crewing = false;
                 }
@@ -331,6 +332,7 @@ impl GameState {
                 self.exploration.set_odyssey(l.odyssey.unwrap_or(false));
                 self.fleet.on_load_game(l);
                 self.session = Session::start(ts, l.credits);
+                self.mining.end_session();
                 self.history.credit_sample(ts, l.credits);
                 self.history.login(ts);
                 self.community_goals.on_login_at(ts);
@@ -357,12 +359,14 @@ impl GameState {
                 self.session.end = Some(ts);
                 self.game_closed = true;
                 self.history.logout();
+                self.mining.end_session();
                 self.feed(ts, "Shutdown", "Game closed".into());
             }
             Event::Music(m) => {
                 self.at_main_menu = m.music_track == "MainMenu";
                 if self.at_main_menu {
                     self.history.logout();
+                    self.mining.end_session();
                 }
             }
             Event::Rank(r) => self.cmdr.ranks.apply(r),
@@ -737,6 +741,8 @@ impl GameState {
                 self.exobio.on_death();
                 if self.location.ride_words().is_none() {
                     self.community_goals.on_death();
+                    self.mining.end_session();
+                    self.mining.leave_body();
                 }
                 // Killed aboard a taxi or another commander's ship, their own ship and its hold are where they left them,
                 // and it wasn't their ship that was destroyed.
@@ -1067,7 +1073,10 @@ impl GameState {
                 let (sys, body) = (self.location.system.clone(), self.location.body.clone());
                 self.mining.on_cracked(ts, &sys, body.as_deref());
             }
-            Event::LaunchDrone(d) => self.mining.on_drone(d, ts),
+            Event::LaunchDrone(d) => {
+                let (sys, body) = (self.location.system.clone(), self.location.body.clone());
+                self.mining.on_drone(d, ts, &sys, body.as_deref());
+            }
 
             // ---------------------------------------------------------------- materials & engineering
             Event::Materials(m) => self.inventory.materials.snapshot(m, ts),
@@ -1181,6 +1190,25 @@ impl GameState {
                     });
                 }
                 let reward = self.missions.on_completed(c, ts).unwrap_or(0);
+                for r in &c.materials_reward {
+                    if r.count <= 0 {
+                        continue;
+                    }
+                    let sym = nexus_journal::companion::commodity_symbol(&r.name);
+                    if sym.is_empty() {
+                        continue;
+                    }
+                    let cat = MaterialCategory::from_journal(&r.category)
+                        .or_else(|| r.category.is_empty().then(|| self.inventory.materials.category_of(&sym)).flatten());
+                    if let Some(cat) = cat {
+                        self.inventory.materials.adjust(&sym, Some(cat), r.count, r.name_localised.as_deref());
+                    }
+                }
+                for r in &c.commodity_reward {
+                    if r.count > 0 {
+                        self.inventory.cargo.adjust(&r.name, r.name_localised.as_deref(), r.count, None);
+                    }
+                }
                 self.session.missions_completed += 1;
                 let title = c.localised_name.clone().unwrap_or_else(|| c.name.clone());
                 self.money(ts, LedgerCategory::Missions, reward, title.clone());
@@ -1600,10 +1628,14 @@ impl GameState {
                         species_symbol: o.species.clone(),
                         samples: 0,
                         analysed: false,
+                        was_logged: o.was_logged,
                     });
                     body.organics.last_mut().expect("just pushed")
                 }
             };
+            if let Some(w) = o.was_logged {
+                entry.was_logged = Some(w);
+            }
             entry.samples = match o.scan_type.as_str() {
                 "Log" => 1,
                 "Sample" => 2,
@@ -2003,6 +2035,7 @@ impl Model {
             && prev.session.active()
         {
             prev.session.end = Some(prev.last_played());
+            prev.mining.end_session();
         }
         self.active = Some(key);
     }
@@ -2038,6 +2071,7 @@ impl Model {
                     && h.part <= 1
                 {
                     gs.history.logout();
+                    gs.mining.end_session();
                 }
                 return;
             }

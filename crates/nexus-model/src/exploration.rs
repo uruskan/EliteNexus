@@ -41,6 +41,8 @@ pub struct OrganicSpecies {
     /// 0 = only seen/predicted, 1..3 = samples taken.
     pub samples: u8,
     pub analysed: bool,
+    /// Latest `ScanOrganic.WasLogged` seen for this species on this body (None before sampling or in older journals).
+    pub was_logged: Option<bool>,
 }
 
 impl OrganicSpecies {

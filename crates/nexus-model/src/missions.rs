@@ -26,6 +26,9 @@ pub struct Mission {
     pub source_system: String,
     pub source_station: Option<String>,
     pub destination_system: Option<String>,
+    /// Original target system from `MissionAccepted` (or `MissionRedirected.OldDestinationSystem`), kept after a
+    /// redirect overwrites `destination_system` with the hand-in station's system.
+    pub target_system: Option<String>,
     pub destination_station: Option<String>,
     pub destination_settlement: Option<String>,
     pub target_faction: Option<String>,
@@ -147,6 +150,7 @@ impl Missions {
                 source_system: system.to_string(),
                 source_station: station.map(str::to_string),
                 destination_system: a.destination_system.clone(),
+                target_system: a.destination_system.clone(),
                 destination_station: a.destination_station.clone(),
                 destination_settlement: a.destination_settlement.clone(),
                 target_faction: a.target_faction.clone(),
@@ -197,6 +201,9 @@ impl Missions {
 
     pub fn on_redirected(&mut self, r: &ev::MissionRedirected) -> Option<&Mission> {
         let m = self.active.get_mut(&r.mission_id)?;
+        if m.target_system.is_none() {
+            m.target_system = r.old_destination_system.clone().or_else(|| m.destination_system.clone());
+        }
         m.redirected = true;
         if r.new_destination_system.is_some() {
             m.destination_system = r.new_destination_system.clone();
@@ -246,14 +253,23 @@ impl Missions {
     }
 
     pub fn massacre_stacks(&self) -> Vec<MassacreStack> {
-        let mut by_target: BTreeMap<String, MassacreStack> = BTreeMap::new();
+        let mut by_target: BTreeMap<String, (MassacreStack, bool)> = BTreeMap::new();
         for m in self.active.values().filter(|m| m.is_massacre()) {
             let target = m.target_faction.clone().unwrap_or_else(|| "Unknown".into());
-            let stack = by_target.entry(target.clone()).or_insert_with(|| MassacreStack {
-                target_faction: target,
-                target_system: m.destination_system.clone(),
-                ..Default::default()
+            let (stack, from_open) = by_target.entry(target.clone()).or_insert_with(|| {
+                (MassacreStack { target_faction: target, ..Default::default() }, false)
             });
+            // Prefer an un-redirected mission's hunting system; otherwise keep the original target system remembered
+            // before MissionRedirected overwrote destination_system with the hand-in station's system.
+            let hunting = m.target_system.as_ref().or(m.destination_system.as_ref());
+            if !m.redirected && let Some(sys) = hunting {
+                if !*from_open {
+                    stack.target_system = Some(sys.clone());
+                    *from_open = true;
+                }
+            } else if stack.target_system.is_none() && let Some(sys) = m.target_system.as_ref().or(m.destination_system.as_ref()) {
+                stack.target_system = Some(sys.clone());
+            }
             stack.missions += 1;
             stack.total_reward += m.reward.unwrap_or(0);
             let giver = match stack.givers.iter_mut().position(|g| g.faction == m.faction) {
@@ -270,7 +286,7 @@ impl Missions {
         }
         let mut out: Vec<MassacreStack> = by_target
             .into_values()
-            .map(|mut s| {
+            .map(|(mut s, _)| {
                 s.givers.sort_by_key(|g| std::cmp::Reverse(g.kills_needed));
                 s.kills_total = s.givers.iter().map(|g| g.kills_needed).max().unwrap_or(0);
                 s.kills_remaining = s.givers.iter().map(|g| g.kills_needed - g.kills_done).max().unwrap_or(0);
@@ -358,5 +374,41 @@ mod tests {
         ms.on_accepted(&a, Timestamp(1), "Sys", None);
         let m = &ms.active[&7];
         assert_eq!((m.commodity.as_deref(), m.commodity_symbol.as_deref()), (Some("Wasserstoff-Treibstoff"), Some("$HydrogenFuel_Name;")));
+    }
+
+    #[test]
+    fn redirected_oldest_mission_keeps_hunting_system_on_massacre_stack() {
+        let mut ms = Missions::default();
+        for (id, kills) in [(1, 2), (2, 5)] {
+            let a = ev::MissionAccepted {
+                faction: "Giver A".into(),
+                name: "Mission_Massacre".into(),
+                mission_id: id,
+                target_faction: Some("Pirates".into()),
+                destination_system: Some("Hunting Ground".into()),
+                kill_count: Some(kills),
+                reward: Some(10_000_000),
+                ..Default::default()
+            };
+            ms.on_accepted(&a, Timestamp(id as i64), "Giver Home", Some("Giver Station"));
+        }
+        // Completing the oldest mission redirects its destination back to the giver's system.
+        ms.on_redirected(&ev::MissionRedirected {
+            mission_id: 1,
+            new_destination_system: Some("Giver Home".into()),
+            old_destination_system: Some("Hunting Ground".into()),
+            ..Default::default()
+        });
+        assert_eq!(ms.active[&1].destination_system.as_deref(), Some("Giver Home"));
+        let stacks = ms.massacre_stacks();
+        assert_eq!(stacks[0].target_system.as_deref(), Some("Hunting Ground"), "stack still points to the hunting system");
+        // Even once every mission in the stack is redirected, the hunting ground stays known.
+        ms.on_redirected(&ev::MissionRedirected {
+            mission_id: 2,
+            new_destination_system: Some("Giver Home".into()),
+            old_destination_system: Some("Hunting Ground".into()),
+            ..Default::default()
+        });
+        assert_eq!(ms.massacre_stacks()[0].target_system.as_deref(), Some("Hunting Ground"));
     }
 }
