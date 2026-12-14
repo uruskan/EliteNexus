@@ -20,6 +20,7 @@ file is for anyone changing the code. Read it before your first change; several 
   colours and cockpit lights). Check them before touching an integration; the live EDDN service differs from its
   GitHub docs, for one.
 * `CONTRIBUTING.md`: building, command-line options, tests, developer tools, how to report a bug and send a change.
+* `docs/SCREENSHOTS.md`: every `-Page`, `-Tab`, `-Overlay`, `-Demo`, header-mode and HUD-mock hook for `tools\dev\shot.ps1`.
 
 ## Hard rules
 
@@ -55,7 +56,7 @@ cargo test --workspace
 CI (`.github/workflows/ci.yml`) runs the same clippy and tests on `windows-latest`, `ubuntu-latest` and
 `macos-latest` for every push to `main` and every pull request; keep them green. A push that changes only the website
 or documents the app doesn't compile (`site/`, `tools/site/`, `AGENTS.md`, `CONTRIBUTING.md`,
-`docs/ARCHITECTURE.md`, `docs/DESIGN.md`, `docs/research/`, `docs/screenshots/`) skips it; the README,
+`docs/ARCHITECTURE.md`, `docs/DESIGN.md`, `docs/SCREENSHOTS.md`, `docs/research/`, `docs/screenshots/`) skips it; the README,
 `CHANGELOG.md` (What's new after an update), `docs/USER_GUIDE.md` and `data/` are compiled in, so changes to them
 still run it.
 
@@ -103,83 +104,15 @@ powershell -File tools\dev\shot.ps1 -Page Exploration -Tab history -Out history 
 ```
 
 The window renders at -20000,-20000 (never visible, no taskbar button, so it never pops up over a running game),
-saves `target\shots\<Out>.png` and exits; open the PNG to look at it. Check a narrow (1000 px) and a wide size when
-a layout changes.
+saves `target\shots\<Out>.png` and `<Out>.layout.json` and exits; open the PNG to look at it. Check a narrow (1000 px)
+and a wide size (1600x1000) when a layout changes.
 
-* `-Page`: a sidebar page (`Dashboard`, `Exploration`, `Exobiology`, `Navigation`, `Market`, `Settings`, ...), or
-  `Kit`: the UI kit, not in the sidebar, showing every token, type role, component and state of `docs/DESIGN.md` with
-  sample data, one screenful per tab at 1600x1000 (`-Tab colour`, `type`, `space`, `components`, `choosing`, `data`,
-  `tables`, `messages`, `charts`, `patterns`, `filters`). It needs no journals. Check it after any change to `theme.rs` or `widgets.rs`, at
-  100 % and 125 %.
-* `-Tab`: `abnormal`, `database`, ... (Market), `galaxy` (whole-galaxy map), `recent`, `find`, `history`, `unsold`, `codex`,
-  `body` (Exploration; `recent`: Current system in Newest First order, `recent-body` with its most valuable body's details open too; `body`: Current system with its most valuable body's details open), `carrier`, `exact`, `neutron`, `route-carrier`, `route-neutron`, `plan-carrier` (Navigation: that
-  planner; on the first frame `route-carrier` plots a route for your ship to your carrier, `route-neutron` a neutron
-  route from where you are to the Witch Head Nebula, `plan-carrier` your carrier's jumps there; `carrier-admin`:
-  scrolled down to the nearest carrier administration, `plan-admin`: then its "Plan the carrier's jumps there" pressed), `surface` (Navigation › Surface with the design's sample plan on a sample body, never saved), `carrier-top`, `carrier-cargo`, `carrier-cargo-edit` (Fleet carrier from its top, as a run keeps the last scroll, or scrolled to its Cargo panel; `-edit` with the editor open on its first commodity), `untouched`, `known` (Exobiology > Find planets), `clear-unsold` (Exobiology > This system, with the unsold list's Clear list asking to confirm), `buy` (Fleet > Where to buy, from the current
-  ship's build with every row ticked, as for a second ship like it; `buy-build`: nothing loaded), `buy-one` (Fleet > Where to buy, one module: a 6A frame shift drive), `plan`, `plan-fsd`, `plan-new`, `plan-hull` (Fleet > Plan a loadout: the map of the current ship; `plan-fsd` with its frame shift drive picked and engineering planned for it; `plan-new`: its start, with saved builds and every hull; `plan-hull`: a new Python, `plan-hull:anaconda` any hull by part of its name, `plan-hull:python,pick:shield` that hull with the state after the comma (`pick:<words>`: the picker with those words in its search; `doubled`: a second shield generator, as a build saved with two opens, its card open); `plan-armour`, `plan-weapon`: the bulkheads or the first hardpoint picked; `plan-pick`: the first empty optional slot (the last optional one where none is empty) with everything that fits listed; `plan-preview`, `plan-same`, `plan-core`: the pointer held on a blueprint, on Same on the other N, on Lightest (D), so the strip and the map show the preview; `plan-buy`: the lightest core modules fitted and what to buy open; `plan-save`: the name to save under; `plan-overview`, `plan-defence`, `plan-weapons`, `plan-power`, `plan-travel`, `plan-compare`: that figure's detail in the map's place, Compare beside the hull as a shipyard sells it, Weapons against an Anaconda as sold), `materials`, `onfoot` (Materials › On foot: the ship locker's goods, assets and data), `engineers`
-  (`engineers:selene`: with that engineer's whole way open, any part of a name without spaces), `suits`, `synthesis`,
-  `merc`, `rolls`, `list`, `get` (Engineering; `rolls`: four hull reinforcement packages with the rolls at each grade
-  open; `list`: two sample plans shown in place of an empty wishlist, never saved, for the shopping list;
-  `get`: four hull reinforcement packages with Where to get open on a material they're short of), `where`, `where:Monazite`, `where-route`, `where-idle` (Mining > Where to mine (Rhino): near
-  you, near you for that material, along a route towards Colonia, or near you before Search), `career`, `activity`, `ships`, `all` (Statistics;
-  `activity-7`, `activity-all`, `ships-all`: that period; `activity-table`: Activity's charts as tables), `journal`,
-  `journal-open`, `journal-search:Sol`, `travel`, `docking`, `ledger` (Logbook: that tab; `journal-open`: Every event
-  with the newest event's JSON open; `journal-search:Sol`: with a search of every line for those words, run on the
-  first frame), `faction` (BGS & Powerplay > Faction with a sample faction in 316 systems, one tick after the last visit; `faction-more`, `faction-table`: scrolled to the cards under the first or to the table of all systems; `faction-since`: three ticks after the visit; `faction-7d`: over 7 ticks; `faction-war`: a system at war selected; `faction-day1`: the day it was followed, nothing kept; `faction-small`: a faction in 3 systems; `faction-first`: nothing followed, the squadron's faction offered; `faction-crowd`: 178 systems with history kept but no system reported at both ends of a tick, eight conflicts close together (a tester's first day; `faction-crowd-7d`, `faction-map-crowd`: over 7 ticks, as the Map); `faction-strip`: some changes known, the rest stacked under the plot; `faction-map`: the same 316 systems as the tab's Map, two rivals tracked and drawn; `faction-map-war`: the map closed in on a system at war, selected; `faction-map-day1`: the map on the day the faction was followed, no disc coloured; `faction-map-small`: the map of the faction in 3 systems; none of it saved; give each `-Delay 6`: a run keeps the last run's scroll, and the page scrolls to its place over a few seconds), `sync` (Accounts & sync with every service on and sample states, from a copy never saved or
-  applied: EDSM asks which of two commanders its account is for; `sync-owner`: EDSM's says whom it uploads for and
-  Inara's waits for Inara's answer; `sync-one`: one commander, the cards as they always were; `sync-inara`: Inara refused a check naming no commander and
-  its card asks; `sync-twins`: two commanders of one name, told apart by last played and ship; add `,inara` to any of
-  them to draw Inara's card first in its column, in the sample only, so a screenful shows it, `,games` for the line shown while two copies of the game run, and `,held` for the one shown
-  while nothing is uploaded, inside an Operation), `trade`, `combat`, `several`, `none`, `joined`, `last`, `reward`, `settled` (Community goals: that sample state from made-up journal lines, every goal and station invented: a trade goal, a bounty goal, three goals at once, none joined, just joined, its last hour, its reward waiting, three goals ended three weeks ago with no reward line: one no longer listed, one marked I have it, one still without a line), `welcome` (any page: the first-run welcome sheet), `sidebar-full`, `sidebar-icons` (any page: the sidebar with page
-names or as the icon rail whatever the window's size, never saved; add `-hover` for its edge's arrow drawn hovered; combine them with a page's own tab
-  or an update state, e.g. `journal,sidebar-icons` or `update,sidebar-full`), `cmdr-open`, `cmdr-other` (any page, with
-  a journal folder holding two commanders or more (`-JournalDir`): the commander switcher's list open at the sidebar's foot, or the pages showing a
-  commander who isn't the one in the game, with the band and its Back button; combine them with each other and with a page's own tab, e.g.
-  `sidebar-icons,cmdr-open` or `journal,cmdr-other`; with one commander they show nothing, as a run without them), `support`, `support-close` (any page: the support card shown at
-  each start, which screenshot runs otherwise never show; its countdown running, or over with Close showing; `support-thanks`: as a commander in `data/supporters.txt` sees it), `update`,
-  `update-blocked`, `update-download`, `update-ready`, `update-failed`, `update-notes`, `updated` (any page: the update
-  banner's states, a next version made up (on a beta build the next beta, as a beta is offered, so the long name shows), the notes from CHANGELOG.md; with `-Page Settings`, About's Updates row too), `display` (Settings scrolled to its Display card: Hide explanations, Show closed texts again), `voice` (Settings scrolled to Voice's Speak these, Exploration open), `glare`, `cockpit` or a preset name such as `mocha` (Hud: that tab, or HUD colours starting from that
-  theme; add `,options` to open the protection's options, `,hue:120` to set the Colour slider to 120° on top of
-  the theme, `,matrix` for the nine numbers, `,share` for the pasted-theme box or `,bottom` for the page scrolled to its end; `cockpit,install` and
-  `cockpit,remove` show what Install and Remove ask first; nothing is written). `find`, `untouched`, `known`, `buy`,
-  `buy-one`, the `where` tabs but `where-idle`, `route-carrier`, `route-neutron` and `plan-carrier` start their search on the first frame: add
-  `-Delay 15` to `-Delay 25` for Spansh to answer. `routes` (Market › Trade routes) and `hotspots` (Mining › Ring
-  hotspots; `hotspots-idle` waits for Find hotspots) search the local database on the first frame too, `station` (Market › Station) opens four markets side by
-  side: your system's, then the nearest (`station-5`: the five nearest orbital stations', the list hidden; `station-sell`: under Sell here), `rares` opens Find commodity's Rare Goods on Every rare good, `browse` opens Market › Find commodity with its search field's whole list
-  open, `pick` opens it with its first row picked (the market's card), and `trip` opens Market › Shopping trip,
-  planned for the goods the settings hold (`market.trip`).
-* Every screenshot run also writes `<Out>.layout.json` beside the PNG: the rectangle of every card, filter card,
-  results line, banner, tab row and empty state. `tools\dev\spacing-check.ps1 -Exe <build>` runs the views that need
-  no Spansh at 1600x1000 and 1000x760 and fails on page-level blocks not 16 apart or on top of each other, a right edge
-  off the header bar's or a margin off docs/DESIGN.md's; it sees only hooked rectangles, so it isn't for CI and doesn't
-  replace looking. `-Roomy` runs them under the Roomy header, from a data folder of its own (no market database).
-* HUD & cockpit with a game folder of your own making: set `ELITE_NEXUS_GAME_DIR` to a folder holding a dummy
-  `EliteDangerous64.exe`; add a `d3dx.ini` starting `; Elite Nexus` with a `[Constants]` section (`x1 = 1` switches
-  the HUD colour protection on) and an `EliteNexus-3Dmigoto.json` of `{"migoto_version":"1.4.9","files":[]}` for
-  the installed state. For README shots, also point `LOCALAPPDATA` at a demo folder holding
-  `Frontier Developments\Elite Dangerous\Options\Graphics\GraphicsConfigurationOverride.xml` (a theme, glare values):
-  the tabs then show an applied state, and no real paths or capture leftovers. Delete the demo folders afterwards.
-* `-Tab more` (any page with tabs): the first compact row of tabs with a More menu opens it (the header bar's own tabs
-  on a page that has them). It shows only where the tabs are compact: the header bar (the default) in a window
-  narrower than 1200 pt or lower than 900 pt; never with Roomy.
-* The header bar: a page's tabs sit in it, on its first row when everything fits there and on a second row otherwise
-  (Market at 1600x1000 takes two, Engineering at 1920x1080 one). Check a header change at 1600x1000, at 1000x760 (the
-  compact bar), at 125 % and with `-Tab sidebar-icons`; the content starts 16 under the bar (12 compact).
-* `-Tab header-roomy` (any page): the Roomy header (Settings › Display › Header and tabs) for the screenshot, never
-  saved: the title large over its line, the tabs under it on as many rows as they need. Check a header change in it
-  too, at 1600x1000 and 1000x760 (Market's 10 tabs take two rows there); the content starts 16 under its tabs.
-* `-Demo` adds a sample Ask conversation, an alert banner, sample alerts in the alert history and ten minutes of the
-  toolbar's EDDN trend line; `-Tab bell` with it opens the history (the list under the toolbar's bell).
-* `-Tab eddn-quiet` (any page): the toolbar's EDDN item quiet, the stream silent for 14 minutes, whatever the run's
-  own feed does (hover it for the tooltip); with `-Demo` the trend line falls to zero. `eddn-live` (512/min),
-  `eddn-connecting` and `eddn-off` (the feed switched off: no item) force the other states the same way, since a run's
-  own feed may or may not have connected when the shot is taken. No alert fires and nothing is saved.
-* `-Overlay <moment>` shows an overlay moment compact and expanded, see-through, as its own window (see-through off) and in VR's panel (`jump`, `hyperspace`, `route` (the stops after the next one, long names, near the route's end), `arrival`, `fss` (every body found, more planets worth mapping than fit), `bio` (the fullest arrival: eight bodies with biology, more chips than fit, two highlights, a first discovery, four planets worth mapping), `approach`, `approach-trade` (a market pinned in the system: the order beside the body's card and at its end), `sampling`, `close`, `mining`, `trade`, `trade-unlisted` (a pinned carrier not listed yet, a long commodity), `idle` (Keep it when idle: a market pinned elsewhere), `docking`, `docked`, `station` (docked where an order is pinned, as it stays in the station's menus), `carrier`, `cooldown` (the carrier's cooldown after a jump), `carriers` (both carriers timing: the squadron's cooldown with your own beside it), `two`, `two-cooldown` (the side capsule during the cooldown), `alert`, `quiet`, `cg-vouchers`, `cg-ending`, `cg-reward` (Community goals' alerts: vouchers worth twice the rebuy, a goal ending with its goods aboard, a reward a jump away), and the surface compass's calls with
-  the sample flight's figures: `compass-arrive` (no position yet), `compass-far` (orbital cruise, the place behind the
-  planet), `compass-drop` (hold level, the count to nose down), `compass-glide`, `compass-low` (flying in),
-  `compass-landed`, `compass-srv`, `compass-foot` (keep going to far enough for the third sample), `compass-return`
-  (back to the ship), `compass-stale` (no position for 7 s), `compass-taxi` (distance and arrival only)).
-  The overlay's own window never opens in a screenshot run.
+* Check `Kit` (`-Page Kit -Tab colour`, `type`, `space`, `components`, `choosing`, `data`, `tables`, `messages`,
+  `charts`, `patterns`, `filters`) after any change to `theme.rs` or `widgets.rs`, at 100 % and 125 %.
+* Run `tools\dev\spacing-check.ps1 -Exe <build>` (and `-Roomy`) to verify 16-pt block spacing, alignment and margins
+  from `<Out>.layout.json`; it checks hooked rectangles only and doesn't replace visual inspection.
+* For the full list of `-Page`, `-Tab`, `-Overlay`, `-Demo`, header-mode (`header-roomy`, `more`, `sidebar-icons`),
+  EDDN-state, and dummy game-folder (`ELITE_NEXUS_GAME_DIR`) hooks, read `docs/SCREENSHOTS.md`.
 
 egui 0.36 layout lessons learned here:
 
@@ -279,17 +212,9 @@ never touches `nexus-data`.
 
 ## Ideas queue
 
-* A panel showing exactly what the Ask assistant can see and do, built from its tool list.
-* Retake the README screenshots of Exobiology and Navigation: they predate 0.2.2's tabs. They were made from a
-  replay of a real exobiology landing (`cargo run --release -p nexus-journal --example replay`). The replay writes
-  only the journal: the sampling radar takes each sample's position from `Status.json` (latitude and longitude at the
-  `ScanOrganic`), and the route comes from `NavRoute.json`, so a retake has to write those next to the journal too.
-* A copy button next to every system name (a Reddit user's request, 0.4.0 launch thread; Inara has one). Click-to-copy
-  already exists on Market, Exploration, Exobiology, Engineering, Colonisation, Galaxy map and Navigation, but it
-  is invisible (a plain label with a tooltip) and each page calls `ctx.copy_text` by hand. Missing entirely: the
-  Dashboard Activity feed, because `FeedItem` (`nexus-model/src/state.rs`) keeps the system name only inside `text`;
-  give it a `system: Option<String>`. Plan: one shared `widgets::system_name` (name plus a copy icon, "Copied"
-  flash), used on every page that shows a system; then say so in `docs/USER_GUIDE.md` and `CHANGELOG.md`. Check
-  Stats, Missions, BGS, Carrier and Mining too.
+* Refresh and merge the 0.9.0 screenshots (`claude/shots-090-7f4198` retook `docs/screenshots/*` for the rebuilt
+  interface before the newer BGS Faction / Community goals / Plan a loadout map updates; retake or update before
+  0.9.0 stable). For any Exobiology/Navigation replay retake, `Status.json` and `NavRoute.json` must be written beside
+  the replayed journal.
 * On-foot farming guide, installer. The surface compass's first version is in; its glide and write-rate figures wait
-  for a recorded descent (`--record-status`, CONTRIBUTING.md).
+  for a recorded descent (`--record-status`, `CONTRIBUTING.md`).

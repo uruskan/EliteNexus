@@ -14,27 +14,11 @@ cargo test --workspace
 ```
 
 On Windows, `tools\dev\cargo.ps1` runs cargo at BelowNormal priority (logs in `target\cc\`) so a game on the same PC
-isn't slowed, and `tools\dev\shot.ps1` checks the UI with off-screen screenshots; `AGENTS.md` has the working rules.
+isn't slowed, and `tools\dev\shot.ps1` checks the UI with off-screen screenshots; `AGENTS.md` has the working rules,
+and `docs/SCREENSHOTS.md` lists every `--page`, `--tab`, `--overlay`, `--demo`, header-mode and HUD-mock hook.
 Parallel builds: set your own `CARGO_TARGET_DIR` (e.g. `target-agents\<name>`) to avoid lock contention.
-`EliteNexus.exe --page Exploration --screenshot out.png` renders a page after loading and saves a PNG (used for UI checks;
-the window is placed off-screen and never takes focus). `--size 1000x700` tests responsive layouts, `--tab <name>` opens
-a Market section (`abnormal`, `database`, …; `routes` finds trade routes on the first frame, `station` opens four markets side by side, `browse` opens Find commodity's whole list), the whole-galaxy map (`galaxy`), an Exploration tab (`find`, `history`,
-`unsold`), Exobiology › Find planets (`untouched`, `known`; these three searches start on the first frame of a
-screenshot run), Fleet › Where to buy (`buy`: a screenshot run starts from the current ship's build, every row ticked as for a second
-ship like it, and searches on the first frame; `buy-one`: it searches for one module, a 6A frame shift drive), Fleet ›
-Plan a loadout (`plan`: the map of the current ship; `plan-fsd`: with its frame shift drive picked and engineering
-planned for it; `plan-new`: its start, with saved builds and every hull; `plan-hull`: a new Python; `plan-overview`,
-`plan-defence`, `plan-weapons`, `plan-power`, `plan-travel`, `plan-compare`: that figure's detail, Compare beside the
-hull as a shipyard sells it, Weapons against an Anaconda as sold; AGENTS.md lists the tabs for the card's states), a Statistics tab (`career`, `activity`, `ships`, `all`), Navigation's
-planners (`carrier`, `exact`, `neutron`; on the first frame `route-carrier` plots a route for the ship to the carrier,
-`route-neutron` a neutron route to the Witch Head Nebula and `plan-carrier` the carrier's jumps there),
-HUD & cockpit's tabs (`glare`, `cockpit`) or a HUD colours preset to start from (`mocha`,
-`royalpurple`, …), `--demo` adds a sample Ask conversation, an alert banner and sample alerts in the alert history
-(`--tab bell` opens it), `--overlay <moment>` shows an overlay
-moment compact and expanded with sample content (`overlay::DEMOS`), `--shot-delay 8` waits longer (the
-galaxy image paints in the background, Spansh searches take 5–20 s). `ELITE_NEXUS_GAME_DIR` points HUD & cockpit at
-another game folder (one holding `EliteDangerous64.exe`): test the Cockpit lights installer against a copy, never
-a real install.
+`ELITE_NEXUS_GAME_DIR` points HUD & cockpit at another game folder (one holding `EliteDangerous64.exe`): test the
+Cockpit lights installer against a copy, never a real install.
 
 ## Crates
 
@@ -42,7 +26,7 @@ a real install.
 |---|---|---|
 | `nexus-journal` | journal + companion-file I/O: typed events (`Event::parse`), `load_history` (parallel bulk load), `Watcher` (100 ms live tail), NaN-sanitising parser | — |
 | `nexus-data` | static game knowledge compiled in: ranks, ships, exploration values, exobiology, commodities/modules/materials names (FDevIDs), engineering blueprints & engineers, material-trader maths, ship fitting (`fitting`: hulls, slots and module figures from coriolis-data; a build's jump range, speed, shields, armour, power, mass and cost) | — |
-| `nexus-model` | pure state machine: `Model` (all CMDRs) → `GameState` (location, fleet, inventory, missions + massacre stacks, exploration, exobio, mining, carrier, colonisation, history ledger with time in the game and timestamped deeds, session, feed) + `Alerts`; `career`: the game's own statistics in plain words (labels and units for every figure, earnings and spending, records, milestones); `period`: what the commander did over a period, from the journals (money by category with trade counted by its profit, time in the game, per-day series, journal records); `ships`: the same ship by ship, each journal line going to the ship the commander was in (`History::aboard`); `context`: what the commander is doing right now (docked, supercruise, charging a jump, near a body, landed, SRV, on foot, …, the GuiFocus screen, danger), from Status.json and the journal, for anything that follows the game | journal, data |
+| `nexus-model` | pure state machine: `Model` (all CMDRs, with post-November-2022 Legacy Horizons play in its own profile) → `GameState` (location, fleet, inventory, missions + massacre stacks, community goals (`community_goals`), exploration, exobio, mining, carrier, colonisation, surface compass (`compass`), history ledger with time in the game and timestamped deeds, session, feed) + `Alerts`; `career`: the game's own statistics in plain words (labels and units for every figure, earnings and spending, records, milestones); `period`: what the commander did over a period, from the journals (money by category with trade counted by its profit, time in the game, per-day series, journal records); `ships`: the same ship by ship, each journal line going to the ship the commander was in (`History::aboard`); `context`: what the commander is doing right now (docked, supercruise, charging a jump, near a body, landed, SRV, on foot, …, the GuiFocus screen, danger), from Status.json and the journal, for anything that follows the game | journal, data |
 | `nexus-galaxy` | local SQLite (WAL) galaxy/market DB: one writer thread, pooled read connections, in-memory station index; commodity search, trade routes, nearest services, hotspots, conflicts near a point (each system's `Conflicts[]` kept with its factions; faction states stand in where a report lacked the list), streaming Spansh dump import | journal |
 | `nexus-eddn` | EDDN **subscriber** (ZeroMQ relay → decoder thread → galaxy DB), dedupe, watchdog + reconnect, stats & headlines | galaxy |
 | `nexus-uplink` | **uploads**: EDDN (schema-validated, strictly compliant), EDSM journal sync, Inara, EDAstro; persistent retry queues (`nexus-data\uplink\*.jsonl`), per-service rate limits | journal |
@@ -129,7 +113,26 @@ UI pages ──► background jobs (jobs.rs) ──► galaxy read pool / Spansh
   without a compositor) the island is its own window, as with see-through off. With see-through off the window is
   the island's own (`draw::cutout`): sized to what it shows, where the island would be in the see-through canvas,
   resized from `logic` (which also runs while the main window is minimised or behind the game) only when the island
-  changes shape, and on Windows cut to its shape with a window region (`platform.rs`).
+  changes shape, and on Windows cut to its shape with a window region (`platform.rs`). On Linux Wayland, patched
+  `third-party/winit-0.30.13` uses `wlr-layer-shell` (`zwlr_layer_shell_v1`) for undecorated always-on-top overlays
+  (disabled with `--no-layer-shell` or in VR mode) alongside its Windows 11 DPI backport (`third-party/README.md`).
+* Several commanders and Legacy (`cmdr_switch.rs`): `Model` keeps one `GameState` per commander (and splits Legacy 3.8
+  play since November 2022 into its own `"Name · Legacy"` profile). Live events, alerts, voice, overlay, Ask and
+  uploads always follow the commander in the game (`Model::active`), while `Switcher` picks whose profile the pages
+  display (`Switcher::shown`). `SyncService` tracks which commander owns an EDSM/Inara key and holds uploads when a
+  second commander appears, while two copies of the game run, or inside an Operation / multicrew session.
+* BGS faction watch (`faction_watch.rs`, `pages/bgs_faction.rs`, `pages/bgs_map.rs`, `pages/bgs_brief.rs`): tells the
+  galaxy database which minor faction and rivals to retain tick-day history for from start-up, and loads the faction's
+  overview (briefing, conflicts, Go first, 2D spatial map) on worker threads (`jobs`).
+* Community goals (`pages/community_goals.rs`, `nexus_model::community_goals`): tracks joined goals as four stages
+  (out there, aboard, handed in, yours), round-trip timing, nearest sellers and reward settlement (including goals paid
+  without a journal line via `CgPrefs::received`).
+* Surface compass (`compass.rs`, `pages/surface.rs`, `nexus_model::compass`): single owner for orbital-to-surface
+  guidance fixes, saved per-body plans (`surface-places.json`), overlay calls and spoken cues, ticked each frame by
+  `App::logic`.
+* Watchdog and support (`hang_watch.rs`, `support.rs`): `hang_watch` logs when `App::logic` or `App::ui` stops
+  finishing frames for 5 seconds; `support` shows the start-up support card (immediate close for commanders listed in
+  `data/supporters.txt`).
 * Alerts: `App::notify` shows each one as a banner and keeps it in `alert_history.rs`, the list behind the bell in the
   toolbar (this run's last 200, in memory; a repeat within 20 seconds is left out of both).
 * Whether the game runs: a crash writes no `Shutdown`, so `game_process.rs` looks for the game's process every 5 s
