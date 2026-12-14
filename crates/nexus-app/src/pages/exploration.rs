@@ -6,7 +6,7 @@ use crate::widgets::{self, Figure, Tone, GAP, Steps, badge, empty, footnote, sho
 use egui::{Align, Color32, Layout, RichText, Sense, Ui, Vec2};
 use egui_extras::Column;
 use egui_phosphor::regular as icon;
-use nexus_model::exploration::{interesting, Body, BodyKind, DataStatus, FssSignal, Interest, ScanActivity, ScanActivityKind, SystemScan};
+use nexus_model::exploration::{interesting, Body, BodyKind, DataStatus, Exploration, FssSignal, Interest, ScanActivity, ScanActivityKind, SystemScan};
 use nexus_model::GameState;
 use nexus_spansh::RichesRouteRequest;
 use std::collections::BTreeMap;
@@ -149,6 +149,35 @@ pub struct ExplorationUi {
     pick_best: bool,
     /// Whether the system shown from History or Unsold data is populated.
     populated: Populated,
+    /// Last system shown on Current system, to scroll back to the top on change without leaking one ScrollArea id per
+    /// system address into egui's persisted memory.
+    scroll_addr: Option<u64>,
+    /// Cached counts and filtered/sorted system addresses for History (rebuilt only when events or filter change).
+    history_cache: Option<HistoryCache>,
+    /// Cached totals and sorted system addresses for Unsold data (rebuilt only when events change).
+    unsold_cache: Option<UnsoldCache>,
+}
+
+struct HistoryCache {
+    cmdr: String,
+    events: u64,
+    filter: HistoryFilter,
+    all: usize,
+    unsold: usize,
+    sold: usize,
+    not_sellable: usize,
+    lost: usize,
+    addrs: Vec<u64>,
+}
+
+struct UnsoldCache {
+    cmdr: String,
+    events: u64,
+    total: i64,
+    bodies: usize,
+    potential: i64,
+    any_partly_sold: bool,
+    addrs: Vec<u64>,
 }
 
 /// Whether a system opened from History or Unsold data is populated: the first-logged bonus never came in one. The
@@ -201,6 +230,9 @@ impl ExplorationUi {
         self.system = None;
         self.selected_body = None;
         self.find.job = Default::default();
+        self.scroll_addr = None;
+        self.history_cache = None;
+        self.unsold_cache = None;
     }
 
     /// Opens on a tab by name (`find`, `history`, `unsold`, `codex`; `recent`: the current system in Newest First
@@ -237,8 +269,10 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut ExplorationUi, high_value: i64
     match st.tab {
         Tab::Current => {
             let addr = st.system.or(gs.exploration.current);
+            let reset = st.scroll_addr != addr;
+            st.scroll_addr = addr;
             // The whole tab scrolls (the bodies table draws only the rows in view), each system from its top.
-            widgets::page_scroll(ui, ("current-system", addr), |ui| match addr.and_then(|a| gs.exploration.systems.get(&a)) {
+            widgets::page_scroll_reset(ui, "current-system", reset, |ui| match addr.and_then(|a| gs.exploration.systems.get(&a)) {
                 Some(sys) => system_view(ui, gs, sys, st, high_value, db),
                 None => nothing_scanned(ui, gs, None, st),
             });
@@ -415,49 +449,96 @@ fn status_badge(ui: &mut Ui, s: &SystemScan) -> egui::Response {
 /// the last visited first.
 fn history(ui: &mut Ui, gs: &GameState, st: &mut ExplorationUi) {
     let ex = &gs.exploration;
-    let all: Vec<&SystemScan> = ex.history().collect();
-    if all.is_empty() {
+    let cmdr = gs.cmdr.key();
+    let rebuild = |filter: HistoryFilter| {
+        let mut all = 0usize;
+        let (mut unsold, mut sold, mut not_sellable, mut lost) = (0usize, 0usize, 0usize, 0usize);
+        let mut picked: Vec<(i64, u64)> = Vec::new();
+        for s in ex.history() {
+            all += 1;
+            let status = s.status();
+            if keep(HistoryFilter::Unsold, status) {
+                unsold += 1;
+            }
+            if keep(HistoryFilter::Sold, status) {
+                sold += 1;
+            }
+            if keep(HistoryFilter::NotSellable, status) {
+                not_sellable += 1;
+            }
+            if keep(HistoryFilter::Lost, status) {
+                lost += 1;
+            }
+            if keep(filter, status) {
+                picked.push((s.last_visit.0, s.address));
+            }
+        }
+        picked.sort_unstable_by_key(|(ts, _)| std::cmp::Reverse(*ts));
+        HistoryCache {
+            cmdr: cmdr.clone(),
+            events: gs.events_applied,
+            filter,
+            all,
+            unsold,
+            sold,
+            not_sellable,
+            lost,
+            addrs: picked.into_iter().map(|(_, a)| a).collect(),
+        }
+    };
+    if st.history_cache.as_ref().is_none_or(|c| c.events != gs.events_applied || c.filter != st.history || c.cmdr != cmdr) {
+        st.history_cache = Some(rebuild(st.history));
+    }
+    let cache = st.history_cache.as_ref().expect("history cache set");
+    if cache.all == 0 {
         widgets::card(ui, "", |ui| empty(ui, icon::CLOCK_COUNTER_CLOCKWISE, "No scans yet", "Every system you scan is listed here, sold or not."));
         return;
     }
-    let count_of = |f: HistoryFilter| all.iter().filter(|s| keep(f, s.status())).count();
     let mut options = vec![
-        (HistoryFilter::All, format!("All {}", all.len())),
-        (HistoryFilter::Unsold, format!("Unsold {}", count_of(HistoryFilter::Unsold))),
-        (HistoryFilter::Sold, format!("Sold {}", count_of(HistoryFilter::Sold))),
-        (HistoryFilter::NotSellable, format!("Not sellable {}", count_of(HistoryFilter::NotSellable))),
+        (HistoryFilter::All, format!("All {}", cache.all)),
+        (HistoryFilter::Unsold, format!("Unsold {}", cache.unsold)),
+        (HistoryFilter::Sold, format!("Sold {}", cache.sold)),
+        (HistoryFilter::NotSellable, format!("Not sellable {}", cache.not_sellable)),
     ];
-    let lost = count_of(HistoryFilter::Lost);
-    if lost > 0 {
-        options.push((HistoryFilter::Lost, format!("Lost {lost}")));
+    if cache.lost > 0 {
+        options.push((HistoryFilter::Lost, format!("Lost {}", cache.lost)));
     }
     let opts: Vec<(HistoryFilter, &str)> = options.iter().map(|(f, l)| (*f, l.as_str())).collect();
+    let prev_filter = st.history;
     widgets::filter_card(ui, |c| {
         c.field("Show", "What became of each system's data", |ui| {
             widgets::segmented(ui, &mut st.history, &opts);
         });
     });
+    if st.history != prev_filter {
+        st.history_cache = Some(rebuild(st.history));
+    }
+    let cache = st.history_cache.as_ref().expect("history cache set");
     if st.history == HistoryFilter::NotSellable {
         widgets::page_gap(ui);
         footnote(ui, "Data scanned before a sale that Universal Cartographics didn't buy. The game keeps refusing it, so it's left out of unsold totals.");
     }
     widgets::page_gap(ui);
-    let mut list: Vec<&SystemScan> = all.iter().copied().filter(|s| keep(st.history, s.status())).collect();
-    list.sort_by_key(|s| std::cmp::Reverse(s.last_visit));
     let sold = match ex.sales.len() {
         0 => "nothing sold yet".to_string(),
         1 => format!("1 sale has earned {}", short_credits(ex.sold_total)),
         n => format!("{} sales have earned {}", group(n), short_credits(ex.sold_total)),
     };
-    widgets::results_line(ui, "exploration.history", &format!("{} scanned, the last visited first; {sold}.", count(all.len(), "system", "systems")), &count(list.len(), "system", "systems"));
+    widgets::results_line(ui, "exploration.history", &format!("{} scanned, the last visited first; {sold}.", count(cache.all, "system", "systems")), &count(cache.addrs.len(), "system", "systems"));
     widgets::page_gap(ui);
+    let mut picked = None;
     widgets::panel(ui, "Systems", "What became of each one's data. Pick one to see its bodies.", |_| {}, |ui| {
-        if list.is_empty() {
+        if cache.addrs.is_empty() {
             empty(ui, icon::CHECK_CIRCLE, "Nothing here", "Show All for every system you've scanned.");
             return;
         }
-        systems_table(ui, "exploration-history", &list, st, false);
+        picked = systems_table(ui, "exploration-history", ex, &cache.addrs, false);
     });
+    if let Some(addr) = picked {
+        st.system = Some(addr);
+        st.selected_body = None;
+        st.tab = Tab::Current;
+    }
 }
 
 fn keep(f: HistoryFilter, s: DataStatus) -> bool {
@@ -718,17 +799,39 @@ fn lines_cell(ui: &mut Ui, lines: &[(String, String)], width: f32) {
 /// valuable first.
 fn unsold_view(ui: &mut Ui, gs: &GameState, st: &mut ExplorationUi) {
     let ex = &gs.exploration;
-    let mut list: Vec<&SystemScan> = ex.unsold().collect();
-    list.sort_by_key(|s| std::cmp::Reverse(s.unsold_value()));
+    let cmdr = gs.cmdr.key();
+    if st.unsold_cache.as_ref().is_none_or(|c| c.events != gs.events_applied || c.cmdr != cmdr) {
+        let mut rows: Vec<(i64, u64)> = Vec::new();
+        let (mut total, mut bodies, mut potential, mut any_partly_sold) = (0i64, 0usize, 0i64, false);
+        for s in ex.unsold() {
+            let v = s.unsold_value();
+            total += v;
+            bodies += s.unsold_bodies();
+            potential += s.unsold_potential_value();
+            any_partly_sold |= s.sold_at.is_some();
+            rows.push((v, s.address));
+        }
+        rows.sort_unstable_by_key(|(v, _)| std::cmp::Reverse(*v));
+        st.unsold_cache = Some(UnsoldCache {
+            cmdr,
+            events: gs.events_applied,
+            total,
+            bodies,
+            potential,
+            any_partly_sold,
+            addrs: rows.into_iter().map(|(_, a)| a).collect(),
+        });
+    }
+    let cache = st.unsold_cache.as_ref().expect("unsold cache set");
     let mut history = false;
     widgets::cards(ui, 2, 340.0, |c| {
         c.add(|ui| {
-            if list.is_empty() {
+            if cache.addrs.is_empty() {
                 widgets::card(ui, "Unsold", |ui| {
                     empty(ui, icon::CHECK_CIRCLE, "No unsold cartographic data", "Each system you scan waits here, with what its data should pay, until you sell it at Universal Cartographics.");
                 });
             } else {
-                unsold_total(ui, &list);
+                unsold_total(ui, cache.addrs.len(), cache.total, cache.bodies, cache.potential);
             }
         });
         c.add(|ui| history = sold_card(ui, ex));
@@ -736,13 +839,14 @@ fn unsold_view(ui: &mut Ui, gs: &GameState, st: &mut ExplorationUi) {
     if history {
         st.tab = Tab::History;
     }
-    if list.is_empty() {
+    if cache.addrs.is_empty() {
         return;
     }
     widgets::page_gap(ui);
+    let mut picked = None;
     widgets::panel(ui, "Systems with unsold data", "The most valuable first. Pick one to see its bodies.", |_| {}, |ui| {
-        systems_table(ui, "exploration-unsold", &list, st, true);
-        if list.iter().any(|s| s.sold_at.is_some()) {
+        picked = systems_table(ui, "exploration-unsold", ex, &cache.addrs, true);
+        if cache.any_partly_sold {
             ui.add_space(space::S12);
             footnote(
                 ui,
@@ -750,22 +854,24 @@ fn unsold_view(ui: &mut Ui, gs: &GameState, st: &mut ExplorationUi) {
             );
         }
     });
+    if let Some(addr) = picked {
+        st.system = Some(addr);
+        st.selected_body = None;
+        st.tab = Tab::Current;
+    }
 }
 
 /// What the unsold data is worth together, the view's one big figure, then how many systems and bodies it covers and
 /// what it would be worth with every planet among it mapped.
-fn unsold_total(ui: &mut Ui, list: &[&SystemScan]) {
-    let total: i64 = list.iter().map(|s| s.unsold_value()).sum();
-    let bodies: usize = list.iter().map(|s| s.unsold_bodies()).sum();
-    let potential: i64 = list.iter().map(|s| s.unsold_potential_value()).sum();
+fn unsold_total(ui: &mut Ui, count: usize, total: i64, bodies: usize, potential: i64) {
     widgets::card(ui, "Unsold", |ui| {
         widgets::hero(ui, &short_credits(total), &format!("{}, estimated", widgets::credits(total)), None);
         widgets::block_gap(ui);
-        let (systems, scanned, mapped) = (list.len().to_string(), bodies.to_string(), short_credits(potential));
+        let (systems, scanned, mapped) = (count.to_string(), bodies.to_string(), short_credits(potential));
         widgets::figure_row(
             ui,
             &[
-                Figure::new(&systems, "Systems").zero(list.is_empty()),
+                Figure::new(&systems, "Systems").zero(count == 0),
                 Figure::new(&scanned, "Bodies").zero(bodies == 0).tip("Stars and planets whose scan or map isn't sold"),
                 Figure::new(&mapped, "If mapped").zero(potential == 0).tip("What it would be worth with every planet among it mapped"),
             ],
@@ -802,8 +908,9 @@ fn sold_card(ui: &mut Ui, ex: &nexus_model::exploration::Exploration) -> bool {
 const LINE_ROW: f32 = 44.0;
 
 /// Systems in a table: each name with its copy button, what became of its data, its bodies and value (`unsold`: what
-/// isn't sold yet, and that with every planet mapped), and the last visit. A click opens the system on Current system.
-fn systems_table(ui: &mut Ui, id: &str, list: &[&SystemScan], st: &mut ExplorationUi, unsold: bool) {
+/// isn't sold yet, and that with every planet mapped), and the last visit. Returns the clicked system's address.
+fn systems_table(ui: &mut Ui, id: &str, ex: &Exploration, addrs: &[u64], unsold: bool) -> Option<u64> {
+    let mut picked = None;
     widgets::table(ui, id, |t| {
         let mut t = t.vscroll(false).sense(Sense::click()).column(widgets::flex_column(200.0)).column(Column::exact(124.0)).column(Column::exact(64.0)).column(Column::exact(96.0));
         if unsold {
@@ -821,8 +928,8 @@ fn systems_table(ui: &mut Ui, id: &str, list: &[&SystemScan], st: &mut Explorati
                 h.col(|ui| widgets::right(ui, |ui| th(ui, "Last visit")));
             })
             .body(|body| {
-                body.rows(LINE_ROW, list.len(), |mut row| {
-                    let s = list[row.index()];
+                body.rows(LINE_ROW, addrs.len(), |mut row| {
+                    let Some(s) = ex.systems.get(&addrs[row.index()]) else { return };
                     let (bodies, value) = if unsold { (s.unsold_bodies(), s.unsold_value()) } else { (s.scanned_bodies(), s.value()) };
                     row.col(|ui| {
                         ui.spacing_mut().item_spacing.x = space::S4;
@@ -840,13 +947,12 @@ fn systems_table(ui: &mut Ui, id: &str, list: &[&SystemScan], st: &mut Explorati
                     }
                     row.col(|ui| num(ui, NUM.with_color(pal::DIM).text(s.last_visit.to_local_string("%d %b %H:%M"))));
                     if row.response().clicked() {
-                        st.system = Some(s.address);
-                        st.selected_body = None;
-                        st.tab = Tab::Current;
+                        picked = Some(s.address);
                     }
                 });
             });
     });
+    picked
 }
 
 /// The id of the body picked, when it's in the system at `address`: one picked in another system (the one before a
@@ -1342,8 +1448,9 @@ fn signal_group(ui: &mut Ui, kind: SignalKind, list: &[&FssSignal], sys: &System
     };
     if list.len() > FEW {
         // A busy system's carriers run to a hundred and more: a few rows, the rest scroll inside the panel, so the page
-        // under it isn't pushed screens down.
-        widgets::capped_list(ui, ("signals", sys.address, kind.label()), LONG_ROWS * ROW_H, rows);
+        // under it isn't pushed screens down. Fixed salt per kind so jumping systems doesn't leak persisted ScrollArea
+        // states into ui-state.ron.
+        widgets::capped_list(ui, ("signals", kind.label()), LONG_ROWS * ROW_H, rows);
     } else {
         ui.scope(rows);
     }

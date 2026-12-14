@@ -178,7 +178,18 @@ pub struct NexusApp {
     compass: crate::compass::CompassRun,
     /// Navigation › Surface.
     surface: pages::surface::SurfaceUi,
+    /// When accumulated egui tooltip areas were last pruned while idle.
+    last_area_prune: Instant,
+    /// Last (model events_applied, instant) at which Community goal ending alerts were checked.
+    cg_ending_at: Option<(u64, Instant)>,
 }
+
+/// How often idle frames prune accumulated tooltip areas from egui's memory, keeping `Areas::order` and `ui-state.ron`
+/// bounded over multi-hour sessions.
+const AREA_PRUNE_EVERY: Duration = Duration::from_secs(60);
+/// How often eframe writes `ui-state.ron` in the background (eframe always saves on exit, and `settings.json` saves
+/// 600 ms after any change).
+const UI_AUTOSAVE_EVERY: Duration = Duration::from_secs(300);
 
 /// How often the toolbar's EDDN trend line takes the feed's rate, and how many it keeps: the last ten minutes.
 const EDDN_SAMPLE: Duration = Duration::from_secs(30);
@@ -420,6 +431,8 @@ impl NexusApp {
             },
             surface: pages::surface::SurfaceUi::new(surface_tab.as_deref()),
             switcher: crate::cmdr_switch::Switcher::new(cmdr_tab.as_deref()),
+            last_area_prune: Instant::now(),
+            cg_ending_at: None,
         }
     }
 
@@ -644,9 +657,15 @@ impl NexusApp {
             incoming.extend(self.eddn_quiet.step(self.market.feed_state().map(|f| f.0), self.market.feed_last_frame(), now_ms));
         }
         // A community goal ending within the hour with what it counts aboard: once a goal, live runs only, and only once
-        // the journals are read up to now (mid-replay the hold may still hold what later lines sold).
+        // the journals are read up to now (mid-replay the hold may still hold what later lines sold). Checked at most
+        // once a second or when new events arrive, rather than on every scroll frame.
         if self.live_run() && matches!(self.core.status.read().phase, Phase::Live) {
-            incoming.extend(self.cg.ending(&self.core.model.read(), &self.settings.community_goals));
+            let model = self.core.model.read();
+            let ev = model.active().map_or(0, |gs| gs.events_applied);
+            if self.cg_ending_at.is_none_or(|(last_ev, at)| last_ev != ev || at.elapsed() >= Duration::from_secs(1)) {
+                self.cg_ending_at = Some((ev, Instant::now()));
+                incoming.extend(self.cg.ending(&model, &self.settings.community_goals));
+            }
         }
         for a in incoming {
             // A repeat within 20 seconds is left out of everything: not spoken, nor opening the island, again.
@@ -750,22 +769,19 @@ impl NexusApp {
         if self.page == Page::Settings && self.settings_read_only { "" } else { page_about(self.page) }
     }
 
-    /// The toolbar capsule's items, left to right: credits, the EDDN feed, uploads sent this session, their pause, the
-    /// live state. `short` 1 gives the credits in short and leaves out the feed's trend line; 2 also the feed's name,
-    /// the uploads still queued and what the pause is for (their tooltips still say). `widest`: the items as wide as
-    /// they can grow with the current settings, for [`capsule_room`] (see there); `short` is then 0.
-    fn toolbar_items(&self, status: &crate::core::CoreStatus, short: u8, widest: bool) -> Vec<CapItem> {
-        let mut items = Vec::new();
+    /// Reads the model, EDDN feed and uplink queues once per header render so `toolbar_items` can measure `widest` and
+    /// fall back through `short` levels without relocking up to four times a frame.
+    fn toolbar_snap(&self, status: &crate::core::CoreStatus) -> ToolbarSnap {
         let model = self.core.model.read();
-        // The credits are the shown commander's; Live is the game's.
-        let gs = model.active();
-        if let Some(gs) = self.switcher.shown(&model) {
-            let cr = if widest { widest_count(gs.cmdr.credits, 99_999_999_999) } else { gs.cmdr.credits };
-            let figure = if short > 0 { nexus_data::names::compact_credits(cr) } else { nexus_data::names::group_digits(cr) };
-            items.push(CapItem::new(&[(&figure, CAP_FIGURE), (" Cr", CAP_UNIT)]).tip("Credit balance"));
-        }
-        // `--tab eddn-quiet`, `eddn-live`, `eddn-connecting`, `eddn-off` screenshots: that state of the feed, whatever the
-        // run's own feed is doing (quiet: silent for 14 minutes).
+        let credits = self.switcher.shown(&model).map(|gs| gs.cmdr.credits);
+        let live_state = match &status.phase {
+            Phase::Live => {
+                if game_live(true, status.last_live, model.active()) { ("Live", pal::GOOD) } else { ("Offline", pal::GRAY) }
+            }
+            Phase::Loading { .. } | Phase::Starting => ("Loading", pal::WARN),
+            Phase::Error(_) => ("Error", pal::BAD),
+        };
+        drop(model);
         let forced = self.shot.as_ref().and(self.overrides.tab.as_deref()).filter(|t| t.starts_with("eddn-"));
         let feed = match forced {
             Some("eddn-quiet") => {
@@ -777,19 +793,39 @@ impl NexusApp {
             Some("eddn-off") => None,
             _ => self.market.feed_state(),
         };
-        if let Some((state, per_min)) = feed {
-            // `--demo` screenshots: the rate where the sample line ends, not the few seconds the run has been connected.
+        let feed = feed.map(|(state, per_min)| {
             let per_min = if self.overrides.demo && self.shot.is_some() && forced.is_none() { self.eddn_trend.back().map_or(per_min, |v| *v as u64) } else { per_min };
-            let item = if widest { widest_feed_item() } else { feed_item(state, per_min, &self.eddn_trend, short) };
-            items.push(item);
-        }
-        if self.sync.any_enabled() {
+            (state, per_min)
+        });
+        let uplink = self.sync.any_enabled().then(|| {
             let st = self.sync.status();
             let all = [&st.eddn, &st.edsm, &st.inara, &st.edastro];
             let sent: u64 = all.iter().map(|x| x.sent).sum();
             let queued: usize = all.iter().map(|x| x.queued).sum();
+            let trouble = all.iter().any(|x| x.paused.is_some() || (x.last_error.is_some() && x.last_success.is_none()));
+            (sent, queued, trouble)
+        });
+        ToolbarSnap { credits, feed, uplink, uploads: self.settings.accounts.uploads(), live_state }
+    }
+
+    /// The toolbar capsule's items, left to right: credits, the EDDN feed, uploads sent this session, their pause, the
+    /// live state. `short` 1 gives the credits in short and leaves out the feed's trend line; 2 also the feed's name,
+    /// the uploads still queued and what the pause is for (their tooltips still say). `widest`: the items as wide as
+    /// they can grow with the current settings, for [`capsule_room`] (see there); `short` is then 0.
+    fn toolbar_items(&self, snap: &ToolbarSnap, short: u8, widest: bool) -> Vec<CapItem> {
+        let mut items = Vec::new();
+        if let Some(credits) = snap.credits {
+            let cr = if widest { widest_count(credits, 99_999_999_999) } else { credits };
+            let figure = if short > 0 { nexus_data::names::compact_credits(cr) } else { nexus_data::names::group_digits(cr) };
+            items.push(CapItem::new(&[(&figure, CAP_FIGURE), (" Cr", CAP_UNIT)]).tip("Credit balance"));
+        }
+        if let Some((state, per_min)) = snap.feed {
+            let item = if widest { widest_feed_item() } else { feed_item(state, per_min, &self.eddn_trend, short) };
+            items.push(item);
+        }
+        if let Some((sent, queued, trouble)) = snap.uplink {
             let (sent, queued) = if widest { (widest_count(i64::try_from(sent).unwrap_or(i64::MAX), 99_999) as u64, queued.max(999)) } else { (sent, queued) };
-            let trouble = widest || all.iter().any(|x| x.paused.is_some() || (x.last_error.is_some() && x.last_success.is_none()));
+            let trouble = widest || trouble;
             let sent = nexus_data::names::group_digits(i64::try_from(sent).unwrap_or(i64::MAX));
             let waiting = format!(" · {queued} queued");
             let mut parts = vec![("Sent ", CAP_DIM), (sent.as_str(), CAP_FIGURE)];
@@ -805,13 +841,12 @@ impl NexusApp {
             items.push(item.action(CapAction::Accounts).tip(tip + " Click for details."));
         }
         // One button pauses or resumes every upload that's on; Accounts & sync has a switch for each.
-        let uploads = self.settings.accounts.uploads();
-        if !uploads.is_empty() {
-            let names: Vec<&str> = uploads.iter().map(|u| u.0).collect();
-            let paused: Vec<&str> = uploads.iter().filter(|u| u.1).map(|u| u.0).collect();
+        if !snap.uploads.is_empty() {
+            let names: Vec<&str> = snap.uploads.iter().map(|u| u.0).collect();
+            let paused: Vec<&str> = snap.uploads.iter().filter(|u| u.1).map(|u| u.0).collect();
             let what = if short > 1 {
                 ""
-            } else if let [(one, _)] = uploads.as_slice() {
+            } else if let [(one, _)] = snap.uploads.as_slice() {
                 *one
             } else {
                 "uploads"
@@ -828,13 +863,7 @@ impl NexusApp {
             };
             items.push(item.action(CapAction::TogglePause));
         }
-        let (label, col) = match &status.phase {
-            Phase::Live => {
-                if game_live(true, status.last_live, gs) { ("Live", pal::GOOD) } else { ("Offline", pal::GRAY) }
-            }
-            Phase::Loading { .. } | Phase::Starting => ("Loading", pal::WARN),
-            Phase::Error(_) => ("Error", pal::BAD),
-        };
+        let (label, col) = snap.live_state;
         let tip = if label == "Live" { "The game is running; the journal is followed live." } else { "Waiting for the game." };
         items.push(CapItem::new(&[(label, CAP_TEXT)]).dot(col).tip(tip));
         items
@@ -872,7 +901,8 @@ impl NexusApp {
         let buttons_w = buttons * CAP_H + (buttons - 1.0) * space::S8;
         // The capsule at its widest for the current settings, not as it is now: the feed connecting and then showing its
         // rate, or the credits gaining a digit, must not move the page under the bar.
-        let cap_w = capsule_room(ui, self.toolbar_items(&status, 0, true));
+        let snap = self.toolbar_snap(&status);
+        let cap_w = capsule_room(ui, self.toolbar_items(&snap, 0, true));
         let tabs_need = if tabs.is_some() { BAR_SEP_BEFORE + 1.0 + BAR_SEP_AFTER + tabs_w } else { 0.0 };
         let need = bar_need(title_w, line_room, tabs_need, cap_w, buttons_w);
         // One row or two: remembered per page, so a window dragged across the edge, or a figure that grows by a digit,
@@ -909,12 +939,12 @@ impl NexusApp {
             // title whole, and shorter still to keep the title whole. On one row everything fits at its natural width.
             let beside_one = title_w + line_w + if one_row { tabs_need } else { 0.0 };
             let fits = |items: &[CapItem], beside: f32| capsule_width(ui, items) <= ui.available_width() - beside - space::S16;
-            let mut items = self.toolbar_items(&status, 0, false);
+            let mut items = self.toolbar_items(&snap, 0, false);
             if !fits(&items, beside_one) {
-                items = self.toolbar_items(&status, 1, false);
+                items = self.toolbar_items(&snap, 1, false);
             }
             if !fits(&items, title_w) {
-                items = self.toolbar_items(&status, 2, false);
+                items = self.toolbar_items(&snap, 2, false);
             }
             action = toolbar_capsule(ui, &items);
         }
@@ -992,12 +1022,13 @@ impl NexusApp {
             // The capsule as long as the room beside the title lets it be: shorter credits to keep the line under the
             // title whole, and shorter still to keep the title whole.
             let fits = |items: &[CapItem], beside: f32| capsule_width(ui, items) <= ui.available_width() - beside - space::S16;
-            let mut items = self.toolbar_items(&status, 0, false);
+            let snap = self.toolbar_snap(&status);
+            let mut items = self.toolbar_items(&snap, 0, false);
             if !fits(&items, lines_w) {
-                items = self.toolbar_items(&status, 1, false);
+                items = self.toolbar_items(&snap, 1, false);
             }
             if !fits(&items, title_w) {
-                items = self.toolbar_items(&status, 2, false);
+                items = self.toolbar_items(&snap, 2, false);
             }
             action = toolbar_capsule(ui, &items);
         }
@@ -2326,6 +2357,16 @@ fn page_about(page: Page) -> &'static str {
 }
 
 impl eframe::App for NexusApp {
+    fn auto_save_interval(&self) -> Duration {
+        UI_AUTOSAVE_EVERY
+    }
+
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        if self.shot.is_none() {
+            prune_stale_areas(ctx, raw_input, &mut self.last_area_prune);
+        }
+    }
+
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.frame_started = Some(Instant::now());
         // A screenshot run waits for the galaxy database (MarketService::open), so its page shows as it is with the
@@ -2449,10 +2490,15 @@ impl eframe::App for NexusApp {
             let zoom = if self.applied_scale > 0.0 { self.applied_scale } else { self.settings.ui_scale };
             crate::window_state::keep_good(storage, zoom, self.window_seen.as_ref());
         }
-        self.save_settings();
+        if self.settings_dirty.take().is_some() {
+            self.save_settings();
+        }
     }
 
     fn on_exit(&mut self) {
+        if self.settings_dirty.take().is_some() {
+            self.save_settings();
+        }
         // Close open batches; whatever the rate limits hold back stays queued on disk.
         self.sync.flush();
         // The galaxy database's last commit and WAL checkpoint, on a thread of its own (main.rs gives it up to a second).
@@ -2608,6 +2654,40 @@ impl NexusApp {
         // "Copied Orrere" and the like, at the bottom, clear of the alerts at the top right.
         widgets::show_toast(&ctx);
     }
+}
+
+/// Snapshot of toolbar inputs read once per frame in `page_header` / `roomy_header`.
+struct ToolbarSnap {
+    credits: Option<i64>,
+    feed: Option<(FeedState, u64)>,
+    uplink: Option<(u64, usize, bool)>,
+    uploads: Vec<(&'static str, bool)>,
+    live_state: (&'static str, Color32),
+}
+
+/// Clears accumulated dead tooltip areas from egui's `Memory::areas` once every `AREA_PRUNE_EVERY` on a completely
+/// idle frame (no user events, no open popups or modals). Panels and fixed areas re-register on the same frame and the
+/// requested repaint settles hit-testing immediately; Elite Nexus has no draggable `egui::Window`s whose positions need
+/// to survive.
+/// How many egui layers can accumulate before an idle prune resets `Memory::areas` (the main panels, toasts and
+/// popups are well under this; hovered row tooltips accumulate past it).
+const AREA_PRUNE_ABOVE: usize = 24;
+
+fn prune_stale_areas(ctx: &egui::Context, raw_input: &egui::RawInput, last: &mut Instant) -> bool {
+    if raw_input.viewport_id != egui::ViewportId::ROOT || last.elapsed() < AREA_PRUNE_EVERY || !raw_input.events.is_empty() {
+        return false;
+    }
+    if ctx.input(|i| i.pointer.any_down()) || egui::Popup::is_any_open(ctx) || ctx.memory(|m| m.top_modal_layer().is_some()) {
+        return false;
+    }
+    if ctx.memory(|m| m.layer_ids().len()) <= AREA_PRUNE_ABOVE {
+        *last = Instant::now();
+        return false;
+    }
+    ctx.memory_mut(|m| m.reset_areas());
+    *last = Instant::now();
+    ctx.request_repaint();
+    true
 }
 
 #[cfg(test)]
@@ -2831,6 +2911,53 @@ mod tests {
         assert_ne!(clicked, Some(TABS[0].0));
         assert_eq!(got[0].0, None);
         assert_eq!(got[1].0, None, "a press alone isn't a click");
+    }
+
+    /// Idle pruning clears accumulated tooltip areas from egui's memory so `Areas::order` and `ui-state.ron` stay
+    /// bounded across long sessions, and never runs while user events are pending.
+    #[test]
+    fn idle_area_prune_drops_accumulated_tooltips() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        // Hover 40 distinct widgets so egui records 40 tooltip areas in `Memory::areas`.
+        let mut t = 0.0;
+        for i in 0..40 {
+            let mut center = egui::pos2(20.0, 20.0);
+            for step in 0..3 {
+                t += if step == 2 { 1.0 } else { 0.01 };
+                let events = if step == 1 { vec![egui::Event::PointerMoved(center)] } else { Vec::new() };
+                let input = egui::RawInput { screen_rect: Some(screen), time: Some(t), events, ..Default::default() };
+                let mut out = ctx.run_ui(input, |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        ui.push_id(i, |ui| {
+                            let r = ui.button(format!("row {i}")).on_hover_text(format!("tip {i}"));
+                            center = r.rect.center();
+                        });
+                    });
+                });
+                out.textures_delta.clear();
+            }
+        }
+        let layers_before = ctx.memory(|m| m.layer_ids().len());
+        assert!(layers_before > super::AREA_PRUNE_ABOVE, "expected tooltips to accumulate layers, got {layers_before}");
+        let before = ctx.memory(|m| ron::to_string(m).expect("ron").len());
+        let mut last = std::time::Instant::now() - super::AREA_PRUNE_EVERY - std::time::Duration::from_secs(1);
+        // With a pending event, pruning waits.
+        let busy = egui::RawInput { events: vec![egui::Event::PointerMoved(egui::pos2(1.0, 1.0))], ..Default::default() };
+        assert!(!super::prune_stale_areas(&ctx, &busy, &mut last));
+        // On an idle root frame (no events, no popup), pruning resets accumulated tooltip areas.
+        let idle = egui::RawInput { screen_rect: Some(screen), time: Some(t + 1.0), ..Default::default() };
+        assert!(super::prune_stale_areas(&ctx, &idle, &mut last));
+        let mut out = ctx.run_ui(idle, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                ui.label("steady");
+            });
+        });
+        out.textures_delta.clear();
+        let layers_after = ctx.memory(|m| m.layer_ids().len());
+        let after = ctx.memory(|m| ron::to_string(m).expect("ron").len());
+        assert!(layers_after <= 4, "expected stale tooltip layers dropped: before={layers_before}, after={layers_after}");
+        assert!(after < before / 2, "expected Memory RON to shrink after pruning: before={before}, after={after}");
     }
 }
 

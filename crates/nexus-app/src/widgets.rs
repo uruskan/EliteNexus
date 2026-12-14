@@ -199,13 +199,23 @@ fn cards_in(ui: &mut Ui, spans: Vec<(f32, f32)>, add: impl FnOnce(&mut Cards)) {
 /// beside it keep their height (in [`cards`] a row is as tall as its tallest card). A short list takes only the room it
 /// needs. `id` keeps its scroll position apart from other lists'.
 pub fn capped_list<R>(ui: &mut Ui, id: impl egui::AsIdSalt, max_height: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    capped_list_reset(ui, id, max_height, false, add)
+}
+
+/// [`capped_list`] that scrolls back to the top on frames where `reset` is true, so callers can keep one fixed `id`
+/// across changing items without leaking a persisted scroll state per item into `ui-state.ron`.
+pub fn capped_list_reset<R>(ui: &mut Ui, id: impl egui::AsIdSalt, max_height: f32, reset: bool, add: impl FnOnce(&mut Ui) -> R) -> R {
     ui.scope(|ui| {
         // The theme's floating bars hide until hovered; this one shows that there's more, beside the rows rather than
         // over their right edge (no room is taken while all of it fits).
         let scroll = &mut ui.spacing_mut().scroll;
         scroll.dormant_handle_opacity = 0.5;
         scroll.floating_allocated_width = scroll.bar_width + space::S4;
-        egui::ScrollArea::vertical().id_salt(id).max_height(max_height).auto_shrink([false, true]).show(ui, add).inner
+        let mut area = egui::ScrollArea::vertical().id_salt(id).max_height(max_height).auto_shrink([false, true]);
+        if reset {
+            area = area.vertical_scroll_offset(0.0);
+        }
+        area.show(ui, add).inner
     })
     .inner
 }
@@ -304,21 +314,28 @@ pub const GUTTER: f32 = space::S12;
 /// edge, a selected row's ring or a table's last figures, and the width doesn't change (and the layout doesn't jump)
 /// as the bar comes and goes. Every page that scrolls itself uses this; `id` keeps its scroll position apart.
 pub fn page_scroll<R>(ui: &mut Ui, id: impl egui::AsIdSalt, add: impl FnOnce(&mut Ui) -> R) -> R {
+    page_scroll_reset(ui, id, false, add)
+}
+
+/// [`page_scroll`] that scrolls back to the top on frames where `reset` is true, keeping one fixed scroll `id` across
+/// changing targets instead of leaking one persisted scroll state per target.
+pub fn page_scroll_reset<R>(ui: &mut Ui, id: impl egui::AsIdSalt, reset: bool, add: impl FnOnce(&mut Ui) -> R) -> R {
     let inner_bar = ui.spacing().scroll.floating_allocated_width;
     ui.scope(|ui| {
         // The gutter is kept by hand, whether the bar shows or not.
         ui.spacing_mut().scroll.floating_allocated_width = 0.0;
-        egui::ScrollArea::vertical()
-            .id_salt(id)
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.spacing_mut().scroll.floating_allocated_width = inner_bar;
-                let w = (ui.available_width() - GUTTER).max(0.0);
-                ui.set_max_width(w);
-                crate::layout_dump::mark(ui, "scroll", ui.clip_rect());
-                add(ui)
-            })
-            .inner
+        let mut area = egui::ScrollArea::vertical().id_salt(id).auto_shrink([false, false]);
+        if reset {
+            area = area.vertical_scroll_offset(0.0);
+        }
+        area.show(ui, |ui| {
+            ui.spacing_mut().scroll.floating_allocated_width = inner_bar;
+            let w = (ui.available_width() - GUTTER).max(0.0);
+            ui.set_max_width(w);
+            crate::layout_dump::mark(ui, "scroll", ui.clip_rect());
+            add(ui)
+        })
+        .inner
     })
     .inner
 }

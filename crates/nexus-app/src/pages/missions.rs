@@ -85,7 +85,7 @@ fn commander_key(gs: &GameState) -> String {
 }
 
 /// The missions the recent history lists, oldest first: those that ended after it was last cleared.
-fn shown(history: &[MissionRecord], cleared: Option<Timestamp>) -> impl Iterator<Item = &MissionRecord> {
+fn shown(history: &[MissionRecord], cleared: Option<Timestamp>) -> impl DoubleEndedIterator<Item = &MissionRecord> {
     history.iter().filter(move |r| cleared.is_none_or(|c| r.ts > c))
 }
 
@@ -377,19 +377,19 @@ fn history(ui: &mut Ui, gs: &GameState, st: &mut MissionsUi, prefs: &mut Mission
     let cmdr = key.as_str();
     let all = &gs.missions.history;
     let cleared = prefs.cleared(cmdr);
-    let list: Vec<&MissionRecord> = shown(all, cleared).collect();
-    let hidden = all.len() - list.len();
+    let shown_count = shown(all, cleared).count();
+    let hidden = all.len() - shown_count;
     // Undo is for a Clear just made: until a mission ends after it, and for the commander who made it.
-    if !list.is_empty() || st.undo.as_ref().is_some_and(|u| u.cmdr != cmdr) {
+    if shown_count > 0 || st.undo.as_ref().is_some_and(|u| u.cmdr != cmdr) {
         st.undo = None;
     }
     let (mut clear, mut undo, mut show_all) = (false, false, false);
     let right = |ui: &mut Ui| {
-        if !list.is_empty() && widgets::button(ui, "Clear").on_hover_text(CLEAR_TIP).clicked() {
+        if shown_count > 0 && widgets::button(ui, "Clear").on_hover_text(CLEAR_TIP).clicked() {
             clear = true;
         }
     };
-    let note = match list.len() {
+    let note = match shown_count {
         0 => String::new(),
         1 => "1 mission completed, failed or abandoned".to_string(),
         n if n > HISTORY_ROWS => format!("The newest {HISTORY_ROWS} of {}, newest first", group_digits(n as i64)),
@@ -406,7 +406,7 @@ fn history(ui: &mut Ui, gs: &GameState, st: &mut MissionsUi, prefs: &mut Mission
             return;
         }
         let hidden_text = hidden_note(hidden);
-        if list.is_empty() {
+        if shown_count == 0 {
             widgets::empty(ui, icon::CHECK_CIRCLE, "History cleared", "Missions you complete, fail or abandon from now on show here.");
             ui.vertical_centered(|ui| match &st.undo {
                 Some(u) => {
@@ -437,7 +437,7 @@ fn history(ui: &mut Ui, gs: &GameState, st: &mut MissionsUi, prefs: &mut Mission
                     h.col(|ui| widgets::right(ui, |ui| widgets::th(ui, "Paid")));
                 })
                 .body(|mut body| {
-                    for r in list.iter().rev().take(HISTORY_ROWS) {
+                    for r in shown(all, cleared).rev().take(HISTORY_ROWS) {
                         let h = if r.faction.is_empty() { ROW_H } else { TWO_LINE_H };
                         body.row(h, |mut row| {
                             row.col(|ui| {

@@ -41,6 +41,13 @@ community descriptions of its journal; not yet checked against a journal from a 
 
 ### Fixed
 
+- **Long-session scroll stutter.** Scrolling Logbook, Exploration, Missions and Market no longer slows down over a long
+  session: stale tooltip layers are pruned while the window is idle (keeping `ui-state.ron` and per-frame layer lookups
+  bounded), UI state autosaves every five minutes instead of every 30 seconds without re-serialising unchanged
+  `settings.json`, changing systems or logbook rows reuses fixed scroll IDs instead of leaking persisted scroll states,
+  and Logbook (Activity, Travel, Docking, Ledger), Exploration (History, Unsold data), Missions history and the page
+  header cache their work instead of rebuilding or relocking on every scroll frame.
+
 A code audit of everything since 0.8.2, before the test in the game. Found by reading and by test runs; not yet
 tried in the game.
 

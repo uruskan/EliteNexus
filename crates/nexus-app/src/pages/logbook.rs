@@ -50,6 +50,54 @@ pub struct LogbookUi {
     mine: Option<Mine>,
     /// Every event's rows when a search, a kind of event or a commander narrows them, and what they were made for.
     rows: Option<(RowsKey, Vec<usize>)>,
+    /// Cached Activity lines (day headings + feed indices), rebuilt only when the feed, filter or day changes.
+    activity_cache: Option<ActivityCache>,
+    /// Cached Travel summary and filtered jump indices, rebuilt only when events or filter change.
+    travel_cache: Option<TravelCache>,
+    /// Cached Docking filtered dock indices, rebuilt only when events or filter change.
+    docking_cache: Option<DockingCache>,
+    /// Cached Credits ledger totals and filtered entry indices, rebuilt only when events or filter change.
+    ledger_cache: Option<LedgerCache>,
+}
+
+struct ActivityCache {
+    cmdr: String,
+    events: u64,
+    feed_len: usize,
+    newest_ts: i64,
+    today: i64,
+    needle: String,
+    rows_count: usize,
+    lines: Vec<ActivityLine>,
+}
+
+struct TravelCache {
+    cmdr: String,
+    events: u64,
+    needle: String,
+    carrier: usize,
+    far: Option<(String, f64)>,
+    /// Filtered indices into `gs.history.jumps`, newest first.
+    indices: Vec<usize>,
+}
+
+struct DockingCache {
+    cmdr: String,
+    events: u64,
+    needle: String,
+    /// Filtered indices into `gs.history.docks`, newest first.
+    indices: Vec<usize>,
+}
+
+struct LedgerCache {
+    cmdr: String,
+    events: u64,
+    needle: String,
+    earned: i64,
+    spent: i64,
+    moved: i64,
+    /// Filtered indices into `gs.history.ledger`, newest first.
+    indices: Vec<usize>,
 }
 
 impl LogbookUi {
@@ -59,6 +107,10 @@ impl LogbookUi {
         self.detail = None;
         self.search_hits = Slot::default();
         self.mine = None;
+        self.activity_cache = None;
+        self.travel_cache = None;
+        self.docking_cache = None;
+        self.ledger_cache = None;
     }
 }
 
@@ -234,28 +286,41 @@ fn activity(ui: &mut Ui, gs: &GameState, st: &mut LogbookUi) {
     };
     find(ui, &mut st.filter, "Find", "Matches a line's words (a system, a station, a ship, what happened) and the journal event behind it (FSDJump, Docked, MarketSell…)", "A system, a station, what happened");
     let needle = Needle::new(&st.filter);
-    let rows: Vec<&FeedItem> = gs.feed.iter().rev().filter(|x| needle.finds(&x.text) || needle.finds(&x.event)).collect();
+    let now = Timestamp::now();
+    let mut days = LocalDays::default();
+    let today = days.day(now);
+    let cmdr = gs.cmdr.key();
+    let newest_ts = gs.feed.back().map_or(0, |f| f.ts.0);
+    if st.activity_cache.as_ref().is_none_or(|c| c.events != gs.events_applied || c.feed_len != gs.feed.len() || c.newest_ts != newest_ts || c.today != today || c.needle != needle.0 || c.cmdr != cmdr) {
+        let rows: Vec<usize> = (0..gs.feed.len()).rev().filter(|&i| needle.finds(&gs.feed[i].text) || needle.finds(&gs.feed[i].event)).collect();
+        let rows_count = rows.len();
+        let lines = activity_lines(&gs.feed, &rows, now, &mut days, today);
+        st.activity_cache = Some(ActivityCache { cmdr, events: gs.events_applied, feed_len: gs.feed.len(), newest_ts, today, needle: needle.0, rows_count, lines });
+    }
+    let cache = st.activity_cache.as_ref().expect("activity cache set");
     let fact = format!("The latest {}, back to {}.", plural(gs.feed.len(), "line", "lines"), date(oldest.ts));
     let what = "What happened in the game, newest first, as the Dashboard's Activity tells it. Every event has the whole of your journals.";
-    results(ui, "logbook.activity", what, &fact, &plural(rows.len(), "line", "lines"));
-    if rows.is_empty() {
+    results(ui, "logbook.activity", what, &fact, &plural(cache.rows_count, "line", "lines"));
+    if cache.rows_count == 0 {
         nothing_matches(ui, &format!("No line of the Activity has {}. Every event searches the whole of your journals.", quoted(&st.filter)));
         return;
     }
-    let lines = activity_lines(&rows);
     list_card(ui, |ui| {
         let height = ui.available_height();
         // Only the lines in view are laid out: the feed keeps hundreds. Each row is at least 52 high with its hairline on
         // top: no space between them.
         let key = |l: &ActivityLine| match l {
             ActivityLine::Day { name, first } => egui::Id::new(("day", name, first)).value(),
-            ActivityLine::Feed(f) => egui::Id::new((f.ts.0, &f.event, &f.text)).value(),
+            ActivityLine::Feed(idx) => {
+                let f = &gs.feed[*idx];
+                egui::Id::new((f.ts.0, &f.event, &f.text)).value()
+            }
         };
         let guess = |l: &ActivityLine| match l {
             ActivityLine::Day { first, .. } => (if *first { 0.0 } else { space::S12 }) + role::LABEL.line + space::S8,
             ActivityLine::Feed(_) => 52.0,
         };
-        widgets::capped_virtual_list(ui, "logbook-activity", height, &lines, key, guess, |ui, _, line| match line {
+        widgets::capped_virtual_list(ui, "logbook-activity", height, &cache.lines, key, guess, |ui, _, line| match line {
             ActivityLine::Day { name, first } => {
                 if !first {
                     ui.add_space(space::S12);
@@ -263,27 +328,29 @@ fn activity(ui: &mut Ui, gs: &GameState, st: &mut LogbookUi) {
                 ui.label(role::LABEL.text(name.as_str()));
                 ui.add_space(space::S8);
             }
-            ActivityLine::Feed(f) => feed_row(ui, f),
+            ActivityLine::Feed(idx) => {
+                if let Some(f) = gs.feed.get(*idx) {
+                    feed_row(ui, f);
+                }
+            }
         });
     });
 }
 
-/// A line of Logbook › Activity: the name of a day over its rows, or a row.
-enum ActivityLine<'a> {
+/// A line of Logbook › Activity: the name of a day over its rows, or an index into `gs.feed`.
+enum ActivityLine {
     /// "Today", "Monday 3 March"; the first is at the list's top, with no space over it.
     Day { name: String, first: bool },
-    Feed(&'a FeedItem),
+    Feed(usize),
 }
 
-/// `rows`, newest first, with the name of each day over its rows.
-fn activity_lines<'a>(rows: &[&'a FeedItem]) -> Vec<ActivityLine<'a>> {
-    let now = Timestamp::now();
-    let mut days = LocalDays::default();
-    let today = days.day(now);
+/// `rows` (indices into `feed`, newest first), with the name of each day over its rows.
+fn activity_lines(feed: &std::collections::VecDeque<FeedItem>, rows: &[usize], now: Timestamp, days: &mut LocalDays, today: i64) -> Vec<ActivityLine> {
     let year = now.to_local_string("%Y");
     let mut lines = Vec::with_capacity(rows.len() + 16);
     let mut last = None;
-    for f in rows {
+    for &idx in rows {
+        let f = &feed[idx];
         let day = days.day(f.ts);
         if last != Some(day) {
             let name = match today - day {
@@ -295,7 +362,7 @@ fn activity_lines<'a>(rows: &[&'a FeedItem]) -> Vec<ActivityLine<'a>> {
             lines.push(ActivityLine::Day { name, first: last.is_none() });
             last = Some(day);
         }
-        lines.push(ActivityLine::Feed(f));
+        lines.push(ActivityLine::Feed(idx));
     }
     lines
 }
@@ -608,7 +675,8 @@ fn event_detail(ui: &mut Ui, st: &mut LogbookUi, idx: &JournalIndex, open: Optio
         });
         return;
     };
-    if st.detail.as_ref().is_none_or(|(di, _)| *di != i) {
+    let reset_scroll = st.detail.as_ref().is_none_or(|(di, _)| *di != i);
+    if reset_scroll {
         let text = idx
             .read_line(&idx.entries[i])
             .map(|l| serde_json::from_str::<serde_json::Value>(&l).ok().and_then(|v| serde_json::to_string_pretty(&v).ok()).unwrap_or(l))
@@ -641,7 +709,7 @@ fn event_detail(ui: &mut Ui, st: &mut LogbookUi, idx: &JournalIndex, open: Optio
             egui::Frame::new().fill(pal::FIELD).corner_radius(corner::CONTROL).inner_margin(Margin::same(space::S12 as i8)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let height = ui.available_height();
-                widgets::capped_list(ui, ("logbook-json", i), height, |ui| {
+                widgets::capped_list_reset(ui, "logbook-json", height, reset_scroll, |ui| {
                     ui.add(egui::Label::new(role::MONO.paragraph(text)).wrap());
                 });
             });
@@ -693,8 +761,22 @@ fn travel(ui: &mut Ui, gs: &GameState, st: &mut LogbookUi) {
         widgets::empty(ui, icon::NAVIGATION_ARROW, "No jumps yet", "Each jump shows here as you make it, and those in your journals once Elite Nexus has read them.");
         return;
     };
+    let cmdr = gs.cmdr.key();
+    let needle = Needle::new(&st.filter);
+    if st.travel_cache.as_ref().is_none_or(|c| c.events != gs.events_applied || c.needle != needle.0 || c.cmdr != cmdr) {
+        let carrier = h.jumps.iter().filter(|j| j.carrier).count();
+        let far = h
+            .visited
+            .values()
+            .filter_map(|v| v.pos.map(|p| (v, nexus_model::location::distance(p, [0.0, 0.0, 0.0]))))
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(v, d)| (v.name.clone(), d));
+        let indices: Vec<usize> = (0..h.jumps.len()).rev().filter(|&i| needle.finds(&h.jumps[i].system)).collect();
+        st.travel_cache = Some(TravelCache { cmdr, events: gs.events_applied, needle: needle.0, carrier, far, indices });
+    }
+    let cache = st.travel_cache.as_ref().expect("travel cache set");
     // Your travel in all: the whole of your journals, whatever the filter, so it sits above it.
-    let carrier = h.jumps.iter().filter(|j| j.carrier).count();
+    let carrier = cache.carrier;
     let jumps = group_digits(h.jumps.len() as i64);
     let jumps_tip = if carrier > 0 {
         format!("{} in your ship, {} on a fleet carrier while you were docked on it", group_digits((h.jumps.len() - carrier) as i64), group_digits(carrier as i64))
@@ -703,26 +785,33 @@ fn travel(ui: &mut Ui, gs: &GameState, st: &mut LogbookUi) {
     };
     let distance = format!("{} ly", group_digits(h.total_distance_ly.round() as i64));
     let visited = group_digits(h.visited.len() as i64);
-    let far = h.visited.values().filter_map(|v| v.pos.map(|p| (v, nexus_model::location::distance(p, [0.0, 0.0, 0.0])))).max_by(|a, b| a.1.total_cmp(&b.1));
-    let (far_value, far_label) = far.map_or_else(Default::default, |(v, d)| (format!("{} ly", group_digits(d.round() as i64)), format!("Farthest from Sol: {}", v.name)));
+    let (far_value, far_label) = cache.far.as_ref().map_or_else(Default::default, |(name, d)| (format!("{} ly", group_digits(d.round() as i64)), format!("Farthest from Sol: {name}")));
     widgets::card(ui, "", |ui| {
         let mut figures = vec![
             Figure::new(&jumps, "Jumps").tip(&jumps_tip),
             Figure::new(&distance, "Distance").tip("Your ship's jumps added up: the journal gives no distance for a carrier's"),
             Figure::new(&visited, "Systems visited"),
         ];
-        if far.is_some() {
+        if cache.far.is_some() {
             figures.push(Figure::new(&far_value, &far_label));
         }
         widgets::figure_row(ui, &figures);
     });
     widgets::page_gap(ui);
     find(ui, &mut st.filter, "Find a system", "", "A system's name");
+    // Filter may have changed this frame: rebuild if so.
     let needle = Needle::new(&st.filter);
-    let rows: Vec<_> = h.jumps.iter().rev().filter(|j| needle.finds(&j.system)).collect();
+    if st.travel_cache.as_ref().is_none_or(|c| c.needle != needle.0) {
+        let indices: Vec<usize> = (0..h.jumps.len()).rev().filter(|&i| needle.finds(&h.jumps[i].system)).collect();
+        if let Some(c) = st.travel_cache.as_mut() {
+            c.needle = needle.0;
+            c.indices = indices;
+        }
+    }
+    let cache = st.travel_cache.as_ref().expect("travel cache set");
     let what = "Every jump in your journals, newest first: your ship's, with how far it went and the fuel it used, and a fleet carrier's while you were docked on it.";
-    results(ui, "logbook.travel", what, &format!("Back to {}.", date(first.ts)), &plural(rows.len(), "jump", "jumps"));
-    if rows.is_empty() {
+    results(ui, "logbook.travel", what, &format!("Back to {}.", date(first.ts)), &plural(cache.indices.len(), "jump", "jumps"));
+    if cache.indices.is_empty() {
         nothing_matches(ui, &format!("You haven't jumped to a system with {} in its name.", quoted(&st.filter)));
         return;
     }
@@ -741,8 +830,8 @@ fn travel(ui: &mut Ui, gs: &GameState, st: &mut LogbookUi) {
                 })
                 .body(|body| {
                     const CARRIER: &str = "The journal gives no distance or fuel for a fleet carrier's jump";
-                    body.rows(TILE_ROW, rows.len(), |mut row| {
-                        let j = rows[row.index()];
+                    body.rows(TILE_ROW, cache.indices.len(), |mut row| {
+                        let Some(j) = h.jumps.get(cache.indices[row.index()]) else { return };
                         row.col(|ui| {
                             ui.label(WHEN.text(j.ts.to_local_string(MINUTE)));
                         });
@@ -780,11 +869,16 @@ fn docking(ui: &mut Ui, gs: &GameState, st: &mut LogbookUi) {
         return;
     };
     find(ui, &mut st.filter, "Find a station or system", "", "A station or a system");
+    let cmdr = gs.cmdr.key();
     let needle = Needle::new(&st.filter);
-    let rows: Vec<_> = docks.iter().rev().filter(|d| needle.finds(&d.station) || needle.finds(&d.system)).collect();
+    if st.docking_cache.as_ref().is_none_or(|c| c.events != gs.events_applied || c.needle != needle.0 || c.cmdr != cmdr) {
+        let indices: Vec<usize> = (0..docks.len()).rev().filter(|&i| needle.finds(&docks[i].station) || needle.finds(&docks[i].system)).collect();
+        st.docking_cache = Some(DockingCache { cmdr, events: gs.events_applied, needle: needle.0, indices });
+    }
+    let cache = st.docking_cache.as_ref().expect("docking cache set");
     let what = "Every time you docked, newest first: stations, outposts, settlements and fleet carriers.";
-    results(ui, "logbook.docking", what, &format!("Back to {}.", date(first.ts)), &plural(rows.len(), "dock", "docks"));
-    if rows.is_empty() {
+    results(ui, "logbook.docking", what, &format!("Back to {}.", date(first.ts)), &plural(cache.indices.len(), "dock", "docks"));
+    if cache.indices.is_empty() {
         nothing_matches(ui, &format!("You haven't docked at a station, or in a system, with {} in its name.", quoted(&st.filter)));
         return;
     }
@@ -800,8 +894,8 @@ fn docking(ui: &mut Ui, gs: &GameState, st: &mut LogbookUi) {
                     h.col(|ui| widgets::th(ui, "Type"));
                 })
                 .body(|body| {
-                    body.rows(TWO_LINES, rows.len(), |mut row| {
-                        let d = rows[row.index()];
+                    body.rows(TWO_LINES, cache.indices.len(), |mut row| {
+                        let Some(d) = docks.get(cache.indices[row.index()]) else { return };
                         let kind = StationKind::parse(&d.station_type);
                         row.col(|ui| {
                             ui.label(WHEN.text(d.ts.to_local_string(MINUTE)));
@@ -860,26 +954,34 @@ fn ledger(ui: &mut Ui, gs: &GameState, st: &mut LogbookUi) {
         return;
     };
     find(ui, &mut st.filter, "Find an entry", "Matches what an entry was for and its category (Trade, Repairs, Missions…)", "What it was for, or its category");
+    let cmdr = gs.cmdr.key();
     let needle = Needle::new(&st.filter);
-    let rows: Vec<_> = ledger.iter().rev().filter(|e| needle.finds(&e.note) || needle.finds(e.category.label())).collect();
-    // What the rows listed add up to; money moved to and from your carrier isn't earned or spent.
-    let (mut earned, mut spent, mut moved) = (0i64, 0i64, 0i64);
-    for e in &rows {
-        match e.category {
-            LedgerCategory::Transfer => moved = moved.saturating_add(e.amount.saturating_abs()),
-            _ if e.amount > 0 => earned = earned.saturating_add(e.amount),
-            _ => spent = spent.saturating_add(e.amount),
+    if st.ledger_cache.as_ref().is_none_or(|c| c.events != gs.events_applied || c.needle != needle.0 || c.cmdr != cmdr) {
+        let mut indices = Vec::new();
+        let (mut earned, mut spent, mut moved) = (0i64, 0i64, 0i64);
+        for (i, e) in ledger.iter().enumerate().rev() {
+            if !needle.finds(&e.note) && !needle.finds(e.category.label()) {
+                continue;
+            }
+            indices.push(i);
+            match e.category {
+                LedgerCategory::Transfer => moved = moved.saturating_add(e.amount.saturating_abs()),
+                _ if e.amount > 0 => earned = earned.saturating_add(e.amount),
+                _ => spent = spent.saturating_add(e.amount),
+            }
         }
+        st.ledger_cache = Some(LedgerCache { cmdr, events: gs.events_applied, needle: needle.0, earned, spent, moved, indices });
     }
+    let cache = st.ledger_cache.as_ref().expect("ledger cache set");
     let side = |v: i64, way: &str| if v == 0 { format!("nothing {way}") } else { format!("{} {way}", signed_credits(v)) };
     // How far back, and what those listed come to, are facts that stay when the explanation is closed.
-    let mut fact = format!("Back to {}. Those listed come to {} and {}", date(first.ts), side(earned, "in"), side(spent, "out"));
-    if moved > 0 {
-        fact.push_str(&format!(", besides {} moved between you and your carrier", widgets::short_credits(moved)));
+    let mut fact = format!("Back to {}. Those listed come to {} and {}", date(first.ts), side(cache.earned, "in"), side(cache.spent, "out"));
+    if cache.moved > 0 {
+        fact.push_str(&format!(", besides {} moved between you and your carrier", widgets::short_credits(cache.moved)));
     }
     fact.push('.');
-    results(ui, "logbook.ledger", "Credits in and out as your journals record them, newest first.", &fact, &plural(rows.len(), "entry", "entries"));
-    if rows.is_empty() {
+    results(ui, "logbook.ledger", "Credits in and out as your journals record them, newest first.", &fact, &plural(cache.indices.len(), "entry", "entries"));
+    if cache.indices.is_empty() {
         nothing_matches(ui, &format!("No entry's category or note has {}.", quoted(&st.filter)));
         return;
     }
@@ -897,8 +999,8 @@ fn ledger(ui: &mut Ui, gs: &GameState, st: &mut LogbookUi) {
                     h.col(|ui| widgets::right(ui, |ui| widgets::th(ui, "Amount")));
                 })
                 .body(|body| {
-                    body.rows(ROW, rows.len(), |mut row| {
-                        let e = rows[row.index()];
+                    body.rows(ROW, cache.indices.len(), |mut row| {
+                        let Some(e) = ledger.get(cache.indices[row.index()]) else { return };
                         row.col(|ui| {
                             ui.label(WHEN.text(e.ts.to_local_string(MINUTE)));
                         });
