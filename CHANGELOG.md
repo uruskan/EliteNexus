@@ -59,6 +59,22 @@ community descriptions of its journal; not yet checked against a journal from a 
   login.
 - **Massacre mission stacks.** Completing the oldest mission in a massacre stack no longer redirects the stack's hunting
   system to the hand-in system while other missions in the stack still have kills to go.
+- **Ask › Exobiology.** Expected exobiology payouts for the current system now honour populated systems and species
+  already logged (`WasLogged`), matching the Exploration and Exobiology pages instead of applying the 5× first-logged
+  bonus everywhere a planet had no footfall.
+- **Cockpit lights calibration.** The count of recorded shaders now updates live while calibrating (unlocking **Finish
+  calibration** without leaving and re-entering the tab), and closing the game finishes the calibration automatically
+  even when you have switched to another page or tab.
+- **Community goals.** Pinning a seller before your first hand-in now keeps the commodity's symbol and display name on
+  the Market page and the overlay, instead of pinning an unnamed entry.
+- **Market › Sell my cargo.** Best single-stop recommendations for mixed holds now look up the full market of each
+  candidate station for every commodity you carry (instead of missing commodities where a station ranked outside the top
+  60 buyers), and the summary line notes when the 15-station or 60-buyers-per-commodity caps apply.
+- **Fleet › Plan a loadout.** Engineering material totals now use the per-grade roll counts from Engineering › Blueprint
+  planner (1 at G1 up to 5 at G5 by default, or your custom counts) instead of a hardcoded 3 rolls at every grade.
+- **Overlay › Jump countdown on planned routes.** On a multi-jump leg of a planned route (such as a Spansh neutron
+  route), jumps remaining and "Neutron in N" now count down on every intermediate jump using your live in-game route
+  instead of staying frozen at the leg's initial count until arrival.
 
 A code audit of everything since 0.8.2, before the test in the game. Found by reading and by test runs; not yet
 tried in the game.

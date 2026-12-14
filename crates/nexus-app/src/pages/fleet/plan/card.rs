@@ -225,7 +225,7 @@ fn caption(ui: &mut Ui, text: &str, right: impl FnOnce(&mut Ui)) {
 
 /// Draws the card in `rect`. Returns what a click asks the Fleet page for.
 #[allow(clippy::too_many_arguments)]
-pub fn show(ui: &mut Ui, rect: Rect, gs: &GameState, st: &mut PlanUi, hull: &'static Hull, plan: &Plan, figures: &Figures, marks: &Plan, marks_label: &str) -> Option<PlanOut> {
+pub fn show(ui: &mut Ui, rect: Rect, gs: &GameState, st: &mut PlanUi, hull: &'static Hull, plan: &Plan, figures: &Figures, marks: &Plan, marks_label: &str, rolls: [u32; 5]) -> Option<PlanOut> {
     let mut out = None;
     let pad = if rect.width() < 340.0 { space::S16 } else { space::CARD_PAD };
     ui.painter().rect_filled(rect, crate::theme::corner::CARD, pal::CARD);
@@ -253,24 +253,24 @@ pub fn show(ui: &mut Ui, rect: Rect, gs: &GameState, st: &mut PlanUi, hull: &'st
     let shown = egui::ScrollArea::vertical().id_salt(("plan-card", &key)).auto_shrink([false, false]).show(&mut child, |ui| {
         ui.set_width(ui.available_width());
         out = match (&st.side, part.as_deref()) {
-            (Side::Buy, _) => buy(ui, st, hull, plan),
+            (Side::Buy, _) => buy(ui, st, hull, plan, rolls),
             (Side::Save, _) => {
                 save(ui, gs, st, hull, plan);
                 None
             }
             (_, Some(ARMOUR)) => {
-                armour(ui, gs, st, hull, plan);
+                armour(ui, gs, st, hull, plan, rolls);
                 None
             }
             (_, Some(slot)) => match hull.slot(slot) {
-                Some(s) => module(ui, gs, st, hull, plan, s),
+                Some(s) => module(ui, gs, st, hull, plan, s, rolls),
                 None => {
                     st.open = None;
                     None
                 }
             },
             (_, None) => {
-                changes(ui, gs, st, hull, plan, marks, marks_label);
+                changes(ui, gs, st, hull, plan, marks, marks_label, rolls);
                 None
             }
         };
@@ -432,7 +432,7 @@ fn kind_short(kind: &str) -> String {
 }
 
 /// A module's card: what it is, the kinds, mounts, sizes and ratings that fit its slot, its engineering.
-fn module(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &'static Hull, plan: &Plan, s: &SlotDef) -> Option<PlanOut> {
+fn module(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &'static Hull, plan: &Plan, s: &SlotDef, rolls: [u32; 5]) -> Option<PlanOut> {
     let mut out = None;
     let fitted = plan.module_in(&s.name);
     let data = fitted.and_then(|f| fitting::module(&f.item));
@@ -479,7 +479,7 @@ fn module(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &'static Hull, pla
     if let (Some(f), None) = (fitted, data) {
         let slot = s.name.clone();
         let apply = |g: Option<Goal>| with_goal(plan, &slot, g);
-        if let Some(goal) = engineering(ui, gs, st, &slot, "", &f.item, f.goal.as_ref(), f.blueprint.as_ref(), f.experimental.as_deref(), &apply) {
+        if let Some(goal) = engineering(ui, gs, st, &slot, "", &f.item, f.goal.as_ref(), f.blueprint.as_ref(), f.experimental.as_deref(), rolls, &apply) {
             st.commit(with_goal(plan, &slot, goal));
         }
         caption(ui, "Change it", |_| {});
@@ -598,7 +598,7 @@ fn module(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &'static Hull, pla
     if let (Some(f), Some(m)) = (fitted, data) {
         let slot = s.name.clone();
         let apply = |g: Option<Goal>| with_goal(plan, &slot, g);
-        if let Some(goal) = engineering(ui, gs, st, &slot, &m.grp, &f.item, f.goal.as_ref(), f.blueprint.as_ref(), f.experimental.as_deref(), &apply) {
+        if let Some(goal) = engineering(ui, gs, st, &slot, &m.grp, &f.item, f.goal.as_ref(), f.blueprint.as_ref(), f.experimental.as_deref(), rolls, &apply) {
             st.commit(with_goal(plan, &slot, goal));
         }
     }
@@ -738,7 +738,7 @@ fn every_module(ui: &mut Ui, st: &mut PlanUi, plan: &Plan, s: &SlotDef, fitted: 
 /// that grade, the materials it takes and its figures to type over. `done` and `done_experimental`: the engineering the
 /// game reported on it, which a goal of the same blueprint keeps. Returns the goal picked (None in it: none).
 #[allow(clippy::too_many_arguments)]
-fn engineering(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, slot: &str, grp: &str, item: &str, goal: Option<&Goal>, done: Option<&(String, u8)>, done_experimental: Option<&str>, apply: &dyn Fn(Option<Goal>) -> Plan) -> Option<Option<Goal>> {
+fn engineering(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, slot: &str, grp: &str, item: &str, goal: Option<&Goal>, done: Option<&(String, u8)>, done_experimental: Option<&str>, rolls: [u32; 5], apply: &dyn Fn(Option<Goal>) -> Plan) -> Option<Option<Goal>> {
     let blueprints: Vec<_> = nexus_data::engineering::blueprints_for_module(item).into_iter().filter(|b| b.merc_module.is_none()).collect();
     if blueprints.is_empty() {
         ui.add_space(space::S8);
@@ -843,14 +843,14 @@ fn engineering(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, slot: &str, grp: &s
         }
         p
     };
-    let need = fitting::goal_materials(&alone);
+    let need = fitting::goal_materials_with(&alone, &rolls);
     if !need.is_empty() {
         let have = |symbol: &str| gs.inventory.materials.count(symbol).max(0) as u32;
         let short: Vec<String> = need.iter().filter(|(s, n)| have(s) < *n).map(|(s, n)| nexus_data::engineering::Ingredient { symbol: s.clone(), count: *n }.name()).collect();
         ui.add_space(space::S4);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(5.0, 2.0);
-            ui.label(role::SECONDARY.text(format!("Takes {} materials ({} rolls a grade),", need.len(), fitting::ROLLS_PER_GRADE)));
+            ui.label(role::SECONDARY.text(format!("Takes {} materials ({}),", need.len(), super::rolls_words(&rolls))));
             if short.is_empty() {
                 ui.label(role::SECONDARY.with_color(pal::GOOD).text("you have them all"));
             } else {
@@ -920,7 +920,7 @@ fn name_first_row(ui: &mut Ui, selected: bool, name: &str, value: (&str, Color32
 }
 
 /// The bulkheads' card: each alloy the hull takes as a row saying what it adds, then their engineering.
-fn armour(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &'static Hull, plan: &Plan) {
+fn armour(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &'static Hull, plan: &Plan, rolls: [u32; 5]) {
     let current = hull.bulkheads.iter().find(|b| b.symbol == plan.bulkheads).or_else(|| hull.bulkheads.first());
     if head(ui, current.map_or("Bulkheads", |b| b.name.as_str()), "Bulkheads: the hull's armour plating", Some("Close (Esc)")) {
         st.open = None;
@@ -946,7 +946,7 @@ fn armour(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &'static Hull, pla
     if let Some(b) = current {
         let done = plan.bulkheads_done();
         let apply = |g: Option<Goal>| with_goal(plan, ARMOUR, g);
-        if let Some(goal) = engineering(ui, gs, st, ARMOUR, "bh", &b.symbol, plan.bulkheads_goal.as_ref(), done.as_ref(), plan.bulkheads_experimental(), &apply) {
+        if let Some(goal) = engineering(ui, gs, st, ARMOUR, "bh", &b.symbol, plan.bulkheads_goal.as_ref(), done.as_ref(), plan.bulkheads_experimental(), rolls, &apply) {
             st.commit(with_goal(plan, ARMOUR, goal));
         }
     }
@@ -958,7 +958,8 @@ fn armour(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &'static Hull, pla
 
 /// With no part picked: what changed against `marks`, each with its way back; the core modules all at once; the
 /// materials the planned engineering takes.
-fn changes(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &'static Hull, plan: &Plan, marks: &Plan, marks_label: &str) {
+#[allow(clippy::too_many_arguments)]
+fn changes(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &'static Hull, plan: &Plan, marks: &Plan, marks_label: &str, rolls: [u32; 5]) {
     let mut slots: Vec<&str> = hull.slots.iter().map(|s| s.name.as_str()).filter(|s| super::map::changed(plan, marks, s)).collect();
     if super::map::changed(plan, marks, ARMOUR) {
         slots.insert(0, ARMOUR);
@@ -1060,7 +1061,7 @@ fn changes(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &'static Hull, pl
         }
     }
     // The planned engineering's materials, in a line; the whole table is in the figures' detail.
-    let need = fitting::goal_materials(plan);
+    let need = fitting::goal_materials_with(plan, &rolls);
     if !need.is_empty() {
         caption(ui, "Materials for the engineering", |_| {});
         let have = |symbol: &str| gs.inventory.materials.count(symbol).max(0) as u32;
@@ -1110,7 +1111,7 @@ fn changes(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &'static Hull, pl
 }
 
 /// What to buy for the plan, and the search for the stations that sell it.
-fn buy(ui: &mut Ui, st: &mut PlanUi, hull: &'static Hull, plan: &Plan) -> Option<PlanOut> {
+fn buy(ui: &mut Ui, st: &mut PlanUi, hull: &'static Hull, plan: &Plan, rolls: [u32; 5]) -> Option<PlanOut> {
     let mut out = None;
     if head(ui, if st.owned() { "What's new" } else { "What to buy" }, "At list prices; Where to buy leaves out what you have already.", Some("Close (Esc)")) {
         st.side = Side::Changes;
@@ -1122,7 +1123,7 @@ fn buy(ui: &mut Ui, st: &mut PlanUi, hull: &'static Hull, plan: &Plan) -> Option
     if anything && widgets::primary_button(ui, &format!("{} Find stations", icon::MAGNIFYING_GLASS)).on_hover_text("Search Where to buy for the nearest stations that sell it: what you don't have already, on a ship of yours of this type or in your storage").clicked() {
         out = Some(PlanOut::Buy { loadout: plan.to_loadout().to_string(), source: format!("planned ({})", st.saved_as.clone().unwrap_or_else(|| st.source.clone())) });
     }
-    if fitting::goal_materials(plan).is_empty() {
+    if fitting::goal_materials_with(plan, &rolls).is_empty() {
         return out;
     }
     ui.add_space(space::S8);

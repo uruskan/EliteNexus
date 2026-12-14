@@ -7114,8 +7114,19 @@ fn sell_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, heigh
         "Where to sell your hold within {} ly: the best single stops, then each commodity's best buyer.",
         group(st.prefs.sell_radius.round() as i64)
     );
+    let fact = match (plan.total_stops > plan.stops.len(), plan.capped) {
+        (true, true) => format!(
+            "The best {} of {} stations are listed, from each commodity's {} best-paying buyers: the caps keep planning quick.",
+            plan.stops.len(),
+            plan.total_stops,
+            finder::SELL_BUYERS,
+        ),
+        (true, false) => format!("The best {} of {} stations are listed.", plan.stops.len(), plan.total_stops),
+        (false, true) => format!("Weighs each commodity's {} best-paying buyers, a cap that keeps planning quick.", finder::SELL_BUYERS),
+        (false, false) => String::new(),
+    };
     let count = if busy { String::new() } else { took_words(plan.stops.len(), "station", "stations", st.sell.took) };
-    widgets::results_note(ui, "market.sell", &what, "", &count);
+    widgets::results_note(ui, "market.sell", &what, &fact, &count);
     if plan.stops.is_empty() {
         widgets::loading(ui, busy, "Planning again", "", |ui| {
             message_card(ui, icon::STOREFRONT, "No known buyer in range", "Widen Buyers within, or fill the database: Database & feed imports every station from Spansh.");

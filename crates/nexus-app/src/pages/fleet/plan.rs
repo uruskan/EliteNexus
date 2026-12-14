@@ -549,7 +549,7 @@ const STACK_BELOW: f32 = 760.0;
 /// The detail each figure of the strip opens.
 const TILE_PANELS: [Panel; 6] = [Panel::Travel, Panel::Travel, Panel::Defence, Panel::Defence, Panel::Power, Panel::Overview];
 
-pub fn show(ui: &mut Ui, gs: &GameState, st: &mut PlanUi) -> Option<PlanOut> {
+pub fn show(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, rolls: [u32; 5]) -> Option<PlanOut> {
     let Some(plan) = st.snapshot() else {
         widgets::page_scroll(ui, "plan-start", |ui| start(ui, gs, st));
         return None;
@@ -598,7 +598,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut PlanUi) -> Option<PlanOut> {
         // The map, or the detail of a figure in its place: a block of the page either way.
         if let Some(panel) = st.sheet {
             st.panel = panel;
-            let from_sheet = sheet(ui, gs, st, hull, &plan, &figures, &with, against.as_deref());
+            let from_sheet = sheet(ui, gs, st, hull, &plan, &figures, &with, against.as_deref(), rolls);
             *out = out.take().or(from_sheet);
             return;
         }
@@ -636,7 +636,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut PlanUi) -> Option<PlanOut> {
             // The card takes its content's height here, so the page is the one scroll and the wheel moves it anywhere.
             let (rect, _) = ui.allocate_exact_size(Vec2::new(mid.width(), st.card_h.max(160.0)), Sense::hover());
             let was = st.card_h;
-            from_card = card::show(ui, rect, gs, st, hull, &plan, &figures, &marks, &marks_label);
+            from_card = card::show(ui, rect, gs, st, hull, &plan, &figures, &marks, &marks_label, rolls);
             if (st.card_h - was).abs() > 0.5 {
                 ui.ctx().request_repaint();
             }
@@ -659,7 +659,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut PlanUi) -> Option<PlanOut> {
             left(ui, st, room, &mut out);
         });
         let side = Rect::from_min_max(egui::pos2(mid.right() - side_w, mid.top()), mid.max);
-        from_card = card::show(ui, side, gs, st, hull, &plan, &figures, &marks, &marks_label);
+        from_card = card::show(ui, side, gs, st, hull, &plan, &figures, &marks, &marks_label, rolls);
     }
     out = out.take().or(from_card);
     // What the choice under the pointer would do, in the strip; the parts it would change, ringed on the map next frame.
@@ -882,7 +882,7 @@ fn map_note(ui: &mut Ui, rect: Rect, lay: &map::Layout) {
 /// A figure's detail, in the map's place: the panels' tabs (every panel is one click from any other), the pips and
 /// what's carried where they count, then the panel. Returns what a click asks the Fleet page for.
 #[allow(clippy::too_many_arguments)]
-fn sheet(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &Hull, plan: &Plan, figures: &Figures, with: &CompareWith, against: Option<&Figures>) -> Option<PlanOut> {
+fn sheet(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &Hull, plan: &Plan, figures: &Figures, with: &CompareWith, against: Option<&Figures>, rolls: [u32; 5]) -> Option<PlanOut> {
     let mut out = None;
     let mut panel = st.panel;
     // The tabs on their own row, with the way back to the ship at its right end.
@@ -919,7 +919,7 @@ fn sheet(ui: &mut Ui, gs: &GameState, st: &mut PlanUi, hull: &Hull, plan: &Plan,
             panels::overview(ui, hull, plan, figures, against, &compared, game.filter(|_| as_now));
             widgets::page_gap(ui);
             out = whats_new(ui, hull, Some(&reference), owned, &source, plan, setup.discount);
-            materials_card(ui, gs, plan);
+            materials_card(ui, gs, plan, rolls);
         }
         Panel::Defence => panels::defence(ui, figures),
         Panel::Weapons => target_pick = panels::weapons(ui, figures, &mut target, chosen.as_ref().map(|(l, f)| (l.as_str(), f)), &targets),
@@ -1787,9 +1787,20 @@ fn kind_name(m: &ModuleData) -> String {
     outfitting::module(&m.symbol).map(|x| x.name.clone()).or_else(|| m.name.clone()).unwrap_or_else(|| m.grp.clone())
 }
 
+/// How the planned roll counts read in a note ("1 to 5 rolls by grade", "3 rolls a grade", or "2/2/3/4/5 rolls by grade").
+pub(super) fn rolls_words(rolls: &[u32; 5]) -> String {
+    if *rolls == nexus_data::engineering::GRADE_ROLLS {
+        "1 to 5 rolls by grade".to_string()
+    } else if rolls.iter().all(|&n| n == rolls[0]) {
+        if rolls[0] == 1 { "1 roll a grade".to_string() } else { format!("{} rolls a grade", rolls[0]) }
+    } else {
+        format!("{} rolls by grade", rolls.map(|n| n.to_string()).join("/"))
+    }
+}
+
 /// The materials the plan's engineering goals take, against what the commander holds.
-fn materials_card(ui: &mut Ui, gs: &GameState, plan: &Plan) {
-    let mut need = fitting::goal_materials(plan);
+fn materials_card(ui: &mut Ui, gs: &GameState, plan: &Plan, rolls: [u32; 5]) {
+    let mut need = fitting::goal_materials_with(plan, &rolls);
     if need.is_empty() {
         return;
     }
@@ -1832,7 +1843,7 @@ fn materials_card(ui: &mut Ui, gs: &GameState, plan: &Plan) {
         });
         footnote(
             ui,
-            &format!("Each planned blueprint from the grade above the one the module has of it, {} rolls a grade as the Engineering page plans, and each new experimental effect. The figures include planned engineering at the roll set, and Share takes it to EDSY and Coriolis. Materials as your journal last listed them.", fitting::ROLLS_PER_GRADE),
+            &format!("Each planned blueprint from the grade above the one the module has of it, {} as the Engineering page plans, and each new experimental effect. The figures include planned engineering at the roll set, and Share takes it to EDSY and Coriolis. Materials as your journal last listed them.", rolls_words(&rolls)),
         );
     });
 }

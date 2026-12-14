@@ -48,9 +48,18 @@ pub struct SellStop {
     pub lines: Vec<(String, i64, i64)>,
 }
 
+/// Best-paying buyers weighed per commodity when planning where to sell the hold.
+pub const SELL_BUYERS: usize = 60;
+/// Best single stops listed in [`SellPlan::stops`].
+pub const SELL_STOPS: usize = 15;
+
 pub struct SellPlan {
-    /// Best single stations, most credits first.
+    /// Best single stations, most credits first (at most [`SELL_STOPS`]).
     pub stops: Vec<SellStop>,
+    /// Candidate stations that bought at least one held commodity before trimming to [`SELL_STOPS`].
+    pub total_stops: usize,
+    /// True when at least one commodity hit the [`SELL_BUYERS`]-buyer cap per commodity.
+    pub capped: bool,
     /// Per commodity: its name, the tonnes in the hold, its three best buyers, and the best-paying buyer in range whose
     /// demand takes all those tonnes (`None` when none does).
     pub per_item: Vec<(String, i64, Vec<CommodityHit>, Option<CommodityHit>)>,
@@ -59,9 +68,15 @@ pub struct SellPlan {
 /// Where to sell the hold: the best buyers of each commodity within `radius_ly`, and the stations
 /// that pay the most for everything together.
 pub fn sell_plan(db: &GalaxyDb, origin: [f64; 3], hold: &[Line], min_pad: Option<char>, radius_ly: f64, max_age_hours: f64) -> Result<SellPlan, String> {
+    sell_plan_with_limit(db, origin, hold, min_pad, radius_ly, max_age_hours, SELL_BUYERS)
+}
+
+fn sell_plan_with_limit(db: &GalaxyDb, origin: [f64; 3], hold: &[Line], min_pad: Option<char>, radius_ly: f64, max_age_hours: f64, buyer_limit: usize) -> Result<SellPlan, String> {
     let mut per_item = Vec::with_capacity(hold.len());
     let mut stops: FxHashMap<u64, SellStop> = FxHashMap::default();
-    for (symbol, name, count) in hold {
+    let mut seen: FxHashMap<u64, FxHashSet<usize>> = FxHashMap::default();
+    let mut capped = false;
+    for (idx, (symbol, name, count)) in hold.iter().enumerate() {
         let q = CommodityQuery {
             commodity: symbol.clone(),
             mode: TradeMode::SellToStation,
@@ -71,10 +86,13 @@ pub fn sell_plan(db: &GalaxyDb, origin: [f64; 3], hold: &[Line], min_pad: Option
             max_age_hours: Some(max_age_hours),
             min_quantity: 1,
             sort: Sort::BestPrice,
-            limit: 60,
+            limit: buyer_limit,
             ..Default::default()
         };
         let hits = db.search_commodity(&q).map_err(|e| e.to_string())?;
+        if hits.len() >= buyer_limit {
+            capped = true;
+        }
         for h in &hits {
             let tons = (*count).min(h.quantity.max(0));
             if tons <= 0 {
@@ -83,6 +101,7 @@ pub fn sell_plan(db: &GalaxyDb, origin: [f64; 3], hold: &[Line], min_pad: Option
             let stop = stops.entry(h.market_id).or_insert_with(|| SellStop { hit: h.clone(), total: 0, lines: Vec::new() });
             stop.total += tons * h.price;
             stop.lines.push((name.clone(), tons, h.price));
+            seen.entry(h.market_id).or_default().insert(idx);
         }
         // The best buyer that takes the whole lot: among these, or else (when the search stopped at its limit, so there
         // are more) the best-paying one whose demand is that high.
@@ -93,10 +112,39 @@ pub fn sell_plan(db: &GalaxyDb, origin: [f64; 3], hold: &[Line], min_pad: Option
         };
         per_item.push((name.clone(), *count, hits.into_iter().take(3).collect(), whole));
     }
+    // Complete every candidate station's market for the rest of the hold: a station in the top buyers of one commodity
+    // may also buy the others at a slightly lower rank outside `buyer_limit`.
+    if hold.len() > 1 {
+        let cutoff = nexus_journal::Timestamp::now().0 - (max_age_hours * 3600.0) as i64;
+        for (&market_id, stop) in &mut stops {
+            let already = seen.get(&market_id);
+            if already.is_some_and(|s| s.len() >= hold.len()) {
+                continue;
+            }
+            let Some(m) = db.station_market(market_id).map_err(|e| e.to_string())? else { continue };
+            for (idx, (symbol, name, count)) in hold.iter().enumerate() {
+                if already.is_some_and(|s| s.contains(&idx)) {
+                    continue;
+                }
+                let Some(row) = m.items.iter().find(|r| r.symbol.eq_ignore_ascii_case(symbol)) else { continue };
+                if row.sell <= 0 || row.demand <= 0 || row.updated_unix < cutoff {
+                    continue;
+                }
+                let tons = (*count).min(row.demand);
+                if tons <= 0 {
+                    continue;
+                }
+                stop.total += tons * row.sell;
+                stop.lines.push((name.clone(), tons, row.sell));
+                stop.hit.updated_unix = stop.hit.updated_unix.min(row.updated_unix);
+            }
+        }
+    }
+    let total_stops = stops.len();
     let mut stops: Vec<SellStop> = stops.into_values().collect();
     stops.sort_by_key(|s| std::cmp::Reverse(s.total));
-    stops.truncate(15);
-    Ok(SellPlan { stops, per_item })
+    stops.truncate(SELL_STOPS);
+    Ok(SellPlan { stops, total_stops, capped, per_item })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -884,5 +932,28 @@ mod tests {
         assert_eq!(route.waypoints.iter().map(|w| w.jumps).collect::<Vec<_>>(), [2, 2, 2]);
         assert_eq!(leg_jumps(None, 20.0), 1, "no position: one jump at least");
         assert_eq!(leg_jumps(Some(0.0), 20.0), 1, "in the system you're in: still a stop");
+    }
+
+    /// M0006: a station in the top buyers of one held commodity also credits other held commodities it buys even if
+    /// its rank for those fell outside `buyer_limit`, and reports when the per-commodity cap was hit.
+    #[test]
+    fn sell_plan_completes_other_held_commodities_at_candidate_stations() {
+        let t = TempDb::new("sell-complete");
+        let db = t.db();
+        // Two stations pay more for Gold than Combo Hub, so with buyer_limit=2 Combo Hub is outside Gold's top 2.
+        // Combo Hub is #1 for Painite and also buys Gold, so its combined payout beats every single-commodity buyer.
+        station(db, ("Gold A", 4001, 5.0), "Gold Buyer 1", 9001, json!([good("gold", 0, 0, 50_000, 500)]));
+        station(db, ("Gold B", 4002, 6.0), "Gold Buyer 2", 9002, json!([good("gold", 0, 0, 49_000, 500)]));
+        station(db, ("Combo", 4003, 7.0), "Combo Hub", 9003, json!([good("painite", 0, 0, 100_000, 500), good("gold", 0, 0, 45_000, 500)]));
+        station(db, ("Painite B", 4004, 8.0), "Painite Only", 9004, json!([good("painite", 0, 0, 95_000, 500)]));
+        db.flush().unwrap();
+
+        let hold = [line("painite", "Painite", 10), line("gold", "Gold", 10)];
+        let plan = sell_plan_with_limit(db, [0.0; 3], &hold, None, 50.0, 24.0, 2).unwrap();
+        assert!(plan.capped, "both commodities hit the 2-buyer cap");
+        assert_eq!(plan.total_stops, 4);
+        assert_eq!(plan.stops[0].hit.station, "Combo Hub");
+        assert_eq!(plan.stops[0].lines.len(), 2, "Combo Hub counts both Painite and Gold");
+        assert_eq!(plan.stops[0].total, 10 * 100_000 + 10 * 45_000);
     }
 }

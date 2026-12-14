@@ -239,7 +239,7 @@ fn start_search(ui: &Ui, slot: &mut Slot<Found>, spansh: &Spansh, rt: &tokio::ru
 /// The page's tabs, drawn in its header bar (`widgets::page_tabs`).
 pub const TABS: [(Tab, &str); 3] = [(Tab::Ships, "Ships"), (Tab::Plan, "Plan a loadout"), (Tab::Buy, "Where to buy")];
 
-pub fn show(ui: &mut Ui, gs: &GameState, st: &mut FleetUi, spansh: &Spansh, rt: &tokio::runtime::Handle) -> Option<FleetAction> {
+pub fn show(ui: &mut Ui, gs: &GameState, st: &mut FleetUi, rolls: [u32; 5], spansh: &Spansh, rt: &tokio::runtime::Handle) -> Option<FleetAction> {
     st.buy.job.tick();
     st.buy.one_job.tick();
     if let Some(t) = widgets::page_tabs(ui, st.tab, &TABS) {
@@ -271,7 +271,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut FleetUi, spansh: &Spansh, rt: 
             None
         }
         Tab::Plan => {
-            match plan::show(ui, gs, &mut st.plan) {
+            match plan::show(ui, gs, &mut st.plan, rolls) {
                 // Where to buy what the plan adds: a refit of their ship of that type, so what's fitted isn't bought.
                 // Either way Where to buy opens, with the search or with why there's none.
                 Some(plan::PlanOut::Buy { loadout, source }) => {

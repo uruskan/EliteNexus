@@ -48,6 +48,7 @@ pub struct CockpitUi {
     /// The last calibration, and pixel shaders recorded so far while one runs.
     calibration: Option<Calibration>,
     recorded: u32,
+    recorded_at: Option<std::time::Instant>,
     /// The config still has Elite Nexus 0.3.0's in-game patterns (they crashed the game near the newer
     /// fleet carriers).
     old_patterns: bool,
@@ -84,6 +85,7 @@ impl CockpitUi {
         self.clash_error = None;
         self.calibration = None;
         self.recorded = 0;
+        self.recorded_at = None;
         self.old_patterns = false;
         self.hook_missing = false;
         if let (Some(folder), Some(Status::Installed { .. })) = (self.folder.clone(), &self.status) {
@@ -96,6 +98,7 @@ impl CockpitUi {
             (self.clashes, self.clash_error) = key_clashes(&folder, &keys);
             self.calibration = dimmer::read_calibration(&folder);
             self.recorded = dimmer::recorded_shaders(&folder);
+            self.recorded_at = Some(std::time::Instant::now());
             self.old_patterns = dimmer::uses_patterns(&folder);
             self.hook_missing = dimmer::hook_missing(&folder);
             self.leftovers.run(ctx, move || dimmer::leftovers(&folder));
@@ -112,8 +115,40 @@ impl CockpitUi {
         }
     }
 
-    fn recording(&self) -> bool {
+    pub(crate) fn recording(&self) -> bool {
         matches!(&self.status, Some(Status::Installed { config }) if config.recording)
+    }
+
+    /// Watches a running calibration even when the commander has moved to another page or tab: finishes it as soon as
+    /// the game closes with recorded shaders.
+    pub(super) fn poll_calibration(&mut self, ctx: &egui::Context, installs: &[GameInstall], playing: bool, game: GameBuild) {
+        if !self.recording() {
+            self.was_playing = playing;
+            return;
+        }
+        if self.was_playing && !playing {
+            self.refresh(ctx, installs);
+            if self.recorded > 0 {
+                finish(self, ctx, installs, game);
+            }
+        }
+        self.was_playing = playing;
+    }
+
+    /// Refreshes the count of recorded pixel shaders while calibration is active so the counter and Finish button stay
+    /// live without switching tabs.
+    fn poll_recorded(&mut self, ctx: &egui::Context) {
+        const INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
+        if !self.recording() {
+            return;
+        }
+        if self.recorded_at.is_none_or(|t| t.elapsed() >= INTERVAL)
+            && let Some(folder) = &self.folder
+        {
+            self.recorded = dimmer::recorded_shaders(folder);
+            self.recorded_at = Some(std::time::Instant::now());
+        }
+        ctx.request_repaint_after(INTERVAL);
     }
 }
 
@@ -223,14 +258,9 @@ pub fn show(ui: &mut Ui, st: &mut CockpitUi, installs: &[GameInstall], playing: 
             _ => {}
         }
     }
-    // The game closed while a calibration recorded: finish it.
-    if st.was_playing && !playing && st.recording() {
-        st.refresh(ui.ctx(), installs);
-        if st.recorded > 0 {
-            finish(st, ui.ctx(), installs, game);
-        }
-    }
-    st.was_playing = playing;
+    // The game closed while a calibration recorded: finish it; otherwise keep the live shader count fresh.
+    st.poll_calibration(ui.ctx(), installs, playing, game);
+    st.poll_recorded(ui.ctx());
     st.leftovers.tick();
     if st.cleanup.tick() {
         let bytes = st.leftovers.last.unwrap_or(0);
@@ -873,5 +903,43 @@ mod tests {
         assert!(install_failed(&io()).contains("so the game folder is as it was"));
         let left = install_failed(&dimmer::DimmerError::NotUndone { error: Box::new(io()), left: "d3d11.dll".into() });
         assert!(left.contains("(d3d11.dll)") && left.contains("Remove deletes it"));
+    }
+
+    /// M0003: calibration refreshes the live ShaderCache count and auto-finishes when the game closes even if the
+    /// commander navigated away from the Cockpit lights tab.
+    #[test]
+    fn calibration_polls_recorded_count_and_finishes_off_tab() {
+        let dir = std::env::temp_dir().join(format!("elite-nexus-cockpit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let files = vec![("d3d11.dll", b"stub-d3d11".to_vec()), ("d3dcompiler_47.dll", b"stub-compiler".to_vec())];
+        dimmer::install(&dir, &files, &HookConfig::default()).unwrap();
+        dimmer::start_recording(&dir).unwrap();
+        let installs = vec![GameInstall { folder: dir.clone(), store: "Test", shader_mod: None }];
+
+        let ctx = egui::Context::default();
+        let mut st = CockpitUi::default();
+        st.refresh(&ctx, &installs);
+        assert!(st.recording());
+        assert_eq!(st.recorded, 0);
+
+        // Game starts while commander is on another page, and exports a pixel shader.
+        st.poll_calibration(&ctx, &installs, true, ("4.4.1.1", "r1"));
+        assert!(st.was_playing);
+        let cache = dir.join("ShaderCache");
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(cache.join("0123456789abcdef-ps.txt"), "// dummy shader\n").unwrap();
+
+        // Returning to the tab (after the 2 s refresh interval) sees the exported shader without reloading the page.
+        st.recorded_at = Some(std::time::Instant::now() - std::time::Duration::from_secs(3));
+        st.poll_recorded(&ctx);
+        assert_eq!(st.recorded, 1);
+
+        // Game closes while commander is off-tab: poll_calibration invokes finish_calibration automatically.
+        st.poll_calibration(&ctx, &installs, false, ("4.4.1.1", "r1"));
+        assert!(!st.was_playing);
+        assert!(st.message.is_some(), "closing the game with recorded shaders triggers finish_calibration off-tab");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

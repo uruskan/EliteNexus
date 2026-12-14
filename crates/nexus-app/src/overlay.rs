@@ -639,7 +639,7 @@ fn read_jump(gs: &GameState, src: &Sources<'_>) -> Option<Jump> {
     // A route planned for the ship: a carrier's plan says nothing about the ship's jumps.
     let route = ship_route(src);
     let (next, jumps, neutron_in) = match route {
-        Some(p) => summarise(p.remaining().iter().map(|w| (w.system.as_str(), w.star_class.as_deref().unwrap_or_default(), w.jumps.max(1), w.neutron))),
+        Some(p) => summarise_planned(gs, p),
         None => summarise(gs.route_remaining().iter().map(|h| (h.star_system.as_str(), h.star_class.as_str(), 1, h.star_class == "N"))),
     };
     let fsd = loc.fsd_target.as_ref().filter(|t| !t.name.is_empty() && t.system_address != loc.system_address);
@@ -715,6 +715,39 @@ fn ahead_of(stops: &[Stop], next: &str) -> Vec<Stop> {
 /// A distance in light years: "9.8 ly", "231 ly", "1,234 ly".
 fn ly_words(ly: f64) -> String {
     if ly < 100.0 { format!("{ly:.1} ly") } else { format!("{} ly", group_digits(ly.round() as i64)) }
+}
+
+/// Live jumps remaining to `target`: if the game's plotted route passes through `target`, its live hop count; else 1
+/// when the FSD already targets `target` directly; otherwise the planned leg's jump count.
+fn active_leg_jumps(gs: &GameState, target: &str, planned_jumps: u32) -> u32 {
+    if let Some(i) = gs.route_remaining().iter().position(|h| h.star_system.eq_ignore_ascii_case(target)) {
+        return (i + 1) as u32;
+    }
+    if gs.location.fsd_target.as_ref().is_some_and(|t| t.name.eq_ignore_ascii_case(target) && t.system_address != gs.location.system_address) {
+        return 1;
+    }
+    planned_jumps.max(1)
+}
+
+/// Summarises a planned route using the game's live hops for the active leg to the first waypoint when the commander
+/// has plotted a route through it (so jumps left and "Neutron in N" count down on every intermediate jump instead of
+/// staying frozen at the planned leg's initial count).
+fn summarise_planned<'a>(gs: &'a GameState, p: &'a PlannedRoute) -> (Option<(&'a str, &'a str)>, u32, Option<u32>) {
+    let Some((first, rest)) = p.remaining().split_first() else {
+        return (None, 0, None);
+    };
+    let tail = rest.iter().map(|w| (w.system.as_str(), w.star_class.as_deref().unwrap_or_default(), w.jumps.max(1), w.neutron));
+    let game = gs.route_remaining();
+    if let Some(i) = game.iter().position(|h| h.star_system.eq_ignore_ascii_case(&first.system)) {
+        let before = game[..i].iter().map(|h| (h.star_system.as_str(), h.star_class.as_str(), 1, h.star_class == "N"));
+        let first_class = first.star_class.as_deref().filter(|s| !s.is_empty()).unwrap_or(game[i].star_class.as_str());
+        let first_stop = std::iter::once((first.system.as_str(), first_class, 1, first.neutron || game[i].star_class == "N"));
+        summarise(before.chain(first_stop).chain(tail))
+    } else {
+        let first_jumps = active_leg_jumps(gs, &first.system, first.jumps);
+        let first_stop = std::iter::once((first.system.as_str(), first.star_class.as_deref().unwrap_or_default(), first_jumps, first.neutron));
+        summarise(first_stop.chain(tail))
+    }
 }
 
 /// The route ahead from its stops (system, star class, jumps to it, neutron): the next stop, the jumps left, and the
@@ -953,7 +986,12 @@ fn read_trade(gs: &GameState, src: &Sources<'_>) -> Option<Trade> {
         let free = gs.fleet.current().map(|s| i64::from(s.cargo_capacity) - gs.inventory.cargo.total()).filter(|f| *f > 0);
         Some(free.map_or(pin.qty, |f| f.min(pin.qty))).filter(|n| *n > 0)
     };
-    let then = ship_route(src).and_then(|r| r.remaining().iter().find(|w| !w.system.eq_ignore_ascii_case(&loc.system)).map(|w| (w.system.clone(), w.jumps.max(1))));
+    let then = ship_route(src).and_then(|r| {
+        r.remaining()
+            .iter()
+            .find(|w| !w.system.eq_ignore_ascii_case(&loc.system))
+            .map(|w| (w.system.clone(), active_leg_jumps(gs, &w.system, w.jumps)))
+    });
     Some(Trade {
         name,
         callsign,
@@ -3223,5 +3261,55 @@ mod tests {
         assert_eq!(open_texts("compass-taxi")[0], "12.6 km | ");
         assert!(open_texts("compass-taxi")[1].ends_with("· 0:41 at this speed"), "{:?}", open_texts("compass-taxi"));
         assert!(open_texts("compass-foot")[1].starts_with("Then you are far enough"), "{:?}", open_texts("compass-foot"));
+    }
+
+    /// M0013: on a multi-jump leg of a Spansh planned route, jumps left and "Neutron in N" count down with the game's
+    /// live plotted route (or a direct FSD target) instead of staying frozen at the planned waypoint's initial count.
+    #[test]
+    fn planned_route_counts_down_across_in_game_hops() {
+        use crate::pages::navigation::Waypoint;
+        use nexus_journal::companion::RouteHop;
+        use nexus_model::location::FsdTarget;
+
+        let wp = |system: &str, class: &str, jumps: u32, neutron: bool| Waypoint {
+            system: system.into(),
+            pos: None,
+            star_class: Some(class.into()),
+            jumps,
+            neutron,
+            refuel: false,
+            scoopable: Some(is_scoopable(class)),
+            value: None,
+            note: String::new(),
+        };
+        let route = PlannedRoute::new("Neutron", "Neutron test".into(), String::new(), vec![wp("Hop4-Neutron", "N", 4, true), wp("Dest", "G", 2, false)]);
+        let hop = |name: &str, addr: u64, class: &str| RouteHop { star_system: name.into(), system_address: addr, star_pos: [0.0; 3], star_class: class.into() };
+
+        let mut gs = GameState::default();
+        gs.location.system = "Start".into();
+        gs.location.system_address = 1;
+        gs.nav_route = vec![hop("Start", 1, "K"), hop("Hop1", 2, "M"), hop("Hop2", 3, "K"), hop("Hop3", 4, "G"), hop("Hop4-Neutron", 5, "N")];
+        gs.location.fsd_target = Some(FsdTarget { name: "Hop1".into(), system_address: 2, star_class: "M".into(), remaining_jumps: Some(4) });
+        let mining = MiningPrefs::default();
+        let src = Sources { route: Some(&route), pins: &[], mining: &mining, copied: None, high_value: 0, now: 0, compass: None };
+
+        let j0 = read_jump(&gs, &src).expect("jump 0");
+        assert_eq!((j0.jumps_left, j0.neutron_in), (Some(6), Some(4)), "4 hops to neutron + 2 to Dest");
+
+        // After two intermediate jumps (now in Hop2, 2 hops left to the neutron waypoint):
+        gs.location.system = "Hop2".into();
+        gs.location.system_address = 3;
+        gs.location.fsd_target = Some(FsdTarget { name: "Hop3".into(), system_address: 4, star_class: "G".into(), remaining_jumps: Some(2) });
+        let j2 = read_jump(&gs, &src).expect("jump 2");
+        assert_eq!((j2.jumps_left, j2.neutron_in), (Some(4), Some(2)));
+        assert_eq!(active_leg_jumps(&gs, "Hop4-Neutron", 4), 2, "read_trade's leg countdown follows live hops too");
+
+        // One jump left directly targeting the neutron waypoint, even if NavRoute was cleared:
+        gs.location.system = "Hop3".into();
+        gs.location.system_address = 4;
+        gs.nav_route.clear();
+        gs.location.fsd_target = Some(FsdTarget { name: "Hop4-Neutron".into(), system_address: 5, star_class: "N".into(), remaining_jumps: Some(1) });
+        let j3 = read_jump(&gs, &src).expect("jump 3");
+        assert_eq!((j3.jumps_left, j3.neutron_in), (Some(3), Some(1)), "Neutron next");
     }
 }

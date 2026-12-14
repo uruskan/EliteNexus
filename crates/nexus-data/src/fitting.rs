@@ -603,13 +603,16 @@ pub fn goal_figures(item: &str, goal: &Goal) -> Vec<(String, f64, f64)> {
     out
 }
 
-/// Rolls planned per grade, as the Engineering page plans them by default.
-pub const ROLLS_PER_GRADE: u32 = 3;
-
 /// The materials a plan's engineering goals take, by journal symbol: each blueprint from the grade above the one the
-/// module has of it (else grade 1) to its goal, [`ROLLS_PER_GRADE`] rolls a grade, and each experimental effect not on
-/// it yet. Engineering already done isn't counted again.
+/// module has of it (else grade 1) to its goal, [`crate::engineering::GRADE_ROLLS`] rolls a grade (1 at G1 up to 5 at
+/// G5), and each experimental effect not on it yet. Engineering already done isn't counted again.
 pub fn goal_materials(plan: &Plan) -> Vec<(String, u32)> {
+    goal_materials_with(plan, &crate::engineering::GRADE_ROLLS)
+}
+
+/// Like [`goal_materials`] with the commander's planned rolls at each grade (`rolls[0]` for G1 .. `rolls[4]` for G5),
+/// matching Engineering › Blueprint planner.
+pub fn goal_materials_with(plan: &Plan, rolls: &[u32; 5]) -> Vec<(String, u32)> {
     let mut out: Vec<(String, u32)> = Vec::new();
     let mut add = |symbol: &str, n: u32| match out.iter_mut().find(|(s, _)| s == symbol) {
         Some((_, c)) => *c = c.saturating_add(n),
@@ -625,7 +628,7 @@ pub fn goal_materials(plan: &Plan) -> Vec<(String, u32)> {
                 _ => 1,
             };
             if from <= goal.grade {
-                for (s, n) in crate::trader::blueprint_shopping(bp, from, goal.grade, ROLLS_PER_GRADE) {
+                for (s, n) in crate::trader::blueprint_shopping_by_grade(bp, from, goal.grade, rolls, 1) {
                     add(&s, n);
                 }
             }
@@ -1811,18 +1814,20 @@ mod tests {
         let item = "int_hyperdrive_overcharge_size4_class5";
         let bp = crate::engineering::blueprint_for(item, "FSD_LongRange").expect("Increased FSD Range for an SCO drive");
         let x = crate::engineering::experimental("special_fsd_heavy").expect("Mass Manager");
-        let rolls = |from: u8| (from..=5).flat_map(|g| bp.grade(g).unwrap_or_default().iter().map(|i| i.count * ROLLS_PER_GRADE)).sum::<u32>();
+        let rolls = |from: u8, per: &[u32; 5]| (from..=5).flat_map(|g| bp.grade(g).unwrap_or_default().iter().map(move |i| i.count * per[usize::from(g) - 1])).sum::<u32>();
         let total = |p: &Plan| goal_materials(p).iter().map(|(_, n)| *n).sum::<u32>();
         assert_eq!(total(&plan), 0, "no goals, nothing to gather");
         let f = plan.fitted.iter_mut().find(|f| f.slot == "FrameShiftDrive").expect("fsd");
         f.goal = Some(Goal { experimental: Some("special_fsd_heavy".into()), ..Goal::new("FSD_LongRange", 5) });
         let experimental: u32 = x.cost.iter().map(|i| i.count).sum();
-        assert_eq!(total(&plan), rolls(1) + experimental, "grades 1 to 5, three rolls each, and the experimental");
+        assert_eq!(total(&plan), rolls(1, &crate::engineering::GRADE_ROLLS) + experimental, "grades 1 to 5, 1 to 5 rolls by grade, and the experimental");
+        let custom = [2, 3, 3, 4, 5];
+        assert_eq!(goal_materials_with(&plan, &custom).iter().map(|(_, n)| *n).sum::<u32>(), rolls(1, &custom) + experimental, "honours custom per-grade roll counts");
         // What the module has done already isn't gathered again.
         let f = plan.fitted.iter_mut().find(|f| f.slot == "FrameShiftDrive").expect("fsd");
         f.blueprint = Some(("FSD_LongRange".into(), 3));
         f.experimental = Some("special_fsd_heavy".into());
-        assert_eq!(total(&plan), rolls(4));
+        assert_eq!(total(&plan), rolls(4, &crate::engineering::GRADE_ROLLS));
     }
 
     #[test]

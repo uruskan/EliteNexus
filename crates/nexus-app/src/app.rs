@@ -1379,7 +1379,7 @@ impl NexusApp {
                 market_goto = goto;
             }
             Page::Fleet => {
-                if let Some(pages::fleet::FleetAction::PlotTo(s)) = pages::fleet::show(ui, gs, &mut self.fleet, &self.spansh, self.rt.handle()) {
+                if let Some(pages::fleet::FleetAction::PlotTo(s)) = pages::fleet::show(ui, gs, &mut self.fleet, self.settings.engineering.rolls(), &self.spansh, self.rt.handle()) {
                     map_action = Some(pages::galaxy_map::MapAction::PlotTo(s));
                 }
             }
@@ -2402,6 +2402,17 @@ impl eframe::App for NexusApp {
             self.nav.give_route(active.as_deref(), route);
         }
         self.watch_game();
+        // Finish a running cockpit-light calibration when the game closes, even if another page or tab is open.
+        if self.hud.recording() {
+            let (game_running, version, build) = {
+                let model = self.core.model.read();
+                match model.active() {
+                    Some(gs) => (!gs.game_stopped(), gs.cmdr.game_version.clone(), gs.cmdr.game_build.clone()),
+                    None => (false, String::new(), String::new()),
+                }
+            };
+            self.hud.poll_calibration(ctx, game_running, (&version, &build));
+        }
         // While the game runs, a downloaded update waits for Elite Nexus to close (the banner says so).
         let playing = self.game_process.running() == Some(true);
         if self.update.tick(ctx, &mut self.settings.updates, playing) {

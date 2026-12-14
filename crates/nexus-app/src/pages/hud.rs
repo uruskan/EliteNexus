@@ -115,6 +115,20 @@ impl HudUi {
         self.tab = Tab::Cockpit;
     }
 
+    /// Whether Cockpit lights is currently recording a calibration.
+    pub fn recording(&self) -> bool {
+        self.cockpit.recording()
+    }
+
+    /// Finishes a running cockpit-light calibration when the game closes, even while another page or tab is open.
+    pub fn poll_calibration(&mut self, ctx: &egui::Context, playing: bool, game: super::cockpit::GameBuild) {
+        let was_recording = self.cockpit.recording();
+        self.cockpit.poll_calibration(ctx, &self.installs, playing, game);
+        if was_recording && !self.cockpit.recording() {
+            self.read_hook();
+        }
+    }
+
     /// `tab` (screenshots): `glare` opens Glare and exposure, `cockpit` Cockpit lights; a preset name
     /// such as `mocha` or `royalpurple` starts the colours from that theme; `hue:<degrees>` (0 to 360)
     /// sets the Colour slider on top of it; `options` opens the protection's options; `matrix` shows the nine numbers,

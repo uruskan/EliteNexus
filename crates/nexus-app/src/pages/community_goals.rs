@@ -786,15 +786,48 @@ fn sellers_panel(ui: &mut Ui, ctx: &Ctx, g: &Goal, asks: Option<&Asks>, look: Op
             Some(l) if l.sellers.is_empty() => {
                 widgets::callout(ui, Tone::Info, "No seller known within a jump.", "The database has no recent report of a station there selling it with stock.", "");
             }
-            Some(l) => sellers_table(ui, ctx, g, l, act),
+            Some(l) => sellers_table(ui, ctx, g, asks, l, act),
         }
         widgets::card_bottom(ui, |ui| widgets::footnote(ui, "Fleet carriers are left out because they move. Stock and prices are as old as the Seen column says."));
     });
 }
 
-fn sellers_table(ui: &mut Ui, ctx: &Ctx, g: &Goal, l: &Look, act: &mut Option<CgAction>) {
+/// Commodity `(symbol, name)` for a seller pin: prefers the resolved `asks` (guessed or confirmed before any hand-in)
+/// and falls back to the journal-confirmed goal commodity.
+fn seller_commodity<'a>(g: &'a Goal, asks: Option<&'a Asks>) -> (&'a str, &'a str) {
+    match asks.or_else(|| g.asks.as_ref().map(|(a, _)| a)) {
+        Some(Asks::Commodity { symbol, name }) => (symbol.as_str(), name.as_str()),
+        _ => ("", ""),
+    }
+}
+
+fn seller_pin(h: &CommodityHit, g: &Goal, asks: Option<&Asks>) -> Pin {
+    let (symbol, name) = seller_commodity(g, asks);
+    let display = if !name.is_empty() {
+        name.to_string()
+    } else if !symbol.is_empty() {
+        nexus_data::commodities::display_name(symbol)
+    } else {
+        String::new()
+    };
+    Pin {
+        market_id: h.market_id,
+        station: h.station.clone(),
+        system: h.system.clone(),
+        carrier: h.is_carrier,
+        symbol: symbol.to_string(),
+        name: display,
+        sell_here: false,
+        price: h.price,
+        qty: h.quantity,
+        ..Default::default()
+    }
+}
+
+fn sellers_table(ui: &mut Ui, ctx: &Ctx, g: &Goal, asks: Option<&Asks>, l: &Look, act: &mut Option<CgAction>) {
     let now = ctx.now;
     let pad = crate::finder::ship_pad(ctx.gs);
+    let (symbol, _) = seller_commodity(g, asks);
     widgets::table(ui, &format!("cg-sellers-{}", g.id), |t| {
         t.vscroll(false)
             .column(Column::exact(36.0))
@@ -817,10 +850,10 @@ fn sellers_table(ui: &mut Ui, ctx: &Ctx, g: &Goal, l: &Look, act: &mut Option<Cg
                 for h in &l.sellers {
                     body.row(NAME_ROW_H, |mut row| {
                         row.col(|ui| {
-                            let pinned = ctx.pins.iter().any(|p| p.market_id == h.market_id && !p.sell_here);
+                            let pinned = ctx.pins.iter().any(|p| p.market_id == h.market_id && !p.sell_here && p.symbol.eq_ignore_ascii_case(symbol));
                             let tip = if pinned { "Pinned on the Market page" } else { "Pin it: the Market page and the overlay keep it, with its latest price" };
                             if widgets::icon_button(ui, if pinned { icon::PUSH_PIN_SLASH } else { icon::PUSH_PIN }, tip).clicked() {
-                                *act = Some(CgAction::Pin(Pin { market_id: h.market_id, station: h.station.clone(), system: h.system.clone(), carrier: h.is_carrier, symbol: g.asks.as_ref().and_then(|(a, _)| if let Asks::Commodity { symbol, .. } = a { Some(symbol.clone()) } else { None }).unwrap_or_default(), name: String::new(), sell_here: false, price: h.price, qty: h.quantity, ..Default::default() }));
+                                *act = Some(CgAction::Pin(seller_pin(h, g, asks)));
                             }
                         });
                         row.col(|ui| {
@@ -1534,5 +1567,24 @@ mod tests {
         // Two days out, nothing yet.
         let (m, now) = sample_model("trade", now);
         assert!(ending_alerts(m.active().expect("a commander"), &CgPrefs::default(), now, &mut std::collections::BTreeSet::new()).is_empty());
+    }
+
+    /// M0005: pinning a seller from Community goals keeps the commodity's symbol and display name even when the
+    /// commodity came from a confirmed or guessed ask before the first hand-in.
+    #[test]
+    fn seller_pin_keeps_guessed_commodity_symbol_and_name() {
+        let now = Timestamp(1_800_000_000);
+        let (m, now) = sample_model("trade", now);
+        let mut g = m.active().unwrap().community_goals.goals.values().next().unwrap().clone();
+        g.asks = None;
+        let hit = &sample_look(now).sellers[0];
+        let guessed = Asks::Commodity { symbol: "powergenerators".into(), name: "Power Generators".into() };
+        let pin = seller_pin(hit, &g, Some(&guessed));
+        assert_eq!(pin.symbol, "powergenerators");
+        assert_eq!(pin.name, "Power Generators");
+        assert!(!pin.sell_here);
+        assert_eq!(pin.station, "Brandt Works");
+        assert_eq!(pin.price, hit.price);
+        assert_eq!(pin.qty, hit.quantity);
     }
 }

@@ -761,17 +761,44 @@ impl NexusTools {
         let Some(sys) = gs.exploration.systems.get(&gs.location.system_address) else {
             return Ok(json!({ "message": "No scans of the current system yet: FSS-scan it first." }));
         };
+        let populated = gs.location.info.population > 0;
         // The most valuable bodies first, each with its likely species, worked out once.
         let mut bodies: Vec<(i64, Value, Vec<Value>)> = sys
             .bodies
             .values()
             .filter(|b| b.bio_signals > 0)
             .map(|b| {
-                let value = b.predicted_value(b.was_footfalled == Some(false));
+                // Match a sampled organic's WasLogged flag first by species (in any language), else by genus.
+                let species_logged = |genus: &str, species: &str| {
+                    b.organics
+                        .iter()
+                        .find(|o| {
+                            nexus_data::exobio::species(&o.species_symbol).is_some_and(|s| s.name.eq_ignore_ascii_case(species))
+                                || o.species.eq_ignore_ascii_case(species)
+                        })
+                        .or_else(|| b.organics.iter().find(|o| o.genus_key().eq_ignore_ascii_case(genus)))
+                        .and_then(|o| o.was_logged)
+                };
+                let body_bonus = bp::first_logged_bonus_likely(b.was_footfalled, populated, None);
+                let value: i64 = b
+                    .predictions
+                    .iter()
+                    .map(|p| {
+                        let bonus = bp::first_logged_bonus_likely(b.was_footfalled, populated, species_logged(&p.genus, &p.species));
+                        bp::expected_value(p, bonus)
+                    })
+                    .sum();
                 let body = json!({
                     "body": b.name, "biological_signals": b.bio_signals, "distance_ls": b.distance_ls.round(),
                     "genera_from_dss": b.genuses,
-                    "sampled": b.organics.iter().map(|o| json!({ "species": o.species, "samples": o.samples, "analysed": o.analysed })).collect::<Vec<_>>(),
+                    "sampled": b.organics.iter().map(|o| {
+                        let mut s = json!({ "species": o.species, "samples": o.samples, "analysed": o.analysed });
+                        if let Some(logged) = o.was_logged {
+                            s["was_logged"] = json!(logged);
+                        }
+                        s
+                    }).collect::<Vec<_>>(),
+                    "first_logged_bonus_likely": body_bonus,
                     "expected_value_cr": value,
                 });
                 let species = b.likely_species().iter().take(8).map(|p| json!({ "species": p.species, "value_cr": p.value, "likelihood_pct": (p.likelihood * 100.0).round(), "colony_range_m": p.colony_range_m })).collect();
@@ -2619,6 +2646,58 @@ mod tests {
         assert_eq!(g["aboard_that_counts"], 752);
         assert_eq!(g["last_reading"]["your_band"], "Top 50 %");
         assert_eq!(cg["ended_reward_waiting"].as_array().map(Vec::len), Some(0), "the earlier reward was collected");
+    }
+
+    /// M0001: Ask's exobiology_here uses `first_logged_bonus_likely`, so populated systems and already-logged species
+    /// do not inflate expected values by 5x.
+    #[test]
+    fn exobiology_here_respects_populated_systems_and_was_logged() {
+        let build = |population: u64, logged: Option<bool>| {
+            let now = nexus_journal::Timestamp::now().to_iso();
+            let mut lines = vec![
+                format!(r#"{{ "timestamp":"{now}", "event":"Fileheader", "part":1, "language":"English/UK", "Odyssey":true, "gameversion":"4.4.1.1", "build":"r1 " }}"#),
+                format!(r#"{{ "timestamp":"{now}", "event":"Commander", "FID":"F1", "Name":"Tester" }}"#),
+                format!(r#"{{ "timestamp":"{now}", "event":"LoadGame", "FID":"F1", "Commander":"Tester", "Horizons":true, "Odyssey":true, "Ship":"explorer_nx", "ShipID":1, "GameMode":"Solo", "Credits":1000000, "Loan":0 }}"#),
+                format!(r#"{{ "timestamp":"{now}", "event":"Location", "Docked":false, "StarSystem":"BioSys", "SystemAddress":2002, "StarPos":[0.0,0.0,0.0], "Population":{population}, "Body":"BioSys", "BodyID":0, "BodyType":"Star" }}"#),
+                format!(r#"{{ "timestamp":"{now}", "event":"Scan", "ScanType":"Detailed", "BodyName":"BioSys 1", "BodyID":1, "StarSystem":"BioSys", "SystemAddress":2002, "DistanceFromArrivalLS":500.0, "PlanetClass":"High metal content body", "Atmosphere":"thin carbon dioxide atmosphere", "AtmosphereType":"CarbonDioxide", "AtmosphereComposition":[{{"Name":"CarbonDioxide","Percent":100.0}}], "SurfaceGravity":5.0, "SurfaceTemperature":260.0, "SurfacePressure":5000.0, "Landable":true, "WasDiscovered":false, "WasMapped":false, "WasFootfalled":false }}"#),
+                format!(r#"{{ "timestamp":"{now}", "event":"SAASignalsFound", "BodyName":"BioSys 1", "SystemAddress":2002, "BodyID":1, "Signals":[{{"Type":"$SAA_SignalType_Biological;","Count":1}}], "Genuses":[{{"Genus":"$Codex_Ent_Stratum_Genus_Name;","Genus_Localised":"Stratum"}}] }}"#),
+            ];
+            if let Some(was_logged) = logged {
+                lines.push(format!(r#"{{ "timestamp":"{now}", "event":"ScanOrganic", "ScanType":"Log", "Genus":"$Codex_Ent_Stratum_Genus_Name;", "Genus_Localised":"Stratum", "Species":"$Codex_Ent_Stratum_07_Name;", "Species_Localised":"Stratum Tectonicas", "WasLogged":{was_logged}, "SystemAddress":2002, "Body":1 }}"#));
+            }
+            let mut m = Model::default();
+            let mut quiet = Alerts::disabled();
+            for line in &lines {
+                let (ts, name) = scan_line(line).expect("line");
+                let ev = Event::parse(name, line).expect("event");
+                m.apply(&EventCtx { ts, name, line, live: false }, &ev, &mut quiet);
+            }
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            let tools = NexusTools {
+                model: Arc::new(RwLock::new(m)),
+                db: None,
+                index: Arc::new(RwLock::new(JournalIndex::default())),
+                spansh: Spansh::new(),
+                rt: rt.handle().clone(),
+                routes: Arc::new(Mutex::new(None)),
+                caller: Caller::Ask,
+                budget: Caller::Ask.budget(),
+            };
+            tools.call("exobiology_here", &json!({})).unwrap()
+        };
+
+        let uninhabited = build(0, None);
+        let populated = build(50_000, None);
+        let logged = build(0, Some(true));
+
+        let val = |v: &Value| v["bio_bodies"][0]["expected_value_cr"].as_i64().unwrap();
+        let bonus_flag = |v: &Value| v["bio_bodies"][0]["first_logged_bonus_likely"].as_bool().unwrap();
+        assert!(val(&populated) > 0, "expected Stratum prediction: {populated}");
+        assert!(bonus_flag(&uninhabited));
+        assert!(!bonus_flag(&populated));
+        assert_eq!(val(&uninhabited), val(&populated) * 5, "uninhabited unfootfalled gets 5x, populated gets base");
+        assert_eq!(val(&logged), val(&populated), "WasLogged=true drops the 5x bonus even in an uninhabited system");
+        assert_eq!(logged["bio_bodies"][0]["sampled"][0]["was_logged"], json!(true));
     }
 
     #[test]

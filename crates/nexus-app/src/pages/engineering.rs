@@ -29,7 +29,7 @@ pub const MAX_MODULES: u32 = 99;
 #[serde(default)]
 pub struct EngineeringPrefs {
     /// Rolls planned at each grade, G1 first: the top rank's counts until the commander changes them. Read them through
-    /// [`EngineeringPrefs::rolls`]; Fleet › Plan a loadout still plans its own three a grade until it reads them too.
+    /// [`EngineeringPrefs::rolls`]; Fleet › Plan a loadout uses the same counts.
     pub rolls: [u32; 5],
 }
 
