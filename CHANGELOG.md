@@ -21,6 +21,13 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ### Changed
 
+- **Live market feed via RogueBeacon relay**: Elite Nexus now receives live EDDN market, station and exploration
+  updates over TLS (`wss://`) from its own Ed25519-signed RogueBeacon relay (`rb.piramittek.com`, with automatic
+  failover to `rb-eu2.piramittek.com`) instead of opening a per-client ZeroMQ firehose socket directly to EDDN. Every
+  message is cryptographically verified against an offline-pinned root key, filtered and Zstd-compressed server-side
+  for much lower bandwidth, and automatically catches up on missed updates via a crash-safe log cursor without firing
+  stale price alerts.
+
 For the game's Law & Disorder update (game 4.5, 9 December 2026). Written from the update's notes and the first
 community descriptions of its journal; not yet checked against a journal from a 4.5 session.
 

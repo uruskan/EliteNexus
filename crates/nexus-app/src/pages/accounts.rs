@@ -401,7 +401,7 @@ fn eddn(ui: &mut Ui, acc: &mut Accounts, status: &StatusView) -> bool {
     let tag = (acc.eddn_upload, acc.eddn_paused);
     let on = if acc.eddn_test_mode { "Test mode" } else { "Sharing" };
     widgets::settings_card(ui, "EDDN · Elite Dangerous Data Network", move |ui| state_tag(ui, tag.0, tag.1, s, on), |g| {
-        changed |= g.switch(&mut acc.eddn_listen, "Receive the live market feed", "Every commander's station data, in real time.");
+        changed |= g.switch(&mut acc.eddn_listen, "Receive the live market feed", "Every commander's station data in real time, delivered through Elite Nexus's signed RogueBeacon relay.");
         if let Some(f) = &status.eddn_feed {
             // The feed's figures, each a tag ("63 msgs/min", "2,140 received", …).
             g.content(|ui| {

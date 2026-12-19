@@ -6854,7 +6854,7 @@ fn sources_explain(ui: &mut Ui) {
         ui,
         "market-db-sources",
         "Where the data comes from",
-        "The live feed (EDDN): every commander running EDMC, EDDiscovery, EDDI or Elite Nexus publishes station data the moment they dock. It arrives here in real time, usually before Inara or Spansh have processed it.\n\nYour own journal: every station you dock at and every market you open.\n\nThe Spansh import: a daily dump of every station, the baseline for the rest.",
+        "The live feed (EDDN via RogueBeacon relay): every commander running EDMC, EDDiscovery, EDDI or Elite Nexus publishes station data the moment they dock. Elite Nexus receives a verified, filtered copy from its RogueBeacon relay rather than opening a per-client ZeroMQ firehose to EDDN, and catches up on missed updates automatically.\n\nYour own journal: every station you dock at and every market you open.\n\nThe Spansh import: a daily dump of every station, the baseline for the rest.",
     );
 }
 
@@ -6871,10 +6871,13 @@ fn feed_card(ui: &mut Ui, svc: &mut MarketService) {
         });
         return;
     };
-    // Quiet as the toolbar says it: connected, but the whole stream silent (nexus_eddn::FeedState).
-    let quiet = matches!(svc.feed_state(), Some((nexus_eddn::FeedState::Quiet { .. }, _)));
+    let state = svc.feed_state().map(|s| s.0);
+    let quiet = matches!(state, Some(nexus_eddn::FeedState::Quiet { .. }));
+    let catching_up = matches!(state, Some(nexus_eddn::FeedState::CatchingUp));
     let (dot, word) = if quiet {
         (pal::WARN, "Quiet")
+    } else if catching_up {
+        (pal::BLUE, "Catching up")
     } else if f.connected {
         (pal::GOOD, "Connected")
     } else {
@@ -6896,6 +6899,12 @@ fn feed_card(ui: &mut Ui, svc: &mut MarketService) {
         );
         widgets::block_gap(ui);
         let mut rows = vec![("Duplicates", RichText::new(digits(f.duplicates))), ("Test messages skipped", RichText::new(digits(f.test_dropped)))];
+        if let Some(node) = &f.server_id {
+            rows.insert(0, ("Relay", RichText::new(format!("RogueBeacon ({node}) · Ed25519 verified"))));
+        }
+        if f.cursor_seq > 0 {
+            rows.push(("Log cursor", RichText::new(format!("#{}", digits(f.cursor_seq)))));
+        }
         if f.decode_errors > 0 {
             rows.push(("Undecodable", RichText::new(digits(f.decode_errors))));
         }

@@ -229,6 +229,14 @@ CREATE TABLE IF NOT EXISTS bodies (
     PRIMARY KEY (system_id64, body_id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS bodies_name ON bodies(name);
+
+-- Crash-safe feed cursor persisted in the same SQLite transaction as ingested batches.
+CREATE TABLE IF NOT EXISTS feed_cursors (
+    log_id     TEXT PRIMARY KEY,
+    seq        INTEGER NOT NULL,
+    entry_hash BLOB,
+    updated    INTEGER NOT NULL
+) WITHOUT ROWID;
 "#;
 
 /// Columns added to existing tables after they were first created: (table, column, type).
@@ -258,6 +266,7 @@ DROP TABLE IF EXISTS conflict_history;
 DROP TABLE IF EXISTS ring_signals;
 DROP TABLE IF EXISTS price_history;
 DROP TABLE IF EXISTS bodies;
+DROP TABLE IF EXISTS feed_cursors;
 DROP TABLE IF EXISTS fixes;
 "#;
 

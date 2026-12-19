@@ -38,6 +38,12 @@ pub struct EddnStats {
     /// Connections in a row the watchdog ended for silence, each made at once: cleared by a frame, a connection that
     /// failed or a receive error. At 1 or more the silence has outlasted a fresh connection already.
     silent_drops: AtomicU64,
+    /// True while replaying missed RogueBeacon history before reaching live tail.
+    catching_up: AtomicBool,
+    /// True when the current transport uses signed STH heartbeats (RogueBeacon WSS) rather than raw ZMQ silence.
+    heartbeated: AtomicBool,
+    /// Latest committed RogueBeacon log sequence number (0 when not using RogueBeacon or none yet).
+    cursor_seq: AtomicU64,
     headline_capacity: usize,
     inner: Mutex<Inner>,
 }
@@ -49,6 +55,8 @@ struct Inner {
     per_second: VecDeque<(i64, u32)>,
     headlines: VecDeque<Headline>,
     last_error: Option<String>,
+    /// Active relay/mirror identifier (e.g. `"origin-eu1"` or `"mirror-eu2"`).
+    server_id: Option<String>,
 }
 
 /// Plain copy of [`EddnStats`] for display.
@@ -78,6 +86,10 @@ pub struct EddnStatsSnapshot {
     /// Newest first.
     pub recent_headlines: Vec<Headline>,
     pub last_error: Option<String>,
+    /// Active RogueBeacon node id (`"origin-eu1"`, `"mirror-eu2"`, ...), if connected to RogueBeacon.
+    pub server_id: Option<String>,
+    /// Last verified RogueBeacon sequence number (0 when raw ZMQ or none yet).
+    pub cursor_seq: u64,
 }
 
 /// How long the whole stream must stay silent before the feed counts as quiet ([`FeedState::Quiet`]).
@@ -102,6 +114,8 @@ pub const FRESH_SILENT_MS: i64 = 10_000;
 pub enum FeedState {
     /// Not connected: starting, or connecting again after the connection dropped (`again`).
     Connecting { again: bool },
+    /// Connected and replaying missed RogueBeacon history up to the live tail.
+    CatchingUp,
     /// Connected, and the stream has carried something within [`QUIET_AFTER_MS`] (or the connection is older than the
     /// last frame, so the watchdog hasn't had its say yet).
     Live,
@@ -169,6 +183,9 @@ impl EddnStats {
             last_frame_unix_ms: AtomicI64::new(0),
             connected_unix_ms: AtomicI64::new(0),
             silent_drops: AtomicU64::new(0),
+            catching_up: AtomicBool::new(false),
+            heartbeated: AtomicBool::new(false),
+            cursor_seq: AtomicU64::new(0),
             headline_capacity: headline_capacity.max(1),
             inner: Mutex::new(Inner::default()),
         }
@@ -178,15 +195,35 @@ impl EddnStats {
         self.connected.load(Ordering::Relaxed)
     }
 
-    /// Connecting, live or quiet, now (see [`feed_state`]).
+    /// Connecting, catching up, live or quiet, now (see [`feed_state`]).
     pub fn feed(&self) -> FeedState {
         self.feed_at(now_ms())
     }
 
     pub fn feed_at(&self, now_ms: i64) -> FeedState {
+        let connected = self.is_connected();
+        if !connected {
+            return FeedState::Connecting { again: self.connects.load(Ordering::Relaxed) > 0 };
+        }
+        if self.catching_up.load(Ordering::Relaxed) {
+            return FeedState::CatchingUp;
+        }
+        if self.heartbeated.load(Ordering::Relaxed) {
+            // Heartbeated RogueBeacon transport: socket liveness is proven by 20 s signed STHs,
+            // so upstream silence is determined directly from `last_frame_unix_ms` (which only
+            // advances on real data events or verified STH `last_event_ms`, never on silent heartbeats).
+            let last_ev = self.last_frame_unix_ms.load(Ordering::Relaxed);
+            let connected_ms = self.connected_unix_ms.load(Ordering::Relaxed);
+            let heard = last_ev > 0;
+            let since = if heard { last_ev } else { self.started_unix_ms };
+            if now_ms - connected_ms >= FRESH_SILENT_MS && now_ms - since >= QUIET_AFTER_MS {
+                return FeedState::Quiet { since_unix_ms: since, heard };
+            }
+            return FeedState::Live;
+        }
         feed_state(
             Counters {
-                connected: self.is_connected(),
+                connected,
                 connects: self.connects.load(Ordering::Relaxed),
                 connected_ms: self.connected_unix_ms.load(Ordering::Relaxed),
                 silent_drops: self.silent_drops.load(Ordering::Relaxed),
@@ -262,10 +299,54 @@ impl EddnStats {
             per_schema,
             recent_headlines: inner.headlines.iter().rev().cloned().collect(),
             last_error: inner.last_error.clone(),
+            server_id: inner.server_id.clone(),
+            cursor_seq: self.cursor_seq.load(Ordering::Relaxed),
         }
     }
 
     // --- updates (crate-internal) ---
+
+    pub(crate) fn set_heartbeated(&self, yes: bool) {
+        self.heartbeated.store(yes, Ordering::Relaxed);
+    }
+
+    pub(crate) fn set_catching_up(&self, yes: bool) {
+        self.catching_up.store(yes, Ordering::Relaxed);
+    }
+
+    pub(crate) fn set_server_id(&self, id: Option<String>) {
+        self.inner.lock().server_id = id;
+    }
+
+    pub(crate) fn set_cursor_seq(&self, seq: u64) {
+        self.cursor_seq.fetch_max(seq, Ordering::Relaxed);
+    }
+
+    /// Records verified upstream event activity (never called on silent heartbeats).
+    pub(crate) fn upstream_activity(&self, at_ms: i64) {
+        if at_ms > 0 {
+            self.last_frame_unix_ms.fetch_max(at_ms, Ordering::Relaxed);
+            self.silent_drops.store(0, Ordering::Relaxed);
+        }
+    }
+
+    /// Records a replayed message without inflating the live 60-second `messages_per_minute` rate.
+    pub(crate) fn replay_message(&self, schema: &str, at_ms: i64, headline: Option<String>) {
+        self.total.fetch_add(1, Ordering::Relaxed);
+        self.last_message_unix_ms.fetch_max(at_ms, Ordering::Relaxed);
+        let mut inner = self.inner.lock();
+        *inner.per_schema.entry(schema.to_string()).or_insert(0) += 1;
+        if let Some(text) = headline {
+            if inner.headlines.len() >= self.headline_capacity {
+                inner.headlines.pop_front();
+            }
+            inner.headlines.push_back(Headline {
+                unix_ms: at_ms,
+                schema: schema.to_string(),
+                text,
+            });
+        }
+    }
 
     pub(crate) fn set_connected(&self, connected: bool) {
         self.set_connected_at(connected, now_ms());
@@ -523,5 +604,34 @@ mod tests {
         // The subscriber stopped (the feed switched off): never quiet, however long since.
         s.set_connected(false);
         assert!(matches!(s.feed_at(start + 10 * QUIET_AFTER_MS), FeedState::Connecting { .. }));
+    }
+
+    #[test]
+    fn heartbeated_stream_stays_quiet_without_oscillating_and_replay_does_not_skew_rate() {
+        let s = EddnStats::new(4);
+        let start = s.started_unix_ms;
+        s.set_heartbeated(true);
+        s.set_connected_at(true, start + 1_000);
+        // Replay increments total messages without skewing the live 60-second rate.
+        s.set_catching_up(true);
+        assert_eq!(s.feed_at(start + 2_000), FeedState::CatchingUp);
+        s.replay_message("commodity/3", start - 86_400_000, Some("Market Sol".into()));
+        assert_eq!(s.total_messages(), 1);
+        assert_eq!(s.messages_per_minute_at(start + 2_000), 0);
+
+        // Catch-up finishes; real event arrives at +5s.
+        s.set_catching_up(false);
+        s.upstream_activity(start + 5_000);
+        assert_eq!(s.feed_at(start + 15_000), FeedState::Live);
+
+        // Two minutes of silent heartbeats: `upstream_activity` isn't called with newer timestamps,
+        // so it transitions cleanly to Quiet once and stays Quiet.
+        let quiet_t = start + 5_000 + QUIET_AFTER_MS;
+        assert_eq!(s.feed_at(quiet_t), FeedState::Quiet { since_unix_ms: start + 5_000, heard: true });
+        assert_eq!(s.feed_at(quiet_t + 20_000), FeedState::Quiet { since_unix_ms: start + 5_000, heard: true });
+
+        // Next real event arrives -> Live again.
+        s.upstream_activity(quiet_t + 25_000);
+        assert_eq!(s.feed_at(quiet_t + 26_000), FeedState::Live);
     }
 }

@@ -266,10 +266,10 @@ impl NexusApp {
         let own_journals = ov.journal_dir.is_none() && settings.journal_dir.is_none();
         let core = start_core(&cc.egui_ctx, ov.journal_dir.as_ref().or(settings.journal_dir.as_ref()), market.history_sink(), &settings);
         market.attach(&core);
-        market.set_listen(settings.accounts.eddn_listen, rt.handle());
-        // Test runs (CLI journal folder, screenshots) never upload, and never touch the game's screenshots: replayed
-        // journals must not reach the services or the Pictures folder.
+        // Test runs (CLI journal folder, screenshots) never upload, never connect to the live feed, and never touch the
+        // game's screenshots: replayed journals must not reach the services or the Pictures folder.
         let live_run = ov.journal_dir.is_none() && shot.is_none();
+        market.set_listen(settings.accounts.eddn_listen && live_run, rt.handle());
         let sync = if live_run { crate::sync::SyncService::start(&core, &settings.accounts, &data_dir, rt.handle()) } else { crate::sync::SyncService::disabled() };
         let shots = if live_run { crate::screenshots::ScreenshotService::start(&core, &settings.screenshots, &cc.egui_ctx) } else { crate::screenshots::ScreenshotService::disabled() };
         let mut mining_ui = pages::mining::MiningUi::new(ov.tab.as_deref(), shot.is_some());
@@ -460,11 +460,14 @@ impl NexusApp {
 
     /// Takes the EDDN feed's rate for the toolbar's trend line every `EDDN_SAMPLE`; with the feed off, the line goes.
     fn sample_eddn(&mut self) {
-        let Some((_, per_min)) = self.market.feed_state() else {
+        let Some((state, per_min)) = self.market.feed_state() else {
             self.eddn_trend.clear();
             self.eddn_sampled = None;
             return;
         };
+        if matches!(state, FeedState::CatchingUp) {
+            return;
+        }
         if self.eddn_sampled.is_some_and(|t| t.elapsed() < EDDN_SAMPLE) {
             return;
         }
@@ -789,6 +792,7 @@ impl NexusApp {
                 Some((FeedState::Quiet { since_unix_ms: now - 14 * 60_000, heard: true }, 0))
             }
             Some("eddn-live") => Some((FeedState::Live, 512)),
+            Some("eddn-catching-up") => Some((FeedState::CatchingUp, 0)),
             Some("eddn-connecting") => Some((FeedState::Connecting { again: false }, 0)),
             Some("eddn-off") => None,
             _ => self.market.feed_state(),
@@ -1664,7 +1668,7 @@ impl NexusApp {
             self.sync.apply(&self.settings.accounts);
             self.shots.apply(&self.settings.screenshots);
             self.market.set_watches(&self.settings.price_watches);
-            self.market.set_listen(self.settings.accounts.eddn_listen, self.rt.handle());
+            self.market.set_listen(self.settings.accounts.eddn_listen && self.live_run(), self.rt.handle());
             let on = self.settings.ai.agents && self.shot.is_none();
             self.mcp.apply(on, || agent_tools(&self.core, self.market.db.clone(), self.rt.handle(), &self.agents_spansh), self.rt.handle());
         }
@@ -1939,12 +1943,17 @@ fn feed_item(state: FeedState, per_min: u64, trend: &VecDeque<f64>, short: u8) -
         FeedState::Live => {
             let rate = format!("{per_min}/min");
             let mut item = if short > 1 { CapItem::new(&[(&rate, CAP_FIGURE)]) } else { CapItem::new(&[("EDDN ", CAP_DIM), (&rate, CAP_FIGURE)]) };
-            let mut tip = "Live market feed from EDDN: messages received in the last minute.".to_string();
+            let mut tip = "Live market feed (EDDN via RogueBeacon relay): messages received in the last minute.".to_string();
             if short == 0 && trend.len() >= 2 {
                 item.trend = trend.iter().copied().collect();
                 tip += line;
             }
             (item.dot(pal::GOOD), tip)
+        }
+        FeedState::CatchingUp => {
+            let item = if short > 1 { CapItem::new(&[("Catching up", CAP_DIM)]) } else { CapItem::new(&[("EDDN ", CAP_DIM), ("catching up", CAP_DIM)]) };
+            let tip = "Catching up on missed market and exploration updates from the RogueBeacon relay.".to_string();
+            (item.dot(pal::BLUE), tip)
         }
         FeedState::Quiet { since_unix_ms, heard } => {
             let mut item = if short > 1 { CapItem::new(&[("Quiet", CAP_TEXT)]) } else { CapItem::new(&[("EDDN ", CAP_DIM), ("quiet", CAP_TEXT)]) };
@@ -2739,11 +2748,12 @@ mod tests {
             let connecting = now(feed_item(FeedState::Connecting { again: false }, 0, &trend, 0));
             let busy = now(feed_item(FeedState::Live, 4_821, &trend, 0));
             let quiet = now(feed_item(FeedState::Live, 7, &VecDeque::new(), 0));
-            // The stream silent: "EDDN quiet" with the line falling to zero.
+            // The stream silent: "EDDN quiet" with the line falling to zero, or catching up after offline time.
             let silent = now(feed_item(FeedState::Quiet { since_unix_ms: 1_800_000_000_000, heard: true }, 0, &trend, 0));
+            let catching_up = now(feed_item(FeedState::CatchingUp, 0, &trend, 0));
             let room = capsule_room(ui, vec![item(&nexus_data::names::group_digits(widest_count(27_625_680_057, 99_999_999_999))), widest_feed_item(), state()]);
             assert!(busy > connecting + 40.0, "the edge case: connecting {connecting}, busy {busy}");
-            for w in [connecting, busy, quiet, silent] {
+            for w in [connecting, busy, quiet, silent, catching_up] {
                 assert!(w <= room, "{w} > room {room}");
             }
             // Room for everything else plus the capsule, in a window where the capsule as it is now flips the answer.

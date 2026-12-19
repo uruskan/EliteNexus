@@ -115,8 +115,8 @@ screenful per tab at 1600x1000 (`-Tab colour`, `type`, `space`, `components`, `c
   * `header-roomy` (any page): the Roomy header (Settings › Display › Header and tabs) for the screenshot, never saved:
     the title large over its line, the tabs under it on as many rows as they need. Check a header change in it too, at
     1600x1000 and 1000x760 (Market's 10 tabs take two rows there); the content starts 16 under its tabs.
-  * `eddn-quiet`, `eddn-live`, `eddn-connecting`, `eddn-off`: force the toolbar's EDDN state (`eddn-quiet`: stream
-    silent for 14 minutes, with `-Demo` the trend line falls to zero; `eddn-live`: 512/min; `eddn-off`: no item). No
+  * `eddn-quiet`, `eddn-live`, `eddn-catching-up`, `eddn-connecting`, `eddn-off`: force the toolbar's EDDN state (`eddn-quiet`: stream
+    silent for 14 minutes, with `-Demo` the trend line falls to zero; `eddn-live`: 512/min; `eddn-catching-up`: RogueBeacon replay catch-up; `eddn-off`: no item). No
     alert fires and nothing is saved.
   * `-Demo`: adds a sample Ask conversation, an alert banner, sample alerts in the alert history and ten minutes of the
     toolbar's EDDN trend line; `-Tab bell` with it opens the history under the toolbar's bell.

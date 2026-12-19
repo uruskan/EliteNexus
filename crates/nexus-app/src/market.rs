@@ -398,6 +398,12 @@ fn start_watcher(db: GalaxyDb, state: Arc<RwLock<WatchState>>, tx: Sender<Alert>
     let spawned = std::thread::Builder::new().name("price-alerts".into()).spawn(move || {
         let mut fired: FxHashMap<(usize, u64), Instant> = FxHashMap::default();
         for u in updates {
+            let now_unix = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs() as i64);
+            if now_unix > 0 && now_unix - u.updated_unix > 900 {
+                continue;
+            }
             let (rules, origin) = {
                 let s = state.read();
                 if !s.rules.iter().any(|(w, sym)| w.enabled && sym.is_some()) {
@@ -471,6 +477,9 @@ impl QuietWatch {
             }
             self.since = Some(since_unix_ms);
             return Some(quiet_alert(since_unix_ms, heard, now_ms));
+        }
+        if matches!(feed, FeedState::CatchingUp) {
+            return None;
         }
         // Back only when something arrived after the silence began: never on a state that merely isn't quiet for a
         // moment (connecting between the watchdog's tries, say).

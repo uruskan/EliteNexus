@@ -24,9 +24,24 @@ use std::time::{Duration, Instant};
 const MAX_BATCH_ITEMS: usize = 20_000;
 const PRUNE_EVERY: Duration = Duration::from_secs(3600);
 
+/// Monotonic feed cursor stored atomically in `feed_cursors` with each committed batch.
+#[derive(Debug, Clone)]
+pub(crate) struct FeedCursor {
+    pub log_id: String,
+    pub seq: u64,
+    pub entry_hash: [u8; 32],
+    pub updated: i64,
+}
+
 pub(crate) enum WriterMsg {
-    /// Live items, and a counter to add how many of them changed the database to (once committed).
-    Ingest(Vec<Ingest>, Option<Arc<AtomicU64>>),
+    /// Live or replayed items, optional committed counter, whether markets trigger price alerts, and an optional
+    /// monotonic feed cursor persisted in the same transaction.
+    Ingest {
+        items: Vec<Ingest>,
+        stored: Option<Arc<AtomicU64>>,
+        notify_alerts: bool,
+        cursor: Option<FeedCursor>,
+    },
     Import(ImportBatch),
     /// Reply once everything sent before it is committed.
     Flush(Sender<()>),
@@ -40,7 +55,7 @@ pub(crate) enum WriterMsg {
 impl WriterMsg {
     fn weight(&self) -> usize {
         match self {
-            WriterMsg::Ingest(v, _) => v.len(),
+            WriterMsg::Ingest { items, .. } => items.len(),
             WriterMsg::Import(b) => b.ops.len(),
             WriterMsg::Flush(_) | WriterMsg::Checkpoint(_) | WriterMsg::Follow(..) => 0,
         }
@@ -48,7 +63,7 @@ impl WriterMsg {
 
     /// Messages that end the gathering phase immediately.
     fn urgent(&self) -> bool {
-        !matches!(self, WriterMsg::Ingest(..))
+        !matches!(self, WriterMsg::Ingest { .. })
     }
 }
 
@@ -326,13 +341,24 @@ impl Writer {
             Ok(tx) => {
                 for msg in batch {
                     match msg {
-                        WriterMsg::Ingest(items, counter) => {
+                        WriterMsg::Ingest {
+                            items,
+                            stored: counter,
+                            notify_alerts,
+                            cursor,
+                        } => {
                             let mut stored = 0;
                             for item in items {
                                 for it in item.expand() {
                                     self.ctx.shared.ingested.fetch_add(1, Ordering::Relaxed);
-                                    stored += u64::from(self.ctx.apply_logged(&tx, &it, true, &mut outcome));
+                                    stored += u64::from(self.ctx.apply_logged(&tx, &it, true, notify_alerts, &mut outcome));
                                 }
+                            }
+                            if let Some(c) = cursor
+                                && let Err(e) = self.ctx.save_cursor(&tx, &c)
+                            {
+                                outcome.errors += 1;
+                                tracing::warn!(error = %e, log_id = c.log_id, seq = c.seq, "feed cursor update failed");
                             }
                             if let Some(c) = counter {
                                 counted.push((c, stored));
@@ -349,7 +375,7 @@ impl Writer {
                             for op in &b.ops {
                                 match op {
                                     ImportOp::Ingest(it) => {
-                                        self.ctx.apply_logged(&tx, it, false, &mut local);
+                                        self.ctx.apply_logged(&tx, it, false, false, &mut local);
                                     }
                                     ImportOp::FactionPresence(f) => {
                                         if let Err(e) = self
@@ -872,8 +898,15 @@ fn price_changed(old: i64, new: i64, min_rel: f64) -> bool {
 impl Ctx {
     /// Applies one item inside a savepoint, so a failing statement can't leave it half-applied. Returns whether it
     /// changed the database.
-    fn apply_logged(&self, tx: &Transaction, item: &Ingest, live: bool, out: &mut BatchOutcome) -> bool {
-        match self.savepoint(tx, |ctx| ctx.apply_item(tx, item, live, out)) {
+    fn apply_logged(
+        &self,
+        tx: &Transaction,
+        item: &Ingest,
+        record_history: bool,
+        notify_alerts: bool,
+        out: &mut BatchOutcome,
+    ) -> bool {
+        match self.savepoint(tx, |ctx| ctx.apply_item(tx, item, record_history, notify_alerts, out)) {
             Ok(stored) => stored,
             Err(e) => {
                 out.errors += 1;
@@ -881,6 +914,17 @@ impl Ctx {
                 false
             }
         }
+    }
+
+    fn save_cursor(&self, tx: &Transaction, c: &FeedCursor) -> Result<()> {
+        let seq = i64::try_from(c.seq).unwrap_or(i64::MAX);
+        tx.prepare_cached(
+            "INSERT INTO feed_cursors (log_id, seq, entry_hash, updated) VALUES (?1, ?2, ?3, ?4) \
+             ON CONFLICT(log_id) DO UPDATE SET seq = excluded.seq, entry_hash = excluded.entry_hash, updated = excluded.updated \
+             WHERE excluded.seq > feed_cursors.seq",
+        )?
+        .execute(params![c.log_id, seq, c.entry_hash.as_slice(), c.updated])?;
+        Ok(())
     }
 
     fn savepoint<T>(&self, tx: &Transaction, f: impl FnOnce(&Ctx) -> Result<T>) -> Result<T> {
@@ -907,14 +951,15 @@ impl Ctx {
         &self,
         tx: &Transaction,
         item: &Ingest,
-        live: bool,
+        record_history: bool,
+        notify_alerts: bool,
         out: &mut BatchOutcome,
     ) -> Result<bool> {
         match item {
-            Ingest::Market(m) => match self.apply_market(tx, m, live) {
+            Ingest::Market(m) => match self.apply_market(tx, m, record_history) {
                 Ok(MarketResult::Stored(u)) => {
                     self.shared.market_snapshots.fetch_add(1, Ordering::Relaxed);
-                    if live {
+                    if notify_alerts {
                         out.updates.push(u);
                     }
                     Ok(true)
@@ -1407,13 +1452,19 @@ impl Ctx {
             .unwrap_or_else(|| normalize_symbol(raw))
     }
 
-    /// Replaces a ring's hotspots; returns whether the update was usable (it's always written).
+    /// Replaces a ring's hotspots if this scan isn't older than what's already stored.
     fn apply_rings(&self, tx: &Transaction, r: &RingSignalsUpdate) -> Result<bool> {
         let body = r.body_name.trim();
         if r.system_id64 <= 1 || r.system_id64 > i64::MAX as u64 || body.is_empty() {
             return Ok(false);
         }
         let id = r.system_id64 as i64;
+        let existing_updated: Option<i64> = tx
+            .prepare_cached("SELECT MAX(updated) FROM ring_signals WHERE system_id64 = ?1 AND body_name = ?2")?
+            .query_row(params![id, body], |row| row.get(0))?;
+        if existing_updated.is_some_and(|u| r.timestamp < u) {
+            return Ok(false);
+        }
         ensure_system(
             tx,
             id,
