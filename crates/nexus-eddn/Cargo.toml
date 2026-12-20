@@ -18,6 +18,13 @@ rustc-hash.workspace = true
 flate2.workspace = true
 tokio.workspace = true
 zeromq.workspace = true
+tokio-tungstenite.workspace = true
+rustls.workspace = true
+futures-util.workspace = true
+ed25519-dalek.workspace = true
+sha2 = { workspace = true }
+hex.workspace = true
+ruzstd.workspace = true
 
 [dev-dependencies]
 tracing-subscriber.workspace = true

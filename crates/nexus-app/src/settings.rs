@@ -171,6 +171,8 @@ pub struct Accounts {
     pub eddn_test_mode: bool,
     /// Receive the live EDDN market feed into the local galaxy database.
     pub eddn_listen: bool,
+    /// Troubleshooting fallback: connect directly to EDDN's ZeroMQ stream instead of the RogueBeacon relay.
+    pub eddn_direct_fallback: bool,
     pub edsm_enabled: bool,
     pub edsm_commander: String,
     pub edsm_api_key: String,
@@ -647,6 +649,7 @@ mod tests {
         assert_eq!(s.accounts.edsm_api_key, "dpapi:QQ==");
         assert!(!s.accounts.edsm_enabled);
         assert!(!s.accounts.eddn_listen);
+        assert!(!s.accounts.eddn_direct_fallback);
         let p = problem.expect("a problem to show");
         assert!(p.what.contains("accounts.edsm_enabled and tts_rate are back at the default"), "{}", p.what);
         assert!(p.can_save);

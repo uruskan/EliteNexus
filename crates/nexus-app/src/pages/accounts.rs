@@ -101,11 +101,22 @@ pub fn show(ui: &mut Ui, acc: &mut Accounts, st: &mut AccountsUi, cmdr_name: &st
         c.add(|ui| {
             section(ui, "EDDN · Elite Dangerous Data Network");
             group(ui, |g| {
-                changed |= g.switch(&mut acc.eddn_listen, "Receive the live market feed", "Every commander's station data, in real time.");
+                changed |= g.switch(
+                    &mut acc.eddn_listen,
+                    "Receive the live market feed",
+                    "Every commander's station data in real time, delivered through Elite Nexus's signed RogueBeacon relay.",
+                );
                 if let Some(f) = &status.eddn_feed {
                     g.content(|ui| {
                         ui.label(RichText::new(format!("{} {f}", icon::BROADCAST)).size(size::FOOTNOTE).color(pal::CYAN));
                     });
+                }
+                if acc.eddn_listen {
+                    changed |= g.switch(
+                        &mut acc.eddn_direct_fallback,
+                        "Connect directly to EDDN instead (fallback)",
+                        "Only use this if the RogueBeacon relay is unreachable. RogueBeacon shares one upstream EDDN connection across all commanders and verifies every message; connecting directly opens a separate ZeroMQ stream to EDDN and uses more bandwidth.",
+                    );
                 }
                 changed |= g.switch(
                     &mut acc.eddn_upload,

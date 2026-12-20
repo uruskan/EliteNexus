@@ -195,6 +195,14 @@ CREATE TABLE IF NOT EXISTS bodies (
     PRIMARY KEY (system_id64, body_id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS bodies_name ON bodies(name);
+
+-- Monotonic cursor for signed external relay feeds (e.g. RogueBeacon), written atomically with each ingested batch.
+CREATE TABLE IF NOT EXISTS feed_cursors (
+    log_id          TEXT PRIMARY KEY,
+    last_seq        INTEGER NOT NULL,
+    last_entry_hash BLOB NOT NULL,
+    updated         INTEGER NOT NULL
+);
 "#;
 
 /// Columns added to existing tables after they were first created: (table, column, type).
@@ -221,6 +229,7 @@ DROP TABLE IF EXISTS system_conflicts;
 DROP TABLE IF EXISTS ring_signals;
 DROP TABLE IF EXISTS price_history;
 DROP TABLE IF EXISTS bodies;
+DROP TABLE IF EXISTS feed_cursors;
 DROP TABLE IF EXISTS fixes;
 "#;
 

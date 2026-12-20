@@ -171,10 +171,10 @@ impl NexusApp {
         let own_journals = ov.journal_dir.is_none() && settings.journal_dir.is_none();
         let core = start_core(&cc.egui_ctx, ov.journal_dir.as_ref().or(settings.journal_dir.as_ref()), market.history_sink(), &settings);
         market.attach(&core);
-        market.set_listen(settings.accounts.eddn_listen, rt.handle());
-        // Test runs (CLI journal folder, screenshots) never upload, and never touch the game's screenshots: replayed
-        // journals must not reach the services or the Pictures folder.
+        // Test runs (CLI journal folder, screenshots) never upload, never connect to the live feed, and never touch the
+        // game's screenshots: replayed journals must not reach the services or the Pictures folder.
         let live_run = ov.journal_dir.is_none() && shot.is_none();
+        market.set_listen(live_run && settings.accounts.eddn_listen, settings.accounts.eddn_direct_fallback, rt.handle());
         let sync = if live_run { crate::sync::SyncService::start(&core, &settings.accounts, &data_dir, rt.handle()) } else { crate::sync::SyncService::disabled() };
         let shots = if live_run { crate::screenshots::ScreenshotService::start(&core, &settings.screenshots, &cc.egui_ctx) } else { crate::screenshots::ScreenshotService::disabled() };
         let mut market_ui = pages::market::MarketUi::new(settings.market.clone());
@@ -524,13 +524,22 @@ impl NexusApp {
                 let cr = if narrow { widgets::short_credits(gs.cmdr.credits) } else { widgets::credits(gs.cmdr.credits) };
                 items.push(CapItem::new(cr, pal::GOLD, true).tip("Credit balance"));
             }
-            if let Some((connected, per_min)) = self.market.feed_state() {
-                let text = match (connected, narrow) {
-                    (true, false) => format!("{} EDDN {per_min}/min", icon::BROADCAST),
-                    (true, true) => format!("{} {per_min}/min", icon::BROADCAST),
-                    (false, _) => format!("{} EDDN…", icon::BROADCAST),
+            if let Some((connected, catching_up, per_min)) = self.market.feed_state() {
+                let (text, col) = match (connected, catching_up, narrow) {
+                    (true, true, false) => (format!("{} EDDN catching up", icon::BROADCAST), pal::CYAN),
+                    (true, true, true) => (format!("{} Catching up", icon::BROADCAST), pal::CYAN),
+                    (true, false, false) => (format!("{} EDDN {per_min}/min", icon::BROADCAST), pal::DIM),
+                    (true, false, true) => (format!("{} {per_min}/min", icon::BROADCAST), pal::DIM),
+                    (false, _, _) => (format!("{} EDDN…", icon::BROADCAST), pal::WARN),
                 };
-                items.push(CapItem::new(text, if connected { pal::DIM } else { pal::WARN }, false).action(CapAction::MarketDb).tip("Live market feed from EDDN. Click for the market database."));
+                let tip = if self.market.is_direct_fallback() {
+                    "Live market feed directly from EDDN (fallback mode). Click for the market database."
+                } else if catching_up {
+                    "Catching up on missed market and exploration updates from the signed RogueBeacon relay. Click for the market database."
+                } else {
+                    "Live market feed from EDDN via Elite Nexus's signed RogueBeacon relay. Click for the market database."
+                };
+                items.push(CapItem::new(text, col, false).action(CapAction::MarketDb).tip(tip));
             }
             if self.sync.any_enabled() {
                 let st = self.sync.status();
@@ -833,7 +842,7 @@ impl NexusApp {
             }
             Page::Accounts => {
                 let name = gs.cmdr.name.clone();
-                let status = pages::accounts::StatusView { eddn_feed: self.market.feed_summary().map(|(_, line)| line), uplink: self.sync.status() };
+                let status = pages::accounts::StatusView { eddn_feed: self.market.feed_summary().map(|(_, _, line)| line), uplink: self.sync.status() };
                 settings_changed |= pages::accounts::show(ui, &mut self.settings.accounts, &mut self.accounts, &name, &status);
                 if std::mem::take(&mut self.accounts.check_inara) {
                     self.sync.check_inara();
@@ -967,7 +976,8 @@ impl NexusApp {
             self.sync.apply(&self.settings.accounts);
             self.shots.apply(&self.settings.screenshots);
             self.market.set_watches(&self.settings.price_watches);
-            self.market.set_listen(self.settings.accounts.eddn_listen, self.rt.handle());
+            let live_run = self.overrides.journal_dir.is_none() && self.shot.is_none();
+            self.market.set_listen(live_run && self.settings.accounts.eddn_listen, self.settings.accounts.eddn_direct_fallback, self.rt.handle());
             let on = self.settings.ai.agents && self.shot.is_none();
             self.mcp.apply(on, || agent_tools(&self.core, self.market.db.clone(), self.rt.handle(), &self.agents_spansh), self.rt.handle());
         }

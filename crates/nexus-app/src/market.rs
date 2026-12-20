@@ -8,7 +8,7 @@ use crate::core::{Core, HistorySink, LiveMsg};
 use crate::jobs::Job;
 use crate::settings::PriceWatch;
 use crossbeam_channel::{Receiver, Sender};
-use nexus_eddn::{EddnHandle, EddnStatsSnapshot, EddnSubscriber};
+use nexus_eddn::{EddnConfig, EddnHandle, EddnStatsSnapshot, EddnSubscriber};
 use nexus_galaxy::{DbStats, GalaxyDb, ImportProgress, ImportSummary, MarketUpdate, StationMarket};
 use nexus_journal::{Companion, Timestamp};
 use nexus_model::{Alert, AlertKind, Priority};
@@ -41,6 +41,7 @@ pub struct MarketService {
     pub db: Option<GalaxyDb>,
     pub db_error: Option<String>,
     eddn: Option<EddnHandle>,
+    eddn_direct: bool,
     /// The last database counters, counted on a worker thread: the counts scan big tables, which froze the window
     /// for a second or more while the live feed was filling them.
     stats: Option<DbStats>,
@@ -67,7 +68,7 @@ impl MarketService {
                 (None, Some(format!("Cannot open the market database: {e}")))
             }
         };
-        MarketService { db, db_error, eddn: None, stats: None, stats_job: None, stats_at: None, import: None, watch, alerts, ctx: ctx.clone() }
+        MarketService { db, db_error, eddn: None, eddn_direct: false, stats: None, stats_job: None, stats_at: None, import: None, watch, alerts, ctx: ctx.clone() }
     }
 
     /// Replaces the price-alert rules (call when they change).
@@ -125,27 +126,49 @@ impl MarketService {
         }
     }
 
-    /// Starts or stops the EDDN subscriber.
-    pub fn set_listen(&mut self, on: bool, rt: &tokio::runtime::Handle) {
-        match (on, self.eddn.is_some(), &self.db) {
-            (true, false, Some(db)) => self.eddn = Some(EddnSubscriber::spawn(rt, db.clone())),
-            (false, true, _) => self.eddn = None, // dropping the handle stops it
-            _ => {}
+    /// Starts, stops or switches the EDDN subscriber between the signed RogueBeacon relay (default)
+    /// and the manual direct-EDDN ZeroMQ fallback.
+    pub fn set_listen(&mut self, on: bool, direct_fallback: bool, rt: &tokio::runtime::Handle) {
+        if !on {
+            self.eddn = None;
+            self.eddn_direct = direct_fallback;
+            return;
+        }
+        if self.eddn.is_some() && self.eddn_direct == direct_fallback {
+            return;
+        }
+        self.eddn = None;
+        self.eddn_direct = direct_fallback;
+        if let Some(db) = &self.db {
+            let cfg = if direct_fallback { EddnConfig::direct_eddn() } else { EddnConfig::default() };
+            self.eddn = Some(EddnSubscriber::spawn_with(rt, db.clone(), cfg));
         }
     }
 
-    /// (connected, messages per minute) while the feed is on; cheap enough for every frame.
-    pub fn feed_state(&self) -> Option<(bool, u64)> {
-        let s = self.eddn.as_ref()?.stats();
-        Some((s.is_connected(), s.messages_per_minute()))
+    /// Whether the live feed is running in direct-EDDN fallback mode rather than through RogueBeacon.
+    pub fn is_direct_fallback(&self) -> bool {
+        self.eddn_direct
     }
 
-    /// (connected, "N msgs/min · …") while the feed is on. "Updates stored" are those that changed the database:
-    /// most scanned bodies aren't kept, and a market report older than the stored one isn't either.
-    pub fn feed_summary(&self) -> Option<(bool, String)> {
+    /// `(connected, catching_up, messages_per_minute)` while the feed is on; cheap enough for every frame.
+    pub fn feed_state(&self) -> Option<(bool, bool, u64)> {
+        let s = self.eddn.as_ref()?.stats();
+        Some((s.is_connected(), s.is_catching_up(), s.messages_per_minute()))
+    }
+
+    /// `(connected, catching_up, "N msgs/min · …")` while the feed is on. "Updates stored" are those that changed
+    /// the database: most scanned bodies aren't kept, and a market report older than the stored one isn't either.
+    pub fn feed_summary(&self) -> Option<(bool, bool, String)> {
         let s = self.eddn.as_ref()?.stats().snapshot();
+        let source = if self.eddn_direct {
+            "Direct EDDN (fallback) · ".to_string()
+        } else if let Some(node) = &s.server_id {
+            format!("RogueBeacon ({node}) · ")
+        } else {
+            "RogueBeacon · ".to_string()
+        };
         let mut line = format!(
-            "{} msgs/min · {} received · {} updates stored",
+            "{source}{} msgs/min · {} received · {} updates stored",
             s.messages_per_minute,
             nexus_data::names::group_digits(s.total_messages as i64),
             nexus_data::names::group_digits(s.stored as i64)
@@ -155,7 +178,7 @@ impl MarketService {
         {
             line = format!("{line} · {e}");
         }
-        Some((s.connected, line))
+        Some((s.connected, s.catching_up, line))
     }
 
     /// The last database counters; asking counts them again on a worker thread every [`STATS_EVERY`] at most.
@@ -230,12 +253,20 @@ struct WatchState {
 
 /// The same rule does not fire again for the same station within this time.
 const WATCH_COOLDOWN: Duration = Duration::from_secs(3600);
+/// Ignore market updates older than 15 minutes for live price alerts (guards against replayed history).
+const MAX_ALERT_AGE_SECS: i64 = 15 * 60;
 
 fn start_watcher(db: GalaxyDb, state: Arc<RwLock<WatchState>>, tx: Sender<Alert>, ctx: egui::Context) {
     let updates = db.subscribe_updates();
     let spawned = std::thread::Builder::new().name("price-alerts".into()).spawn(move || {
         let mut fired: FxHashMap<(usize, u64), Instant> = FxHashMap::default();
         for u in updates {
+            let now_unix = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs() as i64);
+            if u.updated_unix > 0 && now_unix - u.updated_unix > MAX_ALERT_AGE_SECS {
+                continue;
+            }
             let (rules, origin) = {
                 let s = state.read();
                 if !s.rules.iter().any(|(w, sym)| w.enabled && sym.is_some()) {

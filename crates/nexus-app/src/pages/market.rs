@@ -3252,8 +3252,15 @@ fn status_bar(ui: &mut Ui, rect: egui::Rect, svc: &mut MarketService) -> bool {
         ui.add(egui::Label::new(RichText::new(t).size(size::CAPTION).color(c)).selectable(false).truncate());
     };
     match svc.feed_summary() {
-        Some((connected, line)) => {
-            badge(&mut bar, if connected { "Live" } else { "Connecting" }, if connected { pal::GOOD } else { pal::WARN });
+        Some((connected, catching_up, line)) => {
+            let (label, col) = if catching_up {
+                ("Catching up", pal::BLUE)
+            } else if connected {
+                ("Live", pal::GOOD)
+            } else {
+                ("Connecting", pal::WARN)
+            };
+            badge(&mut bar, label, col);
             text(&mut bar, line, pal::DIM);
         }
         None => {
@@ -4527,9 +4534,22 @@ fn database_tab(ui: &mut Ui, svc: &mut MarketService, st: &mut MarketUi, rt: &to
         card(ui, "Live feed (EDDN)", |ui| match svc.feed_snapshot() {
             Some(f) => {
                 ui.horizontal(|ui| {
-                    badge(ui, if f.connected { "Connected" } else { "Connecting" }, if f.connected { pal::GOOD } else { pal::WARN });
+                    let (label, col) = if f.catching_up {
+                        ("Catching up", pal::BLUE)
+                    } else if f.connected {
+                        ("Connected", pal::GOOD)
+                    } else {
+                        ("Connecting", pal::WARN)
+                    };
+                    badge(ui, label, col);
                     ui.label(RichText::new(format!("{} msgs/min", f.messages_per_minute)).font(display(15.0)).color(pal::ACCENT_SOFT));
                 });
+                if svc.is_direct_fallback() {
+                    ui.label(RichText::new("Source: Direct EDDN (troubleshooting fallback)").small().color(pal::WARN));
+                } else if let Some(node) = &f.server_id {
+                    let cursor = if f.cursor_seq > 0 { format!(" · cursor #{}", digits(f.cursor_seq)) } else { String::new() };
+                    ui.label(RichText::new(format!("Relay: RogueBeacon ({node}) · Ed25519 verified{cursor}")).small().color(pal::CYAN));
+                }
                 ui.label(
                     RichText::new(format!(
                         "{} received · {} stored · {} duplicates · {} test messages skipped",

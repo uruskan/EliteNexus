@@ -66,9 +66,9 @@ impl Ingest {
             .and_then(|h| get_str(h, "gameversion"))
             .is_some_and(is_legacy_galaxy)
         {
-            // Its bodies' flags and its systems' factions and conflicts belong to that galaxy: keep only where
-            // systems are.
-            items.retain(|i| !matches!(i, Ingest::Body(_)));
+            // Legacy (game 3.x) has a separate galaxy economy, stations, factions and body flags:
+            // keep only star-system coordinates.
+            items.retain(|i| !matches!(i, Ingest::Body(_) | Ingest::Market(_) | Ingest::Station(_)));
             for item in &mut items {
                 if let Ingest::System(s) = item {
                     s.details = None;

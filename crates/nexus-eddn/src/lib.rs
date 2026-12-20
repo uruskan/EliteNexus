@@ -16,10 +16,12 @@
 //! // dropping `eddn` stops the subscriber
 //! ```
 
+mod beacon;
 mod decode;
 mod dedupe;
 mod stats;
 
+pub use beacon::{ROGUEBEACON_ENDPOINTS, ROGUEBEACON_ROOT_PUBKEY_HEX};
 pub use stats::{EddnStats, EddnStatsSnapshot, Headline};
 
 use crossbeam_channel::TrySendError;
@@ -34,15 +36,20 @@ pub const EDDN_RELAY: &str = "tcp://eddn.edcd.io:9500";
 
 #[derive(Debug, Clone)]
 pub struct EddnConfig {
+    /// Primary feed endpoint (`wss://...` for RogueBeacon relay, or `tcp://...` for direct ZeroMQ).
     pub endpoint: String,
-    /// Reconnect when no message arrived for this long.
+    /// Failover relay endpoints tried in round-robin order if the primary disconnects (WSS only).
+    pub failover_endpoints: Vec<String>,
+    /// Pinned 32-byte offline Ed25519 root public key (lowercase hex) for verifying RogueBeacon streams.
+    pub root_pubkey: String,
+    /// Reconnect when no message arrived for this long (ZeroMQ mode).
     pub watchdog: Duration,
     pub connect_timeout: Duration,
     pub backoff_min: Duration,
     pub backoff_max: Duration,
-    /// Identical messages within this window are dropped.
+    /// Identical messages within this window are dropped (ZeroMQ mode).
     pub dedupe_window: Duration,
-    /// Raw frames buffered between the socket and the decoder (dropped beyond that).
+    /// Raw frames buffered between the socket and the decoder (dropped beyond that; ZeroMQ mode).
     pub queue_capacity: usize,
     /// Size of the headline ring buffer.
     pub headlines: usize,
@@ -51,7 +58,9 @@ pub struct EddnConfig {
 impl Default for EddnConfig {
     fn default() -> Self {
         EddnConfig {
-            endpoint: EDDN_RELAY.to_string(),
+            endpoint: ROGUEBEACON_ENDPOINTS[0].to_string(),
+            failover_endpoints: ROGUEBEACON_ENDPOINTS[1..].iter().map(|s| (*s).to_string()).collect(),
+            root_pubkey: ROGUEBEACON_ROOT_PUBKEY_HEX.to_string(),
             watchdog: Duration::from_secs(120),
             connect_timeout: Duration::from_secs(20),
             backoff_min: Duration::from_secs(5),
@@ -63,20 +72,43 @@ impl Default for EddnConfig {
     }
 }
 
+impl EddnConfig {
+    /// Direct ZeroMQ connection to EDDN's public firehose (`tcp://eddn.edcd.io:9500`).
+    /// Intended only as a manual troubleshooting fallback when RogueBeacon is unreachable.
+    pub fn direct_eddn() -> Self {
+        EddnConfig {
+            endpoint: EDDN_RELAY.to_string(),
+            failover_endpoints: Vec::new(),
+            ..Default::default()
+        }
+    }
+}
+
 /// Entry point; see [`EddnSubscriber::spawn`].
 pub struct EddnSubscriber;
 
 impl EddnSubscriber {
-    /// Starts the subscriber on `rt` with the default configuration.
+    /// Starts the subscriber on `rt` with the default configuration (signed RogueBeacon relay).
     pub fn spawn(rt: &tokio::runtime::Handle, db: GalaxyDb) -> EddnHandle {
         EddnSubscriber::spawn_with(rt, db, EddnConfig::default())
     }
 
     pub fn spawn_with(rt: &tokio::runtime::Handle, db: GalaxyDb, cfg: EddnConfig) -> EddnHandle {
         let stats = Arc::new(EddnStats::new(cfg.headlines));
+        let (stop_tx, stop_rx) = watch::channel(false);
+
+        if cfg.endpoint.starts_with("wss://") || cfg.endpoint.starts_with("ws://") {
+            let task = rt.spawn(beacon::run_loop(cfg, db, stats.clone(), stop_rx));
+            return EddnHandle {
+                stats,
+                stop: Some(stop_tx),
+                task: Some(task),
+                _decoder: None,
+            };
+        }
+
         let (frame_tx, frame_rx) =
             crossbeam_channel::bounded::<Vec<u8>>(cfg.queue_capacity.max(16));
-        let (stop_tx, stop_rx) = watch::channel(false);
 
         let decoder = {
             let stats = stats.clone();
@@ -200,6 +232,7 @@ async fn socket_loop(
                 continue;
             }
         };
+        stats.clear_error();
         stats.set_connected(true);
         tracing::info!("EDDN connected");
         let mut received = false;

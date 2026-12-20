@@ -202,7 +202,15 @@ impl GalaxyDb {
         if items.is_empty() {
             return;
         }
-        if self.send(WriterMsg::Ingest(items, None)).is_err() {
+        if self
+            .send(WriterMsg::Ingest {
+                items,
+                stored: None,
+                notify_alerts: true,
+                cursor: None,
+            })
+            .is_err()
+        {
             tracing::warn!("galaxy writer stopped; dropping ingest");
         }
     }
@@ -214,9 +222,63 @@ impl GalaxyDb {
         if items.is_empty() {
             return;
         }
-        if self.send(WriterMsg::Ingest(items, Some(stored))).is_err() {
+        if self
+            .send(WriterMsg::Ingest {
+                items,
+                stored: Some(stored),
+                notify_alerts: true,
+                cursor: None,
+            })
+            .is_err()
+        {
             tracing::warn!("galaxy writer stopped; dropping ingest");
         }
+    }
+
+    /// Queues items from a signed external feed (e.g. RogueBeacon) together with an optional monotonic
+    /// cursor `(log_id, last_seq, last_entry_hash)` committed atomically in the same SQLite transaction.
+    /// When `is_replay` is `true`, live price-alert notifications are suppressed so catching up after
+    /// offline time never fires stale price alerts.
+    pub fn ingest_feed(
+        &self,
+        items: Vec<Ingest>,
+        stored: Arc<std::sync::atomic::AtomicU64>,
+        is_replay: bool,
+        cursor: Option<(String, u64, [u8; 32])>,
+    ) {
+        if items.is_empty() && cursor.is_none() {
+            return;
+        }
+        let cursor = cursor.map(|(log_id, last_seq, last_entry_hash)| writer::FeedCursor {
+            log_id,
+            last_seq,
+            last_entry_hash,
+        });
+        if self
+            .send(WriterMsg::Ingest {
+                items,
+                stored: Some(stored),
+                notify_alerts: !is_replay,
+                cursor,
+            })
+            .is_err()
+        {
+            tracing::warn!("galaxy writer stopped; dropping feed ingest");
+        }
+    }
+
+    /// Returns the last committed `(last_seq, last_entry_hash)` for a signed relay `log_id`, if any.
+    pub fn feed_cursor(&self, log_id: &str) -> Result<Option<(u64, [u8; 32])>> {
+        use rusqlite::OptionalExtension;
+        let conn = self.inner.pool.get()?;
+        let row: Option<(i64, Vec<u8>)> = conn
+            .prepare_cached("SELECT last_seq, last_entry_hash FROM feed_cursors WHERE log_id = ?1")?
+            .query_row([log_id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        Ok(row.and_then(|(seq, hash)| {
+            let arr: [u8; 32] = hash.try_into().ok()?;
+            (seq >= 0).then_some((seq as u64, arr))
+        }))
     }
 
     /// Converts and queues an EDDN envelope; returns the number of items queued.
@@ -521,5 +583,120 @@ impl GalaxyDb {
         s.commits = sh.commits.load(Ordering::Relaxed);
         s.price_history_rows = sh.history_counted.load(Ordering::Relaxed).then(|| sh.history_rows.load(Ordering::Relaxed).max(0) as u64);
         Ok(s)
+    }
+}
+
+#[cfg(test)]
+mod feed_cursor_tests {
+    use super::*;
+    use std::sync::atomic::AtomicU64;
+
+    #[test]
+    fn feed_cursor_atomic_replay_alert_suppression_and_ring_timestamp_guard() {
+        let dir = std::env::temp_dir().join(format!(
+            "nexus-galaxy-cursor-{}-{}",
+            std::process::id(),
+            util::now_unix()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let db = GalaxyDb::open(dir.join("galaxy.db")).unwrap();
+        let updates = db.subscribe_updates();
+        let stored = Arc::new(AtomicU64::new(0));
+
+        // 1. Fresh DB has no cursor.
+        assert_eq!(db.feed_cursor("rb-live-v1").unwrap(), None);
+
+        // 2. Replay batch persists market + cursor atomically, WITHOUT emitting MarketUpdate alerts.
+        let mkt = MarketSnapshot {
+            market_id: 128_000_001,
+            system_name: "Sol".into(),
+            station_name: "Galileo".into(),
+            station_type: Some("Orbis Starport".into()),
+            timestamp: 1_790_000_100,
+            items: vec![MarketItem {
+                symbol: "gold".into(),
+                buy: 0,
+                sell: 50_000,
+                mean: 45_000,
+                stock: 0,
+                stock_bracket: None,
+                demand: 1000,
+                demand_bracket: Some(3),
+            }],
+            ..Default::default()
+        };
+        let hash1 = [0x11u8; 32];
+        db.ingest_feed(
+            vec![Ingest::Market(mkt.clone())],
+            stored.clone(),
+            true,
+            Some(("rb-live-v1".into(), 42, hash1)),
+        );
+        db.flush().unwrap();
+        assert_eq!(db.feed_cursor("rb-live-v1").unwrap(), Some((42, hash1)));
+        assert!(updates.try_recv().is_err(), "replay must not fire live price alerts");
+
+        // 3. Monotonic guard: lower seq must never rewind cursor.
+        db.ingest_feed(
+            Vec::new(),
+            stored.clone(),
+            true,
+            Some(("rb-live-v1".into(), 10, [0x22u8; 32])),
+        );
+        db.flush().unwrap();
+        assert_eq!(db.feed_cursor("rb-live-v1").unwrap(), Some((42, hash1)));
+
+        // 4. Live batch (is_replay = false) advances cursor AND emits MarketUpdate for price alerts.
+        let mut mkt2 = mkt;
+        mkt2.timestamp = 1_790_000_200;
+        mkt2.items[0].sell = 52_000;
+        let hash2 = [0x33u8; 32];
+        db.ingest_feed(
+            vec![Ingest::Market(mkt2)],
+            stored.clone(),
+            false,
+            Some(("rb-live-v1".into(), 43, hash2)),
+        );
+        db.flush().unwrap();
+        assert_eq!(db.feed_cursor("rb-live-v1").unwrap(), Some((43, hash2)));
+        assert!(updates.try_recv().is_ok(), "live market must notify price watcher");
+
+        // 5. Ring hotspot timestamp guard: older replayed ring scan must not overwrite newer hotspots.
+        db.ingest(Ingest::System(SystemUpdate {
+            id64: 10_477_373_803,
+            name: "Sol".into(),
+            pos: Some([0.0, 0.0, 0.0]),
+            details: None,
+            timestamp: 1_790_000_000,
+        }));
+        let newer = RingSignalsUpdate {
+            system_id64: 10_477_373_803,
+            system_name: Some("Sol".into()),
+            body_name: "Sol 6 A Ring".into(),
+            ring_type: Some("Metallic".into()),
+            signals: vec![("Platinum".into(), 3)],
+            timestamp: 1_790_000_500,
+        };
+        let older = RingSignalsUpdate {
+            signals: vec![("Painite".into(), 1)],
+            timestamp: 1_790_000_100,
+            ..newer.clone()
+        };
+        db.ingest(Ingest::RingSignals(newer));
+        db.ingest(Ingest::RingSignals(older));
+        db.flush().unwrap();
+        let hits = db
+            .hotspots_near(&HotspotQuery {
+                signal: "Platinum".into(),
+                origin: [0.0, 0.0, 0.0],
+                max_distance_ly: Some(100.0),
+                limit: 10,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(hits.len(), 1, "newer Platinum hotspot must survive older ring replay");
+
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

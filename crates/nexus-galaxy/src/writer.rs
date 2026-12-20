@@ -23,9 +23,23 @@ use std::time::{Duration, Instant};
 const MAX_BATCH_ITEMS: usize = 20_000;
 const PRUNE_EVERY: Duration = Duration::from_secs(3600);
 
+/// Monotonic cursor update persisted atomically with a relay feed batch.
+pub(crate) struct FeedCursor {
+    pub log_id: String,
+    pub last_seq: u64,
+    pub last_entry_hash: [u8; 32],
+}
+
 pub(crate) enum WriterMsg {
-    /// Live items, and a counter to add how many of them changed the database to (once committed).
-    Ingest(Vec<Ingest>, Option<Arc<AtomicU64>>),
+    /// Live or replayed feed items, an optional counter of items that changed the database,
+    /// whether committed markets should notify live price-alert subscribers (`false` for replay),
+    /// and an optional monotonic relay cursor persisted in the same transaction.
+    Ingest {
+        items: Vec<Ingest>,
+        stored: Option<Arc<AtomicU64>>,
+        notify_alerts: bool,
+        cursor: Option<FeedCursor>,
+    },
     Import(ImportBatch),
     /// Reply once everything sent before it is committed.
     Flush(Sender<()>),
@@ -36,7 +50,7 @@ pub(crate) enum WriterMsg {
 impl WriterMsg {
     fn weight(&self) -> usize {
         match self {
-            WriterMsg::Ingest(v, _) => v.len(),
+            WriterMsg::Ingest { items, .. } => items.len(),
             WriterMsg::Import(b) => b.ops.len(),
             WriterMsg::Flush(_) | WriterMsg::Checkpoint(_) => 0,
         }
@@ -44,7 +58,7 @@ impl WriterMsg {
 
     /// Messages that end the gathering phase immediately.
     fn urgent(&self) -> bool {
-        !matches!(self, WriterMsg::Ingest(..))
+        !matches!(self, WriterMsg::Ingest { .. })
     }
 }
 
@@ -251,13 +265,29 @@ impl Writer {
             Ok(tx) => {
                 for msg in batch {
                     match msg {
-                        WriterMsg::Ingest(items, counter) => {
+                        WriterMsg::Ingest {
+                            items,
+                            stored: counter,
+                            notify_alerts,
+                            cursor,
+                        } => {
                             let mut stored = 0;
                             for item in items {
                                 for it in item.expand() {
                                     self.ctx.shared.ingested.fetch_add(1, Ordering::Relaxed);
-                                    stored += u64::from(self.ctx.apply_logged(&tx, &it, true, &mut outcome));
+                                    stored += u64::from(self.ctx.apply_logged(
+                                        &tx,
+                                        &it,
+                                        notify_alerts,
+                                        &mut outcome,
+                                    ));
                                 }
+                            }
+                            if let Some(cur) = cursor
+                                && let Err(e) = apply_feed_cursor(&tx, &cur)
+                            {
+                                tracing::warn!(error = %e, log_id = %cur.log_id, seq = cur.last_seq, "feed cursor update failed");
+                                outcome.errors += 1;
                             }
                             if let Some(c) = counter {
                                 counted.push((c, stored));
@@ -1292,6 +1322,15 @@ impl Ctx {
             return Ok(false);
         }
         let id = r.system_id64 as i64;
+        // Do not let an older replayed scan overwrite newer hotspot data for this ring.
+        let existing_ts: Option<i64> = tx
+            .prepare_cached(
+                "SELECT MAX(updated) FROM ring_signals WHERE system_id64 = ?1 AND body_name = ?2",
+            )?
+            .query_row(params![id, body], |row| row.get(0))?;
+        if existing_ts.is_some_and(|t| r.timestamp < t) {
+            return Ok(false);
+        }
         ensure_system(
             tx,
             id,
@@ -1393,4 +1432,18 @@ enum MarketResult {
     Stored(MarketUpdate),
     Stale,
     Ignored,
+}
+
+/// Persists a monotonic external relay cursor inside the current writer transaction.
+fn apply_feed_cursor(tx: &Transaction, cur: &FeedCursor) -> Result<()> {
+    let seq = cur.last_seq.min(i64::MAX as u64) as i64;
+    let now = crate::util::now_unix();
+    tx.prepare_cached(
+        "INSERT INTO feed_cursors (log_id, last_seq, last_entry_hash, updated) VALUES (?1, ?2, ?3, ?4) \
+         ON CONFLICT(log_id) DO UPDATE SET last_seq = excluded.last_seq, \
+         last_entry_hash = excluded.last_entry_hash, updated = excluded.updated \
+         WHERE excluded.last_seq > feed_cursors.last_seq",
+    )?
+    .execute(params![cur.log_id, seq, cur.last_entry_hash.as_slice(), now])?;
+    Ok(())
 }

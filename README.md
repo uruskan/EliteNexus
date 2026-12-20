@@ -218,6 +218,20 @@ page in one line; the
 | **Overlay** | One small black island at the top of the game's screen that says what's going on in a word or two ("2 of 3 samples · Far enough", "Scoopable · 12 jumps · 231 ly"), opens up for the moments that need you (the next jump and where the route ends, an arrival worth it, an approach, a sample, a deposit, a pinned trade stop, docking and your landing pad, the data a station buys, an alert) and fades away when nothing does; it counts down your carrier's jump too. Click-through, it never takes the focus, and it shows only while the game is in front; see-through, or an opaque window of the island's own size, and a VR mode for mirroring it into a headset. On Windows, run the game Borderless or Windowed, since exclusive fullscreen hides every other window; on a Mac, run it in a window (the overlay shows there all the time); on Linux, the overlay needs X11, or XWayland under Wayland (`WAYLAND_DISPLAY= ./EliteNexus`). |
 | **Settings** | Journal and game folders found by themselves (every Steam library, Epic and Frontier folders; Proton, Wine, CrossOver and Whisky prefixes) or set by hand, even on a network share; voice (on Windows, the speech engine too), toasts and alert thresholds; the overlay; text size in fixed steps; the app-menu entry on Linux. Off until you switch them on: **Follow my flight**, which turns to Navigation, Exploration or Exobiology as you fly; your game screenshots saved again as PNG, named after the system and body; and **AI agents**, so Claude Code and other MCP programs on this computer can use Ask's read-only tools. A settings file that can't be read or a crash is kept and explained, never silently reset. |
 
+## Live market feed (RogueBeacon)
+
+<table>
+<tr>
+<td width="96" align="center" valign="middle">
+<img src="docs/roguebeacon.png" width="80" alt="RogueBeacon">
+</td>
+<td valign="middle">
+Elite Nexus receives live EDDN market, station and exploration data through <strong>RogueBeacon</strong>, its own Ed25519-signed relay (<a href="https://rb.piramittek.com">rb.piramittek.com</a>, with automatic failover to a second node). Rather than opening a per-client ZeroMQ socket directly to EDDN, all Elite Nexus installations share a single upstream EDDN connection, verify every message against an offline-pinned root key, and receive server-filtered, Zstd-compressed batches with crash-safe catch-up.<br><br>
+RogueBeacon is currently in early rollout; if the relay is ever unreachable, <strong>Accounts &amp; sync</strong> includes a manual direct-EDDN fallback switch.
+</td>
+</tr>
+</table>
+
 ## Documentation and links
 
 * **[User guide](docs/USER_GUIDE.md)**: every page explained, with [Linux](docs/USER_GUIDE.md#linux) and

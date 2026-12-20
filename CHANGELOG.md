@@ -5,6 +5,31 @@ release time that section becomes the new version and the release workflow publi
 
 ## Unreleased
 
+## [0.8.3] - 2026-12-20
+
+This release switches Elite Nexus's live market feed from opening a direct ZeroMQ connection to EDDN on every PC to
+reading from our own signed **RogueBeacon** relay (`rb.piramittek.com`, with automatic failover to a second node).
+All Elite Nexus installations now share a single upstream EDDN connection, use less bandwidth, verify every message
+cryptographically, and catch up smoothly on missed updates after offline time. A manual direct-EDDN fallback switch
+is available in Accounts & sync in case the new relay is ever unreachable.
+
+### Changed
+- **Live market feed via RogueBeacon relay**: Elite Nexus now receives live EDDN market, station and exploration
+  updates over TLS (`wss://`) from its own Ed25519-signed RogueBeacon relay (`rb.piramittek.com`, automatically
+  failing over to `rb-eu2.piramittek.com`) instead of opening a per-client ZeroMQ firehose socket directly to EDDN.
+  Messages are filtered and Zstd-compressed server-side, verified against an offline-pinned root key, and replayed
+  through a crash-safe log cursor without firing stale price alerts.
+- **Database & feed**: shows the active RogueBeacon relay node, Ed25519 verification state, log cursor and a
+  **Catching up** badge while replaying missed updates (and **EDDN catching up** in the toolbar).
+- **Legacy 3.x filtering**: Legacy market and station payloads are now dropped from the live feed alongside Legacy
+  body and faction data, keeping only star-system coordinates.
+- **Test runs (`--journal-dir`, `--screenshot`)**: no longer open a live feed connection.
+
+### Added
+- **Accounts & sync › Connect directly to EDDN instead (fallback)**: off by default. Allows switching back to a
+  direct ZeroMQ connection to EDDN temporarily if the RogueBeacon relay is ever unreachable, with an explanation of
+  the bandwidth and upstream-load trade-off.
+
 ## [0.8.2] - 2026-11-25
 
 Elite Nexus now says when a new version is out and installs it with a click, and sold exobiology data no longer stays

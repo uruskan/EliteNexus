@@ -20,6 +20,7 @@ pub struct Headline {
 #[derive(Debug)]
 pub struct EddnStats {
     connected: AtomicBool,
+    catching_up: AtomicBool,
     started_unix_ms: i64,
     total: AtomicU64,
     duplicates: AtomicU64,
@@ -30,6 +31,7 @@ pub struct EddnStats {
     /// Filled by the database writer as it commits what the feed sent (see [`EddnStatsSnapshot::stored`]).
     stored: Arc<AtomicU64>,
     connects: AtomicU64,
+    cursor_seq: AtomicU64,
     last_message_unix_ms: AtomicI64,
     headline_capacity: usize,
     inner: Mutex<Inner>,
@@ -41,6 +43,7 @@ struct Inner {
     /// (unix second, messages in that second), newest at the back; covers the last minute.
     per_second: VecDeque<(i64, u32)>,
     headlines: VecDeque<Headline>,
+    server_id: Option<String>,
     last_error: Option<String>,
 }
 
@@ -48,6 +51,8 @@ struct Inner {
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct EddnStatsSnapshot {
     pub connected: bool,
+    /// True while replaying missed entries from a signed relay before catching up to live traffic.
+    pub catching_up: bool,
     pub started_unix_ms: i64,
     /// Decoded messages (excluding `/test` schemas and duplicates).
     pub total_messages: u64,
@@ -65,6 +70,10 @@ pub struct EddnStatsSnapshot {
     pub stored: u64,
     /// Successful connections (1 = connected once, never reconnected).
     pub connects: u64,
+    /// Active relay node identifier (e.g. `origin-eu1`, `mirror-eu2`), `None` for direct ZeroMQ.
+    pub server_id: Option<String>,
+    /// Last verified log sequence number when subscribed through RogueBeacon (`0` for direct ZeroMQ).
+    pub cursor_seq: u64,
     pub last_message_unix_ms: Option<i64>,
     /// Per schema (`commodity/3`, `journal/1`, ...), most frequent first.
     pub per_schema: Vec<(String, u64)>,
@@ -84,6 +93,7 @@ impl EddnStats {
     pub(crate) fn new(headline_capacity: usize) -> EddnStats {
         EddnStats {
             connected: AtomicBool::new(false),
+            catching_up: AtomicBool::new(false),
             started_unix_ms: now_ms(),
             total: AtomicU64::new(0),
             duplicates: AtomicU64::new(0),
@@ -93,6 +103,7 @@ impl EddnStats {
             ingested: AtomicU64::new(0),
             stored: Arc::new(AtomicU64::new(0)),
             connects: AtomicU64::new(0),
+            cursor_seq: AtomicU64::new(0),
             last_message_unix_ms: AtomicI64::new(0),
             headline_capacity: headline_capacity.max(1),
             inner: Mutex::new(Inner::default()),
@@ -101,6 +112,10 @@ impl EddnStats {
 
     pub fn is_connected(&self) -> bool {
         self.connected.load(Ordering::Relaxed)
+    }
+
+    pub fn is_catching_up(&self) -> bool {
+        self.catching_up.load(Ordering::Relaxed)
     }
 
     pub fn total_messages(&self) -> u64 {
@@ -143,6 +158,7 @@ impl EddnStats {
         let last = self.last_message_unix_ms.load(Ordering::Relaxed);
         EddnStatsSnapshot {
             connected: self.is_connected(),
+            catching_up: self.is_catching_up(),
             started_unix_ms: self.started_unix_ms,
             total_messages: self.total.load(Ordering::Relaxed),
             messages_per_minute: mpm,
@@ -153,6 +169,8 @@ impl EddnStats {
             ingested: self.ingested.load(Ordering::Relaxed),
             stored: self.stored.load(Ordering::Relaxed),
             connects: self.connects.load(Ordering::Relaxed),
+            server_id: inner.server_id.clone(),
+            cursor_seq: self.cursor_seq.load(Ordering::Relaxed),
             last_message_unix_ms: (last > 0).then_some(last),
             per_schema,
             recent_headlines: inner.headlines.iter().rev().cloned().collect(),
@@ -170,8 +188,24 @@ impl EddnStats {
         }
     }
 
+    pub(crate) fn set_catching_up(&self, catching_up: bool) {
+        self.catching_up.store(catching_up, Ordering::Relaxed);
+    }
+
+    pub(crate) fn set_server_id(&self, server_id: Option<String>) {
+        self.inner.lock().server_id = server_id;
+    }
+
+    pub(crate) fn set_cursor_seq(&self, seq: u64) {
+        self.cursor_seq.store(seq, Ordering::Relaxed);
+    }
+
     pub(crate) fn set_error(&self, e: impl std::fmt::Display) {
         self.inner.lock().last_error = Some(e.to_string());
+    }
+
+    pub(crate) fn clear_error(&self) {
+        self.inner.lock().last_error = None;
     }
 
     pub(crate) fn duplicate(&self) {
@@ -217,6 +251,24 @@ impl EddnStats {
         {
             inner.per_second.pop_front();
         }
+        if let Some(text) = headline {
+            if inner.headlines.len() >= self.headline_capacity {
+                inner.headlines.pop_front();
+            }
+            inner.headlines.push_back(Headline {
+                unix_ms: at_ms,
+                schema: schema.to_string(),
+                text,
+            });
+        }
+    }
+
+    /// One replayed catch-up message: counted in totals/per-schema/headlines, but does NOT inflate
+    /// the live `messages_per_minute` rate.
+    pub(crate) fn replay_message(&self, schema: &str, at_ms: i64, headline: Option<String>) {
+        self.total.fetch_add(1, Ordering::Relaxed);
+        let mut inner = self.inner.lock();
+        *inner.per_schema.entry(schema.to_string()).or_insert(0) += 1;
         if let Some(text) = headline {
             if inner.headlines.len() >= self.headline_capacity {
                 inner.headlines.pop_front();

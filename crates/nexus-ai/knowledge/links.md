@@ -14,7 +14,7 @@
 - The Fuel Rats (fuelrats.com): free rescue when a ship runs out of fuel.
 
 ## The data network behind it all
-EDDN (Elite Dangerous Data Network) relays market, outfitting, shipyard and exploration data that commanders' tools upload, in real time. Inara, Spansh and EDSM all build their databases from it. Elite Nexus listens to EDDN directly, so its market data is as fresh as anyone's, and can contribute back (opt-in, with a Pause button).
+EDDN (Elite Dangerous Data Network) relays market, outfitting, shipyard and exploration data that commanders' tools upload, in real time. Inara, Spansh and EDSM all build their databases from it. Elite Nexus receives EDDN in real time through its own Ed25519-signed RogueBeacon relay (so its market data is as fresh as anyone's without opening per-client connections directly to EDDN, with a manual direct-EDDN fallback switch in Accounts & sync if ever needed), and can contribute back (opt-in, with a Pause button).
 
 ## Tools Elite Nexus replaces
 EDDiscovery, ED Market Connector, Odyssey Materials Helper, Observatory and its BioInsights plugin, Exploration Buddy, cockpit voice assistants such as EDCoPilot, and Elite tracker overlays: journal history, exploration values, exobiology sampling and predictions, market search, engineering planning, uploads to EDDN, EDSM, Inara and EDAstro, and spoken alerts are all built in.
