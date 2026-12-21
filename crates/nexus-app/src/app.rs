@@ -334,6 +334,7 @@ impl NexusApp {
         let update = crate::update::Updater::new(live_run, &mut settings.updates, ov.updated_from.clone(), &data_dir, rt.handle().clone(), shot_tab.as_deref());
         // A copy started by an update, or after the last one lost its graphics device: the same sitting, no support card.
         let restarted = ov.updated_from.is_some() || ov.gpu_reset;
+        let support = crate::support::at_start(live_run, restarted, shot_tab.as_deref(), &data_dir, &cc.egui_ctx, rt.handle());
         // `--tab header-roomy`: the Roomy header for a screenshot, never saved.
         let header_shot = shot.as_ref().and(ov.tab.as_deref()).filter(|t| *t == "header-roomy").map(|_| crate::settings::HeaderSize::Roomy);
         let data_dir_for_compass = data_dir.clone();
@@ -410,7 +411,7 @@ impl NexusApp {
             slow_frame_logged: Some(Instant::now()),
             window_seen,
             deposits_rev: (String::new(), 0, 0),
-            support: crate::support::at_start(live_run, restarted, shot_tab.as_deref()),
+            support,
             kit,
             // `--demo` screenshots show the trend line as after ten minutes; a run starts it afresh.
             // With `--tab eddn-quiet`, as a stream that fell silent a few minutes ago.
@@ -2662,8 +2663,8 @@ impl NexusApp {
         // does too, unless they can't be read (then no sheet comes).
         let welcome_ahead = !self.settings.welcomed && self.shot.is_none() && !matches!(self.core.status.read().phase, Phase::Error(_));
         // A commander in the supporters list closes it without the wait (asked only while the card is open).
-        let supporter = self.support.is_some() && self.core.model.read().active().is_some_and(|g| crate::support::is_supporter(&g.cmdr.name));
-        if !welcome_ahead && self.support.as_mut().is_some_and(|card| card.show(&ctx, supporter)) {
+        let supporter_cmdr = self.support.is_some().then(|| self.core.model.read().active().map(|g| g.cmdr.name.clone())).flatten();
+        if !welcome_ahead && self.support.as_mut().is_some_and(|card| card.show(&ctx, supporter_cmdr.as_deref().unwrap_or(""))) {
             self.support = None;
         }
         // "What's new" for an update, when the commander opened it.

@@ -21,6 +21,9 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ### Changed
 
+- **Live supporters list refresh**: on a live start, Elite Nexus now downloads `data/supporters.txt` from GitHub once
+  in the background and caches it in `nexus-data` (a plain download sending nothing about the commander; skipped in test
+  runs), so newly added supporters skip the support card's 10-second wait without waiting for another release.
 - **Live market feed via RogueBeacon relay**: Elite Nexus now receives live EDDN market, station and exploration
   updates over TLS (`wss://`) from its own Ed25519-signed RogueBeacon relay (`rb.piramittek.com`, with automatic
   failover to `rb-eu2.piramittek.com`) instead of opening a per-client ZeroMQ firehose socket directly to EDDN. Every

@@ -65,8 +65,9 @@ Nothing in the app depends on it. o7
 </p>
 
 **Already a supporter?** [Send your commander name](https://github.com/uruskan/EliteNexus/issues/new?template=supporter.yml)
-and the support card at start closes without its 10-second wait, from the next release. That issue is public; to stay
-private, write your commander name in a private coffee message instead
+and the support card at start closes without its 10-second wait as soon as your name is added (Elite Nexus reads the
+list from GitHub at start, no update needed). That issue is public; to stay private, write your commander name in a
+private coffee message instead
 ([more on the Thanks page](https://uruskan.github.io/EliteNexus/thanks.html#supporters)).
 
 ## Make the cockpit yours
@@ -140,8 +141,9 @@ else's report, idea or help. Thank you, commanders.
 **Sponsors**
 
 * **[sjgarth](https://github.com/sjgarth)** (Alvarrune on the Frontier Forums),
-  **[mkulicke](https://github.com/mkulicke)**, **[Joseph-Davila](https://github.com/Joseph-Davila)** and
-  **[ejms07](https://github.com/ejms07)** on GitHub Sponsors, and the sponsors who chose to stay anonymous.
+  **[mkulicke](https://github.com/mkulicke)**, **[Joseph-Davila](https://github.com/Joseph-Davila)**,
+  **[ejms07](https://github.com/ejms07)** and **[Praio77](https://github.com/Praio77)** on GitHub
+  Sponsors, and the sponsors who chose to stay anonymous.
 * **yazcamapp** ([yazcam.com](https://yazcam.com/))
 * **NK**
 * **NetworX**
@@ -154,6 +156,12 @@ else's report, idea or help. Thank you, commanders.
 * **CMDR Alter Drac**
 * **Turbospark**
 * **CMDR Marc Anthaeus**
+* **Gary Wimble** (suggested naming the planets with biology on the overlay)
+* **CMDR MBDamage**
+* **CMDR MightyHalfGinger**
+* **John Shaw**
+* **Виктор Шатохин**
+* **CMDR Ash Cook**
 
   They bought a coffee, and so did others who left no name: thank you too.
 
@@ -189,10 +197,12 @@ else's report, idea or help. Thank you, commanders.
   ([issue #30](https://github.com/uruskan/EliteNexus/issues/30)).
 * **[zykzv8bmpz-blip](https://github.com/zykzv8bmpz-blip)**: the overlay's "Jumping to" that stayed after the jump
   ([issue #35](https://github.com/uruskan/EliteNexus/issues/35)).
-* **[Falcon911](https://github.com/Falcon911)**: following your own faction and its rivals on BGS & Powerplay
-  ([discussion #29](https://github.com/uruskan/EliteNexus/discussions/29)).
+* **[Falcon911](https://github.com/Falcon911)**: following your own faction and its rivals on BGS & Powerplay, and the
+  faction map ([discussion #29](https://github.com/uruskan/EliteNexus/discussions/29)).
 * **[fernandofig](https://github.com/fernandofig)**: the surface compass
   ([discussion #23](https://github.com/uruskan/EliteNexus/discussions/23)).
+* **[weslocke](https://github.com/weslocke)**: the heads-up on EDDN listener limits that moved the live market feed
+  onto RogueBeacon ([discussion #55](https://github.com/uruskan/EliteNexus/discussions/55)).
 
 **Bug reports and ideas on the Frontier Forums**
 
@@ -200,16 +210,19 @@ else's report, idea or help. Thank you, commanders.
   comparison with EDDiscovery.
 * **Alvarrune**: a Steam library on another drive, a colonisation depot that wasn't theirs, the route countdown, the
   dimmer crash, screenshots saved as PNG, a notice in the app when a new version is out, what the fleet carrier
-  holds, the overlay's carrier cooldown and next jumps, and the Community goals page.
+  holds, the overlay's carrier cooldown and next jumps, the Community goals page, and community goal rewards paid
+  automatically by the game.
 * **Tuomasi**: two commanders in one journal folder, and switching between them.
 * **ejms07**: how many weeks of upkeep a fleet carrier's balance covers.
-* **Asmodeus**: Elite Nexus changing bindings (it never touches them now), and clearing the recent mission history.
+* **Asmodeus**: Elite Nexus changing bindings (it never touches them now), clearing the recent mission history, and
+  ghost commanders dated 1970.
 * **Smallfishnz**: the window vanishing, which is why there is a crash log.
 * **NetworX**: the BGS tick hour resetting, the merits earned in each system, trade routes from the station you're
   docked at, Where to mine for the Rhino, a taxi's fuel shown as the ship's, Operations' ships named by a symbol,
   the overlay keeping a pinned order in view, the Rhino's hold, the planets worth mapping after the FSS,
-  choosing which alerts are spoken, Station's hidden Demand column, lists that stuttered, the on-foot materials and
-  every rare good.
+  choosing which alerts are spoken, Station's hidden Demand column, lists that stuttered, the on-foot materials,
+  every rare good, naming the Copperhead, automatically paid community goal rewards, body signals announced once per
+  body, and long-session scroll stutter.
 * **Winblows**: the freeze that led to the database opening in the background and the freeze line in the log.
 * **BigOldChicken**: searching outfitting for a module, and **Jo Bangles**: the first impressions.
 

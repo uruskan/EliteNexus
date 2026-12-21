@@ -7,7 +7,8 @@ body:
       value: |
         Thank you for supporting Elite Nexus. The commander name you send here goes into
         [data/supporters.txt](https://github.com/uruskan/EliteNexus/blob/main/data/supporters.txt), a public list
-        built into the app: from the next release after it is added, that commander closes the support card at once.
+        read by the app: as soon as it is added, that commander closes the support card at once (Elite Nexus reads the
+        list from GitHub at start, no update needed).
 
         **This issue is public**: anyone can read it, with your GitHub account beside it. To keep your support
         private, don't send this form: write your commander name in the message of a coffee on

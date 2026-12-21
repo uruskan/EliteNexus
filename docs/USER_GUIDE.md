@@ -29,8 +29,9 @@ commander name, where you supported and the name you supported under, and needs 
 public, with your GitHub account beside it; to keep your support private, write your commander name in the message of
 a coffee on Buy Me a Coffee instead, where a message can be made private (GitHub Sponsors takes no message). The name
 is added once the support is found, and goes into
-`data/supporters.txt`, a public list in the repository that is built into the app, so it counts from the next release
-after it was added; Elite Nexus asks no server who you are. A commander on the list still sees the card, with Close
+`data/supporters.txt`, a public list in the repository. On a live start, Elite Nexus downloads `data/supporters.txt`
+from GitHub once in the background and caches it in your data folder (a plain download; nothing about your commander is
+sent), so a newly added name works without waiting for a release. A commander on the list still sees the card, with Close
 there at once (as soon as the journals are read and Elite Nexus knows the commander's name). Upper and lower case and a
 leading "CMDR" don't matter. Settings › About links GitHub Sponsors too.
 

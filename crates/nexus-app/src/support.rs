@@ -1,12 +1,16 @@
 //! The support card: at each start, a small sheet over the main window with the GitHub Sponsors and Buy Me a Coffee
 //! buttons. It can be closed after a 10-second countdown, and nothing closes it before then (not Esc, not a click
-//! outside); a commander named in `data/supporters.txt` closes it at once. Only in the main window: never on the
-//! overlay, in VR or in a test run, and it never takes focus from the game.
+//! outside); a commander named in `data/supporters.txt` closes it at once. On a live start, Elite Nexus also downloads
+//! the latest `data/supporters.txt` from GitHub once in the background and caches it in `nexus-data`, so newly added
+//! supporters skip the wait without waiting for a release. Only in the main window: never on the overlay, in VR or in
+//! a test run, and it never takes focus from the game.
 
 use crate::theme::{bold, display, icon_fill, pal, size};
 use crate::widgets;
 use egui::{Align, Align2, Color32, CornerRadius, Layout, RichText, Sense, Shape, Stroke, Ui, Vec2};
 use egui_phosphor::regular as icon;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 pub const SPONSOR_URL: &str = "https://github.com/sponsors/uruskan";
@@ -16,14 +20,27 @@ pub const COFFEE_URL: &str = "https://buymeacoffee.com/uruskan";
 /// which says the issue is public and how to send the name privately instead.
 pub const SUPPORTERS_URL: &str = "https://github.com/uruskan/EliteNexus/issues/new?template=supporter.yml";
 
+/// The live supporters list on GitHub, fetched once on a live start and cached in `nexus-data` (a plain download;
+/// nothing about the commander is sent).
+pub const SUPPORTERS_LIST_URL: &str = "https://raw.githubusercontent.com/uruskan/EliteNexus/main/data/supporters.txt";
+
 /// How long the card stays before it can be closed.
 pub const WAIT: Duration = Duration::from_secs(10);
 
-/// The supporters' commander names, one per line (`#` starts a comment). Compiled in: nothing is asked of any
-/// server, and a new name counts from the next release.
+/// The supporters' commander names compiled into this build (`#` starts a comment), used immediately offline and
+/// merged with the cached/live copy from GitHub.
 const SUPPORTERS: &str = include_str!("../../../data/supporters.txt");
 
-static SUPPORTER_NAMES: std::sync::LazyLock<std::collections::HashSet<String>> = std::sync::LazyLock::new(|| supporter_names(SUPPORTERS));
+/// Local cache of the downloaded supporters list inside `nexus-data`.
+const CACHE_FILE: &str = "supporters.txt";
+
+/// Upper bound on the downloaded/cached supporters file (plenty for thousands of names; protects memory).
+const MAX_SUPPORTERS_BYTES: usize = 256 * 1024;
+
+/// How long a startup supporters refresh may take before giving up quietly.
+const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
+
+static SUPPORTER_NAMES: std::sync::LazyLock<HashSet<String>> = std::sync::LazyLock::new(|| supporter_names(SUPPORTERS));
 
 /// A commander name as the list compares it: without a leading "CMDR", spaces at the ends or upper case.
 fn plain_name(name: &str) -> String {
@@ -36,14 +53,58 @@ fn plain_name(name: &str) -> String {
 }
 
 /// The names of a supporters list: every line that isn't empty or a comment.
-fn supporter_names(list: &str) -> std::collections::HashSet<String> {
+fn supporter_names(list: &str) -> HashSet<String> {
     list.lines().map(|l| l.split('#').next().unwrap_or("")).map(plain_name).filter(|n| !n.is_empty()).collect()
 }
 
-/// Whether this commander is in the supporters list: the card then closes without the wait.
-pub fn is_supporter(commander: &str) -> bool {
-    let name = plain_name(commander);
-    !name.is_empty() && SUPPORTER_NAMES.contains(&name)
+/// Rejects HTML error/captive-portal pages and empty files so a bad response never clobbers a good cache.
+fn is_valid_supporters_text(text: &str) -> bool {
+    let trimmed = text.trim_start();
+    !trimmed.starts_with('<') && !supporter_names(text).is_empty()
+}
+
+/// Reads the locally cached supporters list if present and within the size cap.
+fn load_cached(path: &Path) -> Option<String> {
+    if std::fs::metadata(path).ok()?.len() > MAX_SUPPORTERS_BYTES as u64 {
+        return None;
+    }
+    std::fs::read_to_string(path).ok()
+}
+
+/// Atomically writes the downloaded supporters list to `nexus-data` (never panics if the folder is read-only).
+fn save_cache(path: &Path, text: &str) {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let tmp = path.with_extension("txt.tmp");
+    if let Err(e) = std::fs::write(&tmp, text.as_bytes()).and_then(|_| std::fs::rename(&tmp, path)) {
+        let _ = std::fs::remove_file(&tmp);
+        tracing::debug!("supporters cache not saved: {e}");
+    }
+}
+
+/// Downloads `supporters.txt` once, validates it, caches it on disk and returns its text. Fails quietly when offline.
+async fn fetch_and_cache(http: reqwest::Client, url: String, cache_path: PathBuf) -> Option<String> {
+    let mut resp = http.get(&url).timeout(FETCH_TIMEOUT).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    if resp.content_length().is_some_and(|n| n > MAX_SUPPORTERS_BYTES as u64) {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp.chunk().await.ok()? {
+        if bytes.len().saturating_add(chunk.len()) > MAX_SUPPORTERS_BYTES {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let text = String::from_utf8(bytes).ok()?;
+    if !is_valid_supporters_text(&text) {
+        return None;
+    }
+    save_cache(&cache_path, &text);
+    Some(text)
 }
 
 /// The colours of the README's support badges.
@@ -51,20 +112,32 @@ const SPONSOR_PINK: Color32 = Color32::from_rgb(0xea, 0x4a, 0xaa);
 const COFFEE_YELLOW: Color32 = Color32::from_rgb(0xff, 0xdd, 0x00);
 
 /// Whether the card opens at this start: at every start of a run that follows the game, never in a test run
-/// (`--screenshot`, `--journal-dir`), and not when an update's Restart now started this run (`restarted`: the same
-/// sitting, seconds later). A supporter gets it too, without the wait (`Card::show`).
+/// (`--screenshot`, `--journal-dir`), and not when an update's Restart now or GPU-loss recovery started this run
+/// (`restarted`: the same sitting, seconds later). A supporter gets it too, without the wait (`Card::show`).
 pub fn wanted(live_run: bool, restarted: bool) -> bool {
     live_run && !restarted
 }
 
 /// The card for this start, if it opens: `wanted`, or in a screenshot run `--tab support` (the countdown running),
 /// `--tab support-close` (the countdown over, Close showing) or `--tab support-thanks` (as a supporter sees it).
-pub fn at_start(live_run: bool, restarted: bool, shot_tab: Option<&str>) -> Option<Card> {
+pub fn at_start(live_run: bool, restarted: bool, shot_tab: Option<&str>, data_dir: &Path, ctx: &egui::Context, rt: &tokio::runtime::Handle) -> Option<Card> {
     match shot_tab {
         Some(t) if t.eq_ignore_ascii_case("support") => Some(Card::default()),
         Some(t) if t.eq_ignore_ascii_case("support-close") => Some(Card::finished()),
         Some(t) if t.eq_ignore_ascii_case("support-thanks") => Some(Card { as_supporter: true, ..Card::default() }),
-        _ if wanted(live_run, restarted) => Some(Card::default()),
+        _ if wanted(live_run, restarted) => {
+            let mut card = Card::default();
+            let cache = data_dir.join(CACHE_FILE);
+            if let Some(cached) = load_cached(&cache)
+                && is_valid_supporters_text(&cached)
+            {
+                card.apply_remote(&cached);
+            }
+            if let Ok(http) = reqwest::Client::builder().user_agent(concat!("EliteNexus/", env!("CARGO_PKG_VERSION"))).connect_timeout(Duration::from_secs(5)).build() {
+                card.refresh = Some(crate::jobs::Job::spawn_async(ctx, rt, fetch_and_cache(http, SUPPORTERS_LIST_URL.to_string(), cache)));
+            }
+            Some(card)
+        }
         _ => None,
     }
 }
@@ -114,23 +187,53 @@ impl Countdown {
 }
 
 /// The card while it's open.
-#[derive(Default)]
 pub struct Card {
     countdown: Countdown,
     /// Drawn as a supporter sees it whoever the commander is (the `support-thanks` screenshot).
     as_supporter: bool,
+    /// Compiled-in supporters plus any cached/live names fetched from GitHub.
+    names: HashSet<String>,
+    /// One-shot live refresh of `data/supporters.txt` at start (`None` in tests and screenshots).
+    refresh: Option<crate::jobs::Job<Option<String>>>,
+}
+
+impl Default for Card {
+    fn default() -> Self {
+        Card { countdown: Countdown::default(), as_supporter: false, names: SUPPORTER_NAMES.clone(), refresh: None }
+    }
 }
 
 impl Card {
     /// A card whose countdown is already over (screenshots of the Close button).
     fn finished() -> Self {
-        Card { countdown: Countdown { seen: WAIT, last: None }, as_supporter: false }
+        Card { countdown: Countdown { seen: WAIT, last: None }, ..Card::default() }
     }
 
-    /// Draws the card; true once Close was clicked. `supporter`: the commander is in the supporters list, so Close
-    /// is there from the first frame (the name is known once the journals are read; until then the countdown runs).
-    pub fn show(&mut self, ctx: &egui::Context, supporter: bool) -> bool {
-        let supporter = supporter || self.as_supporter;
+    /// Merges a cached or downloaded list with the compiled-in baseline so a shipped name is never dropped.
+    fn apply_remote(&mut self, text: &str) {
+        let mut merged = SUPPORTER_NAMES.clone();
+        merged.extend(supporter_names(text));
+        self.names = merged;
+    }
+
+    /// Whether `commander` is in the compiled-in, cached or freshly fetched supporters list.
+    pub fn has_supporter(&self, commander: &str) -> bool {
+        let name = plain_name(commander);
+        !name.is_empty() && self.names.contains(&name)
+    }
+
+    /// Draws the card; true once Close was clicked. `commander`: the active commander's name once the journals are
+    /// read; a supporter closes the card without the 10-second wait.
+    pub fn show(&mut self, ctx: &egui::Context, commander: &str) -> bool {
+        if let Some(job) = self.refresh.as_mut()
+            && let Some(fetched) = job.poll()
+        {
+            if let Some(text) = fetched {
+                self.apply_remote(&text);
+            }
+            self.refresh = None;
+        }
+        let supporter = self.as_supporter || self.has_supporter(commander);
         // Drawn means not minimised (the window draws nothing then); in front means focused (unknown counts as yes).
         let in_front = ctx.input(|i| i.viewport().focused.unwrap_or(true) && i.viewport().minimized != Some(true));
         self.countdown.tick(Instant::now(), in_front);
@@ -169,7 +272,7 @@ impl Card {
                     ui.add_space(10.0);
                     ui.vertical_centered(|ui| {
                         let send = widgets::button(ui, &format!("{}  Already a supporter? Send your commander name", icon::HEART));
-                        if send.on_hover_text("Opens a short form on GitHub (public). Once your name is on the supporters list, this card closes without the wait, from the next release.").clicked() {
+                        if send.on_hover_text("Opens a short form on GitHub (public). Once your name is on the supporters list, this card closes without the wait (no update needed).").clicked() {
                             ui.ctx().open_url(egui::OpenUrl::new_tab(SUPPORTERS_URL));
                         }
                     });
@@ -220,7 +323,7 @@ pub struct Thanks {
 
 pub fn thanks(readme: &str) -> Thanks {
     let mut t = Thanks::default();
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     let mut add = |list: &mut Vec<String>, name: &str| {
         if seen.insert(name.to_ascii_lowercase()) {
             list.push(name.to_string());
@@ -429,15 +532,20 @@ mod tests {
 
     #[test]
     fn opens_at_every_live_start_and_never_in_a_test_run() {
-        assert!(at_start(true, false, None).is_some(), "a live run");
-        assert!(at_start(true, true, None).is_none(), "the restart an update's Restart now made");
-        assert!(at_start(false, false, None).is_none(), "a test run (--screenshot, --journal-dir)");
-        assert!(at_start(false, false, Some("history")).is_none(), "another page's tab");
-        let running = at_start(false, false, Some("support")).expect("--tab support");
+        assert!(wanted(true, false), "a live run");
+        assert!(!wanted(true, true), "the restart an update's Restart now or GPU recovery made");
+        assert!(!wanted(false, false), "a test run (--screenshot, --journal-dir)");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+        let ctx = egui::Context::default();
+        let dir = Path::new(".");
+        assert!(at_start(false, false, None, dir, &ctx, rt.handle()).is_none(), "a test run");
+        assert!(at_start(false, false, Some("history"), dir, &ctx, rt.handle()).is_none(), "another page's tab");
+        let running = at_start(false, false, Some("support"), dir, &ctx, rt.handle()).expect("--tab support");
         assert_eq!(running.countdown.seconds(), 10, "its countdown starts when it's seen");
-        let over = at_start(false, false, Some("support-close")).expect("--tab support-close");
+        assert!(running.refresh.is_none(), "screenshot runs never touch the network");
+        let over = at_start(false, false, Some("support-close"), dir, &ctx, rt.handle()).expect("--tab support-close");
         assert!(over.countdown.done(), "Close showing");
-        let thanks = at_start(false, false, Some("support-thanks")).expect("--tab support-thanks");
+        let thanks = at_start(false, false, Some("support-thanks"), dir, &ctx, rt.handle()).expect("--tab support-thanks");
         assert!(thanks.as_supporter && !thanks.countdown.done(), "Close without the countdown");
     }
 
@@ -453,8 +561,68 @@ mod tests {
         assert_eq!(plain_name("Cmdrake"), "cmdrake");
         assert!(!names.contains(&plain_name("James")));
         // No commander yet (the journals aren't read): nobody's a supporter.
-        assert!(!is_supporter("") && !is_supporter("  ") && !is_supporter("CMDR "));
+        let card = Card::default();
+        assert!(!card.has_supporter("") && !card.has_supporter("  ") && !card.has_supporter("CMDR "));
+        assert!(card.has_supporter("CMDR Josh Rogon") && card.has_supporter("Ash Cook"));
         // The shipped list reads without a name that's only a comment or "CMDR".
         assert!(SUPPORTER_NAMES.iter().all(|n| !n.is_empty() && !n.starts_with('#')));
+    }
+
+    #[test]
+    fn fetch_and_cache_updates_cache_and_rejects_html_and_errors() {
+        use std::io::{Read, Write};
+
+        let oversized = format!("A\n{}", "X".repeat(MAX_SUPPORTERS_BYTES + 16));
+        let responses = vec![
+            ("200 OK", "# live list\nCMDR Fresh Supporter\n".to_string()),
+            ("200 OK", "<!DOCTYPE html><html><body>Captive portal</body></html>".to_string()),
+            ("500 Internal Server Error", "oops".to_string()),
+            ("200 OK", oversized),
+        ];
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listener");
+        let addr = listener.local_addr().expect("addr");
+        let server = std::thread::spawn(move || {
+            for (status, body) in responses {
+                if let Ok((mut s, _)) = listener.accept() {
+                    let mut buf = [0u8; 2048];
+                    let _ = s.read(&mut buf);
+                    let resp = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                    let _ = s.write_all(resp.as_bytes());
+                    let _ = s.flush();
+                }
+            }
+        });
+
+        let dir = std::env::temp_dir().join(format!("elite-nexus-supporters-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = dir.join(CACHE_FILE);
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+        let http = reqwest::Client::builder().no_proxy().build().expect("client");
+        let url = format!("http://{addr}/supporters.txt");
+
+        // 1. Valid response writes cache and merges with compiled-in names.
+        let fetched = rt.block_on(fetch_and_cache(http.clone(), url.clone(), cache.clone())).expect("valid list");
+        let cached = load_cached(&cache).expect("cached on disk");
+        assert_eq!(cached, fetched);
+        let mut card = Card::default();
+        assert!(!card.has_supporter("Fresh Supporter"));
+        card.apply_remote(&cached);
+        assert!(card.has_supporter("CMDR Fresh Supporter"));
+        assert!(card.has_supporter("Alvarrune"), "compiled-in names stay");
+
+        // 2. HTML captive portal is rejected and leaves the valid cache intact.
+        assert!(rt.block_on(fetch_and_cache(http.clone(), url.clone(), cache.clone())).is_none());
+        assert_eq!(load_cached(&cache).as_deref(), Some(fetched.as_str()));
+
+        // 3. HTTP 500 is rejected and leaves the valid cache intact.
+        assert!(rt.block_on(fetch_and_cache(http.clone(), url.clone(), cache.clone())).is_none());
+        assert_eq!(load_cached(&cache).as_deref(), Some(fetched.as_str()));
+
+        // 4. Oversized body (>256 KB) is rejected and leaves the valid cache intact.
+        assert!(rt.block_on(fetch_and_cache(http, url, cache.clone())).is_none());
+        assert_eq!(load_cached(&cache).as_deref(), Some(fetched.as_str()));
+
+        let _ = server.join();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
