@@ -5,6 +5,24 @@ release time that section becomes the new version and the release workflow publi
 
 ## Unreleased
 
+## [0.8.4] - 2026-12-21
+
+Supporters on `data/supporters.txt` now close the startup support card immediately without the 10-second wait.
+Elite Nexus fetches the latest list from GitHub once on a live start and caches it in `nexus-data`, so newly added
+supporters skip the wait without waiting for a new release.
+
+### Added
+- **Support card › Supporters skip the wait**: commanders listed in `data/supporters.txt` now see **Close**
+  immediately on the startup support card without the 10-second countdown, and non-supporters get an
+  **Already a supporter? Send your commander name** button linking the GitHub form.
+- **Live supporters list refresh**: on a live start, Elite Nexus downloads `data/supporters.txt` from GitHub once in
+  the background and caches it in `nexus-data` (a plain download sending nothing about the commander; skipped in test
+  runs), so newly added supporters take effect without waiting for another release.
+
+### Changed
+- **Support card**: no longer reopens after an automatic GPU-loss restart in the same sitting, and the Thanks list is
+  updated with recent sponsors, coffee supporters and contributors.
+
 ## [0.8.3] - 2026-12-20
 
 This release switches Elite Nexus's live market feed from opening a direct ZeroMQ connection to EDDN on every PC to

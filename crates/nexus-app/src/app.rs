@@ -220,7 +220,9 @@ impl NexusApp {
         }
         // Test runs never check for updates; `--tab update` and its siblings show the update's states.
         let update = crate::update::Updater::new(live_run, &mut settings.updates, ov.updated_from.clone(), &data_dir, rt.handle().clone(), shot_tab.as_deref());
-        let restarted = ov.updated_from.is_some();
+        // A copy started by an update, or after the last one lost its graphics device: the same sitting, no support card.
+        let restarted = ov.updated_from.is_some() || ov.gpu_reset;
+        let support = crate::support::at_start(live_run, restarted, shot_tab.as_deref(), &data_dir, &cc.egui_ctx, rt.handle());
         NexusApp {
             core,
             settings,
@@ -285,7 +287,7 @@ impl NexusApp {
             // The first frames load fonts and textures: nothing is logged in the first 10 seconds.
             slow_frame_logged: Some(Instant::now()),
             deposits_rev: (String::new(), 0, 0),
-            support: crate::support::at_start(live_run, restarted, shot_tab.as_deref()),
+            support,
             update,
         }
     }
@@ -1468,7 +1470,9 @@ impl NexusApp {
         // The support card, after the welcome sheet on a first start: the sheet waits for the journals, so the card
         // does too, unless they can't be read (then no sheet comes).
         let welcome_ahead = !self.settings.welcomed && self.shot.is_none() && !matches!(self.core.status.read().phase, Phase::Error(_));
-        if !welcome_ahead &&self.support.as_mut().is_some_and(|card| card.show(&ctx)) {
+        // A commander in the supporters list closes it without the wait (asked only while the card is open).
+        let supporter_cmdr = self.support.is_some().then(|| self.core.model.read().active().map(|g| g.cmdr.name.clone())).flatten();
+        if !welcome_ahead && self.support.as_mut().is_some_and(|card| card.show(&ctx, supporter_cmdr.as_deref().unwrap_or(""))) {
             self.support = None;
         }
         // "What's new" for an update, when the commander opened it.

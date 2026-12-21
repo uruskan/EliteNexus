@@ -11,9 +11,19 @@ Sponsors and Buy Me a Coffee buttons (each opens its page in your browser), why 
 for, such as early-access ships to test in the game, and a thank-you to the supporters and contributors named in the
 README (the release notes thank the same people). Elite Nexus is free, with no ads, and nothing in it depends on
 support. After a 10-second countdown, **Close** appears; until then the card stays (Esc and clicks outside it don't
-close it). The countdown runs only while you can see it: with Elite Nexus minimised or behind the game, it waits. It's only in the main window: never on the overlay or in VR, and it doesn't take focus from the game. On
-a first start it comes after the welcome. A later version will skip it for supporters and everyone who bought a
-coffee. Settings › About links GitHub Sponsors too.
+close it). The countdown runs only while you can see it: with Elite Nexus minimised or behind the game, it waits. It's
+only in the main window: never on the overlay or in VR, and it doesn't take focus from the game. On a first start it
+comes after the welcome. **Supporters skip the wait**: if you sponsor on GitHub or bought a coffee, send your commander
+name with the issue form on GitHub: the card's **Already a supporter? Send your commander name** button opens it, and
+so does the website's Thanks page (<https://uruskan.github.io/EliteNexus/thanks.html#supporters>). It asks for the
+commander name, where you supported and the name you supported under, and needs a GitHub account. The issue is public,
+with your GitHub account beside it; to keep your support private, write your commander name in the message of a coffee
+on Buy Me a Coffee instead, where a message can be made private (GitHub Sponsors takes no message). Once added to
+`data/supporters.txt` in the repository, that commander closes the card at once (as soon as the journals are read and
+Elite Nexus knows the commander's name). On a live start, Elite Nexus downloads `data/supporters.txt` from GitHub once
+in the background and caches it in your data folder (a plain download; nothing about your commander is sent), so a
+newly added name works without waiting for a release. Upper and lower case and a leading "CMDR" don't matter.
+Settings › About links GitHub Sponsors too.
 
 ## The window
 

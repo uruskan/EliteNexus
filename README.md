@@ -60,7 +60,14 @@ Nothing in the app depends on it. o7
 <p>
   <a href="https://github.com/sponsors/uruskan"><img src="https://img.shields.io/badge/Sponsor-%E2%9D%A4-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="Sponsor on GitHub"></a>
   <a href="https://buymeacoffee.com/uruskan"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-%E2%98%95-ffdd00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Buy me a coffee"></a>
+  <a href="https://github.com/uruskan/EliteNexus/issues/new?template=supporter.yml"><img src="https://img.shields.io/badge/Already%20a%20supporter%3F-Send%20your%20commander%20name-2ea44f?style=for-the-badge" alt="Already a supporter? Send your commander name"></a>
 </p>
+
+**Already a supporter?** [Send your commander name](https://github.com/uruskan/EliteNexus/issues/new?template=supporter.yml)
+and the support card at start closes without its 10-second wait as soon as your name is added (Elite Nexus reads the
+list from GitHub at start, no update needed). That issue is public; to stay private, write your commander name in a
+private coffee message instead
+([more on the Thanks page](https://uruskan.github.io/EliteNexus/thanks.html#supporters)).
 
 ## Make the cockpit yours
 
@@ -120,13 +127,23 @@ else's report, idea or help. Thank you, commanders.
 * **[Za-Pa-Al](https://github.com/Za-Pa-Al)**: Windows speech (SAPI) as a second voice engine, with a voice picker
   ([PR #15](https://github.com/uruskan/EliteNexus/pull/15)), and browsing Find commodity by category, with rare
   goods as one entry ([PR #16](https://github.com/uruskan/EliteNexus/pull/16)).
+* **[MrProSpectrumPT](https://github.com/MrProSpectrumPT)**: Exploration › Current system in Newest First order
+  ([PR #25](https://github.com/uruskan/EliteNexus/pull/25)), and the fix for the window that grew and closed when
+  moved between screens with different display scales ([PR #27](https://github.com/uruskan/EliteNexus/pull/27)).
+* **[CallumCarmicheal](https://github.com/CallumCarmicheal)**: history from before December 2018 counted for the
+  right commander ([PR #33](https://github.com/uruskan/EliteNexus/pull/33)), and the Inara key check for accounts
+  with commander identity protection ([PR #34](https://github.com/uruskan/EliteNexus/pull/34)).
+* **[fernandofig](https://github.com/fernandofig)**: on Linux under Wayland, the overlay knowing which window is in
+  front, and the next system reaching the clipboard after a jump ([PR #36](https://github.com/uruskan/EliteNexus/pull/36)); the
+  overlay as a native Wayland layer that stays on top ([PR #38](https://github.com/uruskan/EliteNexus/pull/38)).
 
 **Sponsors**
 
 * **[sjgarth](https://github.com/sjgarth)** (Alvarrune on the Frontier Forums),
-  **[mkulicke](https://github.com/mkulicke)** and **[Joseph-Davila](https://github.com/Joseph-Davila)** on GitHub
+  **[mkulicke](https://github.com/mkulicke)**, **[Joseph-Davila](https://github.com/Joseph-Davila)**,
+  **[ejms07](https://github.com/ejms07)** and **[Praio77](https://github.com/Praio77)** on GitHub
   Sponsors, and the sponsors who chose to stay anonymous.
-* **yazcamapp**
+* **yazcamapp** ([yazcam.com](https://yazcam.com/))
 * **NK**
 * **NetworX**
 * **CMDR Robbed**
@@ -134,6 +151,16 @@ else's report, idea or help. Thank you, commanders.
 * **Quwartos Grimmbart**
 * **Matt**
 * **CMDR Suganami**
+* **Ollie**
+* **CMDR Alter Drac**
+* **Turbospark**
+* **CMDR Marc Anthaeus**
+* **Gary Wimble** (suggested naming the planets with biology on the overlay)
+* **CMDR MBDamage**
+* **CMDR MightyHalfGinger**
+* **John Shaw**
+* **Виктор Шатохин**
+* **CMDR Ash Cook**
 
   They bought a coffee, and so did others who left no name: thank you too.
 
@@ -146,7 +173,8 @@ else's report, idea or help. Thank you, commanders.
 * **[nhok0169](https://github.com/nhok0169)**: Ask answering from old data, the empty Services tab, the window
   freezing with the live feed, the synthesis and chart drawing, long module names, shared missions, the "where do
   I get this material" idea, the shopping trip for several goods, trade routes for another ship's cargo with stock
-  and demand, rolls at each grade, a number of modules, and the whole way to each engineer
+  and demand, rolls at each grade, a number of modules, the whole way to each engineer, mining hotspots on the
+  Mining page, and the market's age cut off under a long station kind
   ([issue #4](https://github.com/uruskan/EliteNexus/issues/4)).
 * **[hangerhead](https://github.com/hangerhead)**: a carrier's docking access in the market lists, how long a buy
   order has been live, and a louder voice.
@@ -156,24 +184,45 @@ else's report, idea or help. Thank you, commanders.
   ([issue #19](https://github.com/uruskan/EliteNexus/issues/19)).
 * **[WadRail](https://github.com/WadRail)**: sold exobiology data that stayed listed as unsold, and the journal lines
   that showed the game logging sales without their samples
-  ([issue #20](https://github.com/uruskan/EliteNexus/issues/20)).
+  ([issue #20](https://github.com/uruskan/EliteNexus/issues/20)); the long sample list and the cut-off genus chips
+  on Exobiology › This system ([discussion #21](https://github.com/uruskan/EliteNexus/discussions/21)).
 * **[chrisvfritz](https://github.com/chrisvfritz)**: the Merc blueprints that were missing from Engineering
   ([issue #10](https://github.com/uruskan/EliteNexus/issues/10)).
 * **[nEo-1664](https://github.com/nEo-1664)**: a long unsold exobiology list that pushed the rest of the page down,
   which now scrolls inside its card ([issue #24](https://github.com/uruskan/EliteNexus/issues/24)).
 * **[yqol](https://github.com/yqol)**: the crash log of a graphics card that reset under Elite Nexus
   ([issue #22](https://github.com/uruskan/EliteNexus/issues/22)).
+* **[MightyHalfGinger](https://github.com/MightyHalfGinger)**: the tiny module lists in Fleet › Plan a loadout
+  ([issue #30](https://github.com/uruskan/EliteNexus/issues/30)).
+* **[zykzv8bmpz-blip](https://github.com/zykzv8bmpz-blip)**: the overlay's "Jumping to" that stayed after the jump
+  ([issue #35](https://github.com/uruskan/EliteNexus/issues/35)).
+* **[Falcon911](https://github.com/Falcon911)**: following your own faction and its rivals on BGS & Powerplay, and the
+  faction map ([discussion #29](https://github.com/uruskan/EliteNexus/discussions/29)).
+* **[fernandofig](https://github.com/fernandofig)**: the surface compass
+  ([discussion #23](https://github.com/uruskan/EliteNexus/discussions/23)).
+* **[weslocke](https://github.com/weslocke)**: the heads-up on EDDN listener limits that moved the live market feed
+  onto RogueBeacon ([discussion #55](https://github.com/uruskan/EliteNexus/discussions/55)).
 
 **Bug reports and ideas on the Frontier Forums**
 
 * **cmdr chequers**: journals on a network share, the fleet carrier jump and cooldown timers, and the memory
   comparison with EDDiscovery.
 * **Alvarrune**: a Steam library on another drive, a colonisation depot that wasn't theirs, the route countdown, the
-  dimmer crash, screenshots saved as PNG, and a notice in the app when a new version is out.
-* **Asmodeus**: Elite Nexus changing bindings (it never touches them now), and clearing the recent mission history.
+  dimmer crash, screenshots saved as PNG, a notice in the app when a new version is out, what the fleet carrier
+  holds, the overlay's carrier cooldown and next jumps, the Community goals page, and community goal rewards paid
+  automatically by the game.
+* **Tuomasi**: two commanders in one journal folder, and switching between them.
+* **ejms07**: how many weeks of upkeep a fleet carrier's balance covers.
+* **Asmodeus**: Elite Nexus changing bindings (it never touches them now), clearing the recent mission history, and
+  ghost commanders dated 1970.
 * **Smallfishnz**: the window vanishing, which is why there is a crash log.
 * **NetworX**: the BGS tick hour resetting, the merits earned in each system, trade routes from the station you're
-  docked at, and Where to mine for the Rhino.
+  docked at, Where to mine for the Rhino, a taxi's fuel shown as the ship's, Operations' ships named by a symbol,
+  the overlay keeping a pinned order in view, the Rhino's hold, the planets worth mapping after the FSS,
+  choosing which alerts are spoken, Station's hidden Demand column, lists that stuttered, the on-foot materials,
+  every rare good, naming the Copperhead, automatically paid community goal rewards, body signals announced once per
+  body, and long-session scroll stutter.
+* **Winblows**: the freeze that led to the database opening in the background and the freeze line in the log.
 * **BigOldChicken**: searching outfitting for a module, and **Jo Bangles**: the first impressions.
 
 **Community knowledge Elite Nexus is built on**
