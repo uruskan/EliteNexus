@@ -1,5 +1,6 @@
-//! The single writer thread: receives [`Ingest`] items over a channel and commits them in batches
-//! (one transaction at most every `commit_interval`, 250 ms by default).
+//! The single writer thread: receives [`Ingest`] items over a channel and commits them in batches: the commander's
+//! own data at most every `commit_interval` (250 ms), the live feed every `feed_commit_interval` (10 s). Every commit
+//! writes each page it touched, so a feed that commits several times a second writes the same busy pages over and over.
 
 use crate::GalaxyOptions;
 use crate::bodies;
@@ -16,11 +17,17 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 use rustc_hash::FxHashMap;
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-/// Upper bound of ingest items per transaction (keeps a single commit short).
-const MAX_BATCH_ITEMS: usize = 20_000;
+/// Ingest items after which a transaction is committed whatever the interval: one that outgrows the page cache
+/// spills into the WAL and writes its pages again.
+const MAX_BATCH_ITEMS: usize = 2_000;
+/// How long a market row that doesn't change may keep its old `updated`. A report leaves the rows it doesn't change
+/// alone (rewriting them means rewriting their index entries too, several pages a row), so a row's age is its
+/// station's `market_updated`; writing it again after this long keeps the indexes on `updated` useful, as a row is
+/// never further behind its station than this (`query::row_cutoff`).
+pub(crate) const ROW_REFRESH_SECS: i64 = 7 * 86_400;
 const PRUNE_EVERY: Duration = Duration::from_secs(3600);
 
 /// Monotonic cursor update persisted atomically with a relay feed batch.
@@ -39,6 +46,8 @@ pub(crate) enum WriterMsg {
         stored: Option<Arc<AtomicU64>>,
         notify_alerts: bool,
         cursor: Option<FeedCursor>,
+        /// The live feed's: may wait for `feed_commit_interval`.
+        feed: bool,
     },
     Import(ImportBatch),
     /// Reply once everything sent before it is committed.
@@ -54,6 +63,19 @@ impl WriterMsg {
             WriterMsg::Import(b) => b.ops.len(),
             WriterMsg::Flush(_) | WriterMsg::Checkpoint(_) => 0,
         }
+    }
+
+    /// Items it adds to [`Shared::queued`].
+    pub fn queued(&self) -> usize {
+        match self {
+            WriterMsg::Ingest { items, .. } => items.len(),
+            _ => 0,
+        }
+    }
+
+    /// Whether it can wait for the longer interval of the live feed.
+    fn can_wait(&self) -> bool {
+        matches!(self, WriterMsg::Ingest { feed: true, .. })
     }
 
     /// Messages that end the gathering phase immediately.
@@ -122,6 +144,8 @@ pub(crate) struct Shared {
     pub stale_markets: AtomicU64,
     pub commits: AtomicU64,
     pub write_errors: AtomicU64,
+    /// Ingest items sent to the writer and not committed yet.
+    pub queued: AtomicUsize,
     /// Rows in `price_history`, kept up to date by the writer: counting the table can take seconds once it holds
     /// a month of live prices. Only meaningful once `history_counted` (the writer counts once when it starts,
     /// before its first prune).
@@ -200,8 +224,9 @@ impl Writer {
 
     pub fn run(mut self) {
         let interval = self.ctx.opts.commit_interval;
+        let feed_interval = self.ctx.opts.feed_commit_interval.max(interval);
         let mut last_commit = Instant::now()
-            .checked_sub(interval)
+            .checked_sub(feed_interval)
             .unwrap_or_else(Instant::now);
         // Counted once, here, before anything changes the table; kept up to date from then on. Items queue meanwhile.
         match self.conn.query_row("SELECT COUNT(*) FROM price_history", [], |r| r.get::<_, i64>(0)) {
@@ -216,15 +241,17 @@ impl Writer {
             let Ok(first) = self.rx.recv() else { break };
             let mut weight = first.weight();
             let mut urgent = first.urgent();
+            let mut can_wait = first.can_wait();
             let mut batch = vec![first];
             let mut disconnected = false;
             if !urgent {
-                let deadline = (last_commit + interval).max(Instant::now());
                 while weight < MAX_BATCH_ITEMS {
+                    let deadline = (last_commit + if can_wait { feed_interval } else { interval }).max(Instant::now());
                     match self.rx.recv_deadline(deadline) {
                         Ok(m) => {
                             weight += m.weight();
                             urgent = m.urgent();
+                            can_wait &= m.can_wait();
                             batch.push(m);
                             if urgent {
                                 break;
@@ -238,7 +265,9 @@ impl Writer {
                     }
                 }
             }
+            let queued: usize = batch.iter().map(WriterMsg::queued).sum();
             self.process(batch);
+            self.ctx.shared.queued.fetch_sub(queued, Ordering::Relaxed);
             last_commit = Instant::now();
             if disconnected {
                 break;
@@ -270,6 +299,7 @@ impl Writer {
                             stored: counter,
                             notify_alerts,
                             cursor,
+                            feed: _,
                         } => {
                             let mut stored = 0;
                             for item in items {
@@ -776,6 +806,9 @@ fn replace_conflicts(tx: &Transaction, id64: i64, conflicts: Option<&[ConflictUp
     Ok(())
 }
 
+/// What a market row says, without when: buy, sell, mean, stock and its bracket, demand and its bracket.
+type RowValues = (i64, i64, i64, i64, Option<i64>, i64, Option<i64>);
+
 fn price_changed(old: i64, new: i64, min_rel: f64) -> bool {
     if old == new {
         return false;
@@ -982,8 +1015,6 @@ impl Ctx {
         }
         row.market_updated = m.timestamp;
 
-        // Previous prices, for the history table.
-        let mut old: FxHashMap<i64, (i64, i64, i64)> = FxHashMap::default();
         let history = live
             && self.opts.price_history
             && existing.as_ref().is_some_and(|e| e.n_commodities > 0);
@@ -1003,21 +1034,25 @@ impl Ctx {
             _ => None,
         };
         row.history_at = row.history_since.map(|_| m.timestamp);
-        if history {
+        // The market as stored: only what differs is written (see `ROW_REFRESH_SECS`).
+        let mut old: FxHashMap<i64, (RowValues, i64)> = FxHashMap::default();
+        if existing.is_some() {
             let mut stmt = tx.prepare_cached(
-                "SELECT commodity_id, buy, sell, updated FROM market WHERE market_id = ?1",
+                "SELECT commodity_id, buy, sell, mean, stock, stock_bracket, demand, demand_bracket, updated \
+                 FROM market WHERE market_id = ?1",
             )?;
             let rows = stmt.query_map([mid], |r| {
-                Ok((r.get::<_, i64>(0)?, (r.get(1)?, r.get(2)?, r.get(3)?)))
+                let values = (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?);
+                Ok((r.get::<_, i64>(0)?, (values, r.get(8)?)))
             })?;
             for r in rows {
                 let (cid, v) = r?;
                 old.insert(cid, v);
             }
         }
+        // When the stored prices were last reported (a row's own `updated` may be older).
+        let last_report = existing.as_ref().map_or(0, |e| e.market_updated);
 
-        tx.prepare_cached("DELETE FROM market WHERE market_id = ?1")?
-            .execute([mid])?;
         let mut n = 0i64;
         {
             let mut ins = tx.prepare_cached(
@@ -1043,9 +1078,7 @@ impl Ctx {
                 if !seen.insert(cid) {
                     continue; // duplicate entry in one snapshot: first one wins
                 }
-                ins.execute(params![
-                    mid,
-                    cid,
+                let now: RowValues = (
                     it.buy,
                     it.sell,
                     it.mean,
@@ -1053,17 +1086,22 @@ impl Ctx {
                     it.stock_bracket.map(i64::from),
                     crate::schema::real_demand(it.demand, it.demand_bracket),
                     it.demand_bracket.map(i64::from),
-                    m.timestamp
-                ])?;
+                );
+                // Taken out of `old`: what is left there afterwards is no longer on the market.
+                let was = old.remove(&cid);
+                if !was.is_some_and(|(v, updated)| v == now && m.timestamp.saturating_sub(updated) < ROW_REFRESH_SECS) {
+                    ins.execute(params![mid, cid, now.0, now.1, now.2, now.3, now.4, now.5, now.6, m.timestamp])?;
+                }
                 n += 1;
                 // A change: the price before it (at its report) and this one. New on a carrier's market reported
                 // before (a new order): its last report, without it (0, 0), and this one.
-                let before = match old.get(&cid) {
-                    Some(&(ob, os, ou)) => {
+                let before = match was {
+                    _ if !history => None,
+                    Some(((ob, os, ..), _)) => {
                         let min = self.opts.price_history_min_change;
-                        (price_changed(ob, it.buy, min) || price_changed(os, it.sell, min)).then_some((ou, ob, os))
+                        (price_changed(ob, it.buy, min) || price_changed(os, it.sell, min)).then_some((last_report, ob, os))
                     }
-                    None => (history && follow && (it.buy > 0 || it.sell > 0)).then(|| (existing.as_ref().map_or(0, |e| e.market_updated), 0, 0)),
+                    None => (follow && (it.buy > 0 || it.sell > 0)).then_some((last_report, 0, 0)),
                 };
                 if let Some((ou, ob, os)) = before {
                     let mut rows = hist_old.execute(params![mid, cid, ou, ob, os])?;
@@ -1075,6 +1113,10 @@ impl Ctx {
                     self.history_added.set(self.history_added.get() + rows as i64);
                 }
             }
+        }
+        for cid in old.keys() {
+            tx.prepare_cached("DELETE FROM market WHERE market_id = ?1 AND commodity_id = ?2")?
+                .execute([mid, *cid])?;
         }
         row.n_commodities = n;
         row.recompute_traders();

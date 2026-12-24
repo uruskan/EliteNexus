@@ -10,7 +10,7 @@
 use crate::error::Result;
 use crate::index::StationFilter;
 use crate::model::*;
-use crate::query::{MAX_RADIUS, ReadPool, station};
+use crate::query::{MAX_RADIUS, ReadPool, row_cutoff, station};
 use crate::station::Pad;
 use crate::util::{dist, now_unix};
 use crate::writer::Shared;
@@ -80,8 +80,8 @@ pub(crate) fn price_deals(pool: &ReadPool, shared: &Shared, q: &DealQuery) -> Re
         .filter(|d| d.is_finite() && *d >= 0.0)
         .map(|d| d.min(MAX_RADIUS));
 
-    // 1. candidate stations
-    let stations: Vec<(i64, Option<f64>)> = {
+    // 1. candidate stations: id, distance, last market report
+    let stations: Vec<(i64, Option<f64>, i64)> = {
         let idx = shared.stations.read();
         idx.iter()
             .filter_map(|(id, s)| {
@@ -97,7 +97,7 @@ pub(crate) fn price_deals(pool: &ReadPool, shared: &Shared, q: &DealQuery) -> Re
                 {
                     return None;
                 }
-                Some((id, d))
+                Some((id, d, s.market_updated))
             })
             .collect()
     };
@@ -111,7 +111,7 @@ pub(crate) fn price_deals(pool: &ReadPool, shared: &Shared, q: &DealQuery) -> Re
                 "SELECT commodity_id, buy, sell, mean, stock, demand, updated FROM market WHERE market_id = ?1",
             )?;
             let mut out = Vec::with_capacity(chunk.len() * 64);
-            for &(market, dist) in chunk {
+            for &(market, dist, reported) in chunk {
                 let mut rows = stmt.query([market])?;
                 while let Some(r) = rows.next()? {
                     out.push(Row {
@@ -123,7 +123,7 @@ pub(crate) fn price_deals(pool: &ReadPool, shared: &Shared, q: &DealQuery) -> Re
                         mean: r.get(3)?,
                         stock: r.get(4)?,
                         demand: r.get(5)?,
-                        updated: r.get(6)?,
+                        updated: reported.max(r.get(6)?),
                     });
                 }
             }
@@ -242,12 +242,13 @@ fn abnormal_prices(pool: &ReadPool, shared: &Shared, q: &DealQuery) -> Result<Ve
         let idx = shared.stations.read();
         for sql in [priced, unpriced] {
             let mut stmt = conn.prepare_cached(sql)?;
-            let mut it = stmt.query([cutoff])?;
+            let mut it = stmt.query([row_cutoff(cutoff)])?;
             while let Some(r) = it.next()? {
                 let market: i64 = r.get(0)?;
                 // Station filters and distance from the in-memory index (no extra queries).
                 let Some(s) = idx.get(market) else { continue };
-                if !filter.passes(s) {
+                let updated = s.reported(r.get(7)?);
+                if updated < cutoff || !filter.passes(s) {
                     continue;
                 }
                 let d = match (q.origin, s.pos) {
@@ -268,7 +269,7 @@ fn abnormal_prices(pool: &ReadPool, shared: &Shared, q: &DealQuery) -> Result<Ve
                     mean: r.get(4)?,
                     stock: r.get(5)?,
                     demand: r.get(6)?,
-                    updated: r.get(7)?,
+                    updated,
                 });
             }
         }

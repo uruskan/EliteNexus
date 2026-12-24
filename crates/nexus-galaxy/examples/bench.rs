@@ -290,7 +290,7 @@ fn generate(db: &GalaxyDb, n_stations: usize) -> Gen {
         }));
         if batch.len() >= 2000 {
             db.ingest_many(std::mem::take(&mut batch));
-            while db.pending() > 50 {
+            while db.pending() > 100_000 {
                 std::thread::sleep(Duration::from_millis(5));
             }
         }

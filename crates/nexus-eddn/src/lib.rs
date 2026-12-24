@@ -42,6 +42,9 @@ pub struct EddnConfig {
     pub failover_endpoints: Vec<String>,
     /// Pinned 32-byte offline Ed25519 root public key (lowercase hex) for verifying RogueBeacon streams.
     pub root_pubkey: String,
+    /// Fetch what was missed since the last run before going on live (WSS only). Off, a run starts from now, and only a
+    /// connection lost for a few minutes is made up for.
+    pub catch_up: bool,
     /// Reconnect when no message arrived for this long (ZeroMQ mode).
     pub watchdog: Duration,
     pub connect_timeout: Duration,
@@ -61,6 +64,7 @@ impl Default for EddnConfig {
             endpoint: ROGUEBEACON_ENDPOINTS[0].to_string(),
             failover_endpoints: ROGUEBEACON_ENDPOINTS[1..].iter().map(|s| (*s).to_string()).collect(),
             root_pubkey: ROGUEBEACON_ROOT_PUBKEY_HEX.to_string(),
+            catch_up: false,
             watchdog: Duration::from_secs(120),
             connect_timeout: Duration::from_secs(20),
             backoff_min: Duration::from_secs(5),

@@ -173,6 +173,12 @@ fn age_cutoff(hours: Option<f64>) -> i64 {
     }
 }
 
+/// The oldest `updated` a market row can have when its station reported at `cutoff` or later: what the SQL filters on,
+/// before `StationLite::reported` says how old it really is.
+pub(crate) fn row_cutoff(cutoff: i64) -> i64 {
+    cutoff.saturating_sub(crate::writer::ROW_REFRESH_SECS)
+}
+
 // ---------------------------------------------------------------------------------------------
 // Commodity search
 // ---------------------------------------------------------------------------------------------
@@ -256,6 +262,7 @@ pub(crate) fn search_commodity(
         max_dist_ls: -1.0,
     };
     let max_d = q.max_distance_ly.filter(|d| d.is_finite() && *d >= 0.0);
+    let cutoff = age_cutoff(q.max_age_hours);
     let sql = search_sql(goods, q.mode == TradeMode::BuyFromStation);
     // Rows arrive best price first: for that order we can stop once `limit` rows passed the filters
     // (and the price changes, so that equal prices are all collected for the distance tie-break).
@@ -266,7 +273,7 @@ pub(crate) fn search_commodity(
         let mut rows = stmt.query(params![
             goods.key(),
             q.min_quantity.max(1),
-            age_cutoff(q.max_age_hours)
+            row_cutoff(cutoff)
         ])?;
         let idx = index.read();
         let mut last_price = None;
@@ -279,7 +286,8 @@ pub(crate) fn search_commodity(
             let Some(st) = idx.get(market_id) else {
                 continue;
             };
-            if !filter.passes(st) {
+            let updated = st.reported(r.get(3)?);
+            if updated < cutoff || !filter.passes(st) {
                 continue;
             }
             let d = match (q.origin, st.pos) {
@@ -297,7 +305,7 @@ pub(crate) fn search_commodity(
                 cid: goods.cid(r)?,
                 price,
                 qty: r.get(2)?,
-                updated: r.get(3)?,
+                updated,
                 dist: d,
                 commodity: goods.commodity(r)?,
             });
@@ -360,7 +368,7 @@ pub(crate) fn search_commodity(
     Ok(out)
 }
 
-/// Rows of one commodity with stock (`market_sellers`) or demand (`market_buyers`): the WHERE
+/// Rows of one commodity (`updated` from `row_cutoff` on: the caller checks the age) with stock (`market_sellers`) or demand (`market_buyers`): the WHERE
 /// clauses repeat the partial-index conditions word for word, so SQLite reads only the index.
 const SELLER_ROWS: &str = "SELECT market_id, buy, stock, updated FROM market \
      WHERE commodity_id = ?1 AND buy > 0 AND stock > 0 AND stock >= ?2 AND updated >= ?3";
@@ -466,14 +474,17 @@ pub(crate) fn commodity_summary(
     let mut counted = rustc_hash::FxHashSet::default();
     for selling in [true, false] {
         let mut stmt = conn.prepare_cached(goods.rows(selling))?;
-        let mut rows = stmt.query(params![goods.key(), 1, cutoff])?;
+        let mut rows = stmt.query(params![goods.key(), 1, row_cutoff(cutoff)])?;
         while let Some(r) = rows.next()? {
             let market_id: i64 = r.get(0)?;
             let Some(st) = idx.get(market_id) else {
                 continue;
             };
+            let updated = st.reported(r.get(3)?);
+            if updated < cutoff {
+                continue;
+            }
             let price: i64 = r.get(1)?;
-            let updated: i64 = r.get(3)?;
             s.newest_unix = Some(s.newest_unix.map_or(updated, |n| n.max(updated)));
             let new = u32::from(counted.insert((selling, market_id)));
             let carrier = new * u32::from(st.is_carrier());
@@ -510,6 +521,7 @@ pub(crate) fn latest_prices(
         max_dist_ls: -1.0,
     };
     let max_d = q.max_distance_ly.filter(|d| d.is_finite() && *d >= 0.0);
+    let cutoff = age_cutoff(q.max_age_hours);
     // One entry per market and commodity, even when the market both sells and buys it.
     let mut cands: Vec<LatestCand> = Vec::new();
     {
@@ -520,7 +532,7 @@ pub(crate) fn latest_prices(
             let mut rows = stmt.query(params![
                 goods.key(),
                 q.min_quantity.max(1),
-                age_cutoff(q.max_age_hours)
+                row_cutoff(cutoff)
             ])?;
             while let Some(r) = rows.next()? {
                 let market_id: i64 = r.get(0)?;
@@ -528,7 +540,8 @@ pub(crate) fn latest_prices(
                 let Some(st) = idx.get(market_id) else {
                     continue;
                 };
-                if !filter.passes(st) || seen.contains(&(market_id, cid)) {
+                let updated = st.reported(r.get(3)?);
+                if updated < cutoff || !filter.passes(st) || seen.contains(&(market_id, cid)) {
                     continue;
                 }
                 let d = match (q.origin, st.pos) {
@@ -541,7 +554,7 @@ pub(crate) fn latest_prices(
                     continue;
                 }
                 seen.insert((market_id, cid));
-                cands.push((market_id, r.get(3)?, d, cid, goods.commodity(r)?));
+                cands.push((market_id, updated, d, cid, goods.commodity(r)?));
             }
         }
     }
@@ -556,7 +569,7 @@ pub(crate) fn latest_prices(
     cands.sort_by(newest);
 
     let mut stmt = conn.prepare_cached(
-        "SELECT m.buy, m.sell, m.mean, m.stock, m.demand, m.updated, \
+        "SELECT m.buy, m.sell, m.mean, m.stock, m.demand, MAX(m.updated, s.market_updated), \
                 s.name, s.type, s.system_name, s.dist_ls, s.max_pad, s.is_carrier, s.is_planetary, s.carrier_access \
          FROM market AS m JOIN stations AS s ON s.market_id = m.market_id \
          WHERE m.market_id = ?1 AND m.commodity_id = ?2",
@@ -651,7 +664,7 @@ pub(crate) fn station_market(
                 stock_bracket: r.get::<_, Option<i64>>(5)?.map(|b| b.clamp(-1, 3) as i8),
                 demand: r.get(6)?,
                 demand_bracket: r.get::<_, Option<i64>>(7)?.map(|b| b.clamp(-1, 3) as i8),
-                updated_unix: r.get(8)?,
+                updated_unix: r.get::<_, i64>(8)?.max(station.market_updated_unix),
             },
         ))
     })?;

@@ -111,6 +111,13 @@ pub fn show(ui: &mut Ui, acc: &mut Accounts, st: &mut AccountsUi, cmdr_name: &st
                         ui.label(RichText::new(format!("{} {f}", icon::BROADCAST)).size(size::FOOTNOTE).color(pal::CYAN));
                     });
                 }
+                if acc.eddn_listen && !acc.eddn_direct_fallback {
+                    changed |= g.switch(
+                        &mut acc.eddn_catch_up,
+                        "Catch up on missed prices at start",
+                        "Fetches prices reported while Elite Nexus was closed. Heavy on disk and system resources after time away. Off, prices update from when you start. Takes effect at the next start.",
+                    );
+                }
                 if acc.eddn_listen {
                     changed |= g.switch(
                         &mut acc.eddn_direct_fallback,

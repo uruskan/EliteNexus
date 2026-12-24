@@ -97,6 +97,8 @@ CREATE TABLE IF NOT EXISTS market (
     stock_bracket  INTEGER,
     demand         INTEGER NOT NULL,
     demand_bracket INTEGER,
+    -- The report that last changed this row, not the last one that listed it: that is the station's market_updated,
+    -- never more than writer::ROW_REFRESH_SECS later.
     updated        INTEGER NOT NULL,
     PRIMARY KEY (market_id, commodity_id)
 ) WITHOUT ROWID;
@@ -255,7 +257,7 @@ pub(crate) fn open_writer(path: &std::path::Path) -> Result<Connection> {
     conn.execute_batch(
         "PRAGMA synchronous = NORMAL;
          PRAGMA cache_size = -65536;
-         PRAGMA wal_autocheckpoint = 4000;
+         PRAGMA wal_autocheckpoint = 16000;
          PRAGMA journal_size_limit = 67108864;",
     )?;
     conn.set_prepared_statement_cache_capacity(64);

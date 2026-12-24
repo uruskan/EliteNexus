@@ -174,7 +174,7 @@ impl NexusApp {
         // Test runs (CLI journal folder, screenshots) never upload, never connect to the live feed, and never touch the
         // game's screenshots: replayed journals must not reach the services or the Pictures folder.
         let live_run = ov.journal_dir.is_none() && shot.is_none();
-        market.set_listen(live_run && settings.accounts.eddn_listen, settings.accounts.eddn_direct_fallback, rt.handle());
+        market.set_listen(live_run && settings.accounts.eddn_listen, settings.accounts.eddn_direct_fallback, settings.accounts.eddn_catch_up, rt.handle());
         let sync = if live_run { crate::sync::SyncService::start(&core, &settings.accounts, &data_dir, rt.handle()) } else { crate::sync::SyncService::disabled() };
         let shots = if live_run { crate::screenshots::ScreenshotService::start(&core, &settings.screenshots, &cc.egui_ctx) } else { crate::screenshots::ScreenshotService::disabled() };
         let mut market_ui = pages::market::MarketUi::new(settings.market.clone());
@@ -979,7 +979,7 @@ impl NexusApp {
             self.shots.apply(&self.settings.screenshots);
             self.market.set_watches(&self.settings.price_watches);
             let live_run = self.overrides.journal_dir.is_none() && self.shot.is_none();
-            self.market.set_listen(live_run && self.settings.accounts.eddn_listen, self.settings.accounts.eddn_direct_fallback, self.rt.handle());
+            self.market.set_listen(live_run && self.settings.accounts.eddn_listen, self.settings.accounts.eddn_direct_fallback, self.settings.accounts.eddn_catch_up, self.rt.handle());
             let on = self.settings.ai.agents && self.shot.is_none();
             self.mcp.apply(on, || agent_tools(&self.core, self.market.db.clone(), self.rt.handle(), &self.agents_spansh), self.rt.handle());
         }

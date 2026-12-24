@@ -5,6 +5,30 @@ release time that section becomes the new version and the release workflow publi
 
 ## Unreleased
 
+## [0.8.5] - 2026-12-24
+
+This release cuts down constant disk writes from the live market feed and makes offline catch-up opt-in at start.
+Unchanged market rows are no longer rewritten on every report, live feed commits batch every 10 seconds, and
+RogueBeacon catch-up backpressure now paces by queued items instead of messages.
+
+### Added
+- **Accounts & sync › Catch up on missed prices at start** (GitHub issue #65): off by default. Starting Elite Nexus
+  (or waking after time away) now begins from live prices instead of replaying everything missed while it was closed;
+  brief connection drops of up to ten minutes are still made up for automatically. Switch this on if you want full
+  offline catch-up at the next start (heavy on disk and system resources after time away).
+
+### Fixed
+- **Excessive disk writes from the live market feed** (GitHub issue #65): updating a station's market no longer
+  deletes and rewrites unchanged commodity rows on every report (unchanged rows keep their stored timestamp for
+  up to seven days while queries still treat them as current from the station's latest report), the live feed now
+  batches commits every 10 seconds instead of up to four times a second (your own journal and market updates
+  still commit within 250 ms), and WAL checkpoints run every 64 MB instead of 16 MB — cutting live-feed disk
+  writes roughly in half on a large database.
+- **Runaway memory and disk writes during RogueBeacon catch-up** (GitHub issue #65): replay backpressure checked
+  queued channel messages instead of queued items (each message carries up to 2,000 entries), so the relay kept
+  streaming far ahead of SQLite and transactions grew past the page cache. `GalaxyDb::pending` now counts queued
+  items and writer transactions cap at 2,000 items.
+
 ## [0.8.4] - 2026-12-21
 
 Supporters on `data/supporters.txt` now close the startup support card immediately without the 10-second wait.

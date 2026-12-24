@@ -127,8 +127,9 @@ impl MarketService {
     }
 
     /// Starts, stops or switches the EDDN subscriber between the signed RogueBeacon relay (default)
-    /// and the manual direct-EDDN ZeroMQ fallback.
-    pub fn set_listen(&mut self, on: bool, direct_fallback: bool, rt: &tokio::runtime::Handle) {
+    /// and the manual direct-EDDN ZeroMQ fallback. `catch_up` (the relay fetches what was missed since the last run)
+    /// counts when the subscriber starts: changing it doesn't restart a running one.
+    pub fn set_listen(&mut self, on: bool, direct_fallback: bool, catch_up: bool, rt: &tokio::runtime::Handle) {
         if !on {
             self.eddn = None;
             self.eddn_direct = direct_fallback;
@@ -140,7 +141,7 @@ impl MarketService {
         self.eddn = None;
         self.eddn_direct = direct_fallback;
         if let Some(db) = &self.db {
-            let cfg = if direct_fallback { EddnConfig::direct_eddn() } else { EddnConfig::default() };
+            let cfg = if direct_fallback { EddnConfig::direct_eddn() } else { EddnConfig { catch_up, ..EddnConfig::default() } };
             self.eddn = Some(EddnSubscriber::spawn_with(rt, db.clone(), cfg));
         }
     }

@@ -33,7 +33,10 @@ const BATCH_MAGIC: &[u8; 4] = b"RBB1";
 const MAX_BATCH_UNCOMPRESSED: usize = 16 << 20;
 const MAX_ENTRY_PAYLOAD: usize = 4 << 20;
 const REPLAY_CREDIT_BATCH: u32 = 2000;
+/// Replay waits for the database while this many items are queued (`GalaxyDb::pending`).
 const DB_PENDING_HIGH_WATER: usize = 2000;
+/// A connection that was lost for no longer than this goes on from where it stopped, whatever `catch_up` says.
+const SHORT_GAP: Duration = Duration::from_secs(10 * 60);
 const TRANSPORT_WATCHDOG: Duration = Duration::from_secs(60);
 
 const DOMAIN_CERT: &[u8] = b"roguebeacon.cert.v1\0";
@@ -328,6 +331,14 @@ fn take_i64(cur: &mut &[u8]) -> Result<i64, String> {
     Ok(i64::from_be_bytes(take_fixed::<8>(cur)?))
 }
 
+/// Where to resume the feed: after the saved cursor when everything missed is wanted (`catch_up`) or the connection was
+/// only lost for a moment (`last_heard_ms`: the last frame of this run), otherwise from now on (`None`). `floor` is the
+/// head this run started from when it skipped ahead, in case a quick reconnect runs before that cursor commits.
+fn resume_after(saved: Option<u64>, floor: Option<u64>, catch_up: bool, last_heard_ms: Option<i64>, now_ms: i64) -> Option<u64> {
+    let short_gap = last_heard_ms.is_some_and(|t| now_ms.saturating_sub(t) <= SHORT_GAP.as_millis() as i64);
+    saved.max(floor).filter(|_| catch_up || short_gap)
+}
+
 async fn sleep_or_stop(d: Duration, stop: &mut watch::Receiver<bool>) -> bool {
     tokio::select! {
         _ = tokio::time::sleep(d) => false,
@@ -352,6 +363,7 @@ pub(crate) async fn run_loop(
     let connect_timeout = cfg.connect_timeout;
     let backoff_min = cfg.backoff_min;
     let backoff_max = cfg.backoff_max;
+    let cfg_catch_up = cfg.catch_up;
 
     let root_pk = match decode_hex_fixed::<32>(&cfg.root_pubkey)
         .and_then(|b| VerifyingKey::from_bytes(&b).map_err(|e| e.to_string()))
@@ -367,6 +379,8 @@ pub(crate) async fn run_loop(
     let stored = stats.stored_counter();
     let mut backoff = backoff_min;
     let mut ep_idx = 0usize;
+    let mut last_heard_ms: Option<i64> = None;
+    let mut session_floor: Option<(String, u64)> = None;
 
     loop {
         if *stop.borrow() || endpoints.is_empty() {
@@ -464,11 +478,14 @@ pub(crate) async fn run_loop(
                 }
             };
 
-        // 2. Read locally persisted cursor. None -> start at `latest` (zero Day-1 backfill storm!).
+        // 2. Read locally persisted cursor. None -> start at `latest`: on the first run, and after time away unless
+        // the commander asked for what was missed (a day of it is gigabytes of database writes).
         let saved_cursor = db.feed_cursor(&log_id).ok().flatten();
-        let after_seq = saved_cursor.map(|(seq, _)| seq);
+        let floor = session_floor.as_ref().filter(|(id, _)| id == &log_id).map(|(_, seq)| *seq);
+        let after_seq = resume_after(saved_cursor.map(|(seq, _)| seq), floor, cfg_catch_up, last_heard_ms, now_ms());
         if after_seq.is_none() && welcome_head_seq > 0 {
-            // Seed initial cursor so next restart resumes cleanly from where this session started.
+            // Move the cursor to where this session starts, so a dropped connection resumes from here.
+            session_floor = Some((log_id.clone(), welcome_head_seq));
             db.ingest_feed(
                 Vec::new(),
                 stored.clone(),
@@ -579,6 +596,7 @@ pub(crate) async fn run_loop(
                     if bad_sig {
                         break;
                     }
+                    last_heard_ms = Some(now_ms());
 
                     if let Some((seq, hash)) = last_cursor {
                         stats.set_cursor_seq(seq);
@@ -615,8 +633,10 @@ pub(crate) async fn run_loop(
                                 stats.set_error(format!("verify: {e}"));
                                 break;
                             }
+                            last_heard_ms = Some(now_ms());
                         }
                         Ok(ServerMsg::CaughtUp { seq, replayed }) => {
+                            last_heard_ms = Some(now_ms());
                             stats.set_catching_up(false);
                             stats.set_cursor_seq(seq);
                             tracing::info!(seq, replayed, "RogueBeacon caught up to live feed");
@@ -631,6 +651,7 @@ pub(crate) async fn run_loop(
                 }
                 Ok(Some(Ok(Message::Ping(p)))) => {
                     received_any = true;
+                    last_heard_ms = Some(now_ms());
                     if tx.send(Message::Pong(p)).await.is_err() {
                         break;
                     }
@@ -672,6 +693,31 @@ pub(crate) async fn run_loop(
     stats.set_connected(false);
     stats.set_catching_up(false);
     tracing::info!("RogueBeacon subscriber stopped");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resumes_only_when_asked_or_after_a_short_gap() {
+        let now = 1_790_000_000_000;
+        let min = 60_000;
+        // A new start: from now on, or everything missed when asked for.
+        assert_eq!(resume_after(Some(42), None, false, None, now), None);
+        assert_eq!(resume_after(Some(42), None, true, None, now), Some(42));
+        // The connection dropped: a moment is made up for, a night with the PC asleep isn't.
+        assert_eq!(resume_after(Some(42), None, false, Some(now - 2 * min), now), Some(42));
+        assert_eq!(resume_after(Some(42), None, false, Some(now - 8 * 60 * min), now), None);
+        assert_eq!(resume_after(Some(42), None, true, Some(now - 8 * 60 * min), now), Some(42));
+        // A quick drop before the skipped-ahead cursor has committed never rewinds to an older one.
+        assert_eq!(resume_after(Some(42), Some(500), false, Some(now - min), now), Some(500));
+        assert_eq!(resume_after(None, Some(500), false, Some(now - min), now), Some(500));
+        assert_eq!(resume_after(Some(510), Some(500), false, Some(now - min), now), Some(510));
+        assert_eq!(resume_after(Some(42), Some(500), false, Some(now - 8 * 60 * min), now), None);
+        // Nothing saved yet.
+        assert_eq!(resume_after(None, None, true, Some(now), now), None);
+    }
 }
 
 #[cfg(test)]

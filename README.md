@@ -275,7 +275,7 @@ page in one line; the
 <img src="docs/roguebeacon.png" width="80" alt="RogueBeacon">
 </td>
 <td valign="middle">
-Elite Nexus receives live EDDN market, station and exploration data through <strong>RogueBeacon</strong>, its own Ed25519-signed relay (<a href="https://rb.piramittek.com">rb.piramittek.com</a>, with automatic failover to a second node). Rather than opening a per-client ZeroMQ socket directly to EDDN, all Elite Nexus installations share a single upstream EDDN connection, verify every message against an offline-pinned root key, and receive server-filtered, Zstd-compressed batches with crash-safe catch-up.<br><br>
+Elite Nexus receives live EDDN market, station and exploration data through <strong>RogueBeacon</strong>, its own Ed25519-signed relay (<a href="https://rb.piramittek.com">rb.piramittek.com</a>, with automatic failover to a second node). Rather than opening a per-client ZeroMQ socket directly to EDDN, all Elite Nexus installations share a single upstream EDDN connection, verify every message against an offline-pinned root key, and receive server-filtered, Zstd-compressed batches with crash-safe resume across brief disconnects (and optional catch-up on start).<br><br>
 RogueBeacon is currently in early rollout; if the relay is ever unreachable, <strong>Accounts &amp; sync</strong> includes a manual direct-EDDN fallback switch.
 </td>
 </tr>
