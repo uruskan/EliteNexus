@@ -17,7 +17,8 @@ pub struct VoskUpdate {
     pub verification: Vec<WordScore>,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Default, serde::Deserialize)]
+#[serde(default)]
 pub struct WordScore {
     pub word: String,
     pub conf: f32,

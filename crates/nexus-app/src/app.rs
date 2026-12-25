@@ -1646,6 +1646,10 @@ impl NexusApp {
             None => {}
         }
         if let Some(pages::colonisation::ColoAction::OpenCarrierCargo) = colo_action {
+            if self.settings.carrier != nexus_model::carrier::CarrierKind::Personal {
+                self.settings.carrier = nexus_model::carrier::CarrierKind::Personal;
+                self.settings_dirty = Some(Instant::now());
+            }
             pages::carrier::open_tab(ui.ctx(), Some("carrier-cargo"));
             self.page = Page::Carrier;
         }
@@ -2610,6 +2614,8 @@ impl eframe::App for NexusApp {
                 self.save_settings();
                 self.settings_dirty = None;
             }
+        // Persist waypoint progress even while the main window is hidden in the system tray / Dock.
+        self.nav.save_if_changed(&self.data_dir, self.live_run());
         // Keep clocks/countdowns ticking even without journal activity.
         ctx.request_repaint_after(Duration::from_secs(1));
         // A minimised or covered window gets this without `ui`: the watchdog counts each of the two on its own.
@@ -2672,6 +2678,7 @@ impl eframe::App for NexusApp {
         if self.settings_dirty.take().is_some() {
             self.save_settings();
         }
+        self.nav.save_if_changed(&self.data_dir, self.live_run());
         // Close open batches; whatever the rate limits hold back stays queued on disk.
         self.sync.flush();
         // The galaxy database's last commit and WAL checkpoint, on a thread of its own (main.rs gives it up to a second).

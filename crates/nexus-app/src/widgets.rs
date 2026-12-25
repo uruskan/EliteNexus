@@ -55,7 +55,12 @@ pub fn card_tinted<R>(ui: &mut Ui, title: &str, tint: Color32, add: impl FnOnce(
 
 /// A tinted card with extra widgets right-aligned in the title row.
 pub fn card_tinted_with<R>(ui: &mut Ui, title: &str, tint: Color32, title_right: impl FnOnce(&mut Ui), add: impl FnOnce(&mut Ui) -> R) -> R {
-    framed(ui, card_frame().stroke(Stroke::new(1.0, tint.gamma_multiply(0.30))), |ui| {
+    // Reduce inner margin by 1 pt to compensate for the 1-pt stroke so total_margin stays CARD_PAD (16 pt) and
+    // tinted cards keep exact row height parity with untinted cards in mixed `widgets::cards` rows.
+    let frame = card_frame()
+        .inner_margin(Margin::same((space::CARD_PAD as i8 - 1).max(0)))
+        .stroke(Stroke::new(1.0, tint.gamma_multiply(0.30)));
+    framed(ui, frame, |ui| {
         if !title.is_empty() {
             ui.horizontal(|ui| {
                 ui.label(role::CARD_TITLE.with_color(tint).text(title));

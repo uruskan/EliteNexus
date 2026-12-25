@@ -82,8 +82,8 @@ egui_extras = { version = "0.36", features = ["all_loaders"] }
 egui-phosphor = { version = "0.14", features = ["fill"] }
 arboard = { version = "3", features = ["wayland-data-control"] }
 tts = "0.26"
-# bmp: the game saves its screenshots as BMP (Settings › Screenshots saves them again as PNG).
-image = { version = "0.25", default-features = false, features = ["png", "bmp"] }
+# bmp: the game saves its screenshots as BMP (Settings › Screenshots saves them again as PNG); jpeg/webp: Ask image attachments.
+image = { version = "0.25", default-features = false, features = ["png", "bmp", "jpeg", "webp"] }
 
 [profile.dev]
 # Keep debug builds snappy while making dependency code reasonably fast (JSON parsing, sqlite, rendering).

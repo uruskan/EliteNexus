@@ -116,8 +116,8 @@ Inter, bundled, in its static weights. The canvas's 550 is Medium and its 650 is
 
 | Role | Size / line | Weight | Example |
 |---|---|---|---|
-| Figure | 40 / 44 | SemiBold, −0.03 em | `27.63 B Cr` |
-| Page title | 28 / 34 | SemiBold, −0.02 em | a page's title in the Roomy header (the Kit shows it) |
+| Figure | 28 / 34 | SemiBold, −0.03 em | `27.63 B Cr` |
+| Page title | 24 / 30 | SemiBold, −0.02 em | a page's title in the Roomy header (the Kit shows it) |
 | Page title, compact (`PAGE_TITLE_COMPACT`) | 20 / 26 | SemiBold, −0.015 em | none since the header bar |
 | Heading | 20 / 26 | SemiBold, −0.015 em | Kestrel Mk II; a page's title in its header bar |
 | Card title (panel) | 15 / 20 | SemiBold | Money in and out |
@@ -142,7 +142,7 @@ Inter, bundled, in its static weights. The canvas's 550 is Medium and its 650 is
 ## Space and shape
 
 - Spacing on a 4-pt base: 4, 8, 12, 16, 20, 24, 32, 48 (`theme::space`, `S4` to `S48`, each named for its value).
-- Cards pad 20 and sit 16 apart (`space::CARD_PAD`, `CARD_GAP`). Rows inside a card are 9 to 12 apart with a hairline
+- Cards pad 16 and sit 16 apart (`space::CARD_PAD`, `CARD_GAP`). Rows inside a card are 9 to 12 apart with a hairline
   between them.
 - **One gap between page-level blocks: 16.** Any two blocks stacked on a page are `CARD_GAP` apart, whatever they are:
   cards, a filter card and its results line, a banner, a row of tabs inside the page, a row of painted choices, an empty
@@ -260,7 +260,7 @@ sidebar) shows each one in each of its states with sample data.
 
 | Component | Function | Rule |
 |---|---|---|
-| Card | `card`, `card_with`, `panel` | Title in `DIM`, no tint; a `panel` holds a chart or a table: a 15-pt title and a line saying what it shows |
+| Card | `card`, `card_with`, `card_tinted`, `card_tinted_with`, `panel` | Plain cards keep a `DIM` title and no border; `card_tinted` / `card_tinted_with` carry a semantic title tint and 1-pt rim (with 15-pt inner margin so outer height stays 16-pt parity); a `panel` holds a chart or a table: a 15-pt title and a line saying what it shows |
 | Figure | `stat` | Value in `TEXT`, unit smaller in `DIM`; colour only on a change, with a sign and an arrow |
 | Stat tile | `StatTile` | Label, value, comparison with a named period, trend line in `GRAY` with the latest point in `ACCENT`; `detail` adds a second line, `trend_at_bottom` sets the trends level along a row |
 | Key and value rows | `kv_list` (`kv` in a `Grid`) | Label `DIM` left, value `TEXT` right, hairline between rows |
@@ -289,7 +289,7 @@ sidebar) shows each one in each of its states with sample data.
 | Loading | `loading` | Keep the last results, dimmed, with a thin progress bar; never blank the page |
 | Source note | `footnote` | Info icon, one short line inside a card: where its data comes from, a credit ("Body data © Spansh") |
 | Explanation | `explain`, `explain_with` | Anything longer about where a card's figures come from, what it can't show or how it works: an info icon and a short title ("Where these figures come from") at the end of the card it explains, closed until clicked and remembered, the whole text inside. Never loose under the last card, never a long paragraph on top of a card. What changes what to do right now is not an explanation: that stays a visible `callout` or `banner` |
-| Hero figure | `hero`, `Change` | The view's one big figure (40 pt, unit 18 `DIM`), the exact value and the change under it |
+| Hero figure | `hero`, `hero_colored`, `Change` | The view's one big figure (28 pt, unit 16 `DIM`, optionally tinted in a semantic colour such as `pal::GOLD` for credits), the exact value and the change under it |
 | Figure row | `figure_row`, `Figure`, `key_figures` | Two to four figures, 22 pt with the unit 13 `DIM` and the label under; a zero in `DIM`; `key_figures` puts the labels over the figures with a colour key before each, heading the chart they key |
 | Instruments | `instruments`, `Instrument` | A strip of a page's main figures that stays in view while the rest changes (Fleet › Plan a loadout): one card, a tile each, the figure at 34 pt counting to its new value, its change under it in `GOOD` or `BAD_TEXT` with what it is against, a 4-pt meter where the figure has a limit, a last line in caption. A tile is a button for its detail (`CARD_HI` while open). `preview` shows a figure a choice under the pointer would give, in `ACCENT_SOFT`. Under 170 pt a tile it drops to the stat-tile size and loses the last line |
 | Choice tile | `choice_tile` | A few choices side by side that each say what they do (a module's ratings): the choice at 20 pt, what picking it gains or costs in `GOOD`/`BAD_TEXT`, a last line in `DIM` (its price); `CARD_HI`, the picked one on `ACCENT_BG` with the accent's ring |
@@ -297,7 +297,7 @@ sidebar) shows each one in each of its states with sample data.
 | Stat strip | `StatStrip` | A slim card heading a list: a title and its chips, then the figures on the same row (15 pt, `PANEL_TITLE`, the caption under), then a note in `DIM` that wraps to two lines beside them or waits behind an info icon at the strip's end; the figures go on a second row only when one row is too narrow. Use it over a table, where a `figure_row` card would push the rows the commander came for out of view |
 | Facts | `facts` | Label over value in two columns |
 | Facts line | `facts_line`, `freshness_tag` | The line under a place's name (a station, a ship, a material): the system with its copy button first, each fact a neutral tag ("0.0 ly", "L pad", "1,684 ls"), how fresh as a freshness tag; each piece wraps whole, never dotted plain text that breaks at random |
-| Meter (card) | `meter`, `kv_line` | Label and amount over a 6-pt bar; neutral until a threshold, then red or yellow with the word ("Low · 3.1 / 16 t") |
+| Meter (card) | `meter`, `kv_line` | Label and amount over a 6-pt bar; `GOOD` green in the normal range, then `WARN` or `BAD` with the word ("Low · 3.1 / 16 t") |
 | Card rhythm | `BLOCK`, `block_gap`, `divider`, `hairline`, `card_bottom`, `card_footer`, `card_fill` | 18 between blocks; what closes a card sits at its bottom, level with the cards beside it; a footer is a `DIM` note and a link; `card_fill` is the height that reaches the row's bottom, for a chart that fills its card |
 | Summary beside a table | `beside`, `BESIDE_FROM` | In a wide card, its heading, figures and meter at the left (a third, 320 to 420 pt) and the table they sum up beside them, 32 apart; under 980 pt of card the table goes under the summary |
 | Link | `link` | Going to another page or tab: SemiBold accent, underlined on hover; an action is a button |

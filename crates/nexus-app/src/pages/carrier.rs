@@ -31,6 +31,8 @@ pub const PERSONAL_TANK_T: f32 = 1000.0;
 const PARA: Role = Role { line: 19.0, ..role::SECONDARY };
 /// A table's heading row and its one-line rows.
 const ROW_H: f32 = 31.0;
+/// Two-line rows (e.g. a commodity with a "Black market", "Set by you" or "May be more" subtitle).
+const TWO_LINE_ROW_H: f32 = 42.0;
 /// Tallest inner scroll viewport for the Market orders and Cargo tables (about 14 rows), so a busy carrier's orders
 /// never bury the panels below them (Forum #142).
 const ORDERS_HOLD_H: f32 = 14.0 * ROW_H;
@@ -662,7 +664,8 @@ fn orders_panel(ui: &mut Ui, kind: CarrierKind, c: &Carrier) {
                         })
                         .body(|mut body| {
                             for o in c.trade_orders.values() {
-                                body.row(ROW_H, |mut row| {
+                                let row_h = if o.black_market { TWO_LINE_ROW_H } else { ROW_H };
+                                body.row(row_h, |mut row| {
                                     row.col(|ui| {
                                         // The black market under the name, so the name keeps the column's width.
                                         if o.black_market {
@@ -875,7 +878,8 @@ fn hold_table(ui: &mut Ui, lines: &[HoldLine], ed: &mut HoldEdit) {
                 })
                 .body(|mut body| {
                     for l in lines {
-                        body.row(ROW_H, |mut row| {
+                        let row_h = if l.corrected || l.unknown_start { TWO_LINE_ROW_H } else { ROW_H };
+                        body.row(row_h, |mut row| {
                             row.col(|ui| {
                                 let sub = if l.corrected {
                                     Some(("Set by you", pal::DIM, "You set this figure; the journal's changes since count on top of it."))

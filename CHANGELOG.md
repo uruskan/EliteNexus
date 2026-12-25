@@ -37,7 +37,7 @@ the summary it opens with (the lines before its first group), with a link to the
 - **Engineering › Tech broker** (issue #49): browse Human and Guardian Technology Broker unlocks—including the
   Pre-Engineered Frame Shift Drive (SCO) V1 (Classes 2–7), Guardian boosters, modules and weapons—checked live against
   your materials and cargo with one-click **Where to get** lookups on missing ingredients.
-- **Ask › Image attachments** (issue #49): attach or drag-and-drop screenshots and images (PNG/JPEG/WebP, automatically
+- **Ask › Image attachments** (issue #49): attach or drag-and-drop screenshots and images (PNG/JPEG/WebP/BMP, automatically
   resized) onto the Ask co-pilot for multimodal analysis with Gemini, Claude and OpenAI-compatible vision models.
 - **Settings › Display › Minimize to system tray on close** (opt-in, off by default; issue #49): clicking the window's
   close button hides Elite Nexus to the Windows notification area (with Open / Quit menu) or minimizes to the macOS

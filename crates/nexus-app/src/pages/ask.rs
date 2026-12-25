@@ -684,3 +684,43 @@ fn markdown(ui: &mut Ui, text: &str) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::Engine as _;
+
+    #[test]
+    fn load_image_file_supports_opaque_bmp_png_jpeg_and_alpha_png() {
+        let dir = std::env::temp_dir().join(format!("nexus-ask-img-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+
+        let rgb = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(32, 24, image::Rgb([255, 159, 10])));
+        let rgba = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(32, 24, image::Rgba([48, 209, 88, 200])));
+
+        for (filename, fmt) in [
+            ("screenshot.bmp", image::ImageFormat::Bmp),
+            ("opaque.png", image::ImageFormat::Png),
+            ("photo.jpg", image::ImageFormat::Jpeg),
+        ] {
+            let path = dir.join(filename);
+            rgb.save_with_format(&path, fmt).expect("save opaque");
+            let att = load_image_file(&path).unwrap_or_else(|e| panic!("{filename} failed: {e}"));
+            assert_eq!(att.media_type, "image/jpeg", "{filename}");
+            let raw = base64::engine::general_purpose::STANDARD.decode(&att.data_base64).expect("base64");
+            let decoded = image::load_from_memory(&raw).expect("decode jpeg");
+            assert_eq!((decoded.width(), decoded.height()), (32, 24));
+        }
+
+        let alpha_path = dir.join("overlay.png");
+        rgba.save_with_format(&alpha_path, image::ImageFormat::Png).expect("save alpha");
+        let att = load_image_file(&alpha_path).expect("load alpha png");
+        assert_eq!(att.media_type, "image/png");
+        let raw = base64::engine::general_purpose::STANDARD.decode(&att.data_base64).expect("base64");
+        let decoded = image::load_from_memory(&raw).expect("decode png");
+        assert_eq!((decoded.width(), decoded.height()), (32, 24));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
