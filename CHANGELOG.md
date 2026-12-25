@@ -19,7 +19,7 @@ the summary it opens with (the lines before its first group), with a link to the
 - **Jump voice alerts** warn about the target star during hyperdrive charging. At jump start, **Arriving at a system**
   names the destination, mentions a scoopable star and counts down a known route. A low-fuel warning during the
   jump waits until arrival. Speech priorities are unchanged.
-- **Native Wayland overlay (`wlr-layer-shell`) and automatic GNOME XWayland fallback** (Linux; by fernandofig, pull request #38 & #53):
+- **Native Wayland overlay (`wlr-layer-shell`) and automatic GNOME XWayland fallback** (Linux; by fernandofig, pull requests #38, #52 & #66):
   on Wayland desktops supporting `zwlr_layer_shell_v1` (KDE Plasma, Sway, Hyprland, COSMIC), the in-game overlay now stays on top,
   anchors at the top of the screen, can be dragged when unlocked, and avoids stealing focus natively without needing
   `WAYLAND_DISPLAY= ./EliteNexus`. On Wayland desktops without it (GNOME), Elite Nexus keeps the main window on

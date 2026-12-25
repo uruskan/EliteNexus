@@ -131,7 +131,7 @@ Key facts for answering questions about it (current as of the 0.9.0 pre-release,
   WINEDLLOVERRIDES="d3d11,d3dcompiler_47=n,b" %command%. Voice uses speech-dispatcher (spd-say), else espeak-ng or espeak.
   On Wayland the overlay stays on top through `wlr-layer-shell` on desktops that offer it (KDE Plasma, Sway, Hyprland,
   COSMIC; newer than 0.9.0-beta.7, tried on KDE Plasma so far; `--no-layer-shell` switches it off); on GNOME and other
-  desktops without it, run Elite Nexus through XWayland (WAYLAND_DISPLAY= ./EliteNexus). Run natively, it knows which
+  desktops without it, Elite Nexus keeps the main window on Wayland and opens only the overlay through XWayland automatically. Run natively, it knows which
   window is in front by asking XWayland (needs XWayland running and libX11 1.7+), except
   for a game running natively on Wayland with another Wayland window in front, where it stays visible. Copy next
   system uses Wayland's data-control protocol where the desktop offers it (KDE Plasma, wlroots desktops), else XWayland.
