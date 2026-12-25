@@ -418,7 +418,7 @@ mod tests {
                 side: Some(Side { icon: glyph::WARNING, tint: Tint::Yellow, label: "Low fuel".into(), value: "1".into() }),
                 next_change: Some(12.5),
             },
-            look: Look { scale: 1.25, see_through: true, vr: false, anchor: Anchor::Centre, locked: true },
+            look: Look { scale: 1.25, see_through: true, vr: false, anchor: Anchor::Centre, locked: true, christmas: false },
             position: Some([740.0, 0.0]),
             in_front: true,
         };
@@ -442,7 +442,7 @@ mod tests {
         assert!(client.error().is_none());
         client.record_failure("third".into());
         assert!(client.error().is_some());
-        assert!(client.sync(&Frame { view: IslandView::default(), look: Look { scale: 1.0, see_through: false, vr: false, anchor: Anchor::Centre, locked: true }, position: None, in_front: true }).is_empty());
+        assert!(client.sync(&Frame { view: IslandView::default(), look: Look { scale: 1.0, see_through: false, vr: false, anchor: Anchor::Centre, locked: true, christmas: false }, position: None, in_front: true }).is_empty());
         client.reset_error();
         assert!(client.error().is_none());
     }

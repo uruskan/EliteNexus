@@ -382,13 +382,13 @@ impl Overlay {
         self.allowed && (prefs.enabled || self.demo.is_some())
     }
 
-    fn look(&self, prefs: &OverlayPrefs) -> Look {
-        Look { scale: prefs.scale.clamp(1.0, 2.5), see_through: self.see_through, vr: prefs.vr, anchor: prefs.anchor, locked: prefs.locked }
+    fn look(&self, prefs: &OverlayPrefs, christmas: bool) -> Look {
+        Look { scale: prefs.scale.clamp(1.0, 2.5), see_through: self.see_through, vr: prefs.vr, anchor: prefs.anchor, locked: prefs.locked, christmas }
     }
 
     /// Once per main-window frame, in `App::logic`. `gs` is the active commander (the caller holds the model's read
     /// lock only for this call); `live`: the journal is followed live and the game is running.
-    pub fn logic(&mut self, ctx: &Context, gs: Option<&GameState>, src: &Sources<'_>, prefs: &mut OverlayPrefs, live: bool) -> Requests {
+    pub fn logic(&mut self, ctx: &Context, gs: Option<&GameState>, src: &Sources<'_>, prefs: &mut OverlayPrefs, live: bool, christmas: bool) -> Requests {
         let mut req = Requests::default();
         if !self.on(prefs) {
             if self.sent.open || self.worker_running() {
@@ -459,7 +459,7 @@ impl Overlay {
             self.monitor_asked = Some(t);
             self.monitor = self.desktop.game_monitor();
         }
-        let look = self.look(prefs);
+        let look = self.look(prefs, christmas);
         let settle_scale = if use_worker { look.scale } else { draw::scale_of(ctx, &look) };
         if prefs.settle_position(look.cut(), settle_scale) {
             req.prefs_changed = true;
@@ -700,7 +700,7 @@ impl Overlay {
     }
 
     /// Keeps the overlay's window open, in `App::ui` (every frame of the main window, even minimised).
-    pub fn show(&mut self, ctx: &Context, prefs: &OverlayPrefs) {
+    pub fn show(&mut self, ctx: &Context, prefs: &OverlayPrefs, christmas: bool) {
         if self.reopen_next_frame {
             self.reopen_next_frame = false;
             ctx.request_repaint();
@@ -709,7 +709,7 @@ impl Overlay {
         if !self.on(prefs) || self.uses_worker(prefs) || self.layer_closed_at.is_some() {
             return;
         }
-        let look = self.look(prefs);
+        let look = self.look(prefs, christmas);
         let native_wayland = platform::is_native_wayland();
         let want_layer_shell = native_wayland && self.layer_shell && !look.vr;
         let want_override_redirect = override_redirect_for_overlay(cfg!(target_os = "linux"), native_wayland, look.vr);

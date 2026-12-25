@@ -49,12 +49,17 @@ the summary it opens with (the lines before its first group), with a link to the
   and a prominent **Clear route** button drops the active planned route in one click.
 - **macOS voice selection** (issue #53): Settings › Voice & alerts now lists and selects the system voices reported by
   `/usr/bin/say -v ?` on macOS.
-- **Seasonal Christmas effects** (20 December – 2 January): a plush Santa hat on the sidebar's Elite Nexus icon, a
-  **Merry Christmas, CMDR** holly badge on Dashboard, an evergreen pine garland with glowing header lights, and lush
-  falling snow that accumulates into a 2-layer wavy snowbank along the bottom edge (pausing automatically while Elite
-  Nexus is in the background so Elite Dangerous keeps its frame rate). Turn it off or back on from the `×` button in
-  the bottom-right corner, the toolbar snowflake button, the sidebar app icon, or **Settings › Display › Christmas
-  effects**.
+- **Seasonal Christmas effects** (20 December – 2 January): a panoramic **Sandra's Workshop · Frost Dock (Njambalba)**
+  Dashboard holiday card with one-click route plotting and **Festive Flak** fireworks, spring-physics interactive
+  cockpit bobbleheads on the sidebar commander shelf (click to cycle *Santa CMDR*, *Festive Thargoid*, *Cockpit
+  Snowman* and *Hutton Holiday Mug*; wobbles on mouse brush and live FSD jumps/docking), a plush Santa hat on the
+  sidebar icon, an evergreen pine garland with glowing lights and crystalline icicles on the header bar, subtle frosted
+  snow caps on cards, a festive top rim on the in-game overlay, and gentle falling snow accumulating into a 2-layer
+  wavy bottom snowbank (pausing automatically while unfocused so Elite Dangerous keeps its frame rate). Turn it off or
+  back on from the `×` button in the bottom-right corner, the toolbar snowflake button, the sidebar app icon, or
+  **Settings › Display › Christmas effects**.
+- **HUD & cockpit › HUD colours: Winter frost preset**: glacial ice-blue HUD colour theme that keeps hostiles crimson
+  even without the shader hook and pairs with **Keep hostile red, friendly green and shield blue**.
 
 ### Changed
 

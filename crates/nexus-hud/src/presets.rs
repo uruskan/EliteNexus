@@ -34,6 +34,11 @@ pub const ALL: &[Preset] = &[
     Preset { name: "Alliance green", note: "By CMDR Diomedian.", matrix: m([0.0, 0.3, 0.0], [0.0, 1.0, 0.85], [1.0, 0.0, 0.0]) },
     Preset { name: "Royal purple", note: "By CMDR Alex Traut.", matrix: m([0.3, 0.0, 1.0], [0.25, 1.0, 0.25], [1.0, 0.0, 0.0]) },
     Preset { name: "Blue and red", note: "By Arkku, author of the HUD colour editor: a blue HUD that keeps friendlies green.", matrix: m([0.2, 0.05, 2.0], [-0.15, 2.0, -0.5], [1.75, -1.0, -0.3]) },
+    Preset {
+        name: "Winter frost",
+        note: "Glacial ice-blue HUD that keeps hostiles crimson and friendlies bright cyan-green; pairs well with Keep hostile red.",
+        matrix: m([1.0, 0.05, 0.12], [-3.0, 2.5, 4.2], [1.4, -0.6, 1.2]),
+    },
     Preset { name: "VR yellow", note: "Picked by Prima Games as the easiest to read in VR.", matrix: m([1.0, 0.97, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 0.0]) },
     Preset { name: "Grey", note: "The game's own unused DesaturateTest preset: no colour at all.", matrix: m([0.33, 0.33, 0.33], [0.33, 0.33, 0.33], [0.33, 0.33, 0.33]) },
 ];
@@ -49,5 +54,13 @@ mod tests {
         names.dedup();
         assert_eq!(names.len(), ALL.len());
         assert_eq!(ALL.iter().filter(|p| p.matrix.is_identity()).count(), 1);
+    }
+
+    #[test]
+    fn winter_frost_has_no_readability_concerns() {
+        let frost = ALL.iter().find(|p| p.name == "Winter frost").expect("Winter frost");
+        assert!(crate::palette::concerns(&frost.matrix, None).is_empty());
+        let protect = crate::dimmer::Protect { on: true, ..Default::default() };
+        assert!(crate::palette::concerns(&frost.matrix, Some(&protect)).is_empty());
     }
 }

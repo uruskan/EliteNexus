@@ -137,6 +137,9 @@ fn framed<R>(ui: &mut Ui, frame: Frame, add: impl FnOnce(&mut Ui) -> R) -> R {
         });
     let (inner, natural, content) = shown.inner;
     crate::layout_dump::frame(ui, "card", shown.response.rect, content);
+    if crate::christmas::is_frame_active(ui.ctx()) {
+        crate::christmas::paint_card_frost(ui, shown.response.rect);
+    }
     if let (Some(c), Some(_)) = (cell, fill) {
         // The cell's own height: the cards above this one, and this one's content.
         ui.ctx().data_mut(|d| d.insert_temp(ui.id().with(ROW_NATURAL), top - c.top + natural));

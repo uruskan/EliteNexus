@@ -190,6 +190,10 @@ pub struct NexusApp {
     last_area_prune: Instant,
     /// Last (model events_applied, instant) at which Community goal ending alerts were checked.
     cg_ending_at: Option<(u64, Instant)>,
+    /// Last (system, docked) seen in a live session, to wobble the cockpit bobblehead on jumps & docking.
+    last_bobble_loc: Option<(String, bool)>,
+    /// Throttle for automatic Festive Flak bursts on celebratory live alerts.
+    last_flak_celebration: Option<Instant>,
 }
 
 /// How often idle frames prune accumulated tooltip areas from egui's memory, keeping `Areas::order` and `ui-state.ron`
@@ -466,6 +470,8 @@ impl NexusApp {
             switcher: crate::cmdr_switch::Switcher::new(cmdr_tab.as_deref()),
             last_area_prune: Instant::now(),
             cg_ending_at: None,
+            last_bobble_loc: None,
+            last_flak_celebration: None,
         }
     }
 
@@ -703,7 +709,7 @@ impl NexusApp {
         ctx.request_repaint();
     }
 
-    fn drain_alerts(&mut self) {
+    fn drain_alerts(&mut self, ctx: &egui::Context) {
         // The scan alerts count from Settings › Exploration › High-value body.
         self.core.high_value.store(self.settings.high_value_threshold, std::sync::atomic::Ordering::Relaxed);
         // Journal alerts first, then price alerts from the market watcher.
@@ -738,6 +744,15 @@ impl NexusApp {
             self.overlay.alert(&a);
             if self.settings.overlay.xsoverlay && self.shot.is_none() {
                 self.xsoverlay.send(&a);
+            }
+            if self.live_run()
+                && self.christmas_on()
+                && a.priority == Priority::High
+                && matches!(a.kind, nexus_model::AlertKind::Exploration | nexus_model::AlertKind::Missions)
+                && self.last_flak_celebration.is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
+            {
+                self.last_flak_celebration = Some(Instant::now());
+                crate::christmas::launch_festive_flak(ctx);
             }
             self.toast(a);
         }
@@ -1713,6 +1728,11 @@ impl NexusApp {
                 self.log.tab = pages::logbook::Tab::Activity;
                 self.page = Page::Logbook;
             }
+            Some(pages::dashboard::Goto::FrostDock) => {
+                self.nav.route_ship_to("Njambalba");
+                self.page = Page::Navigation;
+                self.nav.tab = pages::navigation::Tab::Routes;
+            }
             None => {}
         }
         match self.nav.goto.take() {
@@ -2331,7 +2351,13 @@ fn commander_foot(ui: &mut Ui, foot: Rect, gs: &nexus_model::GameState, live: bo
     let label = crate::cmdr_switch::label(gs);
     let line = foot.top() + 20.0;
     ui.painter().hline(foot.x_range(), line + 0.5, Stroke::new(1.0, pal::SEPARATOR));
-    let hit = Rect::from_min_max(egui::pos2(foot.left(), line + 7.0), egui::pos2(foot.right(), foot.bottom() + 7.0));
+    let xmas_on = crate::christmas::is_frame_active(ui.ctx());
+    let xmas_anim = crate::christmas::is_frame_animated(ui.ctx());
+    let bobble = wide && xmas_on;
+    let hit = Rect::from_min_max(
+        egui::pos2(foot.left(), line + 7.0),
+        egui::pos2(if bobble { (foot.right() - 44.0).max(foot.left() + 40.0) } else { foot.right() }, foot.bottom() + 7.0),
+    );
     let resp = ui.interact(hit, ui.id().with("commander"), Sense::click());
     let p = ui.painter();
     if resp.hovered() || resp.has_focus() {
@@ -2345,7 +2371,12 @@ fn commander_foot(ui: &mut Ui, foot: Rect, gs: &nexus_model::GameState, live: bo
     let (dot, state) = if live { (pal::GOOD, "In game") } else { (pal::GRAY, "Offline") };
     if wide {
         let x = avatar.x + 16.0 + 10.0;
-        let width = (foot.right() - if count > 1 { 28.0 } else { 8.0 } - x).max(0.0);
+        let right_edge = if bobble {
+            foot.right() - 46.0 - if count > 1 { 20.0 } else { 0.0 }
+        } else {
+            foot.right() - if count > 1 { 28.0 } else { 8.0 }
+        };
+        let width = (right_edge - x).max(0.0);
         let one_line = |text: String, look: Role, width: f32| {
             let mut job = LayoutJob::single_section(text, look.format());
             job.wrap = egui::text::TextWrapping::truncate_at_width(width);
@@ -2362,6 +2393,9 @@ fn commander_foot(ui: &mut Ui, foot: Rect, gs: &nexus_model::GameState, live: bo
     }
     if count > 1 {
         crate::cmdr_switch::foot_marks(ui, hit, avatar, wide, count, other);
+    }
+    if bobble {
+        crate::christmas::sidebar_bobblehead(ui, egui::pos2(foot.right() - 1.0, hit.bottom() - 2.0), xmas_anim);
     }
     let mut tip = if wide { format!("{ship}\n{} · {}", gs.location.system, gs.location.situation()) } else { format!("CMDR {label}\n{ship}\n{state} · {}", gs.location.system) };
     if count > 1 {
@@ -2545,7 +2579,7 @@ impl eframe::App for NexusApp {
             self.mcp.attach(agent_tools(&self.core, Some(db), self.rt.handle(), &self.agents_spansh));
         }
         self.screenshot_tick(ctx);
-        self.drain_alerts();
+        self.drain_alerts(ctx);
         #[cfg(all(voice_commands, target_os = "linux"))]
         if let Some(token) = self.recognition.take_portal_restore_token() {
             self.settings.recognition.portal_restore_token = Some(token);
@@ -2779,9 +2813,26 @@ impl NexusApp {
             let status = self.core.status.read();
             (matches!(status.phase, Phase::Live), status.last_live)
         };
+        let christmas = self.christmas_on();
+        let mut bobble_kick = false;
         let requests = {
             let model = self.core.model.read();
             let gs = model.active();
+            if christmas
+                && self.live_run()
+                && phase_live
+                && let Some(gs) = gs
+            {
+                let loc = (gs.location.system.clone(), gs.location.docked);
+                if let Some(prev) = &self.last_bobble_loc {
+                    if prev != &loc {
+                        bobble_kick = true;
+                        self.last_bobble_loc = Some(loc);
+                    }
+                } else {
+                    self.last_bobble_loc = Some(loc);
+                }
+            }
             // The journal is followed live and the game is running (as the page header's "Live" says).
             let live = game_live(phase_live, last_live, gs);
             let src = crate::overlay::Sources {
@@ -2794,8 +2845,11 @@ impl NexusApp {
                 now: nexus_journal::Timestamp::now().0,
                 compass: self.compass.view.as_ref(),
             };
-            self.overlay.logic(ctx, gs, &src, &mut self.settings.overlay, live)
+            self.overlay.logic(ctx, gs, &src, &mut self.settings.overlay, live, christmas)
         };
+        if bobble_kick {
+            crate::christmas::kick_bobblehead(ctx, 2.6);
+        }
         if requests.prefs_changed {
             self.settings_dirty = Some(Instant::now());
         }
@@ -2810,13 +2864,15 @@ impl NexusApp {
     fn draw(&mut self, ui: &mut Ui) {
         crate::layout_dump::begin_frame();
         let ctx = ui.ctx().clone();
-        self.overlay.show(&ctx, &self.settings.overlay);
+        let xmas_on = self.christmas_on();
+        crate::christmas::set_frame_active(&ctx, xmas_on, self.shot.is_none() && ctx.input(|i| i.focused), self.shot.as_ref().map(|_| 3.7));
+        self.overlay.show(&ctx, &self.settings.overlay, xmas_on);
         // `--overlay <moment>`: the moment compact and expanded, for screenshots.
         if let Some(name) = self.overrides.overlay_demo.clone()
             && let Some(views) = crate::overlay::demo(&name)
         {
             use crate::overlay::draw::{stage, Anchor, Look};
-            let look = Look { scale: self.settings.overlay.scale.clamp(1.0, 2.5), see_through: true, vr: false, anchor: Anchor::Centre, locked: true };
+            let look = Look { scale: self.settings.overlay.scale.clamp(1.0, 2.5), see_through: true, vr: false, anchor: Anchor::Centre, locked: true, christmas: xmas_on };
             egui::CentralPanel::default().frame(Frame::new()).show(ui, |ui| stage(ui, &name, &views, &look));
             return;
         }

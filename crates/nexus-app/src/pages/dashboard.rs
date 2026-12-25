@@ -32,6 +32,8 @@ pub enum Goto {
     FindBodies,
     /// Logbook › Activity.
     Logbook,
+    /// Navigation › Exact route to Frost Dock (Njambalba).
+    FrostDock,
 }
 
 /// A row's figure: 13 pt Medium with tabular figures.
@@ -47,8 +49,14 @@ const RANKS: [RankKind; 7] = [RankKind::Combat, RankKind::Trade, RankKind::Explo
 pub fn show(ui: &mut Ui, gs: &GameState, hidden_depots: &[u64], high_value: i64, christmas: bool) -> Option<Goto> {
     let mut goto = None;
     let now = Timestamp::now();
+    if christmas {
+        if let Some(crate::christmas::HeroAction::PlotFrostDock) = crate::christmas::dashboard_hero_banner(ui, gs) {
+            goto = Some(Goto::FrostDock);
+        }
+        widgets::page_gap(ui);
+    }
     widgets::cards(ui, 3, 320.0, |c| {
-        c.add(|ui| commander(ui, gs, christmas, &mut goto));
+        c.add(|ui| commander(ui, gs, &mut goto));
         c.add(|ui| ship(ui, gs, &mut goto));
         c.add(|ui| location(ui, gs, now));
         c.add(|ui| session(ui, gs, now));
@@ -65,7 +73,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, hidden_depots: &[u64], high_value: i64,
 // ---------------------------------------------------------------------------------------------
 // The cards
 
-fn commander(ui: &mut Ui, gs: &GameState, christmas: bool, goto: &mut Option<Goto>) {
+fn commander(ui: &mut Ui, gs: &GameState, goto: &mut Option<Goto>) {
     let c = &gs.cmdr;
     let mode = game_mode(&c.game_mode, c.group.as_deref());
     let legal = gs.legal_state.as_deref().filter(|l| !l.is_empty() && *l != "Clean").map(words);
@@ -83,10 +91,6 @@ fn commander(ui: &mut Ui, gs: &GameState, christmas: bool, goto: &mut Option<Got
         |ui| {
             let label = crate::cmdr_switch::label(gs);
             ui.add(egui::Label::new(role::HEADING.text(format!("CMDR {label}"))).wrap());
-            if christmas {
-                ui.add_space(4.0);
-                crate::christmas::commander_greeting(ui, &label);
-            }
             // 14 from the name to the figure, as the canvas has it.
             ui.add_space(14.0 - ui.spacing().item_spacing.y);
             let s = &gs.session;

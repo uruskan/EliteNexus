@@ -75,6 +75,9 @@ pub struct Look {
     pub anchor: Anchor,
     /// Clicks go through to the game. Unlocked, it can be dragged, and a click opens its page.
     pub locked: bool,
+    /// Seasonal Christmas top frost rim and micro cockpit lights (off in VR).
+    #[serde(default)]
+    pub christmas: bool,
 }
 
 impl Look {
@@ -682,6 +685,9 @@ pub fn island(ui: &mut Ui, view: &IslandView, look: &Look, anim: &mut Anim) -> O
             let mut p = lay.p.clone();
             p.multiply_opacity(alpha);
             paint::shape(&p, rect, o.r * k, true, k);
+            if look.christmas && !look.vr {
+                crate::christmas::paint_overlay_festive(&p, rect, o.r * k, k);
+            }
             // The content is laid out for the size it's heading to, scales in from 94 % and fades in as the shape settles.
             let full = island_rect(canvas, anim.to, look.anchor, k);
             let fade_in = ((since - 0.08) / 0.22).clamp(0.0, 1.0) as f32;
@@ -721,6 +727,11 @@ pub fn island(ui: &mut Ui, view: &IslandView, look: &Look, anim: &mut Anim) -> O
             let c = cut(&lay, view, size, look);
             let parts = placed(&c, canvas);
             cut_content(&panel, view, size, &parts, look);
+            if look.christmas
+                && let Some((island_r, rad)) = parts.first()
+            {
+                crate::christmas::paint_overlay_festive(&panel.p, *island_r, *rad, k);
+            }
             if !look.locked {
                 for (r, radius) in &parts {
                     lay.p.rect_stroke(*r, CornerRadius::same(radius.ceil().clamp(0.0, 255.0) as u8), Stroke::new(1.5 * k, pal::ACCENT), egui::StrokeKind::Inside);
@@ -834,6 +845,9 @@ pub fn stage(ui: &mut Ui, name: &str, views: &(IslandView, IslandView), look: &L
         let rect = island_rect(canvas, o, Anchor::Centre, k);
         if view.size != Size::Gone {
             paint::shape(&p, rect, o.r * k, true, k);
+            if look.christmas {
+                crate::christmas::paint_overlay_festive(&p, rect, o.r * k, k);
+            }
             content(&Lay { p: p.with_clip_rect(rect), k, min: lay.min }, view, view.size, rect);
         }
         if let Some(side) = view.side.as_ref().filter(|_| view.size == Size::Compact) {
@@ -855,6 +869,11 @@ pub fn stage(ui: &mut Ui, name: &str, views: &(IslandView, IslandView), look: &L
                 p.rect_filled(*r, CornerRadius::same(radius.ceil().clamp(0.0, 255.0) as u8), pal::ISLAND);
             }
             cut_content(&lay, view, size, &parts, &cut_look);
+            if cut_look.christmas
+                && let Some((island_r, rad)) = parts.first()
+            {
+                crate::christmas::paint_overlay_festive(&p, *island_r, *rad, k);
+            }
         }
         y = canvas.top() + band.y + 24.0;
     }
@@ -935,7 +954,7 @@ mod tests {
     fn the_islands_own_window_fits_what_it_shows() {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
-        let locked = Look { scale: 1.0, see_through: false, vr: false, anchor: Anchor::Centre, locked: true };
+        let locked = Look { scale: 1.0, see_through: false, vr: false, anchor: Anchor::Centre, locked: true, christmas: false };
         let mut checked = 0;
         let near = |a: f32, b: f32| (a - b).abs() < 0.01;
         let output = ctx.run_ui(egui::RawInput::default(), |ui| {
@@ -1000,7 +1019,7 @@ mod tests {
         }
         let output = ctx.run_ui(egui::RawInput::default(), |ui| {
             for anchor in [Anchor::Centre, Anchor::Left, Anchor::Right] {
-                let look = Look { scale: 1.0, see_through: false, vr: false, anchor, locked: true };
+                let look = Look { scale: 1.0, see_through: false, vr: false, anchor, locked: true, christmas: false };
                 let c = cutout(ui.ctx(), &view, &look).expect("shows");
                 assert_eq!(c.parts.len(), 2);
                 assert!(c.rect.min.x >= INSET - 0.5 && c.rect.max.x <= CANVAS.x - INSET + 0.5, "{anchor:?}: {:?}", c.rect);

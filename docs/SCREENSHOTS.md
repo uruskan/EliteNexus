@@ -118,8 +118,10 @@ screenful per tab at 1600x1000 (`-Tab colour`, `type`, `space`, `components`, `c
   * `eddn-quiet`, `eddn-live`, `eddn-catching-up`, `eddn-connecting`, `eddn-off`: force the toolbar's EDDN state (`eddn-quiet`: stream
     silent for 14 minutes, with `-Demo` the trend line falls to zero; `eddn-live`: 512/min; `eddn-catching-up`: RogueBeacon replay catch-up; `eddn-off`: no item). No
     alert fires and nothing is saved.
-  * `christmas`: turns on the seasonal Christmas effects (Santa hat, header string lights, Dashboard greeting and snow)
-    for the screenshot; off by default in screenshot runs so layout checks stay deterministic.
+  * `christmas`: turns on the seasonal Christmas effects (Frost Dock Dashboard hero card, sidebar cockpit bobblehead,
+    Santa hat, header garland/icicles, card frost caps, overlay festive rim and accumulating snowbank) for the
+    screenshot (also works with `-Overlay <moment> -Tab christmas`); off by default in screenshot runs so layout checks
+    stay deterministic.
   * `-Demo`: adds a sample Ask conversation, an alert banner, sample alerts in the alert history and ten minutes of the
     toolbar's EDDN trend line; `-Tab bell` with it opens the history under the toolbar's bell.
 

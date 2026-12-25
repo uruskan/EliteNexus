@@ -1,10 +1,15 @@
-//! Seasonal Christmas atmosphere (20 December – 2 January): a studio-shaded Santa hat on the
-//! sidebar's app tile, evergreen pine garland with glowing incandescent header lights, a Dashboard
-//! "Merry Christmas, CMDR" holly badge, and lush 4-layer falling snow that accumulates into a
-//! 2-layer 3D wavy snowbank along the bottom edge — pausing automatically (zero repaints) while
-//! Elite Nexus is in the background so Elite Dangerous keeps its full frame rate.
+//! Seasonal Christmas atmosphere (20 December – 2 January):
+//! - Plush Santa hat on the sidebar's app tile and interactive spring-physics cockpit bobbleheads
+//!   on the sidebar's commander shelf (Santa CMDR, Festive Thargoid, Cockpit Snowman, Hutton Mug).
+//! - Dashboard "Sandra's Workshop · Frost Dock" panoramic holiday hero card with one-click route
+//!   plotting to Njambalba and a Festive Flak Launcher firework trigger.
+//! - Evergreen pine garland with glowing Gaussian header lights, delicate crystalline icicles,
+//!   subtle frosted snow caps on top-level cards, and a festive top rim for the in-game overlay.
+//! - 4-layer falling snow accumulating into a 2-layer wavy bottom snowbank, plus Festive Flak
+//!   fireworks — pausing automatically (zero repaints) while Elite Nexus is unfocused or minimized.
 
-use crate::theme::{corner, pal, role};
+use crate::theme::{corner, pal, role, space};
+use crate::widgets;
 use egui::{
     Align2, Color32, ColorImage, CornerRadius, Margin, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind,
     TextureHandle, TextureOptions, Ui, Vec2, pos2,
@@ -17,10 +22,29 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const SANTA_HAT_PNG: &[u8] = include_bytes!("../../../data/christmas/santa-hat.png");
 const HOLLY_PNG: &[u8] = include_bytes!("../../../data/christmas/holly.png");
+const FROST_DOCK_HERO_JPG: &[u8] = include_bytes!("../../../data/christmas/frost-dock-hero.jpg");
+const BOBBLE_CMDR_PNG: &[u8] = include_bytes!("../../../data/christmas/bobble-cmdr.png");
+const BOBBLE_THARGOID_PNG: &[u8] = include_bytes!("../../../data/christmas/bobble-thargoid.png");
+const BOBBLE_SNOWMAN_PNG: &[u8] = include_bytes!("../../../data/christmas/bobble-snowman.png");
+const BOBBLE_MUG_PNG: &[u8] = include_bytes!("../../../data/christmas/bobble-mug.png");
 
 const BINS: usize = 96;
 const MAX_DRIFT: f32 = 24.0;
 const FLAKES: usize = 95;
+
+const BOBBLE_NAMES: [&str; 4] = [
+    "Santa CMDR",
+    "Festive Thargoid",
+    "Cockpit Snowman",
+    "Hutton Holiday Mug",
+];
+
+const FLAK_COLOURS: [Color32; 4] = [
+    Color32::from_rgb(255, 74, 66),  // Festive Flak crimson
+    Color32::from_rgb(52, 222, 104), // Festive Flak emerald
+    Color32::from_rgb(255, 216, 74), // Festive Flak gold
+    Color32::from_rgb(110, 219, 255),// Frost cyan
+];
 
 /// Converts UTC Unix seconds to `(year, month, day)` using Howard Hinnant's civil-from-days algorithm.
 pub fn ymd_from_unix_secs(secs: i64) -> (i32, u32, u32) {
@@ -65,25 +89,53 @@ pub fn show_controls(enabled: bool, is_shot: bool, shot_tab: Option<&str>) -> bo
     if is_shot { shot_requests_christmas(shot_tab) } else { in_season() || !enabled }
 }
 
+#[derive(Clone, Copy, Default)]
+struct FrameFlags {
+    active: bool,
+    animate: bool,
+    fixed_t: Option<f32>,
+}
+
+/// Records this frame's Christmas visual flags on `ctx` so `widgets::framed` can paint card frost caps cleanly.
+pub fn set_frame_active(ctx: &egui::Context, active: bool, animate: bool, fixed_t: Option<f32>) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("christmas-frame-flags"), FrameFlags { active, animate, fixed_t }));
+}
+
+/// Whether Christmas visual decorations are active on this frame.
+pub fn is_frame_active(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<FrameFlags>(egui::Id::new("christmas-frame-flags"))).is_some_and(|f| f.active)
+}
+
+/// Whether Christmas animations should run on this frame (false in screenshot runs and unfocused windows).
+pub fn is_frame_animated(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<FrameFlags>(egui::Id::new("christmas-frame-flags"))).is_some_and(|f| f.animate)
+}
+
+fn frame_flags(ctx: &egui::Context) -> FrameFlags {
+    ctx.data(|d| d.get_temp::<FrameFlags>(egui::Id::new("christmas-frame-flags"))).unwrap_or_default()
+}
+
 // ---------------------------------------------------------------------------------------------
 // GPU textures (uploaded once per egui::Context)
 
 struct ChristmasAssets {
     santa_hat: Option<TextureHandle>,
     holly: Option<TextureHandle>,
+    frost_dock_hero: Option<TextureHandle>,
+    bobbles: [Option<TextureHandle>; 4],
     glow: TextureHandle,
     orb: TextureHandle,
     crystal: TextureHandle,
 }
 
-fn decode_png_texture(ctx: &egui::Context, name: &str, bytes: &[u8]) -> Option<TextureHandle> {
+fn decode_image_texture(ctx: &egui::Context, name: &str, bytes: &[u8]) -> Option<TextureHandle> {
     let img = image::load_from_memory(bytes).ok()?.to_rgba8();
     let size = [img.width() as usize, img.height() as usize];
     let color_image = ColorImage::from_rgba_unmultiplied(size, img.as_raw());
     Some(ctx.load_texture(name, color_image, TextureOptions::LINEAR))
 }
 
-/// Smooth Gaussian radial bloom (64×64) for warm incandescent fairy lights and luminous bokeh snow.
+/// Smooth Gaussian radial bloom (64×64) for warm incandescent fairy lights, flak sparks and bokeh snow.
 fn build_glow_image() -> ColorImage {
     const N: usize = 64;
     let mut pixels = vec![Color32::TRANSPARENT; N * N];
@@ -117,14 +169,9 @@ fn build_orb_image() -> ColorImage {
             let dy = (y as f32 - half) / half;
             let r = (dx * dx + dy * dy).sqrt();
             if r < 1.0 {
-                // Bright solid core up to r=0.45, smooth snowy falloff to r=1.0.
-                let alpha = if r <= 0.42 {
-                    1.0
-                } else {
-                    let t = ((1.0 - r) / 0.58).clamp(0.0, 1.0);
-                    t * t * (3.0 - 2.0 * t)
-                };
-                let a = (alpha * 255.0).round() as u8;
+                let t = ((r - 0.38) / 0.62).clamp(0.0, 1.0);
+                let falloff = 1.0 - t * t * (3.0 - 2.0 * t);
+                let a = (falloff * 255.0).round() as u8;
                 pixels[y * N + x] = Color32::from_white_alpha(a);
             }
         }
@@ -132,41 +179,37 @@ fn build_orb_image() -> ColorImage {
     ColorImage { size: [N, N], source_size: Vec2::splat(N as f32), pixels }
 }
 
-/// Distance from point `(px, py)` to segment `(ax, ay)-(bx, by)`.
-fn seg_dist(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
-    let (vx, vy) = (bx - ax, by - ay);
-    let (wx, wy) = (px - ax, py - ay);
-    let len2 = vx * vx + vy * vy;
-    let t = if len2 > 1e-6 { ((wx * vx + wy * vy) / len2).clamp(0.0, 1.0) } else { 0.0 };
-    let (cx, cy) = (ax + t * vx, ay + t * vy);
-    ((px - cx).powi(2) + (py - cy).powi(2)).sqrt()
-}
-
-/// Supersampled 6-fold symmetric smooth ice-crystal snowflake sprite (64×64).
+/// Delicate 6-fold symmetric snow crystal (64×64, 2×2 supersampled) for hero foreground flakes.
 fn build_crystal_image() -> ColorImage {
     const N: usize = 64;
     let mut pixels = vec![Color32::TRANSPARENT; N * N];
     let half = (N as f32 - 1.0) * 0.5;
 
+    let dist_seg = |px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32| -> f32 {
+        let abx = bx - ax;
+        let aby = by - ay;
+        let denom = (abx * abx + aby * aby).max(1e-6);
+        let t = (((px - ax) * abx + (py - ay) * aby) / denom).clamp(0.0, 1.0);
+        let dx = px - (ax + abx * t);
+        let dy = py - (ay + aby * t);
+        (dx * dx + dy * dy).sqrt()
+    };
+
     let sample_alpha = |u: f32, v: f32| -> f32 {
         let r = (u * u + v * v).sqrt();
-        if r > 0.96 {
+        if r >= 0.96 {
             return 0.0;
         }
-        // Fold into 60-degree wedge symmetric across the +X axis.
-        let mut ang = v.atan2(u).rem_euclid(std::f32::consts::FRAC_PI_3);
-        if ang > std::f32::consts::FRAC_PI_6 {
-            ang = std::f32::consts::FRAC_PI_3 - ang;
-        }
-        let px = r * ang.cos();
-        let py = r * ang.sin();
+        let sector = std::f32::consts::FRAC_PI_3;
+        let angle = v.atan2(u).rem_euclid(sector);
+        let a = if angle > sector * 0.5 { sector - angle } else { angle };
+        let px = r * a.cos();
+        let py = r * a.sin();
 
-        // Main arm along +X, two crisp V-branches, and hexagonal core.
-        let d_arm = seg_dist(px, py, 0.0, 0.0, 0.86, 0.0) - 0.044;
-        let d_b1 = seg_dist(px, py, 0.38, 0.0, 0.58, 0.22) - 0.032;
-        let d_b2 = seg_dist(px, py, 0.62, 0.0, 0.77, 0.16) - 0.028;
-        let d_core = (r - 0.15).max(0.0);
-        let d = d_arm.min(d_b1).min(d_b2).min(d_core - 0.01);
+        let mut d = dist_seg(px, py, 0.0, 0.0, 0.84, 0.0);
+        d = d.min(dist_seg(px, py, 0.34, 0.0, 0.50, 0.16));
+        d = d.min(dist_seg(px, py, 0.58, 0.0, 0.72, 0.13));
+        d = d.min((r - 0.12).max(0.0));
 
         let crystal = (1.0 - (d / 0.055).clamp(0.0, 1.0)).powf(1.3);
         let soft_halo = (-r * r * 5.0).exp() * 0.30;
@@ -175,7 +218,6 @@ fn build_crystal_image() -> ColorImage {
 
     for y in 0..N {
         for x in 0..N {
-            // 2×2 supersampling for silky antialiased crystal branches.
             let mut acc = 0.0_f32;
             for sy in 0..2 {
                 for sx in 0..2 {
@@ -192,13 +234,20 @@ fn build_crystal_image() -> ColorImage {
 }
 
 fn assets(ctx: &egui::Context) -> Arc<ChristmasAssets> {
-    let id = egui::Id::new("christmas-gpu-assets");
+    let id = egui::Id::new("christmas-gpu-assets-v2");
     if let Some(a) = ctx.data(|d| d.get_temp::<Arc<ChristmasAssets>>(id)) {
         return a;
     }
     let a = Arc::new(ChristmasAssets {
-        santa_hat: decode_png_texture(ctx, "christmas-santa-hat", SANTA_HAT_PNG),
-        holly: decode_png_texture(ctx, "christmas-holly", HOLLY_PNG),
+        santa_hat: decode_image_texture(ctx, "christmas-santa-hat", SANTA_HAT_PNG),
+        holly: decode_image_texture(ctx, "christmas-holly", HOLLY_PNG),
+        frost_dock_hero: decode_image_texture(ctx, "christmas-frost-dock-hero", FROST_DOCK_HERO_JPG),
+        bobbles: [
+            decode_image_texture(ctx, "christmas-bobble-cmdr", BOBBLE_CMDR_PNG),
+            decode_image_texture(ctx, "christmas-bobble-thargoid", BOBBLE_THARGOID_PNG),
+            decode_image_texture(ctx, "christmas-bobble-snowman", BOBBLE_SNOWMAN_PNG),
+            decode_image_texture(ctx, "christmas-bobble-mug", BOBBLE_MUG_PNG),
+        ],
         glow: ctx.load_texture("christmas-glow", build_glow_image(), TextureOptions::LINEAR),
         orb: ctx.load_texture("christmas-orb", build_orb_image(), TextureOptions::LINEAR),
         crystal: ctx.load_texture("christmas-crystal", build_crystal_image(), TextureOptions::LINEAR),
@@ -222,7 +271,7 @@ fn paint_rotated_tex(p: &egui::Painter, tex: &TextureHandle, center: Pos2, size:
 }
 
 // ---------------------------------------------------------------------------------------------
-// Sidebar Santa hat, header evergreen garland & lights, toolbar snowflake button, Dashboard badge
+// Sidebar Santa hat, toolbar snowflake button, header garland + icicles, card frost caps
 
 /// Paints the studio-shaded plush Santa hat perched jauntily over the top of the sidebar app tile.
 pub fn paint_santa_hat(ui: &Ui, tile: Rect) {
@@ -281,8 +330,23 @@ pub fn toolbar_snowflake_button(ui: &mut Ui, tip: &str, on: bool) -> Response {
     resp.on_hover_text(tip)
 }
 
+fn paint_icicle(p: &egui::Painter, x: f32, y_top: f32, half_w: f32, len: f32, alpha: u8) {
+    let body = Color32::from_rgba_unmultiplied(186, 224, 255, alpha);
+    let tip = pos2(x + half_w * 0.12, y_top + len);
+    let left = pos2(x - half_w, y_top);
+    let right = pos2(x + half_w, y_top);
+    let mut mesh = egui::epaint::Mesh::default();
+    mesh.vertices.push(egui::epaint::Vertex { pos: left, uv: egui::epaint::WHITE_UV, color: body });
+    mesh.vertices.push(egui::epaint::Vertex { pos: right, uv: egui::epaint::WHITE_UV, color: Color32::from_rgba_unmultiplied(146, 194, 240, (alpha as f32 * 0.78) as u8) });
+    mesh.vertices.push(egui::epaint::Vertex { pos: tip, uv: egui::epaint::WHITE_UV, color: Color32::from_rgba_unmultiplied(238, 250, 255, (alpha as f32 * 0.55) as u8) });
+    mesh.indices.extend_from_slice(&[0, 1, 2]);
+    p.add(Shape::mesh(mesh));
+    p.line_segment([pos2(x - half_w * 0.55, y_top + 0.5), tip], Stroke::new(0.85, Color32::from_white_alpha((alpha as f32 * 0.85) as u8)));
+}
+
 /// Paints an evergreen pine garland with glowing warm incandescent fairy lights along the top
-/// inner rim of the header bar (zero layout height added).
+/// inner rim of the header bar, plus delicate crystalline icicle clusters hanging cleanly into
+/// the empty margin beneath the bar (zero layout height added).
 pub fn paint_header_lights(ui: &Ui, bar: Rect, animate: bool, fixed_t: Option<f32>) {
     let left = bar.left() + 16.0;
     let right = bar.right() - 16.0;
@@ -314,7 +378,6 @@ pub fn paint_header_lights(ui: &Ui, bar: Rect, animate: bool, fixed_t: Option<f3
     let wire_col = Stroke::new(1.0, Color32::from_rgba_unmultiplied(46, 62, 50, 200));
     let socket_col = Color32::from_rgb(54, 66, 56);
 
-    // 1. Subtle layered pine-needle garland woven along the scalloped cord.
     for i in 0..count {
         let x0 = left + i as f32 * step;
         let mut pts = Vec::with_capacity(7);
@@ -332,7 +395,6 @@ pub fn paint_header_lights(ui: &Ui, bar: Rect, animate: bool, fixed_t: Option<f3
         p.add(Shape::line(pts, wire_col));
     }
 
-    // 2. Warm incandescent teardrop bulbs with true GPU Gaussian bloom halos.
     for i in 0..count {
         let xm = left + (i as f32 + 0.5) * step;
         let bulb_y = y_base + sag + 2.6;
@@ -344,49 +406,655 @@ pub fn paint_header_lights(ui: &Ui, bar: Rect, animate: bool, fixed_t: Option<f3
             0.90
         };
 
-        // Soft Gaussian warm halo casting coloured light down onto the header bar.
         let halo_r = 16.0 + 3.0 * pulse;
         let halo_rect = Rect::from_center_size(bulb_pos, Vec2::splat(halo_r * 2.0));
         p.image(a.glow.id(), halo_rect, uv, col.gamma_multiply(0.46 * pulse));
 
-        // Socket + glass teardrop bulb + hot white filament glint.
         p.rect_filled(Rect::from_center_size(pos2(xm, bulb_y - 3.0), Vec2::new(2.6, 2.2)), 0.6, socket_col);
         p.circle_filled(pos2(xm, bulb_y - 0.6), 2.3, col.gamma_multiply(0.95 * pulse));
         p.circle_filled(pos2(xm, bulb_y + 0.9), 2.6, col.gamma_multiply(pulse));
         p.circle_filled(pos2(xm - 0.6, bulb_y - 0.3), 1.0, Color32::from_white_alpha((215.0 * pulse) as u8));
     }
+
+    // 3. Asymmetric natural clusters of translucent crystalline icicles beneath the header bar's bottom lip.
+    let mut ip = ui.painter().clone();
+    ip.set_clip_rect(ui.clip_rect().expand(14.0));
+    let y_bot = bar.bottom() - 0.5;
+    type IcicleSpec = (f32, f32, f32);
+    let clusters: [(f32, &[IcicleSpec]); 4] = [
+        (0.06, &[(-7.0, 1.3, 4.2), (-2.0, 1.8, 7.8), (3.5, 1.4, 5.4), (8.5, 1.1, 3.6)]),
+        (0.31, &[(-4.5, 1.3, 4.5), (0.5, 1.7, 6.8), (5.5, 1.2, 3.8)]),
+        (0.67, &[(-5.0, 1.2, 4.0), (0.0, 1.6, 6.5), (5.0, 1.4, 4.8)]),
+        (0.93, &[(-8.0, 1.2, 3.8), (-2.5, 1.8, 7.5), (3.0, 1.5, 5.2), (8.0, 1.1, 3.4)]),
+    ];
+    for (u, icicles) in clusters {
+        let cx = left + span * u;
+        for &(dx, hw, len) in icicles {
+            paint_icicle(&ip, cx + dx, y_bot, hw, len, 130);
+        }
+    }
 }
 
-/// Festive greeting pill shown inside Dashboard's Commander card during the Christmas season.
-pub fn commander_greeting(ui: &mut Ui, cmdr_label: &str) {
-    let a = assets(ui.ctx());
-    let fill = Color32::from_rgba_unmultiplied(32, 92, 54, 58);
-    let border = Color32::from_rgba_unmultiplied(255, 214, 72, 108);
-    egui::Frame::new()
-        .fill(fill)
-        .stroke(Stroke::new(1.0, border))
-        .corner_radius(CornerRadius::same(9))
-        .inner_margin(Margin::symmetric(10, 6))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 7.0;
-                if let Some(tex) = &a.holly {
-                    let sz = tex.size_vec2();
-                    let h = 18.0;
-                    let w = if sz.y > 0.0 { h * (sz.x / sz.y) } else { 22.0 };
-                    let (r, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
-                    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                    ui.painter().image(tex.id(), r, uv, Color32::WHITE);
-                } else {
-                    ui.label(role::SECONDARY.semibold().with_color(pal::GOLD).text(icon::SPARKLE));
-                }
-                ui.label(role::SECONDARY.semibold().with_color(pal::TEXT).text(format!("Merry Christmas, CMDR {cmdr_label}!")));
-            });
-        });
+/// Paints a subtle, organic frosted snow cap and 1–2 tiny translucent shoulder icicles along the
+/// top edge of a card (`widgets::framed`). Keeps 12+ pt of clean margin above card titles and
+/// adds zero layout shift.
+pub fn paint_card_frost(ui: &Ui, rect: Rect) {
+    if rect.width() < 180.0 || rect.height() < 68.0 {
+        return;
+    }
+    let inset = 14.0;
+    let left = rect.left() + inset;
+    let right = rect.right() - inset;
+    let span = right - left;
+    if span < 60.0 {
+        return;
+    }
+
+    // Deterministic per-card shape from dimensions only so scrolling never causes jitter.
+    let seed = ((rect.width().round() as u64) << 16) ^ (rect.height().round() as u64) ^ 0x517C_C1B7;
+    let phase1 = hash01(seed) * std::f32::consts::TAU;
+    let phase2 = hash01(seed.wrapping_add(3)) * std::f32::consts::TAU;
+    let samples = ((span / 10.0).round() as usize).clamp(16, 64);
+
+    let p = ui.painter();
+    let y_top = rect.top() + 0.5;
+    let mut mesh = egui::epaint::Mesh::default();
+    let mut crest = Vec::with_capacity(samples + 1);
+    let top_col = Color32::from_rgba_unmultiplied(244, 250, 255, 225);
+    let bot_col = Color32::from_rgba_unmultiplied(170, 202, 236, 155);
+
+    for s in 0..=samples {
+        let u = s as f32 / samples as f32;
+        let x = left + u * span;
+        let taper = (u * std::f32::consts::PI).sin().powf(0.55);
+        let wave = 0.65 * (u * 9.5 + phase1).sin() + 0.40 * (u * 21.0 + phase2).cos();
+        let h = ((2.7 + wave) * taper).clamp(0.0, 4.0);
+        let p_top = pos2(x, y_top);
+        let p_bot = pos2(x, y_top + h);
+        crest.push(pos2(x, y_top + 0.4));
+        let idx = (s * 2) as u32;
+        mesh.vertices.push(egui::epaint::Vertex { pos: p_top, uv: egui::epaint::WHITE_UV, color: top_col });
+        mesh.vertices.push(egui::epaint::Vertex { pos: p_bot, uv: egui::epaint::WHITE_UV, color: bot_col });
+        if s > 0 {
+            let prev = idx - 2;
+            mesh.indices.extend_from_slice(&[prev, prev + 1, idx, prev + 1, idx + 1, idx]);
+        }
+    }
+    p.add(Shape::mesh(mesh));
+    p.add(Shape::line(crest, Stroke::new(1.0, Color32::from_white_alpha(235))));
+
+    // 2 tiny delicate corner icicles near the card shoulders (well clear of titles and badges).
+    paint_icicle(p, left + 10.0, y_top + 2.0, 1.15, 4.2 + hash01(seed + 11) * 1.4, 105);
+    paint_icicle(p, right - 12.0, y_top + 2.0, 1.1, 3.6 + hash01(seed + 19) * 1.4, 98);
 }
 
 // ---------------------------------------------------------------------------------------------
-// 4-layer lush snowfall + mouse breeze + landing puffs + 2-layer accumulating bottom snowbank
+// Dashboard "Sandra's Workshop · Frost Dock" panoramic holiday hero card
+
+/// Actions triggered by buttons on the Dashboard holiday hero card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeroAction {
+    /// Open Navigation and plot an exact route to Njambalba (Frost Dock).
+    PlotFrostDock,
+}
+
+/// Panoramic Dashboard holiday hero card themed around Sandra's Workshop at Frost Dock (Njambalba).
+pub fn dashboard_hero_banner(ui: &mut Ui, gs: &nexus_model::GameState) -> Option<HeroAction> {
+    let ctx = ui.ctx().clone();
+    let a = assets(&ctx);
+    let flags = frame_flags(&ctx);
+    let t = flags.fixed_t.unwrap_or_else(|| if flags.animate { ui.input(|i| i.time) as f32 } else { 0.0 });
+    let cmdr_label = crate::cmdr_switch::label(gs);
+    let in_njambalba = gs.location.system.eq_ignore_ascii_case("Njambalba");
+    let has_festive_gifts = gs.inventory.cargo.items.iter().any(|c| {
+        c.count > 0
+            && (c.symbol.to_ascii_lowercase().contains("festive")
+                || c.name.to_ascii_lowercase().contains("festive"))
+    });
+
+    let mut action = None;
+    let avail_w = ui.available_width();
+    // Transparent frame so the background slot (`bg_idx`) paints the card fill, Frost Dock
+    // backdrop artwork, twinkling lights and warm gold border cleanly behind text and buttons.
+    let frame = egui::Frame::new()
+        .fill(Color32::TRANSPARENT)
+        .corner_radius(corner::CARD)
+        .inner_margin(Margin::same(space::CARD_PAD as i8));
+
+    let bg_idx = ui.painter().add(Shape::Noop);
+    let shown = frame.show(ui, |ui| {
+        ui.set_width((avail_w - 2.0 * space::CARD_PAD).max(0.0));
+        let text_max = if avail_w >= 700.0 {
+            (avail_w * 0.54).clamp(320.0, 560.0)
+        } else {
+            ui.available_width()
+        };
+        ui.allocate_ui(Vec2::new(text_max, 0.0), |ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 7.0;
+                if let Some(tex) = &a.holly {
+                    let sz = tex.size_vec2();
+                    let h = 16.0;
+                    let w = if sz.y > 0.0 { h * (sz.x / sz.y) } else { 20.0 };
+                    let (r, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
+                    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                    ui.painter().image(tex.id(), r, uv, Color32::WHITE);
+                }
+                ui.label(role::CARD_TITLE.with_color(pal::GOLD).text("HOLIDAY EVENT · SANDRA'S WORKSHOP (UNTIL 4 JAN)"));
+                if in_njambalba {
+                    widgets::badge(ui, "In Njambalba", pal::GOOD);
+                } else if has_festive_gifts {
+                    widgets::badge(ui, "Festive Gifts aboard", pal::GOOD);
+                }
+            });
+            ui.add(egui::Label::new(role::HEADING.text(format!("Merry Christmas, CMDR {cmdr_label}!"))).wrap());
+            ui.add(
+                egui::Label::new(role::SECONDARY.paragraph(
+                    "GalNet's annual gift run is live in Njambalba: load Festive Gifts at Frost Dock (32,400 Ls, small & medium pads), scan Sandra's Postbox outside, and deliver before 4 January.",
+                ))
+                .wrap(),
+            );
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if widgets::button(ui, &format!("{} Plot Frost Dock", icon::NAVIGATION_ARROW))
+                    .on_hover_text("Open Navigation and plot an exact ship route to Njambalba (Frost Dock has small and medium landing pads)")
+                    .clicked()
+                {
+                    action = Some(HeroAction::PlotFrostDock);
+                }
+                if widgets::button(ui, &format!("{} Festive Flak", icon::SPARKLE))
+                    .on_hover_text("Fire a celebratory salvo of Sandra's Workshop Festive Flak fireworks")
+                    .clicked()
+                {
+                    launch_festive_flak(&ctx);
+                }
+            });
+        });
+        ui.min_rect()
+    });
+
+    let card_rect = shown.response.rect;
+    crate::layout_dump::frame(ui, "card", card_rect, shown.inner);
+
+    // Draw the Frost Dock starport artwork right onto the card background layer (behind text & buttons).
+    let mut p_shapes = Vec::new();
+    p_shapes.push(Shape::rect_filled(card_rect, corner::CARD, pal::CARD));
+    if let Some(tex) = &a.frost_dock_hero {
+        let inner = card_rect.shrink(1.0);
+        if let Some((backdrop_mesh, img_rect)) = build_hero_backdrop_shape(inner, tex, 11.0) {
+            p_shapes.push(backdrop_mesh);
+            // Subtle twinkling Gaussian light glints anchored to the Cobra canopy, tree star and fireworks.
+            let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            let glints: [(f32, f32, Color32, f32); 5] = [
+                (0.49, 0.27, Color32::from_rgb(100, 232, 255), 0.7), // holographic tree star
+                (0.67, 0.44, Color32::from_rgb(255, 206, 78), 1.9),  // Cobra cockpit lights
+                (0.71, 0.39, Color32::from_rgb(255, 86, 76), 3.1),   // Cobra canopy crimson
+                (0.66, 0.14, Color32::from_rgb(66, 230, 120), 4.2),  // firework emerald shimmer
+                (0.87, 0.14, Color32::from_rgb(255, 214, 88), 5.3),  // firework gold shimmer
+            ];
+            if card_rect.width() >= 660.0 {
+                for (gx, gy, col, ph) in glints {
+                    let pulse = (0.50 + 0.50 * (t * 2.4 + ph).sin()).clamp(0.0, 1.0);
+                    let center = pos2(img_rect.left() + img_rect.width() * gx, img_rect.top() + img_rect.height() * gy);
+                    if inner.contains(center) {
+                        let r = 7.0 + 4.5 * pulse;
+                        let mut m = egui::epaint::Mesh::with_texture(a.glow.id());
+                        let rect = Rect::from_center_size(center, Vec2::splat(r * 2.0));
+                        let tint = col.gamma_multiply((0.36 * pulse).clamp(0.0, 1.0));
+                        m.add_rect_with_uv(rect, uv, tint);
+                        p_shapes.push(Shape::mesh(m));
+                    }
+                }
+            }
+        }
+    }
+    p_shapes.push(Shape::rect_stroke(
+        card_rect,
+        corner::CARD,
+        Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 214, 72, 78)),
+        StrokeKind::Inside,
+    ));
+    ui.painter().set(bg_idx, Shape::Vec(p_shapes));
+
+    // Subtle frosted snow cap along the hero card's top rim as well.
+    paint_card_frost(ui, card_rect);
+    action
+}
+
+fn build_hero_backdrop_shape(card_rect: Rect, tex: &TextureHandle, corner_r: f32) -> Option<(Shape, Rect)> {
+    let cw = card_rect.width();
+    let ch = card_rect.height();
+    if cw < 80.0 || ch < 40.0 {
+        return None;
+    }
+    let img_sz = tex.size_vec2();
+    let img_aspect = if img_sz.y > 0.0 { img_sz.x / img_sz.y } else { 960.0 / 280.0 };
+    // Fit the full vertical scene cleanly inside the card height (keeping fireworks, Cobra Mk III,
+    // holographic tree and gift canisters uncropped) and anchor it to the card's right side.
+    let draw_h = ch * 1.04;
+    let draw_w = (draw_h * img_aspect).min(cw * 0.92).max(cw * 0.56);
+    let final_h = (draw_w / img_aspect).max(ch);
+    let img_rect = Rect::from_min_size(
+        pos2(card_rect.right() - draw_w, card_rect.center().y - final_h * 0.5),
+        Vec2::new(draw_w, final_h),
+    );
+
+    let r = corner_r.min(ch * 0.5).min(cw * 0.25);
+    let x_start = img_rect.left().max(card_rect.left() + r);
+    let x_full = (x_start + draw_w * 0.36).min(card_rect.right() - r);
+    let alpha_at = |x: f32| -> u8 {
+        let t = ((x - x_start) / (x_full - x_start).max(1.0)).clamp(0.0, 1.0);
+        let smooth = t * t * (3.0 - 2.0 * t);
+        (smooth * 250.0).round() as u8
+    };
+    let uv_at = |pos: Pos2| -> Pos2 {
+        pos2(
+            ((pos.x - img_rect.left()) / img_rect.width().max(1.0)).clamp(0.0, 1.0),
+            ((pos.y - img_rect.top()) / img_rect.height().max(1.0)).clamp(0.0, 1.0),
+        )
+    };
+
+    let mut xs: Vec<f32> = Vec::with_capacity(22);
+    let flat_end = (card_rect.right() - r).max(x_start);
+    for i in 0..=10 {
+        let u = i as f32 / 10.0;
+        xs.push(x_start + (flat_end - x_start) * u);
+    }
+    for i in 1..=8 {
+        let a = (i as f32 / 8.0) * std::f32::consts::FRAC_PI_2;
+        xs.push(card_rect.right() - r + r * a.sin());
+    }
+
+    let mut mesh = egui::epaint::Mesh::with_texture(tex.id());
+    for (idx_col, &x) in xs.iter().enumerate() {
+        let dx = (x - (card_rect.right() - r)).max(0.0).min(r);
+        let dy_cut = if dx > 0.0 { r - (r * r - dx * dx).max(0.0).sqrt() } else { 0.0 };
+        let top = pos2(x, card_rect.top() + dy_cut);
+        let bot = pos2(x, card_rect.bottom() - dy_cut);
+        let col = Color32::from_white_alpha(alpha_at(x));
+        let v = (idx_col * 2) as u32;
+        mesh.vertices.push(egui::epaint::Vertex { pos: top, uv: uv_at(top), color: col });
+        mesh.vertices.push(egui::epaint::Vertex { pos: bot, uv: uv_at(bot), color: col });
+        if idx_col > 0 {
+            let prev = v - 2;
+            mesh.indices.extend_from_slice(&[prev, prev + 1, v, prev + 1, v + 1, v]);
+        }
+    }
+    Some((Shape::mesh(mesh), img_rect))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Physics-driven interactive 3D cockpit bobblehead (sidebar commander shelf)
+
+#[derive(Default)]
+struct BobbleSim {
+    kind: usize,
+    angle: f32,
+    vel: f32,
+    last_t: Option<f64>,
+    last_hover_x: Option<f32>,
+}
+
+impl BobbleSim {
+    fn kick(&mut self, impulse: f32) {
+        self.vel = (self.vel + impulse).clamp(-6.5, 6.5);
+    }
+
+    /// Advances the 2nd-order damped spring oscillator; returns `true` while still moving.
+    fn step(&mut self, dt: f32) -> bool {
+        let dt = dt.clamp(0.0, 0.05);
+        if dt <= 0.0 {
+            return self.is_moving();
+        }
+        // Underdamped cockpit bobblehead spring (~2.1 Hz natural bounce, settles cleanly in ~1.5 s).
+        let acc = -175.0 * self.angle - 5.0 * self.vel;
+        self.vel += acc * dt;
+        self.angle = (self.angle + self.vel * dt).clamp(-0.44, 0.44);
+        if self.angle.abs() < 0.002 && self.vel.abs() < 0.008 {
+            self.angle = 0.0;
+            self.vel = 0.0;
+            false
+        } else {
+            true
+        }
+    }
+
+    fn is_moving(&self) -> bool {
+        self.angle.abs() >= 0.002 || self.vel.abs() >= 0.008
+    }
+}
+
+fn bobble_sim(ctx: &egui::Context) -> Arc<Mutex<BobbleSim>> {
+    let id = egui::Id::new("christmas-bobble-sim");
+    if let Some(arc) = ctx.data(|d| d.get_temp::<Arc<Mutex<BobbleSim>>>(id)) {
+        return arc;
+    }
+    let arc = Arc::new(Mutex::new(BobbleSim::default()));
+    ctx.data_mut(|d| d.insert_temp(id, arc.clone()));
+    arc
+}
+
+/// Gives the sidebar cockpit bobblehead a G-force wobble impulse (e.g. on FSD jump or docking).
+pub fn kick_bobblehead(ctx: &egui::Context, impulse: f32) {
+    let sim_arc = bobble_sim(ctx);
+    sim_arc.lock().kick(impulse);
+    ctx.request_repaint();
+}
+
+/// Renders the interactive spring-mounted cockpit bobblehead perched at `shelf_right` on the
+/// sidebar's Commander shelf. Click to cycle through 4 Elite Dangerous holiday bobbleheads;
+/// brush with the mouse or jump in-game to make it wobble with real spring physics.
+pub fn sidebar_bobblehead(ui: &mut Ui, shelf_right: Pos2, animate: bool) {
+    let hit = Rect::from_min_size(pos2(shelf_right.x - 42.0, shelf_right.y - 46.0), Vec2::new(42.0, 46.0));
+    let resp = ui
+        .interact(hit, ui.id().with("sidebar-xmas-bobble"), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+
+    let ctx = ui.ctx();
+    let sim_arc = bobble_sim(ctx);
+    let now = ui.input(|i| i.time);
+    let hover_pos = ui.input(|i| i.pointer.hover_pos());
+
+    let (kind, angle, moving) = {
+        let mut sim = sim_arc.lock();
+        if animate {
+            if resp.hovered() {
+                if let Some(hp) = hover_pos {
+                    if let Some(prev_x) = sim.last_hover_x {
+                        let dx = hp.x - prev_x;
+                        if dx.abs() > 0.5 {
+                            sim.kick((dx * 0.14).clamp(-3.2, 3.2));
+                        }
+                    }
+                    sim.last_hover_x = Some(hp.x);
+                }
+            } else {
+                sim.last_hover_x = None;
+            }
+            if resp.clicked() {
+                sim.kind = (sim.kind + 1) % BOBBLE_NAMES.len();
+                sim.kick(4.4);
+            }
+            let dt = sim.last_t.map_or(0.0, |p| (now - p).clamp(0.0, 0.05) as f32);
+            sim.last_t = Some(now);
+            let moving = sim.step(dt);
+            (sim.kind, sim.angle, moving)
+        } else {
+            sim.last_t = None;
+            (sim.kind, -0.07, false)
+        }
+    };
+
+    if animate && moving {
+        ctx.request_repaint_after(Duration::from_millis(16));
+    }
+
+    let name = BOBBLE_NAMES[kind % BOBBLE_NAMES.len()];
+    resp.on_hover_text(format!("Cockpit bobblehead: {name}\nClick to switch"));
+
+    let mut p = ui.painter().clone();
+    p.set_clip_rect(ui.clip_rect().expand(10.0));
+    let base_cx = hit.center().x;
+    let base_y = hit.bottom() - 2.0;
+
+    // 1. Brushed dark-steel Elite cockpit mounting puck.
+    let puck = Rect::from_center_size(pos2(base_cx, base_y - 2.0), Vec2::new(18.0, 4.5));
+    p.rect_filled(puck, CornerRadius::same(2), Color32::from_rgb(48, 52, 60));
+    p.rect_stroke(puck, CornerRadius::same(2), Stroke::new(0.8, Color32::from_rgb(104, 112, 124)), StrokeKind::Inside);
+
+    // 2. Flexing 3-turn metallic coiled spring connecting puck to figure pivot.
+    let spring_h = 6.5;
+    let sway_x = angle.sin() * 4.5;
+    let pivot = pos2(base_cx + sway_x, puck.top() - spring_h);
+    let spring_stroke = Stroke::new(1.15, Color32::from_rgb(168, 178, 192));
+    let s0 = pos2(base_cx, puck.top());
+    let s1 = pos2(base_cx + sway_x * 0.25 - 3.2, puck.top() - spring_h * 0.25);
+    let s2 = pos2(base_cx + sway_x * 0.55 + 3.2, puck.top() - spring_h * 0.55);
+    let s3 = pos2(base_cx + sway_x * 0.85 - 2.6, puck.top() - spring_h * 0.82);
+    p.add(Shape::line(vec![s0, s1, s2, s3, pivot], spring_stroke));
+
+    // 3. Rotated 3D studio bobblehead figurine pivoting naturally on top of the spring.
+    let a = assets(ctx);
+    if let Some(tex) = &a.bobbles[kind % a.bobbles.len()] {
+        let fig = 36.0;
+        let offset = Vec2::new(angle.sin() * (fig * 0.42), -angle.cos() * (fig * 0.42));
+        let center = pivot + offset;
+        paint_rotated_tex(&p, tex, center, Vec2::splat(fig), angle, Color32::WHITE);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Festive Flak Launcher fireworks (GPU Gaussian bloom star-bursts)
+
+struct FlakShell {
+    delay: f32,
+    x: f32,
+    y: f32,
+    target_y: f32,
+    vy: f32,
+    colour: Color32,
+}
+
+struct FlakSpark {
+    x: f32,
+    y: f32,
+    vx: f32,
+    vy: f32,
+    age: f32,
+    life: f32,
+    colour: Color32,
+    radius: f32,
+    crackle_phase: f32,
+}
+
+struct FlakFlash {
+    x: f32,
+    y: f32,
+    age: f32,
+    colour: Color32,
+}
+
+#[derive(Default)]
+struct FlakSim {
+    shells: Vec<FlakShell>,
+    sparks: Vec<FlakSpark>,
+    flashes: Vec<FlakFlash>,
+    rng: u64,
+}
+
+impl FlakSim {
+    fn queue_salvo(&mut self, rect: Rect, bank_x: &RangeInclusive<f32>) {
+        if self.shells.len() > 9 {
+            return;
+        }
+        let left = *bank_x.start();
+        let right = *bank_x.end();
+        let span = (right - left).max(160.0);
+        for i in 0..3 {
+            self.rng = self.rng.wrapping_add(17);
+            let u = 0.22 + (i as f32 * 0.28) + (hash01(self.rng) - 0.5) * 0.14;
+            let x = left + span * u.clamp(0.14, 0.86);
+            let target_y = rect.top() + rect.height() * (0.16 + hash01(self.rng + 5) * 0.18);
+            let colour = FLAK_COLOURS[(self.rng as usize + i) % FLAK_COLOURS.len()];
+            self.shells.push(FlakShell {
+                delay: i as f32 * 0.18,
+                x,
+                y: rect.bottom() - 12.0,
+                target_y,
+                vy: -((rect.bottom() - target_y) / 0.38).clamp(480.0, 1400.0),
+                colour,
+            });
+        }
+    }
+
+    fn detonate(&mut self, x: f32, y: f32, primary: Color32) {
+        self.flashes.push(FlakFlash { x, y, age: 0.0, colour: primary });
+        let accent = FLAK_COLOURS[(self.rng as usize + 2) % FLAK_COLOURS.len()];
+        const COUNT: usize = 44;
+        for i in 0..COUNT {
+            self.rng = self.rng.wrapping_add(31);
+            let a = (i as f32 / COUNT as f32) * std::f32::consts::TAU + (hash01(self.rng) - 0.5) * 0.12;
+            let ring = if i % 3 == 0 { 0.58 } else { 1.0 };
+            let speed = (105.0 + hash01(self.rng + 7) * 145.0) * ring;
+            let colour = if i % 4 == 0 { accent } else { primary };
+            self.sparks.push(FlakSpark {
+                x,
+                y,
+                vx: a.cos() * speed,
+                vy: a.sin() * speed,
+                age: 0.0,
+                life: 1.05 + hash01(self.rng + 13) * 0.65,
+                colour,
+                radius: 2.0 + hash01(self.rng + 19) * 1.4,
+                crackle_phase: hash01(self.rng + 23) * std::f32::consts::TAU,
+            });
+        }
+    }
+
+    fn step(&mut self, dt: f32) {
+        let mut detonations = Vec::new();
+        for s in &mut self.shells {
+            if s.delay > 0.0 {
+                s.delay -= dt;
+                continue;
+            }
+            s.y += s.vy * dt;
+            if s.y <= s.target_y {
+                detonations.push((s.x, s.target_y, s.colour));
+            }
+        }
+        self.shells.retain(|s| s.delay > 0.0 || s.y > s.target_y);
+        for (x, y, col) in detonations {
+            self.detonate(x, y, col);
+        }
+
+        let drag = (-2.4 * dt).exp();
+        for sp in &mut self.sparks {
+            sp.age += dt;
+            sp.vx *= drag;
+            sp.vy = sp.vy * drag + 52.0 * dt;
+            sp.x += sp.vx * dt;
+            sp.y += sp.vy * dt;
+        }
+        self.sparks.retain(|sp| sp.age < sp.life);
+
+        for fl in &mut self.flashes {
+            fl.age += dt;
+        }
+        self.flashes.retain(|fl| fl.age < 0.28);
+    }
+
+    fn active(&self) -> bool {
+        !self.shells.is_empty() || !self.sparks.is_empty() || !self.flashes.is_empty()
+    }
+}
+
+fn flak_sim(ctx: &egui::Context) -> Arc<Mutex<FlakSim>> {
+    let id = egui::Id::new("christmas-flak-sim");
+    if let Some(arc) = ctx.data(|d| d.get_temp::<Arc<Mutex<FlakSim>>>(id)) {
+        return arc;
+    }
+    let arc = Arc::new(Mutex::new(FlakSim { rng: 0xF1A4_2026_1225, ..Default::default() }));
+    ctx.data_mut(|d| d.insert_temp(id, arc.clone()));
+    arc
+}
+
+/// Launches a celebratory 3-shell salvo of Sandra's Workshop Festive Flak fireworks.
+pub fn launch_festive_flak(ctx: &egui::Context) {
+    let rect = ctx.content_rect();
+    let left = (rect.left() + 260.0).min(rect.center().x - 80.0).max(rect.left() + 40.0);
+    let right = (rect.right() - 40.0).max(left + 120.0);
+    flak_sim(ctx).lock().queue_salvo(rect, &(left..=right));
+    ctx.request_repaint();
+}
+
+fn paint_flak(p: &egui::Painter, sim: &FlakSim, glow: &TextureHandle) {
+    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    for s in &sim.shells {
+        if s.delay > 0.0 {
+            continue;
+        }
+        let head = pos2(s.x, s.y);
+        let tail = pos2(s.x, s.y + 18.0);
+        p.line_segment([head, tail], Stroke::new(1.8, Color32::from_rgba_unmultiplied(255, 232, 160, 210)));
+        p.image(glow.id(), Rect::from_center_size(head, Vec2::splat(16.0)), uv, Color32::from_rgba_unmultiplied(255, 224, 128, 175));
+    }
+    for fl in &sim.flashes {
+        let k = (fl.age / 0.28).clamp(0.0, 1.0);
+        let r = 24.0 + 42.0 * k;
+        let a = ((1.0 - k) * (1.0 - k) * 0.55).clamp(0.0, 1.0);
+        p.image(glow.id(), Rect::from_center_size(pos2(fl.x, fl.y), Vec2::splat(r * 2.0)), uv, fl.colour.gamma_multiply(a));
+    }
+    for sp in &sim.sparks {
+        let k = (sp.age / sp.life).clamp(0.0, 1.0);
+        let fade = (1.0 - k).powf(1.4);
+        let crackle = if k > 0.55 {
+            0.55 + 0.45 * (sp.age * 26.0 + sp.crackle_phase).sin()
+        } else {
+            1.0
+        };
+        let intensity = (fade * crackle).clamp(0.0, 1.0);
+        let pos = pos2(sp.x, sp.y);
+        let tail = pos2(sp.x - sp.vx * 0.045, sp.y - sp.vy * 0.045);
+        p.line_segment([pos, tail], Stroke::new(1.5 * (1.0 - k * 0.5), sp.colour.gamma_multiply(0.75 * intensity)));
+        let halo_r = sp.radius * 4.0;
+        p.image(glow.id(), Rect::from_center_size(pos, Vec2::splat(halo_r * 2.0)), uv, sp.colour.gamma_multiply(0.55 * intensity));
+        p.circle_filled(pos, sp.radius * 0.55, Color32::from_white_alpha((240.0 * intensity) as u8));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// In-game Overlay ("Dynamic Island") delicate festive top rim
+
+/// Paints a restrained frost snow crest and steady micro cockpit fairy-light dots along the top
+/// rim of the in-game overlay island. Never obscures content and never requests extra repaints.
+pub fn paint_overlay_festive(p: &egui::Painter, rect: Rect, radius: f32, k: f32) {
+    let inset = (radius * 0.88).max(12.0 * k);
+    let left = rect.left() + inset;
+    let right = rect.right() - inset;
+    let span = right - left;
+    if span < 28.0 * k {
+        return;
+    }
+
+    let y_top = rect.top() + 0.4 * k;
+    let samples = ((span / (6.0 * k)).round() as usize).clamp(10, 40);
+    let mut mesh = egui::epaint::Mesh::default();
+    let top_col = Color32::from_rgba_unmultiplied(245, 251, 255, 225);
+    let bot_col = Color32::from_rgba_unmultiplied(166, 204, 240, 145);
+
+    for s in 0..=samples {
+        let u = s as f32 / samples as f32;
+        let x = left + u * span;
+        let taper = (u * std::f32::consts::PI).sin().powf(0.6);
+        let h = (2.2 + 0.7 * (u * 13.0).sin()) * k * taper;
+        let idx = (s * 2) as u32;
+        mesh.vertices.push(egui::epaint::Vertex { pos: pos2(x, y_top), uv: egui::epaint::WHITE_UV, color: top_col });
+        mesh.vertices.push(egui::epaint::Vertex { pos: pos2(x, y_top + h), uv: egui::epaint::WHITE_UV, color: bot_col });
+        if s > 0 {
+            let prev = idx - 2;
+            mesh.indices.extend_from_slice(&[prev, prev + 1, idx, prev + 1, idx + 1, idx]);
+        }
+    }
+    p.add(Shape::mesh(mesh));
+
+    // Steady micro cockpit string-light bulbs along the snow rim.
+    let bulbs = ((span / (28.0 * k)).round() as usize).clamp(3, 14);
+    let step = span / bulbs as f32;
+    for i in 0..bulbs {
+        let bx = left + (i as f32 + 0.5) * step;
+        let by = y_top + 2.3 * k;
+        let col = FLAK_COLOURS[i % FLAK_COLOURS.len()];
+        p.circle_filled(pos2(bx, by), 3.4 * k, col.gamma_multiply(0.24));
+        p.circle_filled(pos2(bx, by), 1.45 * k, col.gamma_multiply(0.95));
+        p.circle_filled(pos2(bx - 0.35 * k, by - 0.35 * k), 0.55 * k, Color32::from_white_alpha(210));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// 4-layer snowfall + mouse breeze + landing puffs + 2-layer accumulating bottom snowbank
 
 #[derive(Clone, Copy)]
 enum FlakeKind {
@@ -435,8 +1103,6 @@ struct SnowSim {
 impl SnowSim {
     fn new(win: Rect) -> Self {
         let mut bins = [0.0_f32; BINS];
-        // Start immediately with a lush, clearly visible 10.5..15.5 pt wavy snowbank so the bottom
-        // drift is unmistakable from the very first frame, then grow smoothly up to 24 pt as flakes land.
         for (i, b) in bins.iter_mut().enumerate() {
             let u = i as f32 / (BINS - 1) as f32;
             let wave = 2.0 * (u * 13.5 + 0.4).sin()
@@ -501,7 +1167,6 @@ impl SnowSim {
                 self.bins[i] = (self.bins[i] + amount * w * headroom).min(MAX_DRIFT);
             }
         }
-        // Smooth neighboring bins slightly so mounds stay lush and pillowy.
         let lo = (center - 4).max(1) as usize;
         let hi = (center + 4).min(BINS as isize - 2) as usize;
         if lo <= hi {
@@ -513,7 +1178,6 @@ impl SnowSim {
     }
 
     fn step(&mut self, dt: f32, win: Rect, bank_x: &RangeInclusive<f32>, mouse: Option<Pos2>) {
-        // Rescale flake positions proportionally if the user resized the window.
         if (win.width() - self.last_size.x).abs() > 2.0 || (win.height() - self.last_size.y).abs() > 2.0 {
             let sx = win.width() / self.last_size.x.max(1.0);
             let sy = win.height() / self.last_size.y.max(1.0);
@@ -524,7 +1188,6 @@ impl SnowSim {
             self.last_size = win.size();
         }
 
-        // Compute gentle breeze impulse from pointer movement.
         let mouse_vel = match (mouse, self.last_mouse) {
             (Some(cur), Some(prev)) if dt > 1e-4 => {
                 let dv = (cur - prev) / dt;
@@ -548,7 +1211,6 @@ impl SnowSim {
 
         for f in &mut self.flakes {
             let sway_vx = (elapsed * f.sway_freq + f.phase).cos() * f.sway_amp * f.sway_freq;
-            // Subtle cursor swirl when moving the mouse through the snow.
             if let Some(m) = mouse
                 && mouse_vel.length_sq() > 200.0
             {
@@ -614,10 +1276,10 @@ impl SnowSim {
     }
 }
 
-/// Paints lush 4-layer falling snow, landing sparkle puffs, and a 2-layer accumulating wavy
-/// snowbank along `bank_x` at the bottom of the window, plus a non-overlapping circular `×`
-/// button in the bottom-right window margin. Pauses automatically (zero repaints) while unfocused
-/// or minimized so Elite Dangerous keeps 100% of its frame rate. Returns `true` when `×` is clicked.
+/// Paints 4-layer falling snow, Festive Flak fireworks, landing sparkle puffs, and the 2-layer
+/// accumulating wavy snowbank along `bank_x` at the bottom of the window, plus the circular `×`
+/// dismiss button in the bottom-right window margin. Pauses automatically while unfocused or
+/// minimized so Elite Dangerous keeps its full frame rate. Returns `true` when `×` is clicked.
 pub fn paint_snow(ctx: &egui::Context, bank_x: RangeInclusive<f32>, force_shot: bool) -> bool {
     let rect = ctx.content_rect();
     if rect.width() < 100.0 || rect.height() < 100.0 {
@@ -644,12 +1306,15 @@ pub fn paint_snow(ctx: &egui::Context, bank_x: RangeInclusive<f32>, force_shot: 
         }
     };
 
+    let flak_arc = flak_sim(ctx);
+    let mut step_dt = 0.0_f32;
     {
         let mut sim = sim_arc.lock();
         if !force_shot {
             if focused {
                 if let Some(prev) = sim.last_t {
                     let dt = (raw_t - prev).clamp(0.0, 0.06) as f32;
+                    step_dt = dt;
                     if dt > 0.0 {
                         sim.step(dt, rect, &bank_x, mouse);
                     }
@@ -662,8 +1327,15 @@ pub fn paint_snow(ctx: &egui::Context, bank_x: RangeInclusive<f32>, force_shot: 
             }
         }
     }
+    {
+        let mut flak = flak_arc.lock();
+        if !force_shot && focused && step_dt > 0.0 && flak.active() {
+            flak.step(step_dt);
+        }
+    }
 
     let sim = sim_arc.lock();
+    let flak = flak_arc.lock();
     let elapsed = sim.elapsed;
     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
 
@@ -674,7 +1346,7 @@ pub fn paint_snow(ctx: &egui::Context, bank_x: RangeInclusive<f32>, force_shot: 
         .show(ctx, |ui| {
             let p = ui.painter_at(rect);
 
-            // 1. Falling snowflakes across 4 rich depth layers.
+            // 1. Falling snowflakes across 4 depth layers.
             for f in &sim.flakes {
                 if f.y < rect.top() - 10.0 || f.y > rect.bottom() + 4.0 {
                     continue;
@@ -705,10 +1377,15 @@ pub fn paint_snow(ctx: &egui::Context, bank_x: RangeInclusive<f32>, force_shot: 
                 }
             }
 
-            // 2. 2-layer 3D wavy accumulating snowbank along the bottom edge.
+            // 2. Festive Flak Launcher fireworks (active bursts only).
+            if flak.active() {
+                paint_flak(&p, &flak, &a.glow);
+            }
+
+            // 3. 2-layer 3D wavy accumulating snowbank along the bottom edge.
             paint_snowbank(&p, rect.bottom(), &bank_x, &sim, elapsed, &a.glow);
 
-            // 3. Soft bright landing puffs where snowflakes touch down on the snowbank.
+            // 4. Soft bright landing puffs where snowflakes touch down on the snowbank.
             for puff in &sim.puffs {
                 let k = (puff.age / puff.life).clamp(0.0, 1.0);
                 let r = puff.max_r * (0.45 + 0.55 * k);
@@ -718,9 +1395,9 @@ pub fn paint_snow(ctx: &egui::Context, bank_x: RangeInclusive<f32>, force_shot: 
             }
         });
 
+    drop(flak);
     drop(sim);
 
-    // Compact circular `×` button tucked neatly in the far bottom-right window margin so it never overlaps card text.
     let btn_size = 20.0;
     let btn_pos = pos2((rect.right() - btn_size - 6.0).max(rect.left() + 8.0), (rect.bottom() - btn_size - 6.0).max(rect.top() + 8.0));
     egui::Area::new(egui::Id::new("christmas-snow-close"))
@@ -749,8 +1426,7 @@ pub fn paint_snow(ctx: &egui::Context, bank_x: RangeInclusive<f32>, force_shot: 
         .inner
 }
 
-/// Paints a lush 2-layer 3D wavy snowbank along `bank_x` at `bottom_y`:
-/// a moonlit cool-blue rear ridge peeking behind a bright luminous snow-white foreground drift.
+/// Paints a 2-layer 3D wavy snowbank along `bank_x` at `bottom_y`.
 fn paint_snowbank(p: &egui::Painter, bottom_y: f32, bank_x: &RangeInclusive<f32>, sim: &SnowSim, elapsed: f32, glow: &TextureHandle) {
     let left = *bank_x.start();
     let right = *bank_x.end();
@@ -766,7 +1442,6 @@ fn paint_snowbank(p: &egui::Painter, bottom_y: f32, bank_x: &RangeInclusive<f32>
         if d < taper_px { ((d / taper_px) * std::f32::consts::FRAC_PI_2).sin() } else { 1.0 }
     };
 
-    // Layer 1 (Back ridge): cool moonlit ice-blue drift peeking behind for depth.
     let mut back_mesh = egui::epaint::Mesh::default();
     let back_top = Color32::from_rgba_unmultiplied(150, 178, 214, 145);
     let back_bot = Color32::from_rgba_unmultiplied(92, 114, 148, 155);
@@ -786,7 +1461,6 @@ fn paint_snowbank(p: &egui::Painter, bottom_y: f32, bank_x: &RangeInclusive<f32>
     }
     p.add(Shape::mesh(back_mesh));
 
-    // Layer 2 (Front ridge): bright snow-white main accumulating snowbank with 3-stop shading.
     let mut front_mesh = egui::epaint::Mesh::default();
     let mut crest_pts = Vec::with_capacity(SAMPLES + 1);
     let mut halo_pts = Vec::with_capacity(SAMPLES + 1);
@@ -822,7 +1496,6 @@ fn paint_snowbank(p: &egui::Painter, bottom_y: f32, bank_x: &RangeInclusive<f32>
     p.add(Shape::mesh(front_mesh));
     p.add(Shape::line(crest_pts, Stroke::new(1.75, Color32::from_white_alpha(252))));
 
-    // Subtle twinkling frost glints along the snow crest.
     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
     for g in 0..10 {
         let u = (g as f32 + 0.5) / 10.0;
@@ -864,7 +1537,7 @@ mod tests {
         assert_eq!(ymd_from_unix_secs(0), (1970, 1, 1));
         assert_eq!(ymd_from_unix_secs(1_766_620_800), (2025, 12, 25));
         assert_eq!(ymd_from_unix_secs(1_798_156_800), (2026, 12, 25));
-        assert_eq!(ymd_from_unix_secs(1_709_164_800), (2024, 2, 29)); // leap day
+        assert_eq!(ymd_from_unix_secs(1_709_164_800), (2024, 2, 29));
         assert_eq!(ymd_from_unix_secs(1_798_761_600), (2027, 1, 1));
     }
 
@@ -892,10 +1565,18 @@ mod tests {
 
     #[test]
     fn embedded_holiday_sprites_decode_cleanly() {
-        let hat = image::load_from_memory(SANTA_HAT_PNG).expect("santa-hat.png");
-        assert!(hat.width() > 32 && hat.height() > 32);
-        let holly = image::load_from_memory(HOLLY_PNG).expect("holly.png");
-        assert!(holly.width() > 32 && holly.height() > 32);
+        for (name, bytes) in [
+            ("santa-hat.png", SANTA_HAT_PNG),
+            ("holly.png", HOLLY_PNG),
+            ("frost-dock-hero.jpg", FROST_DOCK_HERO_JPG),
+            ("bobble-cmdr.png", BOBBLE_CMDR_PNG),
+            ("bobble-thargoid.png", BOBBLE_THARGOID_PNG),
+            ("bobble-snowman.png", BOBBLE_SNOWMAN_PNG),
+            ("bobble-mug.png", BOBBLE_MUG_PNG),
+        ] {
+            let img = image::load_from_memory(bytes).expect(name);
+            assert!(img.width() >= 64 && img.height() >= 64, "{name}: {}x{}", img.width(), img.height());
+        }
     }
 
     #[test]
@@ -911,5 +1592,39 @@ mod tests {
         let after_sum: f32 = sim.bins.iter().sum();
         assert!(after_sum > initial_sum, "snowbank should grow as flakes land");
         assert!(sim.bins.iter().all(|&h| (0.0..=MAX_DRIFT + 1e-4).contains(&h)));
+    }
+
+    #[test]
+    fn bobblehead_spring_oscillates_and_settles_to_rest() {
+        let mut sim = BobbleSim::default();
+        sim.kick(4.0);
+        let mut saw_positive = false;
+        let mut saw_negative = false;
+        for _ in 0..240 {
+            sim.step(0.016);
+            if sim.angle > 0.05 {
+                saw_positive = true;
+            }
+            if sim.angle < -0.02 {
+                saw_negative = true;
+            }
+        }
+        assert!(saw_positive && saw_negative, "bobblehead should oscillate back and forth");
+        assert!(!sim.is_moving() && sim.angle == 0.0, "bobblehead should settle completely to zero repaints");
+    }
+
+    #[test]
+    fn festive_flak_salvo_bursts_and_clears() {
+        let win = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 800.0));
+        let mut flak = FlakSim::default();
+        flak.queue_salvo(win, &(280.0..=1200.0));
+        assert!(flak.active());
+        let mut max_sparks = 0usize;
+        for _ in 0..220 {
+            flak.step(0.02);
+            max_sparks = max_sparks.max(flak.sparks.len());
+        }
+        assert!(max_sparks >= 44, "salvo should detonate into flak sparks");
+        assert!(!flak.active(), "flak particles should decay completely so repaints stop");
     }
 }
