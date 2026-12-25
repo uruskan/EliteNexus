@@ -49,6 +49,12 @@ the summary it opens with (the lines before its first group), with a link to the
   and a prominent **Clear route** button drops the active planned route in one click.
 - **macOS voice selection** (issue #53): Settings › Voice & alerts now lists and selects the system voices reported by
   `/usr/bin/say -v ?` on macOS.
+- **Seasonal Christmas effects** (20 December – 2 January): a plush Santa hat on the sidebar's Elite Nexus icon, a
+  **Merry Christmas, CMDR** holly badge on Dashboard, an evergreen pine garland with glowing header lights, and lush
+  falling snow that accumulates into a 2-layer wavy snowbank along the bottom edge (pausing automatically while Elite
+  Nexus is in the background so Elite Dangerous keeps its frame rate). Turn it off or back on from the `×` button in
+  the bottom-right corner, the toolbar snowflake button, the sidebar app icon, or **Settings › Display › Christmas
+  effects**.
 
 ### Changed
 

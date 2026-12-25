@@ -94,6 +94,8 @@ pub struct Settings {
     pub texts: crate::texts::TextPrefs,
     /// Hide to the system tray (Windows) or Dock (macOS) when closing the window instead of quitting (off by default).
     pub close_to_tray: bool,
+    /// Seasonal Christmas effects (20 December – 2 January; on by default, pauses automatically in the background).
+    pub christmas_effects: bool,
 }
 
 /// A named HUD colour matrix.
@@ -404,6 +406,7 @@ impl Default for Settings {
             updates: Default::default(),
             texts: Default::default(),
             close_to_tray: false,
+            christmas_effects: true,
         }
     }
 }

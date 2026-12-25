@@ -8,6 +8,7 @@ mod alert_history;
 mod app;
 mod assistant;
 mod charts;
+mod christmas;
 mod cmdr_switch;
 mod compass;
 mod core;

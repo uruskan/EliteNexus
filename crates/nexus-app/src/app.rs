@@ -743,6 +743,14 @@ impl NexusApp {
         }
     }
 
+    fn christmas_on(&self) -> bool {
+        crate::christmas::active(self.settings.christmas_effects, self.shot.is_some(), self.overrides.tab.as_deref())
+    }
+
+    fn christmas_controls(&self) -> bool {
+        crate::christmas::show_controls(self.settings.christmas_effects, self.shot.is_some(), self.overrides.tab.as_deref())
+    }
+
     /// The sidebar as docs/DESIGN.md draws it: the app at the top, the pages in their groups, the commander at the foot.
     /// `wide` shows labels; narrow windows get an icon rail.
     fn sidebar(&mut self, ui: &mut Ui, wide: bool) {
@@ -751,7 +759,11 @@ impl NexusApp {
         let inner = panel.shrink2(Vec2::new(12.0, 18.0));
         let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)));
         let ui = &mut ui;
-        let beside = sidebar_app(ui, wide);
+        let (beside, xmas_toggled) = sidebar_app(ui, wide, self.christmas_on(), self.christmas_controls());
+        if xmas_toggled {
+            self.settings.christmas_effects = !self.settings.christmas_effects;
+            self.settings_dirty = Some(Instant::now());
+        }
         // A newer version, beside the version under the app's name, so the pages keep their room (a line of its own when
         // it doesn't fit there; on the rail its icon alone); a click brings its banner back (update.rs).
         self.update.sidebar_line(ui, &self.settings.updates, if wide { Some(SIDEBAR_NAME_X) } else { None }, beside);
@@ -956,7 +968,7 @@ impl NexusApp {
         let line_room = if line.is_empty() { 0.0 } else { BAR_LINE_GAP + BAR_LINE_ROOM };
         let line_w = if line.is_empty() { 0.0 } else { BAR_LINE_GAP + width(line, role::SECONDARY).min(BAR_LINE_ROOM) };
         let tabs_w = tabs.as_ref().map_or(0.0, |t| widgets::bar_tabs_width(ui, &t.labels));
-        let buttons = if self.settings.overlay.enabled { 3.0 } else { 2.0 };
+        let buttons = (if self.settings.overlay.enabled { 3.0 } else { 2.0 }) + if self.christmas_controls() { 1.0 } else { 0.0 };
         let buttons_w = buttons * CAP_H + (buttons - 1.0) * space::S8;
         // The capsule at its widest for the current settings, not as it is now: the feed connecting and then showing its
         // rate, or the credits gaining a digit, must not move the page under the bar.
@@ -985,6 +997,10 @@ impl NexusApp {
         let row2_h = if lines > 0.0 { BAR_ROW_GAP + lines * widgets::BAR_TAB_H + (lines - 1.0) * widgets::BAR_TAB_ROW_GAP } else { 0.0 };
         let (bar, _) = ui.allocate_exact_size(Vec2::new(bar_w, 2.0 * m.pad_y + BAR_ROW_H + row2_h), Sense::hover());
         ui.painter().rect_filled(bar, corner::SIDEBAR, pal::SIDEBAR);
+        if self.christmas_on() {
+            let anim = self.shot.is_none() && ctx.input(|i| i.focused);
+            crate::christmas::paint_header_lights(ui, bar, anim, self.shot.as_ref().map(|_| 3.7));
+        }
         crate::layout_dump::mark(ui, "header", bar);
         ctx.data_mut(|d| d.insert_temp(egui::Id::new("header-bar-bottom"), bar.bottom()));
         let row1 = Rect::from_min_size(bar.min + Vec2::new(BAR_PAD_L, m.pad_y), Vec2::new(bar_w - BAR_PAD_L - BAR_PAD_R, BAR_ROW_H));
@@ -1069,6 +1085,10 @@ impl NexusApp {
         let w = (ui.available_width() - widgets::GUTTER).max(0.0);
         ui.add_space(NO_BAR_TOP);
         let (head, _) = ui.allocate_exact_size(Vec2::new(w, roomy_head_h()), Sense::hover());
+        if self.christmas_on() {
+            let anim = self.shot.is_none() && ctx.input(|i| i.focused);
+            crate::christmas::paint_header_lights(ui, head.expand2(Vec2::new(0.0, 4.0)), anim, self.shot.as_ref().map(|_| 3.7));
+        }
         let width = |text: &str, look: Role| ui.painter().layout_job(LayoutJob::single_section(text.to_owned(), look.format())).size().x;
         let title_w = width(title, role::PAGE_TITLE);
         let lines_w = title_w.max(width(shown, role::BODY));
@@ -1153,6 +1173,18 @@ impl NexusApp {
             };
             if toolbar_button(ui, glyph, tip, !ov.locked, false).clicked() {
                 ov.locked = !ov.locked;
+                self.settings_dirty = Some(Instant::now());
+            }
+        }
+        if self.christmas_controls() {
+            let on = self.christmas_on();
+            let tip = if on {
+                "Merry Christmas! Click to turn off Christmas effects."
+            } else {
+                "Christmas effects are off. Click to turn them back on."
+            };
+            if crate::christmas::toolbar_snowflake_button(ui, tip, on).clicked() {
+                self.settings.christmas_effects = !self.settings.christmas_effects;
                 self.settings_dirty = Some(Instant::now());
             }
         }
@@ -1378,8 +1410,9 @@ impl NexusApp {
         // A link on the Dashboard opens the page it names.
         let mut dashboard_goto = None;
         let route = if page == Page::GalaxyMap { pages::navigation::active_route(gs, self.nav.planned.as_ref()) } else { Vec::new() };
+        let xmas = self.christmas_on();
         let mut body = |ui: &mut Ui| match page {
-            Page::Dashboard => dashboard_goto = pages::dashboard::show(ui, gs, &self.settings.colonisation.hidden, high_value),
+            Page::Dashboard => dashboard_goto = pages::dashboard::show(ui, gs, &self.settings.colonisation.hidden, high_value, xmas),
             Page::Exploration => follow = pages::exploration::show(ui, gs, &mut self.explo, high_value, known_bodies, &self.spansh, self.rt.handle(), self.market.db.as_ref()),
             Page::Exobiology => match pages::exobio::show(ui, gs, &mut self.exo, &self.spansh, self.rt.handle(), self.market.db.as_ref()) {
                 Some(pages::exobio::ExoAction::PlotTo(s)) => map_action = Some(pages::galaxy_map::MapAction::PlotTo(s)),
@@ -2214,19 +2247,38 @@ const SMALL: Role = Role { weight: Weight::Regular, ..role::LABEL };
 /// How far the app's name sits from the sidebar's inner edge: the tile's 8 in, its 32 and 11 more.
 const SIDEBAR_NAME_X: f32 = 8.0 + 32.0 + 11.0;
 
-/// Returns the room right of the version on its line (full sidebar only), where a newer version is named.
-fn sidebar_app(ui: &mut Ui, wide: bool) -> Option<Rect> {
+/// Returns the room right of the version on its line (full sidebar only), where a newer version is named,
+/// and whether the commander clicked the app icon to toggle seasonal Christmas effects.
+fn sidebar_app(ui: &mut Ui, wide: bool, xmas_on: bool, xmas_controls: bool) -> (Option<Rect>, bool) {
     const TILE: f32 = 32.0;
     let (row, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 2.0 + TILE + 10.0), Sense::hover());
-    if !wide {
+    if !wide && !xmas_controls {
         // The rail has no room for the name and version: the tile says them.
         resp.on_hover_text(format!("Elite Nexus {}", env!("CARGO_PKG_VERSION")));
     }
     let left = if wide { row.left() + 8.0 } else { row.center().x - TILE / 2.0 };
     let tile = Rect::from_min_size(egui::pos2(left, row.top() + 2.0), Vec2::splat(TILE));
+    let toggled = if xmas_controls {
+        let tip = match (wide, xmas_on) {
+            (true, true) => "Merry Christmas! Click to turn off Christmas effects".to_string(),
+            (true, false) => "Click to turn on Christmas effects".to_string(),
+            (false, true) => format!("Elite Nexus {} · Merry Christmas! Click to turn off Christmas effects", env!("CARGO_PKG_VERSION")),
+            (false, false) => format!("Elite Nexus {} · Click to turn on Christmas effects", env!("CARGO_PKG_VERSION")),
+        };
+        ui.interact(tile, ui.id().with("app-tile-xmas"), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(tip)
+            .clicked()
+    } else {
+        false
+    };
     let p = ui.painter();
     paint_app_tile(p, tile, 1.0);
+    if xmas_on {
+        crate::christmas::paint_santa_hat(ui, tile);
+    }
     if wide {
+        let p = ui.painter();
         let name = p.layout_job(LayoutJob::single_section("Elite Nexus".into(), Role { tracking: -0.01, ..role::PANEL_TITLE }.format()));
         let version = p.layout_job(LayoutJob::single_section(env!("CARGO_PKG_VERSION").into(), SMALL.format()));
         let top = tile.center().y - (name.size().y + version.size().y) / 2.0;
@@ -2235,9 +2287,9 @@ fn sidebar_app(ui: &mut Ui, wide: bool) -> Option<Rect> {
         let room = Rect::from_min_max(egui::pos2(x + version.size().x + 10.0, below), egui::pos2(row.right() - 4.0, below + version.size().y));
         p.galley(egui::pos2(x, top), name, pal::TEXT);
         p.galley(egui::pos2(x, below), version, pal::DIM);
-        return Some(room);
+        return (Some(room), toggled);
     }
-    None
+    (None, toggled)
 }
 
 /// The commander's foot of the sidebar: a hairline 20 under the pages, then 14 lower their initials, name and status.
@@ -2833,6 +2885,14 @@ impl NexusApp {
         // "What's new" for an update, when the commander opened it.
         if self.update.windows(&ctx, &mut self.settings.updates) {
             self.settings_dirty = Some(Instant::now());
+        }
+        if self.christmas_on() {
+            let snow_left = nav.response.rect.right() + side as f32;
+            let snow_right = (ctx.content_rect().right() - side as f32 - widgets::GUTTER).max(snow_left + 80.0);
+            if crate::christmas::paint_snow(&ctx, snow_left..=snow_right, self.shot.is_some()) {
+                self.settings.christmas_effects = false;
+                self.settings_dirty = Some(Instant::now());
+            }
         }
         self.toasts(&ctx);
         // "Copied Orrere" and the like, at the bottom, clear of the alerts at the top right.

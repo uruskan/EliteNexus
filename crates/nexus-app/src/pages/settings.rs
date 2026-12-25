@@ -533,6 +533,13 @@ fn display(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
             };
             changed |= g.switch(&mut s.close_to_tray, "Minimize to system tray on close", desc);
         }
+        if crate::christmas::show_controls(s.christmas_effects, !cx.live, None) {
+            changed |= g.switch(
+                &mut s.christmas_effects,
+                "Christmas effects",
+                "Santa hat on the sidebar icon, header string lights, Dashboard Merry Christmas greeting and gentle snow through 2 January. Pauses automatically while Elite Nexus is in the background.",
+            );
+        }
     });
     cx.changed |= changed;
 }
