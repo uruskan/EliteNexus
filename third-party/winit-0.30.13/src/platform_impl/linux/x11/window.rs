@@ -61,6 +61,9 @@ pub struct SharedState {
     pub base_size: Option<Size>,
     pub visibility: Visibility,
     pub has_focus: bool,
+    pub pointer_inside: bool,
+    pub pointer_root_pos: Option<(f64, f64)>,
+    pub dragging: Option<(f64, f64)>,
     // Use `Option` to not apply hittest logic when it was never requested.
     pub cursor_hittest: Option<bool>,
 }
@@ -100,6 +103,9 @@ impl SharedState {
             resize_increments: None,
             base_size: None,
             has_focus: false,
+            pointer_inside: false,
+            pointer_root_pos: None,
+            dragging: None,
             cursor_hittest: None,
         })
     }
@@ -124,6 +130,7 @@ pub struct UnownedWindow {
     pub shared_state: Mutex<SharedState>,
     redraw_sender: WakeSender<WindowId>,
     activation_sender: WakeSender<super::ActivationToken>,
+    pub(crate) override_redirect: bool,
 }
 
 macro_rules! leap {
@@ -257,6 +264,8 @@ impl UnownedWindow {
             };
         let mut visual = visualtype.map_or(x11rb::COPY_FROM_PARENT, |v| v.visual_id);
 
+        let override_redirect = window_attrs.platform_specific.x11.override_redirect;
+
         let window_attributes = {
             use xproto::EventMask;
 
@@ -274,7 +283,7 @@ impl UnownedWindow {
 
             aux = aux.event_mask(event_mask).border_pixel(0);
 
-            if window_attrs.platform_specific.x11.override_redirect {
+            if override_redirect {
                 aux = aux.override_redirect(true as u32);
             }
 
@@ -351,6 +360,7 @@ impl UnownedWindow {
             shared_state: SharedState::new(guessed_monitor, &window_attrs),
             redraw_sender: event_loop.redraw_sender.clone(),
             activation_sender: event_loop.activation_sender.clone(),
+            override_redirect,
         };
 
         // Title must be set before mapping. Some tiling window managers (i.e. i3) use the window
@@ -1235,8 +1245,14 @@ impl UnownedWindow {
 
     #[inline]
     pub fn set_outer_position(&self, position: Position) {
+        if self.override_redirect && self.shared_state_lock().dragging.is_some() {
+            return;
+        }
         let (x, y) = position.to_physical::<i32>(self.scale_factor()).into();
         self.set_position_physical(x, y);
+        if self.override_redirect {
+            let _ = self.xconn.flush_requests();
+        }
     }
 
     pub(crate) fn inner_size_physical(&self) -> (u32, u32) {
@@ -1659,6 +1675,22 @@ impl UnownedWindow {
 
     /// Moves the window while it is being dragged.
     pub fn drag_window(&self) -> Result<(), ExternalError> {
+        if self.override_redirect {
+            let root_pos = self.shared_state_lock().pointer_root_pos;
+            let (rx, ry) = match root_pos {
+                Some(pos) => pos,
+                None => {
+                    let pointer = self
+                        .xconn
+                        .query_pointer(self.xwindow, util::VIRTUAL_CORE_POINTER)
+                        .map_err(|err| ExternalError::Os(os_error!(OsError::XError(err.into()))))?;
+                    (xinput_fp1616_to_float(pointer.root_x), xinput_fp1616_to_float(pointer.root_y))
+                },
+            };
+            let (wx, wy) = self.inner_position_physical();
+            self.shared_state_lock().dragging = Some((wx as f64 - rx, wy as f64 - ry));
+            return Ok(());
+        }
         self.drag_initiate(util::MOVERESIZE_MOVE)
     }
 
@@ -1910,7 +1942,8 @@ impl UnownedWindow {
 
     #[inline]
     pub fn has_focus(&self) -> bool {
-        self.shared_state_lock().has_focus
+        let state = self.shared_state_lock();
+        state.has_focus || (self.override_redirect && (state.pointer_inside || state.dragging.is_some()))
     }
 
     pub fn title(&self) -> String {
