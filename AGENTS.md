@@ -43,7 +43,8 @@ file is for anyone changing the code. Read it before your first change; several 
 * **Limits must be real.** Spansh planners use `tours::limits` (Spansh's own form bounds: jump range 10-100 ly,
   radius up to 1,000 ly, up to 2,000 stops); local database searches can reach the whole galaxy. Don't invent caps;
   where a cap protects performance, say so in a tooltip.
-* Pushes, tags and releases are the maintainer's (see Releases); changes arrive as pull requests.
+* **Wait for explicit approval before pushing, tagging or releasing.** Never push, tag or release unprompted; once the
+  maintainer explicitly approves, execute the push/tag/release steps directly (see Releases).
 
 ## Build, test, check
 
