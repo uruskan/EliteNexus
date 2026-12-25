@@ -93,7 +93,7 @@ pub struct Capacitor {
 /// A capacitor of `capacity` refilling at `recharge` while `drain` comes off it.
 pub(super) fn capacitor(capacity: f64, recharge: f64, drain: f64) -> Capacitor {
     let net = drain - recharge;
-    Capacitor { capacity, recharge, drain, time_to_empty: (net > 1e-9).then(|| capacity / net) }
+    Capacitor { capacity, recharge, drain, time_to_empty: (net > 1e-9).then_some(capacity / net) }
 }
 
 /// A weapon's figures, as fitted (engineering included).
@@ -194,7 +194,7 @@ pub fn weapon(l: &Live) -> Option<Weapon> {
         clip,
         ammo,
         reload,
-        time_to_empty: (shots > 0.0).then(|| shots / (rate * sustained)),
+        time_to_empty: (shots > 0.0).then_some(shots / (rate * sustained)),
     })
 }
 

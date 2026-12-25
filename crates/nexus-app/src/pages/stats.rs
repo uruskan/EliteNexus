@@ -1827,7 +1827,7 @@ pub(crate) fn credit_steps(samples: &[(Timestamp, i64)], start: i64, now: i64, c
 fn credit_reach(lo: f64, hi: f64) -> Option<(f64, f64)> {
     let band = (lo.abs().max(hi.abs()) * 0.2).max(20.0);
     let mid = (lo + hi) / 2.0;
-    (hi - lo < band).then(|| (mid - band / 2.0, mid + band / 2.0))
+    (hi - lo < band).then_some((mid - band / 2.0, mid + band / 2.0))
 }
 
 /// The balance chart's y axis for a line from `lo` to `hi`: ticks at steps its labels (`compact_credits`) tell apart,

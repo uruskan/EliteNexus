@@ -144,7 +144,7 @@ pub fn closest_pass_m(dist_m: f64, off: f64, radius_m: f64) -> f64 {
 /// Seconds to arrive at `ground_mps` with the course `off` degrees from the bearing; None while not closing in.
 pub fn arrive_in_s(dist_m: f64, ground_mps: f64, off: f64) -> Option<f64> {
     let closing = ground_mps * off.to_radians().cos();
-    (closing > 0.5).then(|| dist_m / closing)
+    (closing > 0.5).then_some(dist_m / closing)
 }
 
 // ---------------------------------------------------------------------------------------------

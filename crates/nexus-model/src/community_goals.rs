@@ -89,7 +89,7 @@ pub struct Reading {
 impl Reading {
     /// The goal's average hand-in: everything handed in over the commanders signed up.
     pub fn average(&self) -> Option<f64> {
-        (self.contributors > 0 && self.total > 0).then(|| self.total as f64 / self.contributors as f64)
+        (self.contributors > 0 && self.total > 0).then_some(self.total as f64 / self.contributors as f64)
     }
 
     /// How many times the goal's average the commander's contribution was.

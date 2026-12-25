@@ -87,7 +87,7 @@ fn commander(ui: &mut Ui, gs: &GameState, goto: &mut Option<Goto>) {
             let s = &gs.session;
             let delta = c.credits - s.start_credits;
             let amount = signed_credits(delta);
-            let change = (!s.start.is_zero() && delta != 0).then(|| widgets::Change { amount: &amount, good: delta > 0, period: "this session" });
+            let change = (!s.start.is_zero() && delta != 0).then_some(widgets::Change { amount: &amount, good: delta > 0, period: "this session" });
             widgets::hero_colored(ui, &widgets::short_credits(c.credits), pal::GOLD, &widgets::credits(c.credits), change);
             widgets::divider(ui);
             ranks(ui, c);
