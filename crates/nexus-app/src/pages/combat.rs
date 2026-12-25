@@ -306,6 +306,14 @@ fn kind_tip(k: ConflictKind) -> &'static str {
     }
 }
 
+fn kind_color(k: ConflictKind) -> Color32 {
+    match k {
+        ConflictKind::War => pal::BAD_TEXT,
+        ConflictKind::CivilWar => pal::ACCENT,
+        ConflictKind::Election => pal::CYAN,
+    }
+}
+
 /// A conflict's state: its dot's colour, the word, and what it means.
 fn status_dot(status: ConflictStatus) -> (Color32, &'static str, &'static str) {
     match status {
@@ -328,7 +336,7 @@ const WIDE: f32 = 900.0;
 /// The heading row's height.
 const HEAD_H: f32 = 28.0;
 /// Space above and below a row's tallest cell.
-const ROW_PAD: f32 = space::S12;
+const ROW_PAD: f32 = space::S8;
 
 /// A system's tags under its name: its government and its security (none in an anarchy), and in a narrow table how
 /// old its report is.
@@ -399,7 +407,7 @@ fn fights_table(ui: &mut Ui, id: &str, hits: &[&ConflictHit], here: bool) -> Opt
                 row.col(|ui| {
                     top(ui, egui::Align::Min, 0.0, |ui| {
                         ui.spacing_mut().item_spacing.y = space::S4;
-                        ui.label(role::BODY.text(hit.kind.label())).on_hover_text(kind_tip(hit.kind));
+                        ui.label(role::BODY.semibold().with_color(kind_color(hit.kind)).text(hit.kind.label())).on_hover_text(kind_tip(hit.kind));
                         let (dot, word, tip) = status_dot(hit.status);
                         widgets::status_dot(ui, dot, word).on_hover_text(tip);
                     });
@@ -520,7 +528,7 @@ fn sides(ui: &mut Ui, hit: &ConflictHit) {
             if i > 0 {
                 ui.add_space(SIDE_GAP);
             }
-            side(ui, s, lead);
+            side(ui, s, lead, kind_color(hit.kind));
         }
     });
 }
@@ -529,13 +537,13 @@ fn sides(ui: &mut Ui, hit: &ConflictHit) {
 const DOTS: f32 = 4.0 * 10.0 + 3.0 * 3.0;
 const INDENT: f32 = DOTS + 10.0;
 
-/// One side: its days won as four dots (the leader's filled in `TEXT`, the other's in `DIM`), its name, and what it
-/// stands to lose under it.
-fn side(ui: &mut Ui, s: &ConflictSide, lead: u32) {
+/// One side: its days won as four dots (the leader's filled in the conflict colour, the other's in `QUIET_MARK`), its
+/// name, and what it stands to lose under it.
+fn side(ui: &mut Ui, s: &ConflictSide, lead: u32, lead_color: Color32) {
     let won = s.won_days.unwrap_or(0);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
-        let fill = if won > 0 && won == lead { widgets::neutral() } else { pal::QUIET_MARK };
+        let fill = if won > 0 && won == lead { lead_color } else { pal::QUIET_MARK };
         let (rect, resp) = ui.allocate_exact_size(egui::vec2(DOTS, role::BODY.line), egui::Sense::hover());
         for d in 0..4u32 {
             let c = egui::pos2(rect.left() + 5.0 + d as f32 * 13.0, rect.center().y);
@@ -651,7 +659,7 @@ fn here(ui: &mut Ui, gs: &GameState) {
     if conflicts.is_empty() && signals.is_empty() {
         return;
     }
-    widgets::card(ui, "Where you are", |ui| {
+    widgets::card_tinted(ui, "Where you are", pal::ACCENT, |ui| {
         // Five or six facts: one line that wraps whole pieces, not one fact per row.
         let summary = |ui: &mut Ui| {
             ui.horizontal_wrapped(|ui| {
@@ -665,7 +673,7 @@ fn here(ui: &mut Ui, gs: &GameState) {
                     ui.add_space(space::S8);
                     ui.label(role::LABEL.text("Seen in your scans here"));
                     for s in &signals {
-                        widgets::badge(ui, s, pal::TEXT);
+                        widgets::badge(ui, s, pal::ACCENT);
                     }
                 }
             });

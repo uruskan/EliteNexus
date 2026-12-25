@@ -141,13 +141,13 @@ const ROWS: usize = 25;
 const UNSOLD_LIST_HEIGHT: f32 = 200.0;
 /// Planets on a bonus-hunt tour.
 const TOUR_PLANETS: usize = 15;
-/// A table's heading row and its rows with a name over a second line (docs/DESIGN.md › Table).
-const HEAD: f32 = 44.0;
-const ROW: f32 = 58.0;
+/// A table's heading row and its rows with a name over a second line.
+const HEAD: f32 = 30.0;
+const ROW: f32 = 44.0;
 /// A name in a list or a table: 14 pt Medium.
 const NAME: Role = Role { weight: Weight::Medium, ..role::BODY };
-/// An amount in a list or a table: 14 pt SemiBold with tabular figures.
-const VALUE: Role = role::BODY.semibold().tabular();
+/// An amount in a list or a table: 14 pt SemiBold with tabular figures, in gold.
+const VALUE: Role = role::BODY.semibold().tabular().with_color(pal::GOLD);
 /// What a sample's payout says when the first-logged bonus is expected.
 const BONUS_TIP: &str = "Includes the first-logged bonus (5× total)";
 
@@ -789,21 +789,19 @@ fn show_page(ui: &mut Ui, gs: &GameState, confirm_clear: &mut bool) -> Option<Ti
 fn sampling_card(ui: &mut Ui, gs: &GameState) {
     let status = gs.status.as_ref();
     let (pos, radius, heading) = (status.and_then(|s| s.lat_lon()), status.and_then(|s| s.planet_radius), status.and_then(|s| s.heading));
-    widgets::card(ui, "Sampling", |ui| {
+    widgets::card_tinted(ui, "Sampling", pal::GOOD, |ui| {
         match &gs.exobio.current {
             Some(cur) => sampling(ui, cur, pos, radius, heading),
-            None => empty(
-                ui,
-                icon::PLANT,
-                "No sample in progress",
-                "Use the genetic sampler on a plant: progress, the distance to the next valid sample and the colony range appear here live.",
-            ),
+            None => {
+                ui.label(role::BODY.with_color(pal::DIM).text("No sample in progress."));
+                ui.add(egui::Label::new(role::SECONDARY.paragraph("Use the genetic sampler on a plant: progress, colony range and the sample radar appear here live.")).wrap());
+            }
         }
         widgets::block_gap(ui);
         widgets::card_bottom(ui, |ui| {
             widgets::hairline(ui);
             let n = gs.exobio.analysed_total;
-            widgets::kv_list(ui, [("Species analysed", quiet(n.to_string(), n == 0)), ("Exobiologist rank", RichText::new(gs.cmdr.rank_name(RankKind::Exobiologist)))]);
+            widgets::kv_list(ui, [("Species analysed", quiet(n.to_string(), n == 0)), ("Exobiologist rank", RichText::new(gs.cmdr.rank_name(RankKind::Exobiologist)).color(pal::CYAN))]);
         });
     });
 }
@@ -836,26 +834,27 @@ fn clear_question(n: usize) -> String {
 /// time to clear the list up to, once the commander confirms.
 fn unsold(ui: &mut Ui, bio: &ExoBio, confirm: &mut bool) -> Option<Timestamp> {
     let mut clear = None;
-    widgets::card(ui, "Unsold Vista Genomics data", |ui| {
+    widgets::card_tinted(ui, "Unsold Vista Genomics data", pal::GOLD, |ui| {
         if bio.unsold.is_empty() {
             *confirm = false;
-            // No full stop, as the empty states beside it; "Nothing unsold" holds for a commander who analysed nothing yet.
-            let title = if bio.cleared.is_some() { "Nothing unsold since you cleared this list" } else { "Nothing unsold" };
-            empty(ui, icon::FLASK, title, "Each species you analyse waits here, with what it should pay, until you sell it at Vista Genomics.");
+            let title = if bio.cleared.is_some() { "Nothing unsold since you cleared this list." } else { "Nothing unsold." };
+            ui.label(role::BODY.with_color(pal::DIM).text(title));
+            ui.add(egui::Label::new(role::SECONDARY.paragraph("Each species you analyse waits here, with what it should pay, until you sell it at Vista Genomics.")).wrap());
             widgets::block_gap(ui);
             widgets::card_bottom(ui, |ui| {
                 widgets::hairline(ui);
-                widgets::kv_list(ui, [("Sold so far", quiet(short_credits(bio.sold_total), bio.sold_total == 0))]);
+                let sold = if bio.sold_total > 0 { RichText::new(short_credits(bio.sold_total)).color(pal::GOLD) } else { quiet(short_credits(bio.sold_total), true) };
+                widgets::kv_list(ui, [("Sold so far", sold)]);
             });
             return;
         }
         let total = bio.unsold_value();
-        widgets::hero(ui, &short_credits(total), &format!("{} estimated payout", widgets::credits(total)), None);
+        widgets::hero_colored(ui, &short_credits(total), pal::GOLD, &format!("{} estimated payout", widgets::credits(total)), None);
         widgets::block_gap(ui);
         let samples = bio.unsold.len().to_string();
         let sold = short_credits(bio.sold_total);
         let sold_exact = widgets::credits(bio.sold_total);
-        widgets::figure_row(ui, &[Figure::new(&samples, "Samples"), Figure::new(&sold, "Sold so far").zero(bio.sold_total == 0).tip(&sold_exact)]);
+        widgets::figure_row(ui, &[Figure::new(&samples, "Samples"), Figure::new(&sold, "Sold so far").color(pal::GOLD).zero(bio.sold_total == 0).tip(&sold_exact)]);
         let doubtful: Vec<Timestamp> = bio.doubtful_sales().collect();
         if !doubtful.is_empty() {
             widgets::block_gap(ui);
@@ -1171,7 +1170,7 @@ fn bio_table(ui: &mut Ui, sys: &SystemScan, bodies: &[&Body]) {
                         }
                     });
                     row.col(|ui| {
-                        widgets::td_num(ui, b.bio_signals.to_string());
+                        widgets::td_num(ui, role::BODY.semibold().tabular().with_color(pal::GOOD).text(b.bio_signals.to_string()));
                     });
                     row.col(|ui| {
                         ui.add_space(TAGS_LEAD);
@@ -1193,7 +1192,7 @@ fn genus_tags(b: &Body) -> Vec<(String, Color32, String)> {
             out.push(("Map with the DSS to reveal the genera".to_string(), pal::DIM, String::new()));
         }
         for p in likely.iter().take(4) {
-            out.push((format!("{} {:.0}%", p.species, p.likelihood * 100.0), pal::DIM, format!("{} Cr · colony {} m", nexus_data::names::group_digits(p.value), p.colony_range_m)));
+            out.push((format!("{} {:.0}%", p.species, p.likelihood * 100.0), pal::CYAN, format!("{} Cr · colony {} m", nexus_data::names::group_digits(p.value), p.colony_range_m)));
         }
     }
     let sampled = |o: &nexus_model::exploration::OrganicSpecies| {
@@ -1210,8 +1209,8 @@ fn genus_tags(b: &Body) -> Vec<(String, Color32, String)> {
                 let guess = b.predictions.iter().find(|p| p.genus.eq_ignore_ascii_case(key));
                 let range = known.map(|x| x.colony_range_m).or_else(|| nexus_data::exobio::colony_range_m(g)).map(|r| format!(" · {r} m")).unwrap_or_default();
                 match guess {
-                    Some(p) => out.push((format!("{}? {}{range}", p.species, short_credits(p.value)), pal::TEXT, String::new())),
-                    None => out.push((format!("{g}{range}"), pal::TEXT, String::new())),
+                    Some(p) => out.push((format!("{}? {}{range}", p.species, short_credits(p.value)), pal::CYAN, String::new())),
+                    None => out.push((format!("{g}{range}"), pal::CYAN, String::new())),
                 }
             }
         }

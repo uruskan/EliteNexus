@@ -850,7 +850,7 @@ impl NexusApp {
         if let Some(credits) = snap.credits {
             let cr = if widest { widest_count(credits, 99_999_999_999) } else { credits };
             let figure = if short > 0 { nexus_data::names::compact_credits(cr) } else { nexus_data::names::group_digits(cr) };
-            items.push(CapItem::new(&[(&figure, CAP_FIGURE), (" Cr", CAP_UNIT)]).tip("Credit balance"));
+            items.push(CapItem::new(&[(&figure, CAP_FIGURE.with_color(pal::GOLD)), (" Cr", CAP_UNIT.with_color(pal::GOLD.gamma_multiply(0.85)))]).tip("Credit balance"));
         }
         if let Some((state, per_min)) = snap.feed {
             let item = if widest { widest_feed_item() } else { feed_item(state, per_min, &self.eddn_trend, short) };

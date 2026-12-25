@@ -1211,7 +1211,7 @@ fn vs_average(ui: &mut Ui, price: i64, average: Option<i64>, buying: bool) {
             _ => "0%".to_string(),
         }
     };
-    let look = NUM.with_color(if good { pal::GOOD } else { pal::DIM });
+    let look = NUM.with_color(if good { pal::GOOD } else if pct.abs() >= 15.0 { pal::WARN } else { pal::DIM });
     widgets::right(ui, |ui| ui.label(look.text(txt))).on_hover_text(format!("Galactic average {}", cr(avg)));
 }
 
@@ -1222,17 +1222,17 @@ fn vs_average(ui: &mut Ui, price: i64, average: Option<i64>, buying: bool) {
 // ---------------------------------------------------------------------------------------------
 
 /// A table's heading row.
-const HEAD_H: f32 = 44.0;
+const HEAD_H: f32 = 30.0;
 /// A table's row: room for a name over its system.
-const ROW_H: f32 = 58.0;
+const ROW_H: f32 = 44.0;
 /// Between a table's columns.
 const COL_GAP: f32 = space::S12;
 /// Rows a table keeps room for however short the window: the tab scrolls instead.
 const MIN_ROWS: f32 = 4.0;
 /// A commodity's name in a table: Medium, as `widgets::NameCell` writes a station's.
 const NAME: Role = Role { weight: Weight::Medium, ..role::BODY };
-/// The figure a row is about (what a station pays): SemiBold, tabular.
-const FIGURE: Role = role::BODY.semibold().tabular();
+/// The figure a row is about (what a station pays): SemiBold, tabular, in gold.
+const FIGURE: Role = role::BODY.semibold().tabular().with_color(pal::GOLD);
 /// Other numbers in a row.
 const NUM: Role = role::BODY.tabular();
 /// Numbers that qualify the row's figure: the galactic average, the demand.
@@ -3579,7 +3579,7 @@ fn pin_now(p: &Pin, live: Option<&FxHashMap<u64, Option<StationMarket>>>) -> Opt
 }
 
 /// The pins card's rows: a name over its system fits, and three show before the list scrolls.
-const PIN_ROW_H: f32 = 52.0;
+const PIN_ROW_H: f32 = 40.0;
 const PIN_ROWS: f32 = 3.0;
 
 /// The pinned entries in a card on top of the tabs: each commodity with its latest price where it's pinned, the station
@@ -5325,13 +5325,14 @@ const ROOMY_CHROME_H: f32 = 152.0;
 /// The sentence under the Station tab's filters, as `widgets::results_note` keeps it closed or open.
 const STATION_NOTE_KEY: &str = "market.station";
 
-/// A goods table's heading and row heights: roomy, or dense (the compact state); a two-line name takes a taller row.
+/// A goods table's heading and row heights: standard (compact like 0.8.x so 20+ rows show without scrolling), or dense
+/// when multiple tiles share short space; a two-line name takes a taller row.
 fn tile_row_h(dense: bool, two_line: bool) -> (f32, f32) {
     match (dense, two_line) {
-        (false, false) => (36.0, 34.0),
-        (false, true) => (36.0, 44.0),
-        (true, false) => (28.0, 24.0),
-        (true, true) => (28.0, 38.0),
+        (false, false) => (28.0, 26.0),
+        (false, true) => (28.0, 38.0),
+        (true, false) => (26.0, 23.0),
+        (true, true) => (26.0, 36.0),
     }
 }
 
@@ -5606,7 +5607,7 @@ impl ListLine {
 /// and a tick when its market is open (a plus while hovered). `open_able`: it has a market to open; otherwise its name is
 /// `DIM` and it doesn't react.
 fn list_row(ui: &mut Ui, name: &str, kind: &str, access: Option<Option<&str>>, line: &ListLine, open: bool, open_able: bool) -> egui::Response {
-    const H: f32 = 52.0;
+    const H: f32 = 44.0;
     const TILE: f32 = 28.0;
     let sense = if open_able { egui::Sense::click() } else { egui::Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), H), sense);
@@ -5987,6 +5988,20 @@ struct TileCtx<'a> {
     flash: Option<(u64, f32)>,
     /// The compact state ([`station_compact`]): dense goods rows.
     dense: bool,
+    /// Own personal/squadron carrier docking access from the journal, used when the market DB doesn't carry it yet.
+    own_carrier_access: [Option<(u64, &'a str)>; 2],
+}
+
+impl<'a> TileCtx<'a> {
+    fn carrier_access(&self, market_id: u64, db_access: Option<&'a str>) -> Option<&'a str> {
+        db_access.or_else(|| {
+            self.own_carrier_access
+                .iter()
+                .flatten()
+                .find(|(id, a)| *id == market_id && !a.is_empty())
+                .map(|(_, a)| *a)
+        })
+    }
 }
 
 /// What [`TileCache`] was worked out for: the markets open, which side they show, the goods filter (lower case),
@@ -6159,10 +6174,13 @@ fn market_tiles(ui: &mut Ui, gs: &GameState, st: &mut MarketUi) -> Option<Nav> {
     // What sits above the markets ends where they do (they keep the page's gutter for their scroll bar), with the
     // header bar.
     let above_w = (room.width() - widgets::GUTTER).max(0.0);
+    // Keep the slim filter bar whenever at least one market is open, so the goods table gets the full vertical room
+    // (20+ commodities without scrolling at 1600×1000).
+    let slim_filters = compact || n > 0;
     ui.scope(|ui| {
         ui.set_max_width(above_w);
         let (p, filter) = (&mut st.prefs, &mut st.tile_filter);
-        if compact {
+        if slim_filters {
             tile_filters_slim(ui, p, filter, &mut close_all, what, &count);
         } else {
             widgets::filter_card(ui, |f| {
@@ -6201,7 +6219,7 @@ fn market_tiles(ui: &mut Ui, gs: &GameState, st: &mut MarketUi) -> Option<Nav> {
         _ => None,
     };
     // (Scopes only around what is there: an empty one would still add a gap.)
-    if !compact {
+    if !slim_filters {
         widgets::page_gap(ui);
         ui.scope(|ui| {
             ui.set_max_width(above_w);
@@ -6230,7 +6248,11 @@ fn market_tiles(ui: &mut Ui, gs: &GameState, st: &mut MarketUi) -> Option<Nav> {
         st.tile_cache = Some(TileCache::new(ui, live, key));
     }
     let cache = st.tile_cache.as_ref()?;
-    let cx = TileCtx { origin: gs.location.star_pos, prefs: &st.prefs, cache, docked: st.docked_market, flash, dense: compact };
+    let own_carrier_access = [
+        gs.carrier.id.map(|id| (id, gs.carrier.docking_access.as_str())),
+        gs.squadron_carrier.id.map(|id| (id, gs.squadron_carrier.docking_access.as_str())),
+    ];
+    let cx = TileCtx { origin: gs.location.star_pos, prefs: &st.prefs, cache, docked: st.docked_market, flash, dense: compact, own_carrier_access };
     let widths = cache.widths;
     let area = ui.available_rect_before_wrap();
     let gap = widgets::GAP;
@@ -6358,13 +6380,14 @@ fn tile_header(ui: &mut Ui, m: &StationMarket, cx: &TileCtx, action: &mut Option
         _ => None,
     };
     let docked = cx.docked == Some(s.market_id);
+    let access = cx.carrier_access(s.market_id, s.carrier_docking_access.as_deref());
     let place = Place {
         name: &s.name,
         system: &s.system,
         carrier: s.is_carrier,
         planetary: s.is_planetary,
         settlement: s.is_odyssey_settlement,
-        access: s.carrier_docking_access.as_deref(),
+        access,
         // The name's tooltip says every fact, as the line under it may leave some out.
         away,
         dist_ls: s.dist_ls,
@@ -6384,7 +6407,7 @@ fn tile_header(ui: &mut Ui, m: &StationMarket, cx: &TileCtx, action: &mut Option
                     let avail = ui.available_width();
                     // The name and its tags on one line: the name is cut short for them, and in a tile too narrow for
                     // both Docked gives way (the icon tile in the accent and the name's tooltip still say it).
-                    let tag_w = if s.is_carrier { widgets::badge_size(ui, access_tag(s.carrier_docking_access.as_deref()).0).x + space::S8 } else { 0.0 };
+                    let tag_w = if s.is_carrier { widgets::badge_size(ui, access_tag(access).0).x + space::S8 } else { 0.0 };
                     let docked_w = widgets::badge_size(ui, "Docked").x + space::S8;
                     let show_docked = docked && avail - tag_w - docked_w >= HEAD_NAME_MIN;
                     let room = (avail - tag_w - if show_docked { docked_w } else { 0.0 }).max(40.0);
@@ -6397,7 +6420,7 @@ fn tile_header(ui: &mut Ui, m: &StationMarket, cx: &TileCtx, action: &mut Option
                         }
                         ui.add(egui::Label::new(one_line(ui, &s.name, role::PANEL_TITLE, room)).selectable(false)).on_hover_text(about.trim_end());
                         if s.is_carrier {
-                            access_badge(ui, s.carrier_docking_access.as_deref());
+                            access_badge(ui, access);
                         }
                         if show_docked {
                             widgets::badge(ui, "Docked", pal::ACCENT).on_hover_text("You're docked here");
@@ -6468,11 +6491,11 @@ fn capsule(v: i64, tick: bool) -> (String, egui::Vec2) {
     }
 }
 
-/// A price in a market tile, right-aligned with tabular figures: on a `GOOD` capsule ([`capsule`]) when it's the best
-/// among the open markets (the cheapest to buy, or the best paid).
-fn tile_price(ui: &mut Ui, v: i64, best: bool, tick: bool) -> egui::Response {
+/// A price in a market tile, right-aligned with tabular figures: `base_color` (`pal::CYAN` for Buy, `pal::GOOD` for
+/// Sell), or on a `GOOD` capsule ([`capsule`]) when it's the best among the open markets.
+fn tile_price(ui: &mut Ui, v: i64, best: bool, tick: bool, base_color: Color32) -> egui::Response {
     if !best {
-        return widgets::right(ui, |ui| ui.label(NUM.text(group(v))));
+        return widgets::right(ui, |ui| ui.label(NUM.with_color(base_color).text(group(v))));
     }
     widgets::right(ui, |ui| {
         let (text, pad) = capsule(v, tick);
@@ -6661,9 +6684,8 @@ fn tile_table(ui: &mut Ui, m: &StationMarket, cx: &TileCtx, sort: &mut TableSort
     // none of them trades on isn't drawn.
     // The table's own scroll bar keeps its room beside the columns.
     let w = ui.available_width() - ui.spacing().scroll.allocated_width();
-    if cx.dense {
-        ui.spacing_mut().item_spacing.y = DENSE_GAP;
-    }
+    // Always use tight row spacing inside market tiles so 20+ commodities fit cleanly without scrolling.
+    ui.spacing_mut().item_spacing.y = DENSE_GAP;
     let (has_buy, has_sell, has_avg) = goods.sides;
     let widths = TileWidths { gap: ui.spacing().item_spacing.x, has_buy, has_sell, has_avg, ..cx.cache.widths };
     let c = tile_cols(w, widths, cx.dense);
@@ -6748,7 +6770,7 @@ fn tile_table(ui: &mut Ui, m: &StationMarket, cx: &TileCtx, sort: &mut TableSort
                         if sells {
                             let top = best.buys >= 2 && best.buy == i.buy;
                             let more = if top { "\nThe cheapest of the open markets" } else { "" };
-                            tile_price(ui, i.buy, top, c.tick).on_hover_text(format!("{} Cr · {} in stock{avg}{more}", group(i.buy), group(i.stock)));
+                            tile_price(ui, i.buy, top, c.tick, pal::CYAN).on_hover_text(format!("{} Cr · {} in stock{avg}{more}", group(i.buy), group(i.stock)));
                         }
                     });
                 }
@@ -6764,7 +6786,7 @@ fn tile_table(ui: &mut Ui, m: &StationMarket, cx: &TileCtx, sort: &mut TableSort
                         if buys {
                             let top = best.sells >= 2 && best.sell == i.sell;
                             let more = if top { "\nThe best price of the open markets" } else { "" };
-                            tile_price(ui, i.sell, top, c.tick).on_hover_text(format!("{} Cr · {} wanted{avg}{more}", group(i.sell), group(i.demand)));
+                            tile_price(ui, i.sell, top, c.tick, pal::GOOD).on_hover_text(format!("{} Cr · {} wanted{avg}{more}", group(i.sell), group(i.demand)));
                         }
                     });
                 }
@@ -8319,8 +8341,8 @@ mod tests {
         // A tile never gets lower than its head, its heading and five rows; dense rows let it be lower, two-line names
         // make it taller.
         let roomy = tile_floor(false, false, 8.0);
-        assert_eq!(roomy, TILE_CHROME_H + 36.0 + 8.0 + 5.0 * (34.0 + 8.0));
-        assert_eq!(tile_floor(true, false, 8.0), TILE_CHROME_H + 28.0 + DENSE_GAP + 5.0 * (24.0 + DENSE_GAP));
+        assert_eq!(roomy, TILE_CHROME_H + 28.0 + 8.0 + 5.0 * (26.0 + 8.0));
+        assert_eq!(tile_floor(true, false, 8.0), TILE_CHROME_H + 26.0 + DENSE_GAP + 5.0 * (23.0 + DENSE_GAP));
         assert!(tile_floor(true, false, 8.0) < roomy);
         assert!(tile_floor(false, true, 8.0) > roomy);
     }
@@ -8364,7 +8386,7 @@ mod tests {
     fn one_row_of_tiles_fits_the_room() {
         let floor = tile_floor(false, false, 8.0);
         let least = tile_with_rows(false, false, 8.0, TILE_LEAST_ROWS);
-        assert_eq!(least, TILE_CHROME_H + 36.0 + 8.0 + 2.0 * (34.0 + 8.0));
+        assert_eq!(least, TILE_CHROME_H + 28.0 + 8.0 + 2.0 * (26.0 + 8.0));
         assert!(least < floor);
         // One row: the room, whatever it is above the least.
         assert_eq!(tile_height(264.0, 1, 16.0, floor, least), 264.0);
@@ -8379,11 +8401,11 @@ mod tests {
 
     #[test]
     fn station_goes_compact_only_when_room_is_short() {
-        // Four markets: in a large window (1920 × 1080) the roomy layout keeps five rows a tile; in 1480 × 920 and
-        // 1600 × 1000 it wouldn't, and the tab turns compact. The heights are the tab's content under its tabs.
+        // Four markets: in a large window (1920 × 1080) the standard layout keeps five rows a tile; in shorter
+        // windows it wouldn't, and the tab turns dense. The heights are the tab's content under its tabs.
         assert!(!station_compact(4, 1290.0, 850.0, 16.0, 8.0));
         assert!(station_compact(4, 1166.0 - 316.0, 690.0, 16.0, 8.0));
-        assert!(station_compact(4, 1286.0 - 316.0, 770.0, 16.0, 8.0));
+        assert!(station_compact(4, 1286.0 - 316.0, 740.0, 16.0, 8.0));
         // One or two markets side by side have the whole height: never short.
         assert!(!station_compact(1, 850.0, 690.0, 16.0, 8.0));
         assert!(!station_compact(2, 850.0, 690.0, 16.0, 8.0));

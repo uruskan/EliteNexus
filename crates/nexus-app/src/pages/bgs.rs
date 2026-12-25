@@ -192,7 +192,7 @@ fn system_card(ui: &mut Ui, sys: &SystemSummary) {
 
 /// A table's heading row and its rows.
 const HEAD_H: f32 = 28.0;
-const ROW_H: f32 = 36.0;
+const ROW_H: f32 = 30.0;
 /// A column per kind of activity, and the least room for the faction's name beside them.
 const KIND_W: f32 = 118.0;
 const FACTION_MIN: f32 = 200.0;
@@ -242,7 +242,7 @@ fn factions(ui: &mut Ui, sys: &SystemSummary) {
     }
     // Narrow: the faction, and what you did for it as tags ("Bounties 614.4 k Cr").
     let tags: Vec<Vec<(String, Color32)>> =
-        sys.factions.iter().map(|f| kinds.iter().filter_map(|k| cell(f, *k).map(|(text, ink)| (format!("{} {text}", k.label()), if ink == pal::TEXT { pal::TEXT } else { pal::BAD }))).collect()).collect();
+        sys.factions.iter().map(|f| kinds.iter().filter_map(|k| cell(f, *k).map(|(text, ink)| (format!("{} {text}", k.label()), if ink == pal::GOOD { pal::GOOD } else { pal::BAD }))).collect()).collect();
     let ctx = ui.ctx().clone();
     let name_w = (ui.available_width() * 0.36).clamp(140.0, 240.0);
     widgets::table(ui, &format!("bgs-narrow-{}", sys.system), |t| {
@@ -269,8 +269,8 @@ fn factions(ui: &mut Ui, sys: &SystemSummary) {
     });
 }
 
-/// What a faction's entry for `k` says, in `TEXT`, or `BAD_TEXT` when it hurt the faction; None when it had none of
-/// that kind.
+/// What a faction's entry for `k` says, in `GOOD` when it helped the faction, or `BAD_TEXT` when it hurt it; None when
+/// it had none of that kind.
 fn cell(f: &FactionSummary, k: BgsKind) -> Option<(String, Color32)> {
     let (_, amount, n) = f.kinds.iter().find(|(kind, _, _)| *kind == k)?;
     let text = match k {
@@ -279,7 +279,7 @@ fn cell(f: &FactionSummary, k: BgsKind) -> Option<(String, Color32)> {
         _ => short_credits(*amount),
     };
     let hurt = !k.positive() || (k == BgsKind::MissionInfluence && *amount < 0);
-    Some((text, if hurt { pal::BAD_TEXT } else { pal::TEXT }))
+    Some((text, if hurt { pal::BAD_TEXT } else { pal::GOOD }))
 }
 
 /// What the period counts, under its buttons. "All time" has no start of its own (the Unix epoch it counts from read
@@ -298,7 +298,7 @@ fn merits_here(ui: &mut Ui, merits: i64) {
     if merits == 0 {
         return;
     }
-    widgets::badge(ui, &format!("{} {} merits", icon::CROWN, group_digits(merits)), pal::TEXT)
+    widgets::badge(ui, &format!("{} {} merits", icon::CROWN, group_digits(merits)), pal::PURPLE)
         .on_hover_text("Powerplay merits the game awarded while you were in this system. The journal doesn't say which system an award counts for, so Elite Nexus places it where you were.");
 }
 
@@ -306,24 +306,24 @@ fn merits_here(ui: &mut Ui, merits: i64) {
 /// beside Merits by day when there are merits on more than one award.
 fn powerplay(ui: &mut Ui, gs: &GameState, since: Timestamp) {
     let Some(pp) = &gs.cmdr.powerplay else {
-        widgets::card(ui, "Powerplay", |ui| {
+        widgets::card_tinted(ui, "Powerplay", pal::PURPLE, |ui| {
             ui.label(role::SECONDARY.text("Not pledged to a power."));
         });
         return;
     };
     let period = gs.bgs.merits_since(since);
     let card = |ui: &mut Ui| {
-        widgets::card(ui, "Powerplay", |ui| {
-            ui.label(role::HEADING.text(&pp.power));
+        widgets::card_tinted(ui, "Powerplay", pal::PURPLE, |ui| {
+            ui.label(role::HEADING.with_color(pal::PURPLE).text(&pp.power));
             let (rank, total, pledged) = (pp.rank.to_string(), group_digits(pp.merits), widgets::duration(pp.time_pledged_secs));
-            let (rank, total, pledged) = (Figure::new(&rank, "Rank"), Figure::new(&total, "Merits in all"), Figure::new(&pledged, "Pledged"));
+            let (rank, total, pledged) = (Figure::new(&rank, "Rank"), Figure::new(&total, "Merits in all").color(pal::GOLD), Figure::new(&pledged, "Pledged"));
             if period == 0 {
                 // None yet: no big zero, a grey one among the figures.
                 widgets::block_gap(ui);
                 widgets::figure_row(ui, &[Figure::new("0", "Merits in this period").zero(true), rank, total, pledged]);
             } else {
                 widgets::block_gap(ui);
-                widgets::hero(ui, &format!("{} merits", group_digits(period)), "Earned in this period", None);
+                widgets::hero_colored(ui, &format!("{} merits", group_digits(period)), pal::ACCENT, "Earned in this period", None);
                 widgets::divider(ui);
                 widgets::figure_row(ui, &[rank, total, pledged]);
             }
@@ -376,7 +376,7 @@ fn merits_by_day(ui: &mut Ui, gs: &GameState) {
         };
         let count = |v: f64| group_digits(v.round() as i64);
         let y = charts::Y { log: false, unit: 1.0, reach: None, label: &count };
-        charts::columns(ui, "bgs-merits", &charts::Columns { name: "Merits by day", values: &values, label: &label, mark: &mark, tip: &tip, y, height, color: 0, pinned: None });
+        charts::columns(ui, "bgs-merits", &charts::Columns { name: "Merits by day", values: &values, label: &label, mark: &mark, tip: &tip, y, height, color: 4, pinned: None });
     });
 }
 

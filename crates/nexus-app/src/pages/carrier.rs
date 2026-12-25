@@ -30,7 +30,10 @@ pub const PERSONAL_TANK_T: f32 = 1000.0;
 /// A paragraph in a card: 13 pt `DIM` on lines of 19.
 const PARA: Role = Role { line: 19.0, ..role::SECONDARY };
 /// A table's heading row and its one-line rows.
-const ROW_H: f32 = 44.0;
+const ROW_H: f32 = 31.0;
+/// Tallest inner scroll viewport for the Market orders and Cargo tables (about 14 rows), so a busy carrier's orders
+/// never bury the panels below them (Forum #142).
+const ORDERS_HOLD_H: f32 = 14.0 * ROW_H;
 /// How many of the carrier's jumps the history lists, newest first.
 const HISTORY: usize = 30;
 /// The history's rows in view before it scrolls inside its card: eight feed rows and two day headings.
@@ -315,11 +318,11 @@ fn carrier_view(ui: &mut Ui, gs: &GameState, kind: CarrierKind, c: &Carrier, fix
     widgets::page_gap(ui);
     widgets::cards(ui, 2, 460.0, |col| {
         col.add(|ui| orders_panel(ui, kind, c));
-        col.add(|ui| services_panel(ui, c));
+        col.add(|ui| cargo_panel(ui, kind, c, fix, correction_time(gs.last_event, now)));
     });
     widgets::page_gap(ui);
     widgets::cards(ui, 2, 460.0, |col| {
-        col.add(|ui| cargo_panel(ui, kind, c, fix, correction_time(gs.last_event, now)));
+        col.add(|ui| services_panel(ui, c));
         col.add(|ui| history_panel(ui, kind, c, now));
     });
     action
@@ -400,13 +403,17 @@ fn carrier_card(ui: &mut Ui, gs: &GameState, kind: CarrierKind, c: &Carrier, act
                 let range = format!("{:.0} ly", c.jump_range_curr);
                 let tank = format!("Of the {} t its tank holds", group_digits(PERSONAL_TANK_T as i64));
                 let range_tip = format!("With the cargo and tritium it holds now, as carrier management showed it; {:.0} ly at most", c.jump_range_max);
-                let mut tritium_figure = Figure::new(&tritium, "Tritium in the tank").zero(c.fuel <= 0);
+                let mut tritium_figure = Figure::new(&tritium, "Tritium in the tank").color(pal::CYAN).zero(c.fuel <= 0);
                 if !squadron {
                     tritium_figure = tritium_figure.tip(&tank);
                 }
                 widgets::figure_row(
                     ui,
-                    &[tritium_figure, Figure::new(&cargo, "Cargo").zero(c.space.cargo <= 0), Figure::new(&range, "Jump range now").zero(c.jump_range_curr <= 0.0).tip(&range_tip)],
+                    &[
+                        tritium_figure,
+                        Figure::new(&cargo, "Cargo").color(pal::GOLD).zero(c.space.cargo <= 0),
+                        Figure::new(&range, "Jump range now").color(pal::GOOD).zero(c.jump_range_curr <= 0.0).tip(&range_tip),
+                    ],
                 );
             }
             // Getting back to it, or to where carriers are administered.
@@ -549,12 +556,13 @@ fn finance_card(ui: &mut Ui, kind: CarrierKind, c: &Carrier) {
         let (balance_tip, available_tip, reserved_tip) = (widgets::credits(f.carrier_balance), widgets::credits(f.available_balance), widgets::credits(f.reserve_balance));
         let covered = covered_for(kind, c);
         let mut figures = vec![
-            Figure::new(&balance, "Balance").zero(f.carrier_balance == 0).tip(&balance_tip),
-            Figure::new(&available, "Available").zero(f.available_balance == 0).tip(&available_tip),
+            Figure::new(&balance, "Balance").color(pal::GOLD).zero(f.carrier_balance == 0).tip(&balance_tip),
+            Figure::new(&available, "Available").color(pal::GOOD).zero(f.available_balance == 0).tip(&available_tip),
             Figure::new(&reserved, "Reserved").zero(f.reserve_balance == 0).tip(&reserved_tip),
         ];
         if let Some((value, tip)) = &covered {
-            figures.push(Figure::new(value, "Covered for").tip(tip));
+            let col = if f.carrier_balance < 0 { pal::BAD_TEXT } else { pal::CYAN };
+            figures.push(Figure::new(value, "Covered for").color(col).tip(tip));
         }
         widgets::figure_row(ui, &figures);
         if let Some(p) = f.reserve_percent {
@@ -637,57 +645,59 @@ fn orders_panel(ui: &mut Ui, kind: CarrierKind, c: &Carrier) {
         if n == 0 {
             ui.label(role::SECONDARY.text(if squadron { "No orders you set." } else { "No orders recorded." }));
         } else {
-            widgets::table(ui, "carrier-orders", |t| {
-                t.vscroll(false)
-                    .column(widgets::flex_column(130.0))
-                    .column(Column::exact(88.0))
-                    .column(Column::exact(84.0))
-                    .column(Column::exact(104.0))
-                    .column(Column::exact(80.0))
-                    .header(ROW_H, |mut h| {
-                        h.col(|ui| widgets::th(ui, "Commodity"));
-                        h.col(|ui| widgets::th(ui, "Order"));
-                        h.col(|ui| widgets::right(ui, |ui| widgets::th(ui, "Amount")));
-                        h.col(|ui| widgets::right(ui, |ui| widgets::th(ui, "Price")));
-                        h.col(|ui| widgets::right(ui, |ui| widgets::th(ui, "Set")));
-                    })
-                    .body(|mut body| {
-                        for o in c.trade_orders.values() {
-                            body.row(ROW_H, |mut row| {
-                                row.col(|ui| {
-                                    // The black market under the name, so the name keeps the column's width.
-                                    if o.black_market {
-                                        ui.vertical(|ui| {
-                                            ui.spacing_mut().item_spacing.y = 2.0;
+            widgets::capped_list(ui, "carrier-orders-list", ORDERS_HOLD_H, |ui| {
+                widgets::table(ui, "carrier-orders", |t| {
+                    t.vscroll(false)
+                        .column(widgets::flex_column(130.0))
+                        .column(Column::exact(88.0))
+                        .column(Column::exact(84.0))
+                        .column(Column::exact(104.0))
+                        .column(Column::exact(80.0))
+                        .header(ROW_H, |mut h| {
+                            h.col(|ui| widgets::th(ui, "Commodity"));
+                            h.col(|ui| widgets::th(ui, "Order"));
+                            h.col(|ui| widgets::right(ui, |ui| widgets::th(ui, "Amount")));
+                            h.col(|ui| widgets::right(ui, |ui| widgets::th(ui, "Price")));
+                            h.col(|ui| widgets::right(ui, |ui| widgets::th(ui, "Set")));
+                        })
+                        .body(|mut body| {
+                            for o in c.trade_orders.values() {
+                                body.row(ROW_H, |mut row| {
+                                    row.col(|ui| {
+                                        // The black market under the name, so the name keeps the column's width.
+                                        if o.black_market {
+                                            ui.vertical(|ui| {
+                                                ui.spacing_mut().item_spacing.y = 2.0;
+                                                ui.add(Label::new(role::BODY.text(&o.commodity)).truncate());
+                                                ui.label(role::LABEL.text("Black market"));
+                                            });
+                                        } else {
                                             ui.add(Label::new(role::BODY.text(&o.commodity)).truncate());
-                                            ui.label(role::LABEL.text("Black market"));
-                                        });
-                                    } else {
-                                        ui.add(Label::new(role::BODY.text(&o.commodity)).truncate());
-                                    }
+                                        }
+                                    });
+                                    let (order, order_col, amount) = match (o.purchase, o.sale) {
+                                        (Some(p), _) => ("Buying", pal::GOOD, Some(p)),
+                                        (None, Some(s)) => ("Selling", pal::CYAN, Some(s)),
+                                        (None, None) => ("", pal::TEXT, None),
+                                    };
+                                    row.col(|ui| {
+                                        if !order.is_empty() {
+                                            widgets::badge(ui, order, order_col);
+                                        }
+                                    });
+                                    row.col(|ui| {
+                                        widgets::td_num(ui, amount.map(|a| format!("{} t", group_digits(a))).unwrap_or_default());
+                                    });
+                                    row.col(|ui| {
+                                        widgets::right(ui, |ui| ui.label(role::BODY.semibold().tabular().with_color(pal::GOLD).text(o.price.map(widgets::credits).unwrap_or_default())));
+                                    });
+                                    row.col(|ui| {
+                                        widgets::right(ui, |ui| ui.label(role::SECONDARY.tabular().text(ago(o.updated))));
+                                    });
                                 });
-                                let (order, amount) = match (o.purchase, o.sale) {
-                                    (Some(p), _) => ("Buying", Some(p)),
-                                    (None, Some(s)) => ("Selling", Some(s)),
-                                    (None, None) => ("", None),
-                                };
-                                row.col(|ui| {
-                                    if !order.is_empty() {
-                                        widgets::badge(ui, order, pal::TEXT);
-                                    }
-                                });
-                                row.col(|ui| {
-                                    widgets::td_num(ui, amount.map(|a| format!("{} t", group_digits(a))).unwrap_or_default());
-                                });
-                                row.col(|ui| {
-                                    widgets::right(ui, |ui| ui.label(role::BODY.semibold().tabular().text(o.price.map(widgets::credits).unwrap_or_default())));
-                                });
-                                row.col(|ui| {
-                                    widgets::right(ui, |ui| ui.label(role::SECONDARY.tabular().text(ago(o.updated))));
-                                });
-                            });
-                        }
-                    });
+                            }
+                        });
+                });
             });
         }
         widgets::block_gap(ui);
@@ -850,58 +860,60 @@ fn cargo_panel(ui: &mut Ui, kind: CarrierKind, c: &Carrier, fix: &mut HoldCorrec
 /// The hold's commodities as a table: the name (with how sure its figure is under it), the tonnes, when it last changed,
 /// and a pencil that opens the editor on it.
 fn hold_table(ui: &mut Ui, lines: &[HoldLine], ed: &mut HoldEdit) {
-    widgets::table(ui, "carrier-hold", |t| {
-        t.vscroll(false)
-            .column(widgets::flex_column(150.0))
-            .column(Column::exact(96.0))
-            .column(Column::exact(96.0))
-            .column(Column::exact(40.0))
-            .header(ROW_H, |mut h| {
-                h.col(|ui| widgets::th(ui, "Commodity"));
-                h.col(|ui| widgets::right(ui, |ui| widgets::th(ui, "Tonnes")));
-                h.col(|ui| widgets::right(ui, |ui| widgets::th(ui, "Changed")));
-                h.col(|_| {});
-            })
-            .body(|mut body| {
-                for l in lines {
-                    body.row(ROW_H, |mut row| {
-                        row.col(|ui| {
-                            let sub = if l.corrected {
-                                Some(("Set by you", pal::DIM, "You set this figure; the journal's changes since count on top of it."))
-                            } else if l.unknown_start {
-                                Some(("May be more", pal::WARN, "More went out than the journal saw come in, so the hold had some before your journals start (or others sold some to the carrier). The figure stopped at 0 there: correct it if you know better."))
-                            } else {
-                                None
-                            };
-                            match sub {
-                                Some((text, colour, tip)) => {
-                                    ui.vertical(|ui| {
-                                        ui.spacing_mut().item_spacing.y = 2.0;
+    widgets::capped_list(ui, "carrier-hold-list", ORDERS_HOLD_H, |ui| {
+        widgets::table(ui, "carrier-hold", |t| {
+            t.vscroll(false)
+                .column(widgets::flex_column(150.0))
+                .column(Column::exact(96.0))
+                .column(Column::exact(96.0))
+                .column(Column::exact(40.0))
+                .header(ROW_H, |mut h| {
+                    h.col(|ui| widgets::th(ui, "Commodity"));
+                    h.col(|ui| widgets::right(ui, |ui| widgets::th(ui, "Tonnes")));
+                    h.col(|ui| widgets::right(ui, |ui| widgets::th(ui, "Changed")));
+                    h.col(|_| {});
+                })
+                .body(|mut body| {
+                    for l in lines {
+                        body.row(ROW_H, |mut row| {
+                            row.col(|ui| {
+                                let sub = if l.corrected {
+                                    Some(("Set by you", pal::DIM, "You set this figure; the journal's changes since count on top of it."))
+                                } else if l.unknown_start {
+                                    Some(("May be more", pal::WARN, "More went out than the journal saw come in, so the hold had some before your journals start (or others sold some to the carrier). The figure stopped at 0 there: correct it if you know better."))
+                                } else {
+                                    None
+                                };
+                                match sub {
+                                    Some((text, colour, tip)) => {
+                                        ui.vertical(|ui| {
+                                            ui.spacing_mut().item_spacing.y = 2.0;
+                                            ui.add(Label::new(role::BODY.text(&l.name)).truncate());
+                                            ui.label(role::LABEL.with_color(colour).text(text)).on_hover_text(tip);
+                                        });
+                                    }
+                                    None => {
                                         ui.add(Label::new(role::BODY.text(&l.name)).truncate());
-                                        ui.label(role::LABEL.with_color(colour).text(text)).on_hover_text(tip);
-                                    });
+                                    }
                                 }
-                                None => {
-                                    ui.add(Label::new(role::BODY.text(&l.name)).truncate());
+                            });
+                            row.col(|ui| {
+                                widgets::td_num(ui, role::BODY.semibold().tabular().with_color(pal::GOLD).text(format!("{} t", group_digits(l.count))));
+                            });
+                            row.col(|ui| {
+                                widgets::right(ui, |ui| ui.label(role::SECONDARY.tabular().text(ago(l.changed))));
+                            });
+                            row.col(|ui| {
+                                if widgets::icon_button(ui, icon::PENCIL_SIMPLE, "Correct this figure").clicked() {
+                                    // The English name, which the commodity field's list holds whatever the game's language.
+                                    let name = nexus_data::commodities::display_name(&l.symbol);
+                                    *ed = HoldEdit { open: true, commodity: name, tonnes: u32::try_from(l.count).unwrap_or(0), confirm_empty: false };
                                 }
-                            }
+                            });
                         });
-                        row.col(|ui| {
-                            widgets::td_num(ui, role::BODY.semibold().tabular().text(format!("{} t", group_digits(l.count))));
-                        });
-                        row.col(|ui| {
-                            widgets::right(ui, |ui| ui.label(role::SECONDARY.tabular().text(ago(l.changed))));
-                        });
-                        row.col(|ui| {
-                            if widgets::icon_button(ui, icon::PENCIL_SIMPLE, "Correct this figure").clicked() {
-                                // The English name, which the commodity field's list holds whatever the game's language.
-                                let name = nexus_data::commodities::display_name(&l.symbol);
-                                *ed = HoldEdit { open: true, commodity: name, tonnes: u32::try_from(l.count).unwrap_or(0), confirm_empty: false };
-                            }
-                        });
-                    });
-                }
-            });
+                    }
+                });
+        });
     });
 }
 

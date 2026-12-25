@@ -88,7 +88,7 @@ fn commander(ui: &mut Ui, gs: &GameState, goto: &mut Option<Goto>) {
             let delta = c.credits - s.start_credits;
             let amount = signed_credits(delta);
             let change = (!s.start.is_zero() && delta != 0).then(|| widgets::Change { amount: &amount, good: delta > 0, period: "this session" });
-            widgets::hero(ui, &widgets::short_credits(c.credits), &widgets::credits(c.credits), change);
+            widgets::hero_colored(ui, &widgets::short_credits(c.credits), pal::GOLD, &widgets::credits(c.credits), change);
             widgets::divider(ui);
             ranks(ui, c);
             let mut more: Vec<(&str, RichText)> = Vec::new();
@@ -98,7 +98,7 @@ fn commander(ui: &mut Ui, gs: &GameState, goto: &mut Option<Goto>) {
                 more.push(("Squadron", RichText::new(format!("Applied to {}", c.squadron_applications.join(", ")))));
             }
             if let Some(pp) = &c.powerplay {
-                more.push(("Power", RichText::new(format!("{} · rank {} · {} merits", pp.power, pp.rank, group_digits(pp.merits)))));
+                more.push(("Power", RichText::new(format!("{} · rank {} · {} merits", pp.power, pp.rank, group_digits(pp.merits))).color(pal::PURPLE)));
             }
             if !more.is_empty() {
                 widgets::divider(ui);

@@ -195,7 +195,7 @@ pub mod space {
     pub const S32: f32 = 32.0;
     pub const S48: f32 = 48.0;
     /// Inside a card, on every side.
-    pub const CARD_PAD: f32 = S20;
+    pub const CARD_PAD: f32 = S16;
     /// Between cards.
     pub const CARD_GAP: f32 = S16;
 }
@@ -296,9 +296,9 @@ pub mod role {
     }
 
     /// The one big figure of a card or a view (`27.63 B Cr`).
-    pub const FIGURE: Role = role(40.0, 44.0, Weight::SemiBold, -0.03, pal::TEXT);
+    pub const FIGURE: Role = role(28.0, 34.0, Weight::SemiBold, -0.025, pal::TEXT);
     /// A page's title in its header.
-    pub const PAGE_TITLE: Role = role(28.0, 34.0, Weight::SemiBold, -0.02, pal::TEXT);
+    pub const PAGE_TITLE: Role = role(24.0, 30.0, Weight::SemiBold, -0.02, pal::TEXT);
     /// A page's title in a compact header (a small window, or Settings › Display › Header and tabs).
     pub const PAGE_TITLE_COMPACT: Role = role(20.0, 26.0, Weight::SemiBold, -0.015, pal::TEXT);
     /// The name a card is about: the ship, the system.

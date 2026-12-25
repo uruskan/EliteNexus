@@ -41,9 +41,9 @@ pub struct ColonisationPrefs {
 /// A paragraph in a card: 13 pt `DIM` on lines of 19.
 const PARA: Role = Role { line: 19.0, ..role::SECONDARY };
 /// A table's heading row and its one-line rows.
-const ROW_H: f32 = 40.0;
+const ROW_H: f32 = 30.0;
 /// A row with a two-line name cell (`NameCell`).
-const NAME_ROW_H: f32 = 58.0;
+const NAME_ROW_H: f32 = 44.0;
 
 /// What the commander holds towards a depot's needs: their ship's cargo, and their own fleet carrier's hold as Fleet
 /// carrier › Cargo keeps it (None without a carrier).
@@ -277,13 +277,13 @@ fn summary(ui: &mut Ui, stock: &Stock, d: &Depot, inv: Involvement, now: Timesta
     widgets::figure_row(
         ui,
         &[
-            Figure::new(&progress, "Progress").zero(d.progress <= 0.0),
-            Figure::new(&remaining, "Still needed").zero(d.remaining_tons() <= 0),
+            Figure::new(&progress, "Progress").color(pal::GOOD).zero(d.progress <= 0.0),
+            Figure::new(&remaining, "Still needed").color(pal::ACCENT).zero(d.remaining_tons() <= 0),
             Figure::new(&required, "In all").zero(d.required_tons() <= 0),
         ],
     );
     ui.add_space(space::S12);
-    widgets::bar(ui, d.progress as f32, if d.complete { pal::GOOD } else { widgets::neutral() }, 6.0, None);
+    widgets::bar(ui, d.progress as f32, pal::GOOD, 6.0, None);
     // What the ship and the carrier hold towards it, apart: neither is delivered yet.
     if stock.carrier.is_some() && !d.finished() && d.remaining_tons() > 0 {
         let need = || d.resources.iter().filter(|r| r.remaining() > 0);
@@ -291,10 +291,12 @@ fn summary(ui: &mut Ui, stock: &Stock, d: &Depot, inv: Involvement, now: Timesta
         let carrier: i64 = need().map(|r| stock.carrier(&r.symbol).min((r.remaining() - stock.ship(&r.symbol)).max(0))).sum();
         let to_get: i64 = need().map(|r| stock.to_get(r)).sum();
         widgets::block_gap(ui);
-        let t = |n: i64| format!("{} t", group_digits(n));
-        let (ship, carrier, to_get) = (t(ship), t(carrier), t(to_get));
+        let t = |n: i64, col: egui::Color32| {
+            let s = format!("{} t", group_digits(n));
+            if n > 0 { egui::RichText::new(s).color(col) } else { egui::RichText::new(s).color(pal::DIM) }
+        };
         // Each good counted only up to what it still needs: so these can be lower than the table's columns.
-        widgets::kv_list(ui, [("Your ship covers", egui::RichText::new(ship)), ("Your carrier covers", egui::RichText::new(carrier)), ("Still to get", egui::RichText::new(to_get))]);
+        widgets::kv_list(ui, [("Your ship covers", t(ship, pal::CYAN)), ("Your carrier covers", t(carrier, pal::GOLD)), ("Still to get", t(to_get, pal::ACCENT))]);
     }
     if stale {
         widgets::block_gap(ui);
@@ -312,11 +314,11 @@ fn summary(ui: &mut Ui, stock: &Stock, d: &Depot, inv: Involvement, now: Timesta
 /// your carrier holds and what's still to get (with a carrier), and what the depot pays.
 fn needs_table(ui: &mut Ui, stock: &Stock, d: &Depot, res: &[&DepotResource]) {
     let with_carrier = stock.carrier.is_some();
-    // A figure in a cell: `DIM` and a dash at 0.
-    let tonnes = |ui: &mut Ui, n: i64, strong: bool| {
+    // A figure in a cell: `DIM` and a dash at 0, semantic colour when > 0.
+    let tonnes = |ui: &mut Ui, n: i64, strong: bool, col: egui::Color32| {
         let text = if n > 0 { format!("{} t", group_digits(n)) } else { "—".into() };
         let r = if strong { role::BODY.semibold() } else { role::BODY };
-        widgets::td_num(ui, r.tabular().with_color(if n > 0 { pal::TEXT } else { pal::DIM }).text(text));
+        widgets::td_num(ui, r.tabular().with_color(if n > 0 { col } else { pal::DIM }).text(text));
     };
     widgets::table(ui, &format!("depot-needs-{}", d.market_id), |t| {
         // Narrower figures with a carrier's two columns, so the names keep their room.
@@ -356,21 +358,21 @@ fn needs_table(ui: &mut Ui, stock: &Stock, d: &Depot, res: &[&DepotResource]) {
                             let frac = r.provided as f32 / r.required.max(1) as f32;
                             widgets::right(ui, |ui| {
                                 ui.spacing_mut().item_spacing.x = space::S8;
-                                widgets::ratio_bar(ui, frac, widgets::neutral());
+                                widgets::ratio_bar(ui, frac, pal::GOOD);
                                 let pct = format!("{:.0} %", frac * 100.0);
-                                ui.label(role::SECONDARY.tabular().with_color(if r.provided > 0 { pal::TEXT } else { pal::DIM }).text(pct));
+                                ui.label(role::SECONDARY.tabular().with_color(if r.provided > 0 { pal::GOOD } else { pal::DIM }).text(pct));
                             });
                         });
                         row.col(|ui| {
-                            widgets::td_num(ui, role::BODY.semibold().tabular().text(format!("{} t", group_digits(r.remaining()))));
+                            widgets::td_num(ui, role::BODY.semibold().tabular().with_color(pal::ACCENT).text(format!("{} t", group_digits(r.remaining()))));
                         });
-                        row.col(|ui| tonnes(ui, stock.ship(&r.symbol), false));
+                        row.col(|ui| tonnes(ui, stock.ship(&r.symbol), false, pal::CYAN));
                         if with_carrier {
-                            row.col(|ui| tonnes(ui, stock.carrier(&r.symbol), false));
-                            row.col(|ui| tonnes(ui, stock.to_get(r), true));
+                            row.col(|ui| tonnes(ui, stock.carrier(&r.symbol), false, pal::GOLD));
+                            row.col(|ui| tonnes(ui, stock.to_get(r), true, pal::ACCENT));
                         }
                         row.col(|ui| {
-                            widgets::td_num(ui, role::SECONDARY.tabular().text(widgets::credits(r.payment)));
+                            widgets::td_num(ui, role::SECONDARY.tabular().with_color(pal::GOLD).text(widgets::credits(r.payment)));
                         });
                     });
                 }

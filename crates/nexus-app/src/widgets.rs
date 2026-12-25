@@ -48,6 +48,25 @@ pub fn card_with<R>(ui: &mut Ui, title: &str, title_right: impl FnOnce(&mut Ui),
     })
 }
 
+/// A card whose title and subtle 1-pt rim carry a semantic colour (`pal::CYAN`, `pal::GOLD`, `pal::PURPLE`, etc.).
+pub fn card_tinted<R>(ui: &mut Ui, title: &str, tint: Color32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    card_tinted_with(ui, title, tint, |_| {}, add)
+}
+
+/// A tinted card with extra widgets right-aligned in the title row.
+pub fn card_tinted_with<R>(ui: &mut Ui, title: &str, tint: Color32, title_right: impl FnOnce(&mut Ui), add: impl FnOnce(&mut Ui) -> R) -> R {
+    framed(ui, card_frame().stroke(Stroke::new(1.0, tint.gamma_multiply(0.30))), |ui| {
+        if !title.is_empty() {
+            ui.horizontal(|ui| {
+                ui.label(role::CARD_TITLE.with_color(tint).text(title));
+                ui.with_layout(Layout::right_to_left(Align::Center), title_right);
+            });
+            ui.add_space(space::S8);
+        }
+        add(ui)
+    })
+}
+
 /// A card that holds a chart or a table: its title in `role::PANEL_TITLE` with a line under it saying what it shows,
 /// and `right` (a segmented control, a button) at the right of the title.
 pub fn panel<R>(ui: &mut Ui, title: &str, note: &str, right: impl FnOnce(&mut Ui), add: impl FnOnce(&mut Ui) -> R) -> R {
@@ -3941,14 +3960,20 @@ pub struct Change<'a> {
 const HERO_UNIT: Role = Role { size: 18.0, line: 24.0, weight: Weight::Medium, tracking: 0.0, color: pal::DIM, tabular_figures: false };
 
 /// The one big figure of a view (docs/DESIGN.md: a hero figure, at most one per view): `value` as [`stat`] takes it
-/// ("27.63 B Cr"), 40 pt SemiBold with its unit 18 pt `DIM`, and a line under it in `role::SECONDARY`: `note` (the exact
+/// ("27.63 B Cr"), SemiBold with its unit 18 pt `DIM`, and a line under it in `role::SECONDARY`: `note` (the exact
 /// value, "27,625,680,057 Cr"), then the `change` if there is one. The response is the figure's, for a tooltip.
 pub fn hero(ui: &mut Ui, value: &str, note: &str, change: Option<Change<'_>>) -> Response {
+    hero_colored(ui, value, pal::TEXT, note, change)
+}
+
+/// [`hero`] with a semantic colour on the figure (`pal::GOLD` for credits, `pal::ACCENT` for merits, etc.).
+pub fn hero_colored(ui: &mut Ui, value: &str, color: Color32, note: &str, change: Option<Change<'_>>) -> Response {
     let (number, unit) = split_unit(value);
+    let fig = role::FIGURE.with_color(color);
     let mut job = egui::text::LayoutJob::default();
-    job.append(number, 0.0, role::FIGURE.format());
+    job.append(number, 0.0, fig.format());
     if !unit.is_empty() {
-        job.append(unit, space::S8, unit_format(ui.ctx(), HERO_UNIT, role::FIGURE));
+        job.append(unit, space::S8, unit_format(ui.ctx(), HERO_UNIT, fig));
     }
     let line = |r: Role| egui::TextFormat { line_height: Some(r.line), ..r.format() };
     let mut under = egui::text::LayoutJob::default();
@@ -4594,7 +4619,7 @@ pub fn meter(ui: &mut Ui, label: &str, value: &str, frac: f32, alarm: Option<Col
     let (fill, ink) = match alarm {
         Some(c) if c == pal::BAD => (pal::BAD, pal::BAD_TEXT),
         Some(c) => (c, c),
-        None => (neutral(), pal::TEXT),
+        None => (pal::GOOD, pal::TEXT),
     };
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 7.0;

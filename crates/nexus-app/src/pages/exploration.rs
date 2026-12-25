@@ -436,13 +436,13 @@ fn unsold_card(ui: &mut Ui, gs: &GameState) -> Option<Tab> {
     to
 }
 
-/// What became of a system's data, as a badge: unsold, sold (green), partly sold, not sellable (yellow: the game
-/// refuses it) or lost (red), with what each means on hover.
+/// What became of a system's data, as a badge: unsold (gold), sold (green), partly sold (gold), not sellable (yellow:
+/// the game refuses it) or lost (red), with what each means on hover.
 fn status_badge(ui: &mut Ui, s: &SystemScan) -> egui::Response {
     match s.status() {
-        DataStatus::Unsold => badge(ui, "Unsold", pal::TEXT),
+        DataStatus::Unsold => badge(ui, "Unsold", pal::GOLD),
         DataStatus::Sold(ts) => badge(ui, &format!("Sold {}", ts.to_local_string("%d %b")), pal::GOOD),
-        DataStatus::SoldThenUnsold(ts) => badge(ui, "Partly sold", pal::TEXT).on_hover_text(format!(
+        DataStatus::SoldThenUnsold(ts) => badge(ui, "Partly sold", pal::GOLD).on_hover_text(format!(
             "Sold on {}. What you scanned or mapped here since isn't sold yet: about {}, and only that counts as unsold. Value is the whole system's.",
             ts.to_local_string("%d %b"),
             short_credits(s.unsold_value())
@@ -874,8 +874,8 @@ fn unsold_view(ui: &mut Ui, gs: &GameState, st: &mut ExplorationUi) {
 /// What the unsold data is worth together, the view's one big figure, then how many systems and bodies it covers and
 /// what it would be worth with every planet among it mapped.
 fn unsold_total(ui: &mut Ui, count: usize, total: i64, bodies: usize, potential: i64) {
-    widgets::card(ui, "Unsold", |ui| {
-        widgets::hero(ui, &short_credits(total), &format!("{}, estimated", widgets::credits(total)), None);
+    widgets::card_tinted(ui, "Unsold", pal::GOLD, |ui| {
+        widgets::hero_colored(ui, &short_credits(total), pal::GOLD, &format!("{}, estimated", widgets::credits(total)), None);
         widgets::block_gap(ui);
         let (systems, scanned, mapped) = (count.to_string(), bodies.to_string(), short_credits(potential));
         widgets::figure_row(
@@ -883,7 +883,7 @@ fn unsold_total(ui: &mut Ui, count: usize, total: i64, bodies: usize, potential:
             &[
                 Figure::new(&systems, "Systems").zero(count == 0),
                 Figure::new(&scanned, "Bodies").zero(bodies == 0).tip("Stars and planets whose scan or map isn't sold"),
-                Figure::new(&mapped, "If mapped").zero(potential == 0).tip("What it would be worth with every planet among it mapped"),
+                Figure::new(&mapped, "If mapped").color(pal::GOLD).zero(potential == 0).tip("What it would be worth with every planet among it mapped"),
             ],
         );
         widgets::block_gap(ui);
@@ -914,53 +914,56 @@ fn sold_card(ui: &mut Ui, ex: &nexus_model::exploration::Exploration) -> bool {
     history
 }
 
-/// Rows of [`systems_table`]: a name with its copy button.
-const LINE_ROW: f32 = 44.0;
+/// Rows of [`systems_table`]: a compact single-line system row with its copy button.
+const LINE_ROW: f32 = 28.0;
 
 /// Systems in a table: each name with its copy button, what became of its data, its bodies and value (`unsold`: what
 /// isn't sold yet, and that with every planet mapped), and the last visit. Returns the clicked system's address.
 fn systems_table(ui: &mut Ui, id: &str, ex: &Exploration, addrs: &[u64], unsold: bool) -> Option<u64> {
     let mut picked = None;
-    widgets::table(ui, id, |t| {
-        let mut t = t.vscroll(false).sense(Sense::click()).column(widgets::flex_column(200.0)).column(Column::exact(124.0)).column(Column::exact(64.0)).column(Column::exact(96.0));
-        if unsold {
-            t = t.column(Column::exact(96.0));
-        }
-        t.column(Column::exact(112.0))
-            .header(HEAD, |mut h| {
-                h.col(|ui| th(ui, "System"));
-                h.col(|ui| th(ui, "Data"));
-                h.col(|ui| widgets::right(ui, |ui| th(ui, "Bodies")));
-                h.col(|ui| widgets::right(ui, |ui| th(ui, "Value")));
-                if unsold {
-                    h.col(|ui| widgets::right(ui, |ui| th(ui, "If mapped")));
-                }
-                h.col(|ui| widgets::right(ui, |ui| th(ui, "Last visit")));
-            })
-            .body(|body| {
-                body.rows(LINE_ROW, addrs.len(), |mut row| {
-                    let Some(s) = ex.systems.get(&addrs[row.index()]) else { return };
-                    let (bodies, value) = if unsold { (s.unsold_bodies(), s.unsold_value()) } else { (s.scanned_bodies(), s.value()) };
-                    row.col(|ui| {
-                        ui.spacing_mut().item_spacing.x = space::S4;
-                        ui.add(egui::Label::new(NAME.text(&s.name)).selectable(false));
-                        widgets::copy_icon(ui, &s.name);
-                    });
-                    row.col(|ui| {
-                        status_badge(ui, s);
-                    });
-                    row.col(|ui| num(ui, quiet_num(bodies.to_string(), bodies == 0)));
-                    row.col(|ui| num(ui, (if value == 0 { NUM.with_color(pal::DIM) } else { VALUE }).text(short_credits(value))));
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        widgets::table(ui, id, |t| {
+            let mut t = t.vscroll(false).sense(Sense::click()).column(widgets::flex_column(200.0)).column(Column::exact(124.0)).column(Column::exact(64.0)).column(Column::exact(96.0));
+            if unsold {
+                t = t.column(Column::exact(96.0));
+            }
+            t.column(Column::exact(112.0))
+                .header(HEAD, |mut h| {
+                    h.col(|ui| th(ui, "System"));
+                    h.col(|ui| th(ui, "Data"));
+                    h.col(|ui| widgets::right(ui, |ui| th(ui, "Bodies")));
+                    h.col(|ui| widgets::right(ui, |ui| th(ui, "Value")));
                     if unsold {
-                        let mapped = s.unsold_potential_value();
-                        row.col(|ui| num(ui, quiet_num(short_credits(mapped), mapped == 0)));
+                        h.col(|ui| widgets::right(ui, |ui| th(ui, "If mapped")));
                     }
-                    row.col(|ui| num(ui, NUM.with_color(pal::DIM).text(s.last_visit.to_local_string("%d %b %H:%M"))));
-                    if row.response().clicked() {
-                        picked = Some(s.address);
-                    }
+                    h.col(|ui| widgets::right(ui, |ui| th(ui, "Last visit")));
+                })
+                .body(|body| {
+                    body.rows(LINE_ROW, addrs.len(), |mut row| {
+                        let Some(s) = ex.systems.get(&addrs[row.index()]) else { return };
+                        let (bodies, value) = if unsold { (s.unsold_bodies(), s.unsold_value()) } else { (s.scanned_bodies(), s.value()) };
+                        row.col(|ui| {
+                            ui.spacing_mut().item_spacing.x = space::S4;
+                            ui.add(egui::Label::new(NAME.text(&s.name)).selectable(false));
+                            widgets::copy_icon(ui, &s.name);
+                        });
+                        row.col(|ui| {
+                            status_badge(ui, s);
+                        });
+                        row.col(|ui| num(ui, quiet_num(bodies.to_string(), bodies == 0)));
+                        row.col(|ui| num(ui, (if value == 0 { NUM.with_color(pal::DIM) } else { VALUE }).text(short_credits(value))));
+                        if unsold {
+                            let mapped = s.unsold_potential_value();
+                            row.col(|ui| num(ui, quiet_num(short_credits(mapped), mapped == 0)));
+                        }
+                        row.col(|ui| num(ui, NUM.with_color(pal::DIM).text(s.last_visit.to_local_string("%d %b %H:%M"))));
+                        if row.response().clicked() {
+                            picked = Some(s.address);
+                        }
+                    });
                 });
-            });
+        });
     });
     picked
 }
@@ -999,28 +1002,29 @@ fn system_view(ui: &mut Ui, gs: &GameState, sys: &SystemScan, st: &mut Explorati
     }
     let away = browsing(gs, sys, st);
     let mut to = None;
-    widgets::cards(ui, 3, 270.0, |c| {
+    widgets::cards(ui, 4, 210.0, |c| {
         c.add(|ui| {
             if system_card(ui, sys, here, away) {
                 to = Some(Go::Back);
             }
         });
+        c.add(|ui| fss_card(ui, sys));
         c.add(|ui| {
             if let Some(t) = value_card(ui, gs, sys) {
                 to = Some(Go::Tab(t));
             }
         });
-        c.add(|ui| worth_card(ui, sys, &bodies));
+        c.add(|ui| signals_card(ui, sys));
     });
     go(st, to);
     known::panel(ui, sys, &st.known);
     widgets::page_gap(ui);
 
-    // The order, and in Newest First its filters after it, in a card above the bodies (so the switch stays where it is
-    // when the filters appear); the cards above count every body.
-    order_card(ui, st, &bodies);
+    // Newest First shows its filter card only when active; the order switch sits right in the Bodies panel header so
+    // the default System Map view stays compact and shows bodies + signals without scrolling.
     let recent = st.body_order == BodyOrder::NewestFirst;
     if recent {
+        order_filters_card(ui, st, &bodies);
         let all = bodies.len();
         bodies.retain(|b| st.recent_filters.matches(b));
         // The latest scan or mapping first (journal order within a second); bodies never scanned last, in map order.
@@ -1028,8 +1032,8 @@ fn system_view(ui: &mut Ui, gs: &GameState, sys: &SystemScan, st: &mut Explorati
         widgets::page_gap(ui);
         let shown = if bodies.len() == all { count(all, "body", "bodies") } else { format!("{} of {all} bodies", group(bodies.len())) };
         widgets::results_note(ui, "exploration.recent", "Each body by its latest scan or mapping, from this visit and earlier ones; mapping a body brings it back to the top.", "", &shown);
+        widgets::page_gap(ui);
     }
-    widgets::page_gap(ui);
 
     let selected = selected_in(st.selected_body, sys.address).and_then(|id| sys.bodies.get(&id)).filter(|b| !recent || bodies.iter().any(|row| row.id == b.id));
     match selected {
@@ -1073,144 +1077,112 @@ fn system_view(ui: &mut Ui, gs: &GameState, sys: &SystemScan, st: &mut Explorati
     signals_panel(ui, sys, here);
 }
 
-/// The system: its name to copy, what became of its data, the bodies scanned of those the discovery scan found, and its
-/// signals. True when "Back to the current system" is clicked.
+/// The system: its name to copy, what became of its data, and whether you're here. True when "Back to the current
+/// system" is clicked.
 fn system_card(ui: &mut Ui, sys: &SystemScan, here: bool, away: bool) -> bool {
     let mut back = false;
-    widgets::card_with(
+    widgets::card_tinted_with(
         ui,
         "System",
+        pal::CYAN,
         |ui| {
             status_badge(ui, sys);
         },
         |ui| {
             heading_name(ui, &sys.name);
             ui.label(role::SECONDARY.text(where_line(Some(sys), here)));
-            widgets::block_gap(ui);
-            let scanned = sys.scanned_bodies();
-            match sys.fss_body_count.filter(|n| *n > 0) {
-                Some(total) => {
-                    let all = if sys.all_bodies_found { " · all found" } else { "" };
-                    widgets::meter(ui, "Bodies scanned", &format!("{scanned} of {total}{all}"), scanned as f32 / total as f32, None);
-                }
-                None => widgets::kv_line(ui, "Bodies scanned", AMOUNT.text(scanned.to_string())),
-            }
-            widgets::block_gap(ui);
-            let bio = sys.bio_signal_total();
-            let geo: u32 = sys.bodies.values().map(|b| b.geo_signals).sum();
-            let (bio_text, geo_text) = (bio.to_string(), geo.to_string());
-            let other = sys.fss_non_body_count.map(|n| (n, n.to_string()));
-            let mut figures = vec![
-                Figure::new(&bio_text, "Biological").zero(bio == 0).tip("Biological signals on its bodies"),
-                Figure::new(&geo_text, "Geological").zero(geo == 0).tip("Geological signals on its bodies"),
-            ];
-            if let Some((n, text)) = &other {
-                figures.push(Figure::new(text, "Non-body signals").zero(*n == 0).tip("What the discovery scan found besides bodies: stations, carriers and other signal sources"));
-            }
-            widgets::figure_row(ui, &figures);
             if away {
                 widgets::block_gap(ui);
-                back = widgets::card_footer(ui, "", "Back to the current system");
+                back = widgets::card_footer(ui, "", "Back to current");
             }
         },
     );
     back
 }
 
-/// What the system's data is worth now and with every planet mapped, how many planets are mapped, and what isn't sold
-/// when that differs; the footer says what you hold unsold everywhere. Returns the tab its link goes to, when clicked.
-fn value_card(ui: &mut Ui, gs: &GameState, sys: &SystemScan) -> Option<Tab> {
-    let mut to = None;
-    widgets::card(ui, "Value", |ui| {
-        let v = sys.value();
-        widgets::hero(ui, &short_credits(v), &format!("{}, estimated from your scans", widgets::credits(v)), None);
-        widgets::block_gap(ui);
-        let potential = short_credits(sys.potential_value());
+/// FSS scan progress and planets mapped in this system.
+fn fss_card(ui: &mut Ui, sys: &SystemScan) {
+    widgets::card_tinted(ui, "FSS progress", pal::BLUE, |ui| {
+        let scanned = sys.scanned_bodies();
+        match sys.fss_body_count.filter(|n| *n > 0) {
+            Some(total) => {
+                let frac = (scanned as f32 / total as f32).clamp(0.0, 1.0);
+                let col = if sys.all_bodies_found || scanned >= total as usize { pal::GOOD } else { pal::CYAN };
+                ui.label(role::HEADING.with_color(col).tabular().text(format!("{scanned} / {total}")));
+                ui.add_space(space::S4);
+                widgets::bar(ui, frac, pal::GOOD, 6.0, None);
+            }
+            None => {
+                ui.label(role::HEADING.with_color(pal::CYAN).tabular().text(format!("{scanned} scanned")));
+            }
+        }
+        ui.add_space(space::S4);
         let planets = sys.bodies.values().filter(|b| b.kind == BodyKind::Planet && b.has_scan).count();
         let mapped = sys.bodies.values().filter(|b| b.kind == BodyKind::Planet && b.mapped).count();
-        let mapped_text = format!("{mapped} / {planets}");
-        let unsold = sys.unsold_value();
-        let unsold_text = short_credits(unsold);
-        let mut figures = vec![
-            Figure::new(&potential, "If all mapped").tip("What it would be worth with every planet mapped with the Detailed Surface Scanner"),
-            Figure::new(&mapped_text, "Planets mapped").zero(mapped == 0).tip("Planets you've mapped, of those you've scanned"),
-        ];
-        if unsold != v {
-            figures.push(Figure::new(&unsold_text, "Not sold yet").zero(unsold == 0).tip("What you scanned or mapped here since its data was last sold"));
-        }
-        widgets::figure_row(ui, &figures);
-        widgets::block_gap(ui);
+        let mapped_line = if sys.all_bodies_found {
+            format!("All found · {mapped} / {planets} mapped")
+        } else {
+            format!("{mapped} / {planets} planets mapped")
+        };
+        ui.label(role::SECONDARY.text(mapped_line));
+    });
+}
+
+/// What the system's data is worth now and with every planet mapped, plus a link to Unsold data or History.
+fn value_card(ui: &mut Ui, gs: &GameState, sys: &SystemScan) -> Option<Tab> {
+    let mut to = None;
+    widgets::card_tinted(ui, "Value", pal::GOLD, |ui| {
+        let v = sys.value();
+        let potential = sys.potential_value();
+        ui.label(role::HEADING.with_color(pal::GOLD).tabular().text(short_credits(v))).on_hover_text(format!("{}, estimated from your scans", widgets::credits(v)));
+        let sub = if potential > v {
+            format!("If all mapped: {}", short_credits(potential))
+        } else {
+            "Estimated from your scans".to_string()
+        };
+        ui.label(role::SECONDARY.text(sub));
+        ui.add_space(space::S4);
         let ex = &gs.exploration;
         let n = ex.unsold().count();
-        to = if n > 0 {
-            let note = format!("{} unsold in {}", short_credits(ex.unsold_value()), count(n, "system", "systems"));
-            widgets::card_footer(ui, &note, "Unsold data").then_some(Tab::Unsold)
-        } else {
-            widgets::card_footer(ui, "Nothing unsold", "History").then_some(Tab::History)
-        };
+        to = widgets::card_bottom(ui, |ui| {
+            if n > 0 {
+                let note = format!("{} unsold", short_credits(ex.unsold_value()));
+                widgets::card_footer(ui, &note, "Unsold data").then_some(Tab::Unsold)
+            } else {
+                widgets::card_footer(ui, "All sold", "History").then_some(Tab::History)
+            }
+        });
     });
     to
 }
 
-/// How many bodies "Worth the most" lists.
-const WORTH_ROWS: usize = 4;
-/// Space above and below a row of a list in a card.
-const LIST_PAD: f32 = 8.0;
+/// Biological, geological and non-body signals found in this system.
+fn signals_card(ui: &mut Ui, sys: &SystemScan) {
+    widgets::card_tinted(ui, "Signals", pal::MINT, |ui| {
+        let bio = sys.bio_signal_total();
+        let geo: u32 = sys.bodies.values().map(|b| b.geo_signals).sum();
+        let (bio_text, geo_text) = (bio.to_string(), geo.to_string());
+        let other = sys.fss_non_body_count.map(|n| (n, n.to_string()));
+        let mut figures = vec![
+            Figure::new(&bio_text, "Bio").color(pal::GOOD).zero(bio == 0).tip("Biological signals on its bodies"),
+            Figure::new(&geo_text, "Geo").color(pal::CYAN).zero(geo == 0).tip("Geological signals on its bodies"),
+        ];
+        if let Some((n, text)) = &other {
+            figures.push(Figure::new(text, "Non-body").color(pal::ACCENT).zero(*n == 0).tip("What the discovery scan found besides bodies: stations, carriers and other signal sources"));
+        }
+        widgets::figure_row(ui, &figures);
+    });
+}
 
 /// What a body is worth to you: a planet once mapped, anything else as scanned.
 fn worth(b: &Body) -> i64 {
     b.value.mapped.max(b.value.current)
 }
 
-/// The bodies worth the most here, planets at what they pay once mapped: where the system's value is.
-fn worth_card(ui: &mut Ui, sys: &SystemScan, bodies: &[&Body]) {
-    let mut best: Vec<&Body> = bodies.iter().copied().filter(|b| b.has_scan && matches!(b.kind, BodyKind::Star | BodyKind::Planet)).collect();
-    best.sort_by_key(|b| std::cmp::Reverse(worth(b)));
-    best.truncate(WORTH_ROWS);
-    widgets::card(ui, "Worth the most", |ui| {
-        if best.is_empty() {
-            ui.label(role::SECONDARY.text("Nothing scanned here yet."));
-            return;
-        }
-        ui.scope(|ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            for (i, b) in best.iter().enumerate() {
-                if i > 0 {
-                    widgets::hairline(ui);
-                }
-                ui.add_space(LIST_PAD);
-                ui.horizontal(|ui| {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(VALUE.text(short_credits(worth(b))));
-                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            let state = match (b.kind, b.mapped) {
-                                (BodyKind::Planet, true) => " · mapped",
-                                (BodyKind::Planet, false) => " · if mapped",
-                                _ => "",
-                            };
-                            two_lines(ui, b.short_name(&sys.name), &format!("{}{state}", type_label(b)));
-                        });
-                    });
-                });
-                ui.add_space(LIST_PAD);
-            }
-        });
-        widgets::block_gap(ui);
-        widgets::card_footer(ui, "Planets at what they pay once mapped", "");
-    });
-}
-
-/// How Current system orders its bodies and, in Newest First, which it shows: a [`widgets::filter_card`] as History
-/// and Find valuable bodies have, the order first. `bodies` are every body of the system, for the Type list.
-fn order_card(ui: &mut Ui, st: &mut ExplorationUi, bodies: &[&Body]) {
+/// Newest First's filters (shown only when Newest First is selected). `bodies` are every body of the system, for the Type list.
+fn order_filters_card(ui: &mut Ui, st: &mut ExplorationUi, bodies: &[&Body]) {
     let f = &mut st.recent_filters;
     widgets::filter_card(ui, |c| {
-        c.field("Order", "System Map lists moons under their planet; Newest First puts the latest scan or mapping first, with what it was and when", |ui| {
-            widgets::segmented(ui, &mut st.body_order, &[(BodyOrder::SystemMap, "System Map"), (BodyOrder::NewestFirst, "Newest First")]);
-        });
-        if st.body_order != BodyOrder::NewestFirst {
-            return;
-        }
         c.field("Show", "", |ui| {
             widgets::segmented(ui, &mut f.mapping, &[(MappingFilter::All, "All bodies"), (MappingFilter::Unmapped, "Unmapped planets"), (MappingFilter::Mapped, "Mapped")]);
         });
@@ -1239,21 +1211,31 @@ fn order_card(ui: &mut Ui, st: &mut ExplorationUi, bodies: &[&Body]) {
     });
 }
 
-/// The system's bodies in a table, with what its values mean under it.
+/// The system's bodies in a table, with the order switch in its header and what its values mean under it.
 fn bodies_panel(ui: &mut Ui, sys: &SystemScan, bodies: &[&Body], st: &mut ExplorationUi, high_value: i64, populated: Option<bool>) {
     let note = match st.body_order {
         BodyOrder::SystemMap => "In system-map order, moons under their planet. Pick one to see everything known about it.",
         BodyOrder::NewestFirst => "The latest scan or mapping first, with what it was and when. Pick one to see everything known about it.",
     };
-    widgets::panel(ui, "Bodies", note, |_| {}, |ui| {
-        if bodies.is_empty() {
-            empty(ui, icon::FUNNEL, "No matching bodies", "Change or reset the filters to see more bodies.");
-            return;
-        }
-        body_table(ui, sys, bodies, st, high_value, populated);
-        ui.add_space(space::S12);
-        footnote(ui, &format!("Values are estimated from your scans. Those worth at least {} (Settings › High-value body) are in bold.", short_credits(high_value)));
-    });
+    let mut order = st.body_order;
+    widgets::panel(
+        ui,
+        "Bodies",
+        note,
+        |ui| {
+            widgets::segmented(ui, &mut order, &[(BodyOrder::SystemMap, "System Map"), (BodyOrder::NewestFirst, "Newest First")]);
+        },
+        |ui| {
+            if bodies.is_empty() {
+                empty(ui, icon::FUNNEL, "No matching bodies", "Change or reset the filters to see more bodies.");
+                return;
+            }
+            body_table(ui, sys, bodies, st, high_value, populated);
+            ui.add_space(space::S12);
+            footnote(ui, &format!("Values are estimated from your scans. Those worth at least {} (Settings › High-value body) are in bold gold.", short_credits(high_value)));
+        },
+    );
+    st.body_order = order;
 }
 
 /// What kind of signal source a signal is, in the order the kinds are listed: the few notable ones first, the
@@ -1335,6 +1317,20 @@ impl SignalKind {
     /// Carriers and megaships move; conflict zones and unidentified sources end.
     fn comes_and_goes(self) -> bool {
         matches!(self, SignalKind::FleetCarrier | SignalKind::SquadronCarrier | SignalKind::Megaship | SignalKind::Combat | SignalKind::Unidentified)
+    }
+
+    fn color(self) -> Color32 {
+        match self {
+            SignalKind::Station => pal::CYAN,
+            SignalKind::Installation | SignalKind::Megaship => pal::ACCENT,
+            SignalKind::Combat => pal::BAD_TEXT,
+            SignalKind::Extraction => pal::GOLD,
+            SignalKind::Unidentified => pal::WARN,
+            SignalKind::Beacon => pal::MINT,
+            SignalKind::Titan => pal::PURPLE,
+            SignalKind::SquadronCarrier | SignalKind::FleetCarrier => pal::INDIGO,
+            SignalKind::Other => pal::DIM,
+        }
     }
 }
 
@@ -1437,8 +1433,8 @@ const FEW: usize = 8;
 fn signal_group(ui: &mut Ui, kind: SignalKind, list: &[&FssSignal], sys: &SystemScan, here: bool) {
     const MIN_W: f32 = 250.0;
     const GAP_X: f32 = 16.0;
-    const ROW_H: f32 = 30.0;
-    ui.label(role::CARD_TITLE.text(format!("{}  {} · {}", kind.icon(), kind.label(), list.len())));
+    const ROW_H: f32 = 28.0;
+    ui.label(role::CARD_TITLE.with_color(kind.color()).text(format!("{}  {} · {}", kind.icon(), kind.label(), list.len())));
     ui.add_space(space::S4);
     let rows = |ui: &mut Ui| {
         let avail = ui.available_width();
@@ -1542,21 +1538,16 @@ fn type_label(b: &Body) -> String {
     }
 }
 
-/// A tag's colour for why a body is worth a look: the accent for a first discovery (yours once you sell its data),
-/// yellow for Guardian or Thargoid signals (approach with care), neutral for what makes it valuable or worth landing
-/// on, dim for curiosities.
+/// A tag's colour for why a body is worth a look.
 fn interest_color(i: Interest) -> Color32 {
     match i {
         Interest::FirstDiscovery => pal::ACCENT,
         Interest::GuardianOrThargoid => pal::WARN,
-        Interest::EarthLike
-        | Interest::WaterWorld
-        | Interest::AmmoniaWorld
-        | Interest::Terraformable
-        | Interest::GasGiantLife
-        | Interest::HighValue
-        | Interest::LandableAtmosphere
-        | Interest::FirstFootfallOpportunity => pal::TEXT,
+        Interest::EarthLike | Interest::WaterWorld | Interest::AmmoniaWorld => pal::CYAN,
+        Interest::Terraformable => pal::GOOD,
+        Interest::HighValue => pal::GOLD,
+        Interest::LandableAtmosphere | Interest::FirstFootfallOpportunity => pal::MINT,
+        Interest::GasGiantLife => pal::PURPLE,
         _ => pal::DIM,
     }
 }
@@ -1585,7 +1576,7 @@ fn body_tags(b: &Body, sys: &SystemScan, high_value: i64, populated: Option<bool
     if b.footfall {
         out.push(("Walked".to_string(), pal::GOOD, "You have walked here".to_string()));
     } else if b.landable && !interests.contains(&Interest::LandableAtmosphere) {
-        out.push(("Landable".to_string(), pal::TEXT, String::new()));
+        out.push(("Landable".to_string(), pal::DIM, String::new()));
     }
     if let Some(g) = b.gravity_g().filter(|g| b.landable && *g > HIGH_G) {
         let (word, color, tip) = if g > VERY_HIGH_G {
@@ -1611,10 +1602,10 @@ fn body_tags(b: &Body, sys: &SystemScan, high_value: i64, populated: Option<bool
         if !likely.is_empty() {
             tip.push_str(&format!("\n\n{}", likely.join("\n")));
         }
-        out.push((text, pal::TEXT, tip));
+        out.push((text, pal::GOOD, tip));
     }
     if b.geo_signals > 0 {
-        out.push((format!("{} {}", icon::MOUNTAINS, b.geo_signals), pal::TEXT, count(b.geo_signals as usize, "geological signal", "geological signals")));
+        out.push((format!("{} {}", icon::MOUNTAINS, b.geo_signals), pal::CYAN, count(b.geo_signals as usize, "geological signal", "geological signals")));
     }
     for i in interests.into_iter().filter(|i| !matches!(i, Interest::BioSignals | Interest::GeoSignals)) {
         out.push((i.label().to_string(), interest_color(i), String::new()));
@@ -1734,7 +1725,8 @@ fn body_table(ui: &mut Ui, sys: &SystemScan, bodies: &[&Body], st: &mut Explorat
     });
 }
 
-/// An amount in a table: in bold when it's at least the high-value amount set in Settings, dim when it's nothing.
+/// An amount in a table: in bold gold when it's at least the high-value amount set in Settings, warm gold when positive,
+/// dim when it's nothing.
 fn amount(v: i64, high_value: i64) -> RichText {
     let text = short_credits(v);
     if v == 0 {
@@ -1742,7 +1734,7 @@ fn amount(v: i64, high_value: i64) -> RichText {
     } else if v >= high_value {
         VALUE.text(text)
     } else {
-        NUM.text(text)
+        NUM.with_color(pal::GOLD.gamma_multiply(0.90)).text(text)
     }
 }
 
@@ -2067,18 +2059,16 @@ fn codex(ui: &mut Ui, gs: &GameState, st: &mut ExplorationUi) {
 }
 
 /// Rows of a table whose name cell is a [`widgets::NameCell`].
-const NAME_ROW: f32 = 58.0;
+const NAME_ROW: f32 = 46.0;
 
 /// A table's heading row, and its rows: two lines (a name over what it is) at least.
-const HEAD: f32 = 44.0;
-const ROW: f32 = 52.0;
+const HEAD: f32 = 28.0;
+const ROW: f32 = 38.0;
 /// A name in a table or a list: 14 pt Medium.
 const NAME: Role = Role { weight: Weight::Medium, ..role::BODY };
 /// A number in a table, and an amount that stands out.
 const NUM: Role = role::BODY.tabular();
-const VALUE: Role = role::BODY.semibold().tabular();
-/// An amount on its own line in a card: 13 pt Medium, as a meter's.
-const AMOUNT: Role = Role { weight: Weight::Medium, color: pal::TEXT, ..role::SECONDARY }.tabular();
+const VALUE: Role = role::BODY.semibold().tabular().with_color(pal::GOLD);
 /// Room before a column of tags that follows a column of numbers, whose figures sit against its right edge.
 const TAGS_LEAD: f32 = space::S16;
 
