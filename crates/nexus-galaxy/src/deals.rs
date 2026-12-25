@@ -10,7 +10,7 @@
 use crate::error::Result;
 use crate::index::{StationFilter, StationIndex};
 use crate::model::*;
-use crate::query::{MAX_RADIUS, ReadPool, station};
+use crate::query::{MAX_RADIUS, ReadPool, row_cutoff, station};
 use crate::station::Pad;
 use crate::util::{dist, now_unix};
 use crate::writer::Shared;
@@ -103,8 +103,8 @@ fn by_market(pool: &ReadPool, shared: &Shared, q: &DealQuery) -> Result<Vec<Deal
     };
     let radius = radius(q);
 
-    // 1. candidate stations
-    let stations: Vec<(i64, Option<f64>)> = {
+    // 1. candidate stations: id, distance, last market report
+    let stations: Vec<(i64, Option<f64>, i64)> = {
         let idx = shared.stations.read();
         idx.iter()
             .filter_map(|(id, s)| {
@@ -120,7 +120,7 @@ fn by_market(pool: &ReadPool, shared: &Shared, q: &DealQuery) -> Result<Vec<Deal
                 {
                     return None;
                 }
-                Some((id, d))
+                Some((id, d, s.market_updated))
             })
             .collect()
     };
@@ -146,7 +146,7 @@ fn by_market(pool: &ReadPool, shared: &Shared, q: &DealQuery) -> Result<Vec<Deal
                 "SELECT commodity_id, buy, sell, mean, stock, demand, updated FROM market WHERE market_id = ?1",
             )?;
             let (mut out, mut counts) = (Vec::new(), Counts::default());
-            for &(market, dist) in chunk {
+            for &(market, dist, reported) in chunk {
                 let mut rows = stmt.query([market])?;
                 while let Some(r) = rows.next()? {
                     let row = Row {
@@ -158,7 +158,7 @@ fn by_market(pool: &ReadPool, shared: &Shared, q: &DealQuery) -> Result<Vec<Deal
                         mean: r.get(3)?,
                         stock: r.get(4)?,
                         demand: r.get(5)?,
-                        updated: r.get(6)?,
+                        updated: reported.max(r.get(6)?),
                     };
                     if row.mean > 0 {
                         *counts.entry(row.cid).or_default().entry(row.mean).or_default() += 1;
@@ -285,12 +285,13 @@ fn abnormal_prices(pool: &ReadPool, shared: &Shared, q: &DealQuery) -> Result<Ve
     {
         for sql in [priced, unpriced] {
             let mut stmt = conn.prepare_cached(sql)?;
-            let mut it = stmt.query([cutoff])?;
+            let mut it = stmt.query([row_cutoff(cutoff)])?;
             while let Some(r) = it.next()? {
                 let market: i64 = r.get(0)?;
                 // Station filters and distance from the in-memory index (no extra queries; its lock only per row).
                 let Some(s) = StationIndex::lookup(&shared.stations, market) else { continue };
-                if !filter.passes(&s) {
+                let updated = s.reported(r.get(7)?);
+                if updated < cutoff || !filter.passes(&s) {
                     continue;
                 }
                 let d = match (q.origin, s.pos) {
@@ -311,7 +312,7 @@ fn abnormal_prices(pool: &ReadPool, shared: &Shared, q: &DealQuery) -> Result<Ve
                     mean: r.get(4)?,
                     stock: r.get(5)?,
                     demand: r.get(6)?,
-                    updated: r.get(7)?,
+                    updated,
                 });
             }
         }

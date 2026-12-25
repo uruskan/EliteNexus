@@ -408,6 +408,20 @@ fn eddn(ui: &mut Ui, acc: &mut Accounts, status: &StatusView) -> bool {
                 widgets::badge_wrap(ui, f.split(" · ").map(|t| (t, pal::GRAY)));
             });
         }
+        if acc.eddn_listen && !acc.eddn_direct_fallback {
+            changed |= g.switch(
+                &mut acc.eddn_catch_up,
+                "Catch up on missed prices at start",
+                "Fetches prices reported while Elite Nexus was closed. Heavy on disk and system resources after time away. Off, prices update from when you start. Takes effect at the next start.",
+            );
+        }
+        if acc.eddn_listen {
+            changed |= g.switch(
+                &mut acc.eddn_direct_fallback,
+                "Connect directly to EDDN instead (fallback)",
+                "Only use this if the RogueBeacon relay is unreachable. RogueBeacon shares one upstream EDDN connection across all commanders and verifies every message; connecting directly opens a separate ZeroMQ stream to EDDN and uses more bandwidth.",
+            );
+        }
         changed |= g.switch(
             &mut acc.eddn_upload,
             "Share my market, outfitting, shipyard and exploration data",

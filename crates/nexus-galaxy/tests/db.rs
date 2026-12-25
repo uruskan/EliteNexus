@@ -1827,3 +1827,190 @@ fn settle_gives_up_on_time_when_a_reader_holds_the_wal() {
     assert!(db.settle(std::time::Duration::from_secs(30)), "and goes through once it's done");
     assert_eq!(wal_bytes(db), 0);
 }
+
+/// Unchanged market rows keep their old `market.updated` for up to seven days to spare the disk,
+/// yet every query sees them at their station's latest report (and `price_history` dates a change
+/// from that report, not the row's old time). After seven days unchanged, the row refreshes.
+#[test]
+fn unchanged_market_rows_stay_fresh_and_refresh_after_a_week() {
+    const D: i64 = 86_400;
+    let t = TempDb::new("diff-rows");
+    let db = t.db();
+    let n = now();
+    let (t0, t1, t2) = (n - 5 * D, n - 3600, n - 60);
+    let (w0, w1, w2) = (n - 8 * D, n - 2 * D, n - 60);
+    let snap = |mid: u64, name: &str, ts: i64, items: &[(&str, i64, i64, i64, i64, i64)]| {
+        Ingest::Market(MarketSnapshot {
+            market_id: mid,
+            system_name: "Alpha".into(),
+            station_name: name.into(),
+            station_type: Some("Coriolis".into()),
+            timestamp: ts,
+            items: items
+                .iter()
+                .map(|&(s, buy, sell, mean, stock, demand)| MarketItem {
+                    symbol: s.into(),
+                    buy,
+                    sell,
+                    mean,
+                    stock,
+                    stock_bracket: Some(2),
+                    demand,
+                    demand_bracket: Some(2),
+                })
+                .collect(),
+            ..Default::default()
+        })
+    };
+    db.ingest_many(vec![
+        system(SYS_A, "Alpha", [0.0, 0.0, 0.0]),
+        station(51, "Steady Port", SYS_A, "Alpha", "Coriolis", &["dock", "commodities"], "Industrial"),
+        station(52, "Stale Port", SYS_A, "Alpha", "Coriolis", &["dock", "commodities"], "Industrial"),
+        station(53, "Weekly Port", SYS_A, "Alpha", "Coriolis", &["dock", "commodities"], "Industrial"),
+        // Steady Port at t0 (5 days ago): gold, silver, and an abnormal painite buy price (3× mean).
+        snap(51, "Steady Port", t0, &[
+            ("gold", 9_000, 8_800, 9_000, 100, 0),
+            ("silver", 4_000, 0, 4_000, 50, 0),
+            ("painite", 0, 1_200_000, 400_000, 0, 50),
+        ]),
+        // Stale Port at 4 hours ago: inside the 7-day SQL window, but older than a 2-hour age limit.
+        snap(52, "Stale Port", n - 4 * 3600, &[
+            ("gold", 8_000, 0, 9_000, 100, 0),
+            ("painite", 0, 1_200_000, 400_000, 0, 50),
+        ]),
+        // Steady Port at t1 (1 hour ago): gold and painite unchanged, silver gone, tritium added.
+        snap(51, "Steady Port", t1, &[
+            ("gold", 9_000, 8_800, 9_000, 100, 0),
+            ("painite", 0, 1_200_000, 400_000, 0, 50),
+            ("tritium", 50_000, 0, 50_000, 200, 0),
+        ]),
+        // Weekly Port: 8 days ago, then unchanged 2 days ago (6 days apart -> kept), then unchanged now (8 days -> refreshed).
+        snap(53, "Weekly Port", w0, &[("cobalt", 1_000, 0, 1_000, 40, 0)]),
+        snap(53, "Weekly Port", w1, &[("cobalt", 1_000, 0, 1_000, 40, 0)]),
+    ]);
+    db.flush().expect("flush");
+
+    // Inspect raw `market.updated` in SQLite: unchanged rows kept their old timestamps, removed rows are gone.
+    let raw_updated = |mid: i64, sym: &str| -> Option<i64> {
+        let conn = rusqlite::Connection::open(db.path()).expect("sqlite");
+        let mut stmt = conn
+            .prepare("SELECT m.updated FROM market AS m JOIN commodities AS c ON c.id = m.commodity_id WHERE m.market_id = ?1 AND c.symbol = ?2")
+            .expect("prep");
+        let mut rows = stmt.query(rusqlite::params![mid, sym]).expect("query");
+        rows.next().expect("row").map(|r| r.get(0).expect("ts"))
+    };
+    assert_eq!(raw_updated(51, "gold"), Some(t0), "unchanged gold row was not rewritten");
+    assert_eq!(raw_updated(51, "painite"), Some(t0), "unchanged painite row was not rewritten");
+    assert_eq!(raw_updated(51, "tritium"), Some(t1), "new tritium row carries the new report time");
+    assert_eq!(raw_updated(51, "silver"), None, "commodity missing from the new report was deleted");
+    assert_eq!(raw_updated(53, "cobalt"), Some(w0), "6 days unchanged is under the 7-day refresh bound");
+
+    // Every query sees Steady Port's unchanged rows at t1 and excludes Stale Port under a 2-hour age limit.
+    let q = CommodityQuery { commodity: "gold".into(), max_age_hours: Some(2.0), ..Default::default() };
+    let hits = db.search_commodity(&q).expect("search");
+    assert_eq!(hits.len(), 1);
+    assert_eq!((hits[0].market_id, hits[0].updated_unix), (51, t1));
+
+    let sum = db.commodity_summary("gold", Some(2.0)).expect("summary").expect("gold");
+    assert_eq!((sum.sellers, sum.newest_unix), (1, Some(t1)));
+
+    let latest = db.latest_prices(&q).expect("latest");
+    assert_eq!(latest.len(), 1);
+    assert_eq!((latest[0].market_id, latest[0].updated_unix), (51, t1));
+
+    let sm = db.station_market(51).expect("station").expect("present");
+    assert_eq!(sm.items.len(), 3);
+    assert!(sm.items.iter().all(|i| i.updated_unix == t1));
+
+    // Both deal paths: station scan (min_ratio < 1.5) and anomaly indexes (min_ratio >= 1.5).
+    for min_ratio in [1.1, 2.0] {
+        let deals = db
+            .price_deals(&DealQuery {
+                mode: TradeMode::SellToStation,
+                origin: Some([0.0; 3]),
+                min_ratio,
+                max_age_hours: Some(2.0),
+                cargo_capacity: 50,
+                limit: 10,
+                ..Default::default()
+            })
+            .expect("deals");
+        assert_eq!(deals.len(), 1, "min_ratio={min_ratio}: only Steady Port is within 2 hours");
+        assert_eq!((deals[0].market_id, deals[0].updated_unix), (51, t1), "min_ratio={min_ratio}");
+    }
+
+    // After an unchanged report at t1, a price change at t2 records t1 (the last report before it), not t0.
+    db.ingest(snap(51, "Steady Port", t2, &[
+        ("gold", 9_500, 8_800, 9_000, 100, 0),
+        ("painite", 0, 1_200_000, 400_000, 0, 50),
+        ("tritium", 50_000, 0, 50_000, 200, 0),
+    ]));
+    // Weekly Port reported unchanged again at w2 (8 days after w0 >= 7 days): row refreshes to w2.
+    db.ingest(snap(53, "Weekly Port", w2, &[("cobalt", 1_000, 0, 1_000, 40, 0)]));
+    db.flush().expect("flush");
+
+    let hist = db.price_history(51, "gold").expect("history");
+    assert_eq!(
+        hist.iter().map(|p| (p.ts_unix, p.buy)).collect::<Vec<_>>(),
+        vec![(t1, 9_000), (t2, 9_500)],
+        "the price before the change is dated at the last report (t1), not the old row timestamp (t0)"
+    );
+    assert_eq!(raw_updated(51, "gold"), Some(t2), "changed row carries the new timestamp");
+    assert_eq!(raw_updated(53, "cobalt"), Some(w2), "row unchanged for 7+ days refreshes its timestamp");
+}
+
+/// `pending()` counts queued items (not messages) so relay backpressure works, and live feed batches
+/// wait for `feed_commit_interval` while the commander's own ingests still commit at `commit_interval`.
+#[test]
+fn pending_counts_items_and_feed_waits_for_its_own_interval() {
+    use std::time::{Duration, Instant};
+
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("galaxy-pending-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    {
+        let db = GalaxyDb::open_with(
+            dir.join("galaxy.db"),
+            GalaxyOptions {
+                commit_interval: Duration::from_millis(50),
+                feed_commit_interval: Duration::from_secs(60),
+                ..Default::default()
+            },
+        )
+        .expect("open");
+        // Establish `last_commit = now` so the next feed batch enters the gathering wait.
+        db.flush().expect("flush");
+        assert_eq!(db.pending(), 0);
+
+        let stored = std::sync::Arc::new(AtomicU64::new(0));
+        // One message carrying 3 items: `pending()` must report 3, not 1.
+        db.ingest_feed(
+            vec![
+                system(9001, "Feed One", [1.0, 0.0, 0.0]),
+                system(9002, "Feed Two", [2.0, 0.0, 0.0]),
+                system(9003, "Feed Three", [3.0, 0.0, 0.0]),
+            ],
+            stored.clone(),
+            false,
+            None,
+        );
+        assert_eq!(db.pending(), 3, "pending counts items, not messages");
+        // After longer than `commit_interval`, the feed batch is still waiting on `feed_commit_interval`.
+        std::thread::sleep(Duration::from_millis(150));
+        assert_eq!(db.pending(), 3, "feed batch waits for feed_commit_interval");
+        assert_eq!(stored.load(Ordering::Relaxed), 0);
+
+        // The commander's own ingest cuts the wait down to `commit_interval` and commits everything.
+        let t0 = Instant::now();
+        db.ingest(system(9004, "Own System", [4.0, 0.0, 0.0]));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while db.pending() > 0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(db.pending(), 0, "all items committed");
+        assert!(t0.elapsed() < Duration::from_secs(2), "own ingest must not wait for feed_commit_interval");
+        assert_eq!(stored.load(Ordering::Relaxed), 3);
+        assert!(db.system_by_name("Own System").expect("sys").is_some());
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

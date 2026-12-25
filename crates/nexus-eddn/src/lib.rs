@@ -45,6 +45,9 @@ pub struct EddnConfig {
     pub failover_endpoints: Vec<String>,
     /// Pinned offline RogueBeacon Root public key (hex).
     pub root_pubkey: String,
+    /// Fetch what was missed since the last run before going on live (WSS only). Off, a run starts from now, and only a
+    /// connection lost for a few minutes is made up for.
+    pub catch_up: bool,
     /// Reconnect when no message arrived for this long (ZMQ mode).
     pub watchdog: Duration,
     pub connect_timeout: Duration,
@@ -64,6 +67,7 @@ impl Default for EddnConfig {
             endpoint: ROGUEBEACON_ENDPOINTS[0].to_string(),
             failover_endpoints: ROGUEBEACON_ENDPOINTS[1..].iter().map(|s| (*s).to_string()).collect(),
             root_pubkey: ROGUEBEACON_ROOT_PUBKEY_HEX.to_string(),
+            catch_up: false,
             watchdog: Duration::from_secs(120),
             connect_timeout: Duration::from_secs(20),
             backoff_min: Duration::from_secs(5),
@@ -71,6 +75,18 @@ impl Default for EddnConfig {
             dedupe_window: Duration::from_secs(600),
             queue_capacity: 20_000,
             headlines: 100,
+        }
+    }
+}
+
+impl EddnConfig {
+    /// Direct ZeroMQ connection to EDDN's public firehose (`tcp://eddn.edcd.io:9500`).
+    /// Intended only as a manual troubleshooting fallback when RogueBeacon is unreachable.
+    pub fn direct_eddn() -> Self {
+        EddnConfig {
+            endpoint: EDDN_RELAY.to_string(),
+            failover_endpoints: Vec::new(),
+            ..Default::default()
         }
     }
 }

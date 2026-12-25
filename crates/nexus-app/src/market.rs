@@ -8,7 +8,7 @@ use crate::core::{Core, HistorySink, LiveMsg};
 use crate::jobs::Job;
 use crate::settings::PriceWatch;
 use crossbeam_channel::{Receiver, Sender};
-use nexus_eddn::{EddnHandle, EddnStatsSnapshot, EddnSubscriber, FeedState};
+use nexus_eddn::{EddnConfig, EddnHandle, EddnStatsSnapshot, EddnSubscriber, FeedState};
 use nexus_galaxy::{DbStats, GalaxyDb, ImportProgress, ImportSummary, MarketUpdate, StationMarket};
 use nexus_journal::{Companion, Timestamp};
 use nexus_model::{Alert, AlertKind, Priority};
@@ -93,6 +93,8 @@ pub struct MarketService {
     slot: Arc<DbSlot>,
     /// What the commander last asked for, applied once the database is open: the live feed, the price alerts.
     listen: bool,
+    eddn_direct: bool,
+    eddn_catch_up: bool,
     watches: Vec<PriceWatch>,
     eddn: Option<EddnHandle>,
     /// The last database counters, counted on a worker thread: the counts scan big tables, which froze the window
@@ -150,7 +152,7 @@ impl MarketService {
             tracing::error!("galaxy: cannot start the thread that opens the database: {e}");
             slot.set(Err(format!("Cannot open the market database: {e}")));
         }
-        MarketService { db: None, db_error: None, slot, listen: false, watches: Vec::new(), eddn: None, stats: None, stats_job: None, stats_at: None, stats_error: None, import: None, watch, alerts, ctx: ctx.clone() }
+        MarketService { db: None, db_error: None, slot, listen: false, eddn_direct: false, eddn_catch_up: false, watches: Vec::new(), eddn: None, stats: None, stats_job: None, stats_at: None, stats_error: None, import: None, watch, alerts, ctx: ctx.clone() }
     }
 
     /// Call every frame: takes the database once it's open (or why it couldn't be), then applies what was asked for
@@ -167,7 +169,7 @@ impl MarketService {
             Ok(db) => {
                 self.db = Some(db.clone());
                 self.set_watches(&self.watches.clone());
-                self.set_listen(self.listen, rt);
+                self.set_listen(self.listen, self.eddn_direct, self.eddn_catch_up, rt);
                 Some(db)
             }
             Err(e) => {
@@ -249,13 +251,26 @@ impl MarketService {
         }
     }
 
-    /// Starts or stops the EDDN subscriber (once the database is open, when it's still opening).
-    pub fn set_listen(&mut self, on: bool, rt: &tokio::runtime::Handle) {
+    /// Starts, stops or switches the EDDN subscriber between the signed RogueBeacon relay (default)
+    /// and the manual direct-EDDN ZeroMQ fallback (once the database is open, when it's still opening).
+    /// `catch_up` (the relay fetches what was missed since the last run) counts when the subscriber starts:
+    /// changing it doesn't restart a running one.
+    pub fn set_listen(&mut self, on: bool, direct_fallback: bool, catch_up: bool, rt: &tokio::runtime::Handle) {
         self.listen = on;
-        match (on, self.eddn.is_some(), &self.db) {
-            (true, false, Some(db)) => self.eddn = Some(EddnSubscriber::spawn(rt, db.clone())),
-            (false, true, _) => self.eddn = None, // dropping the handle stops it
-            _ => {}
+        self.eddn_catch_up = catch_up;
+        if !on {
+            self.eddn = None;
+            self.eddn_direct = direct_fallback;
+            return;
+        }
+        if self.eddn.is_some() && self.eddn_direct == direct_fallback {
+            return;
+        }
+        self.eddn = None;
+        self.eddn_direct = direct_fallback;
+        if let Some(db) = &self.db {
+            let cfg = if direct_fallback { EddnConfig::direct_eddn() } else { EddnConfig { catch_up, ..EddnConfig::default() } };
+            self.eddn = Some(EddnSubscriber::spawn_with(rt, db.clone(), cfg));
         }
     }
 

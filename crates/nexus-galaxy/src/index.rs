@@ -38,6 +38,11 @@ impl StationLite {
     pub fn is_planetary(&self) -> bool {
         self.flags & F_PLANETARY != 0
     }
+    /// When a market row of this station was last reported: with the market's last report, as a row it doesn't change
+    /// keeps its old `updated`. The row's own is newer only for a report this index hasn't taken in yet.
+    pub fn reported(&self, row_updated: i64) -> i64 {
+        self.market_updated.max(row_updated)
+    }
 }
 
 /// Station filters shared by the queries.

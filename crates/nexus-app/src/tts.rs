@@ -451,6 +451,8 @@ fn run(rx: Receiver<TtsCmd>, status: Arc<Mutex<VoiceStatus>>, voices: Arc<Mutex<
     // Started by the first engine choice or line to speak. One that can't start says why on every line, and is tried
     // again at most once a minute (the speech service may not have been ready, at logon).
     let mut engine: Option<Result<Engine, String>> = None;
+    // System speech used while Piper is selected but not installed yet so spoken alerts aren't silently dropped.
+    let mut fallback: Option<Result<Engine, String>> = None;
     let mut opened_at = Instant::now();
     const RETRY_AFTER: Duration = Duration::from_secs(60);
     // Lines waiting while SAPI speaks one, and a voice chosen meanwhile, which takes over from the next line.
@@ -488,7 +490,7 @@ fn run(rx: Receiver<TtsCmd>, status: Arc<Mutex<VoiceStatus>>, voices: Arc<Mutex<
     };
     let mut pending: VecDeque<TtsCmd> = VecDeque::new();
     loop {
-        let speaking = matches!(&engine, Some(Ok(e)) if e.busy());
+        let speaking = matches!(&engine, Some(Ok(e)) if e.busy()) || matches!(&fallback, Some(Ok(e)) if e.busy());
         let cmd = if let Some(cmd) = pending.pop_front() {
             cmd
         } else if speaking {
@@ -501,12 +503,40 @@ fn run(rx: Receiver<TtsCmd>, status: Arc<Mutex<VoiceStatus>>, voices: Arc<Mutex<
                         && let Some(result) = e.wait(Duration::from_millis(50))
                     {
                         *status.lock() = e.spoken(kind, result);
+                    } else if let Some(Ok(e)) = &mut fallback {
+                        let _ = e.wait(Duration::from_millis(50));
                     }
                     continue;
                 }
                 Err(TryRecvError::Disconnected) => break,
             }
         } else if let Some(text) = next_line(&mut lines) {
+            if kind == EngineKind::Piper && engine.is_none() {
+                // Piper isn't installed yet: speak alerts through system speech without disturbing Piper's install status.
+                if fallback.is_none() {
+                    let mut fb = Engine::open(EngineKind::default())
+                        .inspect_err(|e| tracing::warn!("text-to-speech fallback ({}) unavailable: {e}", EngineKind::default().label()));
+                    if let Ok(e) = &mut fb {
+                        e.set_rate(rate);
+                        e.set_volume(volume);
+                    }
+                    fallback = Some(fb);
+                }
+                if let Some(Ok(e)) = fallback.as_mut() {
+                    #[cfg(target_os = "linux")]
+                    let _ = e.speak(&text, || {
+                        while let Ok(cmd) = rx.try_recv() {
+                            let stop = matches!(cmd, TtsCmd::Clear);
+                            pending.push_back(cmd);
+                            if stop { return true; }
+                        }
+                        false
+                    });
+                    #[cfg(windows)]
+                    let _ = e.speak(&text);
+                }
+                continue;
+            }
             if engine.is_none() || (matches!(engine, Some(Err(_))) && (kind == EngineKind::Piper || opened_at.elapsed() >= RETRY_AFTER)) {
                 drop(engine.take());
                 engine = Some(open(kind, &voice, rate, volume));
@@ -548,6 +578,7 @@ fn run(rx: Receiver<TtsCmd>, status: Arc<Mutex<VoiceStatus>>, voices: Arc<Mutex<
                     if kind == EngineKind::Piper {
                         match result.unwrap_or_else(|_| Err("the installation stopped unexpectedly".into())) {
                             Ok(()) => {
+                                drop(fallback.take());
                                 engine = Some(open(kind, &voice, rate, volume));
                                 *status.lock() = match &engine {
                                     Some(Err(e)) => VoiceStatus::Failed(kind.label(), e.clone()),
@@ -578,12 +609,11 @@ fn run(rx: Receiver<TtsCmd>, status: Arc<Mutex<VoiceStatus>>, voices: Arc<Mutex<
                 if let Some(Ok(e)) = &mut engine {
                     e.stop();
                 }
-            }
-            TtsCmd::Say(text) => {
-                if kind != EngineKind::Piper || engine.is_some() {
-                    lines.push_back(text);
+                if let Some(Ok(e)) = &mut fallback {
+                    e.stop();
                 }
             }
+            TtsCmd::Say(text) => lines.push_back(text),
             TtsCmd::Test(text) if kind == EngineKind::Piper && engine.is_none() => {
                 if install.is_some() {
                     pending_test = Some(text);
@@ -594,6 +624,7 @@ fn run(rx: Receiver<TtsCmd>, status: Arc<Mutex<VoiceStatus>>, voices: Arc<Mutex<
                 kind = k;
                 // One engine at a time: the old one goes (stopping a line it speaks) before the new one starts.
                 drop(engine.take());
+                drop(fallback.take());
                 pending_test = None;
                 *status.lock() = VoiceStatus::Untried;
                 if kind == EngineKind::Piper && (install.is_some() || piper_install::installed().is_none()) {
@@ -646,10 +677,16 @@ fn run(rx: Receiver<TtsCmd>, status: Arc<Mutex<VoiceStatus>>, voices: Arc<Mutex<
                 if let Some(Ok(e)) = &mut engine {
                     e.set_rate(rate);
                 }
+                if let Some(Ok(e)) = &mut fallback {
+                    e.set_rate(rate);
+                }
             }
             TtsCmd::Volume(v) if v != volume => {
                 volume = v;
                 if let Some(Ok(e)) = &mut engine {
+                    e.set_volume(volume);
+                }
+                if let Some(Ok(e)) = &mut fallback {
                     e.set_volume(volume);
                 }
             }
@@ -662,6 +699,7 @@ fn run(rx: Receiver<TtsCmd>, status: Arc<Mutex<VoiceStatus>>, voices: Arc<Mutex<
         }
     }
     // The engine's COM objects go before COM does (a line it speaks is stopped first).
+    drop(fallback);
     drop(engine);
 }
 

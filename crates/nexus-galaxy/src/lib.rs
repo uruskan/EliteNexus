@@ -74,8 +74,11 @@ use writer::{Shared, WriterMsg};
 /// Tuning knobs for [`GalaxyDb::open_with`].
 #[derive(Debug, Clone)]
 pub struct GalaxyOptions {
-    /// Minimum time between two commits of live data.
+    /// Minimum time between two commits of the commander's own data.
     pub commit_interval: Duration,
+    /// The same for the live feed. Each commit writes every page it touched, so this is what keeps a busy feed from
+    /// writing to the disk all the time; it's also how long a price alert may come after its report.
+    pub feed_commit_interval: Duration,
     /// Record price changes of live market snapshots in `price_history`.
     pub price_history: bool,
     /// Minimum relative change (0.01 = 1 %) of the buy or sell price to record a history point;
@@ -98,6 +101,7 @@ impl Default for GalaxyOptions {
     fn default() -> Self {
         GalaxyOptions {
             commit_interval: Duration::from_millis(250),
+            feed_commit_interval: Duration::from_secs(10),
             price_history: true,
             price_history_min_change: 0.0,
             price_history_days: 30,
@@ -200,12 +204,14 @@ impl GalaxyDb {
     }
 
     fn send(&self, msg: WriterMsg) -> Result<()> {
-        self.inner
-            .tx
-            .as_ref()
-            .ok_or(GalaxyError::WriterGone)?
-            .send(msg)
-            .map_err(|_| GalaxyError::WriterGone)
+        let tx = self.inner.tx.as_ref().ok_or(GalaxyError::WriterGone)?;
+        // Counted before it's sent: the writer takes it off again once it's committed.
+        let items = msg.queued();
+        self.inner.shared.queued.fetch_add(items, Ordering::Relaxed);
+        tx.send(msg).map_err(|_| {
+            self.inner.shared.queued.fetch_sub(items, Ordering::Relaxed);
+            GalaxyError::WriterGone
+        })
     }
 
     // -----------------------------------------------------------------------------------------
@@ -228,6 +234,7 @@ impl GalaxyDb {
                 stored: None,
                 notify_alerts: true,
                 cursor: None,
+                feed: false,
             })
             .is_err()
         {
@@ -235,7 +242,7 @@ impl GalaxyDb {
         }
     }
 
-    /// Queues items as [`Self::ingest_many`] does and, once they're committed, adds to `stored` how many of them
+    /// Queues the live feed's items, committed at most every [`GalaxyOptions::feed_commit_interval`], and, once they're committed, adds to `stored` how many of them
     /// changed the database. A market report older than the stored one, a body the database doesn't keep (see
     /// [`GalaxyOptions::all_eddn_bodies`]) or a report that changes nothing isn't counted.
     pub fn ingest_counted(&self, items: Vec<Ingest>, stored: Arc<std::sync::atomic::AtomicU64>) {
@@ -248,6 +255,7 @@ impl GalaxyDb {
                 stored: Some(stored),
                 notify_alerts: true,
                 cursor: None,
+                feed: true,
             })
             .is_err()
         {
@@ -279,6 +287,7 @@ impl GalaxyDb {
                 stored: Some(stored),
                 notify_alerts: !is_replay,
                 cursor,
+                feed: true,
             })
             .is_err()
         {
@@ -374,9 +383,10 @@ impl GalaxyDb {
         rx.recv_timeout(within).unwrap_or(false)
     }
 
-    /// Items waiting for the writer thread.
+    /// Items queued and not committed yet: items, not the messages they were sent in (one of the relay's holds up to
+    /// 2,000), so a feed that waits for this to drop keeps no more than that in memory.
     pub fn pending(&self) -> usize {
-        self.inner.tx.as_ref().map_or(0, Sender::len)
+        self.inner.shared.queued.load(Ordering::Relaxed)
     }
 
     /// Streams a Spansh dump (gzip or plain JSON, one record per line) into the database with
