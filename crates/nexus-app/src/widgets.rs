@@ -2315,7 +2315,11 @@ fn segments<T: PartialEq + Copy>(ui: &mut Ui, value: T, options: &[(T, &str)]) -
     let mut x = rect.left() + INSET;
     for (i, w) in widths.iter().enumerate() {
         let seg = Rect::from_min_size(Pos2::new(x, rect.top() + INSET), Vec2::new(*w, H));
-        let r = ui.interact(seg, resp.id.with(i), Sense::click());
+        // Full-height hit area (and outer edges for first/last) so the 3-pt capsule rim never drops clicks.
+        let hit_left = if i == 0 { rect.left() } else { x };
+        let hit_right = if i + 1 == widths.len() { rect.right() } else { x + *w };
+        let hit = Rect::from_x_y_ranges(hit_left..=hit_right, rect.y_range());
+        let r = ui.interact(hit, resp.id.with(i), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
         r.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, options[i].0 == value, options[i].1));
         if r.clicked() {
             clicked = Some(options[i].0);

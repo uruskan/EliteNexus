@@ -17,14 +17,35 @@ pub struct ToolCall {
     pub args: Value,
 }
 
+/// An image attached to a user question (base64-encoded PNG/JPEG/WebP).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageAttachment {
+    /// Original file name for display in chat history.
+    pub name: String,
+    /// MIME media type (`image/png`, `image/jpeg`, `image/webp`).
+    pub media_type: String,
+    /// Standard base64-encoded image bytes (without a `data:...;base64,` prefix).
+    pub data_base64: String,
+}
+
 /// One entry of a conversation.
 #[derive(Debug, Clone)]
 pub enum Turn {
-    User(String),
+    User { text: String, images: Vec<ImageAttachment> },
     /// A model reply. `raw` is the message exactly as the provider returned it and is resent
     /// verbatim: providers attach hidden reasoning/signature data that must come back unchanged.
     Assistant { text: String, calls: Vec<ToolCall>, raw: Value },
     ToolResult { call_id: String, name: String, content: String, is_error: bool },
+}
+
+impl Turn {
+    pub fn user(text: impl Into<String>) -> Self {
+        Turn::User { text: text.into(), images: Vec::new() }
+    }
+
+    pub fn user_with_images(text: impl Into<String>, images: Vec<ImageAttachment>) -> Self {
+        Turn::User { text: text.into(), images }
+    }
 }
 
 /// Token counts reported by the provider.

@@ -55,7 +55,7 @@ sha2 = "0.10"
 windows = { version = "0.62", features = ["Win32_Media_Speech", "Win32_System_Com"] }
 # Gdi and Threading: the overlay finds the game's monitor and its own window, and shapes it; Dwm: a see-through overlay
 # draws no window frame. ToolHelp: whether the game's process still runs (src/game_process.rs).
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_System_Diagnostics_ToolHelp", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))'.dependencies]
 cpal = "0.15.3"

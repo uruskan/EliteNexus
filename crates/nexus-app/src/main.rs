@@ -44,6 +44,7 @@ mod texts;
 mod theme;
 mod tours;
 mod recognition;
+mod tray;
 mod tts;
 mod untouched;
 mod update;

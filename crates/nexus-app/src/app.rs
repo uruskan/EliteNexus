@@ -108,6 +108,8 @@ pub struct NexusApp {
     hud: pages::hud::HudUi,
     settings_ui: pages::settings::SettingsUi,
     nav: pages::navigation::NavUi,
+    /// Optional system-tray icon when Settings › Display › Minimize to system tray on close is enabled.
+    tray: crate::tray::Tray,
     /// Shared async runtime for network services (Spansh, EDDN, uploads).
     rt: tokio::runtime::Runtime,
     spansh: nexus_spansh::Spansh,
@@ -404,6 +406,7 @@ impl NexusApp {
             // The `display` screenshot run shows Settings' Display card (Hide explanations, Show closed texts again).
             settings_ui: pages::settings::SettingsUi::new(shot_tab.as_deref()),
             nav,
+            tray: crate::tray::Tray::new(),
             rt,
             spansh: nexus_spansh::Spansh::new(),
             accounts: Default::default(),
@@ -1394,7 +1397,7 @@ impl NexusApp {
                 colo_action = action;
             }
             Page::Ask => match pages::ask::show(ui, &mut self.assistant, &mut self.ask_ui, &mut self.settings.ai) {
-                pages::ask::AskAction::Ask(question) => {
+                pages::ask::AskAction::Ask(question, images) => {
                     let tools = crate::ai_tools::NexusTools {
                         model: self.core.model.clone(),
                         db: self.market.db.clone(),
@@ -1406,7 +1409,7 @@ impl NexusApp {
                         budget: crate::ai_tools::Caller::Ask.budget(),
                     };
                     let context = crate::ai_tools::context_line(playing);
-                    self.assistant.ask(question, self.settings.ai.provider(), tools, context, ui.ctx());
+                    self.assistant.ask(question, images, self.settings.ai.provider(), tools, context, ui.ctx());
                 }
                 pages::ask::AskAction::SettingsChanged => settings_changed = true,
                 pages::ask::AskAction::None => {}
@@ -2294,6 +2297,7 @@ fn nav_hover() -> Color32 {
 /// icon alone (the current one in `ACCENT`), its name on hover.
 fn nav_item(ui: &mut Ui, page: Page, selected: bool, wide: bool, height: f32) -> bool {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, page.label()));
     let p = ui.painter();
     if selected {
@@ -2513,6 +2517,28 @@ impl eframe::App for NexusApp {
         // The followed faction's history is kept from every start, whether the BGS page is opened or not.
         self.faction_watch.follow(self.settings.bgs.faction.as_deref(), &self.settings.bgs.rivals, self.settings.bgs.tick_hour_utc);
         self.overlay_logic(ctx);
+        // Optional system-tray minimize-on-close (never active in non-live / screenshot runs).
+        let tray_on = self.live_run() && self.settings.close_to_tray;
+        self.tray.set_enabled(tray_on, ctx);
+        match self.tray.poll() {
+            Some(crate::tray::TrayEvent::Open) => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+            Some(crate::tray::TrayEvent::Quit) => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            None => {}
+        }
+        if tray_on && self.tray.is_active() && !self.tray.quit_requested() && ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            if cfg!(target_os = "macos") {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            } else {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            }
+        }
         // egui's Ctrl +/−/0 zoom changes the factor directly; keep the setting in step with it.
         let zoom = ctx.zoom_factor();
         if self.applied_scale > 0.0 && (zoom - self.applied_scale).abs() > 1e-3 {

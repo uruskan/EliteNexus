@@ -521,6 +521,14 @@ fn display(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
                 crate::texts::update(&ctx, crate::texts::TextPrefs::forget_all);
             }
         });
+        if crate::tray::Tray::is_supported() {
+            let desc = if cfg!(windows) {
+                "Closing the window hides Elite Nexus to the Windows notification area so live sync, voice and the overlay keep running. Right-click the tray icon and choose Quit to exit."
+            } else {
+                "Closing the window minimises Elite Nexus to the Dock so live sync and voice keep running. Use Command+Q to quit."
+            };
+            changed |= g.switch(&mut s.close_to_tray, "Minimize to system tray on close", desc);
+        }
     });
     cx.changed |= changed;
 }

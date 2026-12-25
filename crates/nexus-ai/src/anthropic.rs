@@ -19,7 +19,24 @@ pub(crate) fn request_body(model: &str, system: &str, tools: &[ToolSpec], turns:
     let mut messages: Vec<Value> = Vec::new();
     for t in turns {
         match t {
-            Turn::User(s) => messages.push(json!({ "role": "user", "content": s })),
+            Turn::User { text, images } if images.is_empty() => messages.push(json!({ "role": "user", "content": text })),
+            Turn::User { text, images } => {
+                let mut parts: Vec<Value> = images
+                    .iter()
+                    .map(|img| {
+                        json!({
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": img.media_type,
+                                "data": img.data_base64,
+                            }
+                        })
+                    })
+                    .collect();
+                parts.push(json!({ "type": "text", "text": text }));
+                messages.push(json!({ "role": "user", "content": parts }));
+            }
             Turn::Assistant { raw, .. } => messages.push(json!({ "role": "assistant", "content": raw })),
             Turn::ToolResult { call_id, content, is_error, .. } => {
                 let block = json!({ "type": "tool_result", "tool_use_id": call_id, "content": content, "is_error": is_error });
@@ -90,7 +107,7 @@ mod tests {
         ];
         let raw = json!([{ "type": "thinking", "thinking": "", "signature": "s1" }, { "type": "tool_use", "id": "t1", "name": "a", "input": {} }, { "type": "tool_use", "id": "t2", "name": "b", "input": {} }]);
         let turns = vec![
-            Turn::User("hi".into()),
+            Turn::user("hi"),
             Turn::Assistant { text: String::new(), calls: vec![], raw },
             Turn::ToolResult { call_id: "t1".into(), name: "a".into(), content: "1".into(), is_error: false },
             Turn::ToolResult { call_id: "t2".into(), name: "b".into(), content: "boom".into(), is_error: true },
@@ -115,5 +132,22 @@ mod tests {
         assert_eq!(r.usage, Usage { input_tokens: 3050, output_tokens: 20, cached_tokens: 3000 });
         let v = json!({ "content": [], "stop_reason": "refusal", "stop_details": { "explanation": "Not allowed." } });
         assert_eq!(parse_reply(&v).unwrap().text, "Not allowed.");
+    }
+
+    #[test]
+    fn encodes_multimodal_user_turn() {
+        let img = crate::chat::ImageAttachment {
+            name: "shot.png".into(),
+            media_type: "image/png".into(),
+            data_base64: "AAAA".into(),
+        };
+        let turns = vec![Turn::user("plain"), Turn::user_with_images("Look at this", vec![img])];
+        let b = request_body("claude-haiku-5-5", "sys", &[], &turns);
+        assert_eq!(b["messages"][0]["content"], "plain", "text-only turns stay a plain string");
+        assert_eq!(b["messages"][1]["content"][0]["type"], "image");
+        assert_eq!(b["messages"][1]["content"][0]["source"]["media_type"], "image/png");
+        assert_eq!(b["messages"][1]["content"][0]["source"]["data"], "AAAA");
+        assert_eq!(b["messages"][1]["content"][1]["type"], "text");
+        assert_eq!(b["messages"][1]["content"][1]["text"], "Look at this");
     }
 }

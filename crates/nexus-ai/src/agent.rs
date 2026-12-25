@@ -1,6 +1,6 @@
 //! The question → tools → answer loop.
 
-use crate::chat::{Reply, ToolSpec, Turn, Usage};
+use crate::chat::{ImageAttachment, Reply, ToolSpec, Turn, Usage};
 use crate::provider::{AiError, ProviderConfig, ProviderKind};
 use crate::{anthropic, openai};
 use serde_json::Value;
@@ -60,10 +60,25 @@ pub struct Answer {
 /// Answers `question` in the context of `conv`, calling tools as the model requests. On error the
 /// question is removed again, so the conversation stays valid for the next one. Setting `stop` ends it
 /// before the next model request or tool call with [`AiError::Stopped`], the question removed as well.
-pub fn ask(backend: &dyn Backend, system: &str, host: &dyn ToolHost, conv: &mut Vec<Turn>, question: String, stop: &AtomicBool, mut step: impl FnMut(Step)) -> Result<Answer, AiError> {
+pub fn ask(backend: &dyn Backend, system: &str, host: &dyn ToolHost, conv: &mut Vec<Turn>, question: String, stop: &AtomicBool, step: impl FnMut(Step)) -> Result<Answer, AiError> {
+    ask_with_images(backend, system, host, conv, question, Vec::new(), stop, step)
+}
+
+/// [`ask`] with optional user-attached images.
+#[allow(clippy::too_many_arguments)]
+pub fn ask_with_images(
+    backend: &dyn Backend,
+    system: &str,
+    host: &dyn ToolHost,
+    conv: &mut Vec<Turn>,
+    question: String,
+    images: Vec<ImageAttachment>,
+    stop: &AtomicBool,
+    mut step: impl FnMut(Step),
+) -> Result<Answer, AiError> {
     let tools = host.tools();
     let start = conv.len();
-    conv.push(Turn::User(question));
+    conv.push(Turn::user_with_images(question, images));
     let mut usage = Usage::default();
     let mut used: Vec<String> = Vec::new();
     for _ in 0..MAX_ROUNDS {
@@ -125,7 +140,7 @@ fn clip(s: &str) -> String {
 
 /// Keeps only the last `questions` questions (with their answers and tool calls).
 pub fn trim_history(conv: &mut Vec<Turn>, questions: usize) {
-    let users: Vec<usize> = conv.iter().enumerate().filter(|(_, t)| matches!(t, Turn::User(_))).map(|(i, _)| i).collect();
+    let users: Vec<usize> = conv.iter().enumerate().filter(|(_, t)| matches!(t, Turn::User { .. })).map(|(i, _)| i).collect();
     if users.len() > questions {
         let cut = users[users.len() - questions];
         conv.drain(..cut);
@@ -196,19 +211,19 @@ mod tests {
     #[test]
     fn errors_roll_back_and_history_trims() {
         let script = Script { replies: RefCell::new(vec![Err(AiError::Http("offline".into()))]), seen: RefCell::new(vec![]) };
-        let mut conv = vec![Turn::User("old".into())];
+        let mut conv = vec![Turn::user("old")];
         assert!(ask(&script, "s", &Host, &mut conv, "new".into(), &AtomicBool::new(false), |_| {}).is_err());
         assert_eq!(conv.len(), 1, "failed question removed");
 
         let mut conv = vec![
-            Turn::User("q1".into()),
+            Turn::user("q1"),
             Turn::Assistant { text: "a1".into(), calls: vec![], raw: json!({}) },
-            Turn::User("q2".into()),
+            Turn::user("q2"),
             Turn::Assistant { text: "a2".into(), calls: vec![], raw: json!({}) },
-            Turn::User("q3".into()),
+            Turn::user("q3"),
         ];
         trim_history(&mut conv, 2);
-        assert!(matches!(&conv[0], Turn::User(q) if q == "q2"));
+        assert!(matches!(&conv[0], Turn::User { text, .. } if text == "q2"));
         assert!(clip(&"é".repeat(MAX_RESULT_CHARS)).chars().count() < MAX_RESULT_CHARS);
     }
 
@@ -228,7 +243,7 @@ mod tests {
         let calls = vec![ToolCall { id: "1".into(), name: "commander".into(), args: json!({}) }, ToolCall { id: "2".into(), name: "commander".into(), args: json!({}) }];
         let script = Script { replies: RefCell::new(vec![reply("", calls), reply("never sent", vec![])]), seen: RefCell::new(vec![]) };
         let stop = AtomicBool::new(false);
-        let mut conv = vec![Turn::User("old".into())];
+        let mut conv = vec![Turn::user("old")];
         let mut steps = Vec::new();
         assert_eq!(ask(&script, "s", &Stopper(&stop), &mut conv, "new".into(), &stop, |s| steps.push(s)), Err(AiError::Stopped));
         assert_eq!(conv.len(), 1, "the stopped question is removed");

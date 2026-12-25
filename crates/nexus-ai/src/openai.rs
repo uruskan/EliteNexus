@@ -10,7 +10,20 @@ pub(crate) fn request_body(cfg: &ProviderConfig, model: &str, system: &str, tool
     let mut messages = vec![json!({ "role": "system", "content": system })];
     for t in turns {
         match t {
-            Turn::User(s) => messages.push(json!({ "role": "user", "content": s })),
+            Turn::User { text, images } if images.is_empty() => messages.push(json!({ "role": "user", "content": text })),
+            Turn::User { text, images } => {
+                let mut parts: Vec<Value> = images
+                    .iter()
+                    .map(|img| {
+                        json!({
+                            "type": "image_url",
+                            "image_url": { "url": format!("data:{};base64,{}", img.media_type, img.data_base64) }
+                        })
+                    })
+                    .collect();
+                parts.push(json!({ "type": "text", "text": text }));
+                messages.push(json!({ "role": "user", "content": parts }));
+            }
             Turn::Assistant { raw, .. } => messages.push(raw.clone()),
             Turn::ToolResult { call_id, content, .. } => messages.push(json!({ "role": "tool", "tool_call_id": call_id, "content": content })),
         }
@@ -95,7 +108,7 @@ mod tests {
     fn request_carries_history_and_tools() {
         let cfg = ProviderConfig { kind: ProviderKind::Gemini, api_key: "k".into(), ..Default::default() };
         let turns = vec![
-            Turn::User("Where am I?".into()),
+            Turn::user("Where am I?"),
             Turn::Assistant {
                 text: String::new(),
                 calls: vec![],
@@ -131,5 +144,22 @@ mod tests {
         let r = parse_reply(&v).unwrap();
         assert_eq!(r.text, "Sell at Jameson Memorial.");
         assert!(r.calls.is_empty() && r.raw["role"] == "assistant");
+    }
+
+    #[test]
+    fn encodes_multimodal_user_turn() {
+        let cfg = ProviderConfig { kind: ProviderKind::Gemini, api_key: "k".into(), ..Default::default() };
+        let img = crate::chat::ImageAttachment {
+            name: "shot.jpg".into(),
+            media_type: "image/jpeg".into(),
+            data_base64: "BBBB".into(),
+        };
+        let turns = vec![Turn::user("plain"), Turn::user_with_images("What ship is this?", vec![img])];
+        let b = request_body(&cfg, "gemini-3.5-flash-lite", "sys", &[], &turns);
+        assert_eq!(b["messages"][1]["content"], "plain", "text-only turns stay a plain string");
+        assert_eq!(b["messages"][2]["content"][0]["type"], "image_url");
+        assert_eq!(b["messages"][2]["content"][0]["image_url"]["url"], "data:image/jpeg;base64,BBBB");
+        assert_eq!(b["messages"][2]["content"][1]["type"], "text");
+        assert_eq!(b["messages"][2]["content"][1]["text"], "What ship is this?");
     }
 }

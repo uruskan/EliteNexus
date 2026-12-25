@@ -10,7 +10,11 @@ use crate::widgets::{self, Tone};
 use egui::text::LayoutJob;
 use egui::{Align, Align2, FontId, Frame, Label, Layout, Margin, ScrollArea, Sense, Stroke, TextEdit, TextFormat, Ui, Vec2};
 use egui_phosphor::regular as icon;
-use nexus_ai::ProviderKind;
+use nexus_ai::{ImageAttachment, ProviderKind};
+
+const MAX_IMAGES: usize = 4;
+const MAX_IMAGE_FILE_BYTES: u64 = 25 * 1024 * 1024;
+const MAX_IMAGE_DIM: u32 = 1920;
 
 #[derive(Default)]
 pub struct AskUi {
@@ -24,6 +28,12 @@ pub struct AskUi {
     show_tools: bool,
     /// The Address as it was when its edit began; `None` while it isn't being edited.
     address_before: Option<String>,
+    /// Images queued to send with the next question (up to [`MAX_IMAGES`]).
+    pending_images: Vec<ImageAttachment>,
+    /// Error from attaching an unreadable or unsupported image.
+    image_error: Option<String>,
+    /// Background file-picker results (`rfd::FileDialog`).
+    pick_rx: Option<crossbeam_channel::Receiver<Vec<std::path::PathBuf>>>,
 }
 
 impl AskUi {
@@ -36,7 +46,7 @@ impl AskUi {
 
 pub enum AskAction {
     None,
-    Ask(String),
+    Ask(String, Vec<ImageAttachment>),
     SettingsChanged,
 }
 
@@ -249,8 +259,70 @@ fn step(ui: &mut Ui, n: &str, add: impl FnOnce(&mut Ui)) {
     });
 }
 
+fn load_image_file(path: &std::path::Path) -> Result<ImageAttachment, String> {
+    use base64::Engine as _;
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("image").to_string();
+    let meta = std::fs::metadata(path).map_err(|e| format!("Could not read {name}: {e}"))?;
+    if meta.len() > MAX_IMAGE_FILE_BYTES {
+        return Err(format!("{name} is too large (over 25 MB)."));
+    }
+    let bytes = std::fs::read(path).map_err(|e| format!("Could not read {name}: {e}"))?;
+    let img = image::load_from_memory(&bytes).map_err(|e| format!("{name} is not a supported image: {e}"))?;
+    let resized = if img.width() > MAX_IMAGE_DIM || img.height() > MAX_IMAGE_DIM {
+        img.resize(MAX_IMAGE_DIM, MAX_IMAGE_DIM, image::imageops::FilterType::Triangle)
+    } else {
+        img
+    };
+    let mut buf = std::io::Cursor::new(Vec::new());
+    let (media_type, encode_res) = if resized.color().has_alpha() {
+        ("image/png", resized.write_to(&mut buf, image::ImageFormat::Png))
+    } else {
+        ("image/jpeg", resized.write_to(&mut buf, image::ImageFormat::Jpeg))
+    };
+    encode_res.map_err(|e| format!("Could not encode {name}: {e}"))?;
+    let data_base64 = base64::engine::general_purpose::STANDARD.encode(buf.into_inner());
+    Ok(ImageAttachment { name, media_type: media_type.to_string(), data_base64 })
+}
+
+fn attach_paths(st: &mut AskUi, paths: Vec<std::path::PathBuf>) {
+    st.image_error = None;
+    for path in paths {
+        if st.pending_images.len() >= MAX_IMAGES {
+            st.image_error = Some(format!("You can attach up to {MAX_IMAGES} images per question."));
+            break;
+        }
+        match load_image_file(&path) {
+            Ok(img) => st.pending_images.push(img),
+            Err(e) => st.image_error = Some(e),
+        }
+    }
+}
+
 fn chat(ui: &mut Ui, svc: &mut AssistantService, st: &mut AskUi) -> AskAction {
     let mut action = AskAction::None;
+    // Poll background file picker results.
+    if let Some(rx) = &st.pick_rx
+        && let Ok(paths) = rx.try_recv()
+    {
+        st.pick_rx = None;
+        attach_paths(st, paths);
+    }
+    // Accept images dragged and dropped onto the Ask page.
+    let dropped: Vec<std::path::PathBuf> = ui.ctx().input(|i| {
+        i.raw
+            .dropped_files
+            .iter()
+            .map(|f| f.path().to_path_buf())
+            .filter(|p| {
+                p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "webp" | "bmp"))
+            })
+            .collect()
+    });
+    if !dropped.is_empty() {
+        attach_paths(st, dropped);
+    }
     // Toolbar: the model in use, a new conversation, settings.
     centered(ui, COLUMN, |ui| {
         ui.horizontal(|ui| {
@@ -283,23 +355,24 @@ fn chat(ui: &mut Ui, svc: &mut AssistantService, st: &mut AskUi) -> AskAction {
         });
     }
     ui.add_space(space::S8);
+    let extra_h = if st.pending_images.is_empty() { 0.0 } else { 34.0 } + if st.image_error.is_some() { 26.0 } else { 0.0 };
     ScrollArea::vertical()
         .id_salt("ask-chat")
-        // The question box, the space above it and the item spacing on either side of that space stay clear.
-        .max_height((ui.available_height() - INPUT_H - space::S12 - 2.0 * ui.spacing().item_spacing.y).max(120.0))
+        // The question box, any attachment bar, the space above it and the item spacing stay clear.
+        .max_height((ui.available_height() - INPUT_H - extra_h - space::S12 - 2.0 * ui.spacing().item_spacing.y).max(120.0))
         .auto_shrink([false, false])
         .stick_to_bottom(true)
         .show(ui, |ui| {
             centered(ui, COLUMN, |ui| {
                 if svc.exchanges.is_empty() {
                     ui.add_space(space::S32);
-                    hero(ui, "What do you want to do, Commander?", "I can see your ship, cargo and journal, the live market and Spansh's route planners.");
+                    hero(ui, "What do you want to do, Commander?", "I can see your ship, cargo and journal, the live market and Spansh's route planners. Drop or attach a screenshot to ask about it too.");
                     ui.add_space(space::S24);
                     ui.vertical_centered(|ui| {
                         ui.spacing_mut().item_spacing.y = space::S8;
                         for s in SUGGESTIONS {
                             if widgets::chip(ui, s).clicked() {
-                                action = AskAction::Ask((*s).to_string());
+                                action = AskAction::Ask((*s).to_string(), Vec::new());
                             }
                         }
                         if !st.show_tools {
@@ -313,6 +386,15 @@ fn chat(ui: &mut Ui, svc: &mut AssistantService, st: &mut AskUi) -> AskAction {
                 let width = ui.available_width();
                 for ex in &svc.exchanges {
                     ui.add_space(space::S16);
+                    if !ex.images.is_empty() {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = space::S8;
+                            for name in &ex.images {
+                                widgets::badge(ui, &format!("{} {name}", icon::IMAGE), pal::CYAN);
+                            }
+                        });
+                        ui.add_space(space::S4);
+                    }
                     question_bubble(ui, &ex.question, width);
                     ui.add_space(space::S16);
                     ui.horizontal_top(|ui| {
@@ -351,22 +433,61 @@ fn chat(ui: &mut Ui, svc: &mut AssistantService, st: &mut AskUi) -> AskAction {
         });
     ui.add_space(space::S12);
     centered(ui, COLUMN, |ui| {
+        if let Some(err) = &st.image_error {
+            ui.label(role::SECONDARY.with_color(pal::WARN).text(err));
+            ui.add_space(space::S4);
+        }
+        if !st.pending_images.is_empty() {
+            let mut remove = None;
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(space::S8, space::S4);
+                for (i, img) in st.pending_images.iter().enumerate() {
+                    if widgets::badge(ui, &format!("{} {}  {}", icon::IMAGE, img.name, icon::X), pal::CYAN)
+                        .interact(Sense::click())
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text("Remove attached image")
+                        .clicked()
+                    {
+                        remove = Some(i);
+                    }
+                }
+            });
+            if let Some(i) = remove {
+                st.pending_images.remove(i);
+            }
+            ui.add_space(space::S4);
+        }
         Frame::new()
             .fill(pal::CARD)
             .stroke(Stroke::new(1.0, pal::CARD_HI))
             .corner_radius(corner::CARD)
-            .inner_margin(Margin { left: 16, right: 8, top: 8, bottom: 8 })
+            .inner_margin(Margin { left: 10, right: 8, top: 8, bottom: 8 })
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
+                    let attach = widgets::icon_button(ui, icon::IMAGE, "Attach a screenshot (PNG, JPG, WebP, BMP) — or drag and drop onto Ask");
+                    if attach.clicked() && st.pick_rx.is_none() && st.pending_images.len() < MAX_IMAGES {
+                        let (tx, rx) = crossbeam_channel::bounded(1);
+                        let ctx = ui.ctx().clone();
+                        st.pick_rx = Some(rx);
+                        let _ = std::thread::Builder::new().name("ask-image-picker".into()).spawn(move || {
+                            let picked = rfd::FileDialog::new()
+                                .set_title("Attach screenshots for Ask")
+                                .add_filter("Images", &["png", "jpg", "jpeg", "webp", "bmp"])
+                                .pick_files()
+                                .unwrap_or_default();
+                            let _ = tx.send(picked);
+                            ctx.request_repaint();
+                        });
+                    }
                     let w = (ui.available_width() - 44.0).max(120.0);
                     let field = ui.add_sized(
                         [w, 36.0],
-                        TextEdit::singleline(&mut st.input).frame(Frame::NONE).hint_text(role::BODY.with_color(pal::DIM).text("Ask anything")).font(role::BODY.font()).text_color(pal::TEXT).vertical_align(Align::Center),
+                        TextEdit::singleline(&mut st.input).frame(Frame::NONE).hint_text(role::BODY.with_color(pal::DIM).text("Ask anything (or drop a screenshot)")).font(role::BODY.font()).text_color(pal::TEXT).vertical_align(Align::Center),
                     );
                     let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     let busy = svc.busy();
-                    let ready = !busy && !st.input.trim().is_empty();
+                    let ready = !busy && (!st.input.trim().is_empty() || !st.pending_images.is_empty());
                     // Send, or Stop while the assistant works.
                     let (rect, send) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
                     let (fill, glyph, col) = match (busy, ready) {
@@ -382,7 +503,9 @@ fn chat(ui: &mut Ui, svc: &mut AssistantService, st: &mut AskUi) -> AskAction {
                             svc.stop();
                         }
                     } else if (enter || send.on_hover_text("Send").clicked()) && ready {
-                        action = AskAction::Ask(std::mem::take(&mut st.input));
+                        let imgs = std::mem::take(&mut st.pending_images);
+                        st.image_error = None;
+                        action = AskAction::Ask(std::mem::take(&mut st.input), imgs);
                         field.request_focus();
                     }
                 });

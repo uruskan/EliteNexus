@@ -53,8 +53,17 @@ pub enum Tab {
     Planner,
     Materials,
     Engineers,
+    TechBroker,
     Odyssey,
     Synthesis,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum BrokerFilter {
+    #[default]
+    All,
+    Human,
+    Guardian,
 }
 
 pub struct EngineeringUi {
@@ -85,6 +94,10 @@ pub struct EngineeringUi {
     /// "Where to get it" on the materials you're short of: the blueprint's, and the shopping list's.
     pub get_blueprint: WhereToGet,
     pub get_list: WhereToGet,
+    /// Tech broker: broker filter, search text and "where to get it" panel for short ingredients.
+    broker_filter: BrokerFilter,
+    broker_search: String,
+    get_broker: WhereToGet,
     /// Screenshot runs (`get`): open "where to get it" on the plan's first short material on the first frame.
     open_short: bool,
     /// Screenshot runs (`list`): two sample plans shown in place of an empty wishlist, so the shopping list shows, and
@@ -110,6 +123,7 @@ impl EngineeringUi {
             Some("materials") => Tab::Materials,
             Some("onfoot") => return EngineeringUi { tab: Tab::Materials, on_foot: true, ..Default::default() },
             Some("engineers") => Tab::Engineers,
+            Some("tech-broker") | Some("techbroker") => Tab::TechBroker,
             Some("suits") => {
                 // The first suit open to its recipes, so a screenshot shows them.
                 let open_items = eng::odyssey_items().iter().find(|i| i.kind == OdysseyKind::Suit).map(|i| i.symbol).into_iter().collect();
@@ -159,6 +173,9 @@ impl Default for EngineeringUi {
             open_items: Vec::new(),
             get_blueprint: WhereToGet::default(),
             get_list: WhereToGet::default(),
+            broker_filter: BrokerFilter::All,
+            broker_search: String::new(),
+            get_broker: WhereToGet::default(),
             open_short: false,
             demo_list: Vec::new(),
             reveal_list: 0,
@@ -190,7 +207,14 @@ fn inventory_map(gs: &GameState) -> HashMap<String, i64> {
 /// Returns true when settings changed (the wishlist, the rolls at each grade), so they get saved, and what a "where to
 /// get it" panel asks the Market page to open.
 /// The page's tabs, drawn in its header bar (`widgets::page_tabs`).
-pub const TABS: [(Tab, &str); 5] = [(Tab::Planner, "Blueprint planner"), (Tab::Materials, "Materials"), (Tab::Engineers, "Engineers"), (Tab::Odyssey, "Suits & weapons"), (Tab::Synthesis, "Synthesis")];
+pub const TABS: [(Tab, &str); 6] = [
+    (Tab::Planner, "Blueprint planner"),
+    (Tab::Materials, "Materials"),
+    (Tab::Engineers, "Engineers"),
+    (Tab::TechBroker, "Tech broker"),
+    (Tab::Odyssey, "Suits & weapons"),
+    (Tab::Synthesis, "Synthesis"),
+];
 
 pub fn show(ui: &mut Ui, gs: &GameState, st: &mut EngineeringUi, wishlist: &mut Vec<WishItem>, prefs: &mut EngineeringPrefs, src: &Sources) -> (bool, Option<Goto>) {
     let mut changed = false;
@@ -202,6 +226,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut EngineeringUi, wishlist: &mut 
         Tab::Planner => (changed, goto) = planner(ui, gs, st, wishlist, prefs, src),
         Tab::Materials => materials(ui, gs, st),
         Tab::Engineers => engineers(ui, gs, st),
+        Tab::TechBroker => goto = tech_broker(ui, gs, st, src),
         Tab::Odyssey => odyssey(ui, gs, st),
         Tab::Synthesis => synthesis(ui, gs),
     }
@@ -1983,6 +2008,119 @@ fn item_line(ui: &mut Ui, open: &mut bool, glyph: &str, name: &str, detail: &str
     false
 }
 
+/// Technology broker unlocks (Human & Guardian, including Pre-Engineered FSD (SCO) V1 classes 2–7), checked against
+/// ship materials, ship locker and ship cargo hold. Clicking any ingredient opens its "where to get it" panel.
+fn tech_broker(ui: &mut Ui, gs: &GameState, st: &mut EngineeringUi, src: &Sources) -> Option<Goto> {
+    let inv = inventory_map(gs);
+    let have = |s: &str| *inv.get(&s.to_ascii_lowercase()).unwrap_or(&0);
+    widgets::filter_card(ui, |f| {
+        f.field("Broker", "Human or Guardian technology broker", |ui| {
+            widgets::segmented(ui, &mut st.broker_filter, &[(BrokerFilter::All, "All"), (BrokerFilter::Human, "Human"), (BrokerFilter::Guardian, "Guardian")]);
+        });
+        f.field("Find", "Filter by unlock name or ingredient (e.g. SCO, FSD, Titan)", |ui| {
+            widgets::text_field(ui, &mut st.broker_search, "Search unlocks or ingredients…", 260.0);
+        });
+    });
+    let q = st.broker_search.trim().to_ascii_lowercase();
+    let unlocks: Vec<&eng::TechBrokerUnlock> = eng::tech_broker_unlocks()
+        .iter()
+        .filter(|u| match st.broker_filter {
+            BrokerFilter::All => true,
+            BrokerFilter::Human => u.broker.eq_ignore_ascii_case("human"),
+            BrokerFilter::Guardian => u.broker.eq_ignore_ascii_case("guardian"),
+        })
+        .filter(|u| {
+            q.is_empty()
+                || u.name.to_ascii_lowercase().contains(&q)
+                || u.broker.to_ascii_lowercase().contains(&q)
+                || u.cost.iter().any(|i| i.name().to_ascii_lowercase().contains(&q) || i.symbol.to_ascii_lowercase().contains(&q))
+        })
+        .collect();
+    let ready = unlocks.iter().filter(|u| u.cost.iter().all(|i| have(&i.symbol) >= i64::from(i.count))).count();
+    widgets::page_gap(ui);
+    widgets::results_note(
+        ui,
+        "engineering.tech-broker",
+        "Human and Guardian technology broker unlocks (including pre-engineered FSD (SCO) V1 classes 2–7), checked against your materials and ship cargo hold. Click any ingredient to see where to get it.",
+        "",
+        &format!("{ready} of {} ready", unlocks.len()),
+    );
+    widgets::page_gap(ui);
+    let mut goto = None;
+    let open_sym: Option<String> = unlocks
+        .iter()
+        .flat_map(|u| u.cost.iter())
+        .find(|i| st.get_broker.is_open(&i.symbol))
+        .map(|i| i.symbol.clone());
+    if let Some(sym) = open_sym {
+        if let Some(g) = st.get_broker.panel(ui, gs, src, &sym) {
+            goto = Some(g);
+        }
+        widgets::page_gap(ui);
+    }
+    if unlocks.is_empty() {
+        widgets::card(ui, "", |ui| {
+            empty(ui, icon::CPU, "No matching unlocks", "Clear the search or switch broker filter to see all technology broker unlocks.");
+        });
+        return goto;
+    }
+    widgets::panel(ui, "Technology broker unlocks", "Ready unlocks first within each filter, or search above.", |_| {}, |ui| {
+        let mut sorted = unlocks;
+        // Show pre-engineered FSD (SCO) V1 and ready items prominently, then alphabetical.
+        sorted.sort_by(|a, b| {
+            let a_ready = a.cost.iter().all(|i| have(&i.symbol) >= i64::from(i.count));
+            let b_ready = b.cost.iter().all(|i| have(&i.symbol) >= i64::from(i.count));
+            let a_sco = a.name.contains("SCO");
+            let b_sco = b.name.contains("SCO");
+            b_ready.cmp(&a_ready).then(b_sco.cmp(&a_sco)).then_with(|| a.name.cmp(&b.name))
+        });
+        for (idx, u) in sorted.iter().enumerate() {
+            if idx > 0 {
+                widgets::hairline(ui);
+            }
+            ui.add_space(space::S8);
+            let short = u.cost.iter().filter(|i| have(&i.symbol) < i64::from(i.count)).count();
+            let broker_col = if u.broker.eq_ignore_ascii_case("guardian") { pal::BLUE_TEXT } else { pal::CYAN };
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(space::S8, space::S4);
+                ui.label(NAME.text(&u.name));
+                widgets::badge(ui, &u.broker, broker_col);
+                match short {
+                    0 => { widgets::status_dot(ui, pal::GOOD, "Ready"); }
+                    1 => { widgets::status_dot(ui, pal::WARN, "Short of 1 item"); }
+                    n => { widgets::status_dot(ui, pal::WARN, &format!("Short of {n} items")); }
+                }
+            });
+            ui.add_space(space::S4);
+            let mut list: Vec<&Ingredient> = u.cost.iter().collect();
+            list.sort_by_key(|i| have(&i.symbol) >= i64::from(i.count));
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                for i in list {
+                    let h = have(&i.symbol).max(0);
+                    let ok = h >= i64::from(i.count);
+                    let col = if ok { pal::GOOD } else { pal::WARN };
+                    let label = format!("{} {h}/{}", i.name(), i.count);
+                    let active = st.get_broker.is_open(&i.symbol);
+                    let resp = widgets::badge(ui, &label, col)
+                        .interact(egui::Sense::click())
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text(if active { "Hide where to get this" } else { "Click to see where to get this" });
+                    if resp.clicked() {
+                        if active {
+                            st.get_broker = WhereToGet::default();
+                        } else {
+                            st.get_broker.open(&i.symbol);
+                        }
+                    }
+                }
+            });
+            ui.add_space(space::S8);
+        }
+    });
+    goto
+}
+
 /// Synthesis: a panel for each family, its recipes in a table against what you hold.
 fn synthesis(ui: &mut Ui, gs: &GameState) {
     let inv = inventory_map(gs);
@@ -2196,5 +2334,21 @@ mod tests {
         grades.suit_grades.extend([2, 3, 4]);
         grades.mods.push("Night Vision".into());
         assert_eq!(grades.summary(), "Suit upgrades G2\u{2013}G4 \u{b7} Night Vision");
+    }
+
+    #[test]
+    fn tech_broker_unlocks_include_sco_fsd_v1_and_check_cargo() {
+        let sco: Vec<_> = eng::tech_broker_unlocks().iter().filter(|u| u.name.contains("FSD (SCO)")).collect();
+        assert_eq!(sco.len(), 6, "Classes 2–7 Pre-Engineered FSD (SCO) V1 unlocks");
+        let mut gs = GameState::default();
+        gs.inventory.cargo.items.push(nexus_model::inventory::CargoEntry {
+            symbol: "thargoidtitandrivecomponent".into(),
+            name: "Titan Drive Component".into(),
+            count: 2,
+            stolen: 0,
+            mission_id: None,
+        });
+        let inv = inventory_map(&gs);
+        assert_eq!(inv.get("thargoidtitandrivecomponent").copied(), Some(2));
     }
 }

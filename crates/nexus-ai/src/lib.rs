@@ -14,8 +14,8 @@ pub mod knowledge;
 mod openai;
 pub mod provider;
 
-pub use agent::{Answer, Backend, Remote, Step, ToolHost, ask, trim_history};
-pub use chat::{Reply, ToolCall, ToolSpec, Turn, Usage};
+pub use agent::{Answer, Backend, Remote, Step, ToolHost, ask, ask_with_images, trim_history};
+pub use chat::{ImageAttachment, Reply, ToolCall, ToolSpec, Turn, Usage};
 pub use provider::{AiError, ProviderConfig, ProviderKind, is_loopback, list_models, origin, resolve_model};
 
 /// Instructions for the model. Static, so providers can cache it; the commander's situation is

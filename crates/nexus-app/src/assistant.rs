@@ -4,7 +4,7 @@
 use crate::ai_tools::NexusTools;
 use crate::pages::navigation::PlannedRoute;
 use crossbeam_channel::Receiver;
-use nexus_ai::{AiError, Answer, ProviderConfig, Remote, Step, ToolHost, ToolSpec, Turn, Usage};
+use nexus_ai::{AiError, Answer, ImageAttachment, ProviderConfig, Remote, Step, ToolHost, ToolSpec, Turn, Usage};
 use parking_lot::Mutex;
 use serde_json::Value;
 use std::hash::{Hash, Hasher};
@@ -14,6 +14,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// One question and its answer.
 pub struct Exchange {
     pub question: String,
+    /// Display names of images attached to this question.
+    pub images: Vec<String>,
     /// None while the assistant is working, and after it was stopped.
     pub answer: Option<Result<String, String>>,
     pub tools: Vec<String>,
@@ -63,12 +65,13 @@ impl AssistantService {
         let mut s = AssistantService { model: Some("gemini-3.5-flash-lite".into()), ..Default::default() };
         s.exchanges.push(Exchange {
             question: "Are you aware of the first footfall status of planets on the route we're planning for exobiology? I need planets where I can find expensive biology that nobody has walked on yet.".into(),
+            images: Vec::new(),
             answer: Some(Ok("Yes. The exobiology planner (powered by Spansh) targets bodies that typically carry high-value biology such as **Stratum Tectonicas**, worth about 19 M Cr base or about 95 M Cr with the first-logged bonus.\n\nTo get the ×5 bonus:\n- Pick systems a little off the beaten path, where no commander has stamped their name.\n- When you scan a body with the FSS or DSS, check its footfall status before you land; bodies nobody has walked on in unpopulated systems qualify.\n  - Populated systems never pay the bonus, even when the body shows no footfall.\n\nYour route is loaded on the Navigation page. Happy hunting!".into())),
             tools: vec!["money_routes".into(), "knowledge".into()],
             usage: Usage::default(),
             stopped: false,
         });
-        s.exchanges.push(Exchange { question: "Which of those bodies are still unfootfalled?".into(), answer: None, tools: Vec::new(), usage: Usage::default(), stopped: false });
+        s.exchanges.push(Exchange { question: "Which of those bodies are still unfootfalled?".into(), images: Vec::new(), answer: None, tools: Vec::new(), usage: Usage::default(), stopped: false });
         s.status = Some("Checking the planets…".into());
         // Busy, as while a question runs (a channel nobody sends on, its sender kept so it never reads as closed), so
         // the screenshot shows Stop.
@@ -103,12 +106,16 @@ impl AssistantService {
         self.conv.lock().clear();
     }
 
-    pub fn ask(&mut self, question: String, cfg: ProviderConfig, mut tools: NexusTools, context: String, ctx: &egui::Context) {
-        let question = question.trim().to_string();
-        if self.busy() || question.is_empty() {
+    pub fn ask(&mut self, question: String, images: Vec<ImageAttachment>, cfg: ProviderConfig, mut tools: NexusTools, context: String, ctx: &egui::Context) {
+        let mut question = question.trim().to_string();
+        if self.busy() || (question.is_empty() && images.is_empty()) {
             return;
         }
-        self.exchanges.push(Exchange { question: question.clone(), answer: None, tools: Vec::new(), usage: Usage::default(), stopped: false });
+        if question.is_empty() {
+            question = "What is shown in this screenshot?".into();
+        }
+        let image_names: Vec<String> = images.iter().map(|i| i.name.clone()).collect();
+        self.exchanges.push(Exchange { question: question.clone(), images: image_names, answer: None, tools: Vec::new(), usage: Usage::default(), stopped: false });
         self.status = Some("Thinking…".into());
         let (tx, rx) = crossbeam_channel::unbounded();
         self.rx = Some(rx);
@@ -140,7 +147,7 @@ impl AssistantService {
             let mut turns = conv.lock().clone();
             nexus_ai::trim_history(&mut turns, 6);
             let q = nexus_ai::with_context(&context, &question);
-            let res = nexus_ai::ask(&backend, nexus_ai::SYSTEM_PROMPT, &host, &mut turns, q, &stop, |s| send(Event::Step(s)));
+            let res = nexus_ai::ask_with_images(&backend, nexus_ai::SYSTEM_PROMPT, &host, &mut turns, q, images, &stop, |s| send(Event::Step(s)));
             {
                 let mut conv = conv.lock();
                 if stop.load(Ordering::Relaxed) {
@@ -268,7 +275,7 @@ mod tests {
     #[test]
     fn a_thread_that_ends_without_answering_is_an_error() {
         let mut s = AssistantService::default();
-        s.exchanges.push(Exchange { question: "Where to?".into(), answer: None, tools: Vec::new(), usage: Usage::default(), stopped: false });
+        s.exchanges.push(Exchange { question: "Where to?".into(), images: Vec::new(), answer: None, tools: Vec::new(), usage: Usage::default(), stopped: false });
         let (tx, rx) = crossbeam_channel::unbounded();
         tx.send(Event::Step(Step::Thinking)).ok();
         drop(tx);

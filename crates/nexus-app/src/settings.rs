@@ -92,6 +92,8 @@ pub struct Settings {
     pub updates: crate::update::UpdatePrefs,
     /// Explanations and info banners closed, and Settings › Display › Hide explanations (texts.rs).
     pub texts: crate::texts::TextPrefs,
+    /// Hide to the system tray (Windows) or Dock (macOS) when closing the window instead of quitting (off by default).
+    pub close_to_tray: bool,
 }
 
 /// A named HUD colour matrix.
@@ -401,6 +403,7 @@ impl Default for Settings {
             screenshots: Default::default(),
             updates: Default::default(),
             texts: Default::default(),
+            close_to_tray: false,
         }
     }
 }
