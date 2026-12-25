@@ -47,16 +47,13 @@ impl Tray {
 
     /// True when the tray/close-interception is active and ready to restore the window.
     pub fn is_active(&self) -> bool {
-        if !self.enabled {
-            return false;
-        }
         #[cfg(windows)]
         {
-            self.handle.as_ref().is_some_and(|h| h.ready.load(Ordering::Acquire))
+            self.enabled && self.handle.as_ref().is_some_and(|h| h.ready.load(Ordering::Acquire))
         }
         #[cfg(target_os = "macos")]
         {
-            true
+            self.enabled
         }
         #[cfg(not(any(windows, target_os = "macos")))]
         {
