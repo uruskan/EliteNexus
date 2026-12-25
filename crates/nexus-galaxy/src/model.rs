@@ -48,6 +48,8 @@ impl Source {
 pub enum Ingest {
     /// A complete market snapshot; replaces everything stored for the station's market.
     Market(MarketSnapshot),
+    /// One commodity buy/sell/cancel order set on the commander's own fleet carrier (`CarrierTradeOrder`, local only).
+    CarrierOrder(CarrierOrderUpdate),
     /// System position and (optionally) state, factions and powers.
     System(SystemUpdate),
     /// Station details (type, pads, services, economies, faction, distance).
@@ -107,6 +109,21 @@ pub struct MarketItem {
     pub stock_bracket: Option<i8>,
     pub demand: i64,
     pub demand_bracket: Option<i8>,
+}
+
+/// One trade order set on the commander's own fleet carrier (`CarrierTradeOrder`, local journal only; never EDDN).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CarrierOrderUpdate {
+    pub market_id: u64,
+    pub timestamp: i64,
+    pub symbol: String,
+    /// Price the carrier sells at (player buys); 0 = not selling.
+    pub buy: i64,
+    /// Price the carrier buys at (player sells); 0 = not buying.
+    pub sell: i64,
+    pub stock: i64,
+    pub demand: i64,
+    pub cancel: bool,
 }
 
 /// System position and optionally its full state.

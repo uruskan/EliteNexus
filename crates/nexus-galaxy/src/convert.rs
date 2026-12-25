@@ -284,8 +284,73 @@ pub(crate) fn convert_journal(
             .map(Ingest::Market)
             .into_iter()
             .collect(),
+        // Own-journal fleet carrier trade orders (non-black-market): updates the local market table directly so 0-stock
+        // buy orders (omitted from Market.json) show up immediately in local searches. Never comes from or goes to EDDN.
+        "CarrierTradeOrder" if source == Source::Journal => carrier_trade_order(v, ts)
+            .map(Ingest::CarrierOrder)
+            .into_iter()
+            .collect(),
+        // Own-journal carrier stats: records the carrier's docking access so local Market > Station knows it even when
+        // Market.json omitted CarrierDockingAccess.
+        "CarrierStats" if source == Source::Journal => carrier_stats_station(v, ts)
+            .map(Ingest::Station)
+            .into_iter()
+            .collect(),
         _ => Vec::new(),
     }
+}
+
+fn carrier_trade_order(v: &Value, ts: i64) -> Option<CarrierOrderUpdate> {
+    if get_bool(v, "BlackMarket") == Some(true) {
+        return None;
+    }
+    let market_id = get_id(v, "CarrierID")?;
+    let symbol = normalize_symbol(get_str(v, "Commodity")?);
+    if symbol.is_empty() {
+        return None;
+    }
+    let cancel = get_bool(v, "CancelTrade") == Some(true);
+    let price = get_i64(v, "Price").unwrap_or(0).max(0);
+    let purchase = get_i64(v, "PurchaseOrder").filter(|&q| q > 0);
+    let sale = get_i64(v, "SaleOrder").filter(|&q| q > 0);
+    if cancel || (purchase.is_none() && sale.is_none()) {
+        return Some(CarrierOrderUpdate {
+            market_id,
+            timestamp: ts,
+            symbol,
+            cancel: true,
+            ..Default::default()
+        });
+    }
+    let (buy, stock, sell, demand) = match (sale, purchase) {
+        (Some(qty), _) => (price, qty, 0, 0),
+        (None, Some(qty)) => (0, 0, price, qty),
+        (None, None) => (0, 0, 0, 0),
+    };
+    Some(CarrierOrderUpdate {
+        market_id,
+        timestamp: ts,
+        symbol,
+        buy,
+        sell,
+        stock,
+        demand,
+        cancel: false,
+    })
+}
+
+fn carrier_stats_station(v: &Value, ts: i64) -> Option<StationUpdate> {
+    let market_id = get_id(v, "CarrierID")?;
+    let callsign = get_text(v, "Callsign")?;
+    let access = get_text(v, "DockingAccess")?;
+    Some(StationUpdate {
+        market_id,
+        name: callsign,
+        station_type: Some("FleetCarrier".into()),
+        carrier_docking_access: Some(access),
+        timestamp: ts,
+        ..Default::default()
+    })
 }
 
 /// Journal `SurfaceGravity` (m/s²) per g and `SurfacePressure` (Pa) per atmosphere: the standard

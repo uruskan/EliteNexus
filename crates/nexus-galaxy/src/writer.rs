@@ -1004,6 +1004,7 @@ impl Ctx {
                 Ok(MarketResult::Ignored) => Ok(false),
                 Err(e) => Err(e),
             },
+            Ingest::CarrierOrder(o) => self.apply_carrier_order(tx, o),
             Ingest::System(s) => self.apply_system(tx, s),
             Ingest::Station(s) => self.apply_station(tx, s),
             Ingest::RingSignals(r) => self.apply_rings(tx, r),
@@ -1257,6 +1258,55 @@ impl Ctx {
         }))
     }
 
+    /// Applies one non-black-market `CarrierTradeOrder` from the commander's own journal to the local `market` table
+    /// (never sent to EDDN). Updates or removes that single commodity row and refreshes `n_commodities`.
+    fn apply_carrier_order(&self, tx: &Transaction, o: &CarrierOrderUpdate) -> Result<bool> {
+        if o.market_id == 0 || o.market_id > i64::MAX as u64 || o.symbol.is_empty() {
+            return Ok(false);
+        }
+        let mid = o.market_id as i64;
+        let Some(existing) = StationRow::load(tx, mid)? else {
+            return Ok(false);
+        };
+        if o.timestamp < existing.market_updated {
+            return Ok(false);
+        }
+        let cid = self.commodity_id(tx, &o.symbol)?;
+        let row_updated: Option<i64> = tx
+            .prepare_cached("SELECT updated FROM market WHERE market_id = ?1 AND commodity_id = ?2")?
+            .query_row([mid, cid], |r| r.get(0))
+            .optional()?;
+        if let Some(ts) = row_updated
+            && o.timestamp < ts
+        {
+            return Ok(false);
+        }
+        if o.cancel || (o.buy <= 0 && o.sell <= 0) || (o.stock <= 0 && o.demand <= 0) {
+            let deleted = tx
+                .prepare_cached("DELETE FROM market WHERE market_id = ?1 AND commodity_id = ?2")?
+                .execute([mid, cid])?;
+            if deleted == 0 {
+                return Ok(false);
+            }
+        } else {
+            let stock_bracket = if o.stock > 0 { Some(2i64) } else { Some(0i64) };
+            let demand_bracket = if o.demand > 0 { Some(2i64) } else { Some(0i64) };
+            tx.prepare_cached(
+                "INSERT OR REPLACE INTO market (market_id, commodity_id, buy, sell, mean, stock, stock_bracket, demand, \
+                 demand_bracket, updated) VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, ?8, ?9)",
+            )?
+            .execute(params![mid, cid, o.buy, o.sell, o.stock, stock_bracket, o.demand, demand_bracket, o.timestamp])?;
+        }
+        let n: i64 = tx
+            .prepare_cached("SELECT COUNT(*) FROM market WHERE market_id = ?1")?
+            .query_row([mid], |r| r.get(0))?;
+        let mut row = existing.clone();
+        row.n_commodities = n;
+        row.market_updated = row.market_updated.max(o.timestamp);
+        row.save(tx, Some(&existing), &mut self.dirty.borrow_mut())?;
+        Ok(true)
+    }
+
     /// Adds or updates a system; returns whether anything changed (a new system, its name or position, or newer
     /// state).
     fn apply_system(&self, tx: &Transaction, s: &SystemUpdate) -> Result<bool> {
@@ -1403,6 +1453,13 @@ impl Ctx {
         if let Some(e) = &existing
             && st.timestamp < e.updated
         {
+            // Fill missing carrier docking access even from an earlier CarrierStats without rolling back `updated`.
+            if e.carrier_access.is_none() && st.carrier_docking_access.is_some() {
+                let mut row = e.clone();
+                row.carrier_access.clone_from(&st.carrier_docking_access);
+                row.save(tx, Some(e), &mut self.dirty.borrow_mut())?;
+                return Ok(true);
+            }
             return Ok(false); // older than what we have
         }
         let mut row = existing.clone().unwrap_or_else(|| {

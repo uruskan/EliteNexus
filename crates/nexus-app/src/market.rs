@@ -28,8 +28,9 @@ pub const SPANSH_STATIONS_URL: &str = "https://downloads.spansh.co.uk/galaxy_sta
 
 /// Journal events the galaxy database learns from (plus Market.json as "Market"). Scan /
 /// FSSBodySignals / SAASignalsFound / Disembark feed the planets (footfall, biology).
-const RELEVANT: [&str; 10] =
-    ["FSDJump", "Location", "CarrierJump", "Docked", "SAASignalsFound", "ApproachSettlement", "Market", "Scan", "FSSBodySignals", "Disembark"];
+/// CarrierTradeOrder and CarrierStats update the local database only (never EDDN).
+const RELEVANT: [&str; 12] =
+    ["FSDJump", "Location", "CarrierJump", "Docked", "SAASignalsFound", "ApproachSettlement", "Market", "Scan", "FSSBodySignals", "Disembark", "CarrierTradeOrder", "CarrierStats"];
 
 /// Whether a journal line is worth parsing for the galaxy database. `Scan` is frequent and mostly
 /// stars, belt clusters and planets nobody lands on: those are skipped before they are copied.

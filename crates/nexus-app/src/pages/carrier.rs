@@ -696,7 +696,7 @@ fn orders_panel(ui: &mut Ui, kind: CarrierKind, c: &Carrier) {
                 widgets::footnote(ui, "Only orders you set are in your journal; other members' aren't.");
             }
             if n > 0 {
-                widgets::footnote(ui, "Orders as you set them. The journal doesn't record what other commanders buy or sell, so what's already filled doesn't show here.");
+                widgets::footnote(ui, "Orders as you set them. Non-black-market orders also update your local Market searches immediately (Market.json alone omits 0-stock buy orders). The journal doesn't record what other commanders buy or sell, so what's already filled doesn't show here.");
             }
         });
     });

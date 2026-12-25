@@ -2408,3 +2408,53 @@ fn mission_completed_material_and_commodity_rewards_update_inventory() {
     assert_eq!(gs.inventory.materials.count("suitschematic"), 0, "Odyssey micro-resources stay out of ship materials");
     assert_eq!(gs.inventory.cargo.count("modularterminals"), 4);
 }
+
+#[test]
+fn single_hop_fsd_target_clears_when_status_destination_changes_or_clears() {
+    use nexus_journal::companion::{Companion, CompanionKind};
+    let mut m = Model::default();
+    feed(&mut m, LOGIN);
+    feed(
+        &mut m,
+        &[r#"{ "timestamp":"2026-10-01T10:05:00Z", "event":"FSDTarget", "Name":"Wolf 359", "SystemAddress":200, "StarClass":"M" }"#],
+    );
+    assert_eq!(m.active().unwrap().location.fsd_target.as_ref().map(|t| t.name.as_str()), Some("Wolf 359"));
+
+    // While the star is targeted, Status.json Destination points at it -> target stays.
+    let mut alerts = Alerts::live();
+    let dest_star = r#"{ "timestamp":"2026-10-01T10:05:01Z", "event":"Status", "Flags":16777216, "Destination":{ "System":200, "Body":0, "Name":"Wolf 359" } }"#;
+    m.apply_companion(&Companion::parse(CompanionKind::Status, dest_star).unwrap(), true, &mut alerts);
+    assert_eq!(m.active().unwrap().location.fsd_target.as_ref().map(|t| t.name.as_str()), Some("Wolf 359"));
+
+    // Targeting an in-system station clears the stale single-hop FSD target.
+    let dest_station = r#"{ "timestamp":"2026-10-01T10:05:05Z", "event":"Status", "Flags":16777216, "Destination":{ "System":10477373803, "Body":4, "Name":"Abraham Lincoln" } }"#;
+    m.apply_companion(&Companion::parse(CompanionKind::Status, dest_station).unwrap(), true, &mut alerts);
+    assert!(m.active().unwrap().location.fsd_target.is_none());
+
+    // Deselecting a previously targeted star (Destination disappears) also clears it.
+    feed(
+        &mut m,
+        &[r#"{ "timestamp":"2026-10-01T10:06:00Z", "event":"FSDTarget", "Name":"Barnard's Star", "SystemAddress":300, "StarClass":"M" }"#],
+    );
+    let dest_star2 = r#"{ "timestamp":"2026-10-01T10:06:01Z", "event":"Status", "Flags":16777216, "Destination":{ "System":300, "Body":0, "Name":"Barnard's Star" } }"#;
+    m.apply_companion(&Companion::parse(CompanionKind::Status, dest_star2).unwrap(), true, &mut alerts);
+    assert!(m.active().unwrap().location.fsd_target.is_some());
+    let dest_none = r#"{ "timestamp":"2026-10-01T10:06:04Z", "event":"Status", "Flags":16777216 }"#;
+    m.apply_companion(&Companion::parse(CompanionKind::Status, dest_none).unwrap(), true, &mut alerts);
+    assert!(m.active().unwrap().location.fsd_target.is_none());
+}
+
+#[test]
+fn stale_pre_jump_fsd_target_clears_on_arrival_to_different_system() {
+    let mut m = Model::default();
+    feed(&mut m, LOGIN);
+    feed(
+        &mut m,
+        &[
+            r#"{ "timestamp":"2026-10-01T10:05:00Z", "event":"FSDTarget", "Name":"Old Target", "SystemAddress":999, "StarClass":"G" }"#,
+            r#"{ "timestamp":"2026-10-01T10:05:10Z", "event":"StartJump", "JumpType":"Hyperspace", "StarSystem":"Alpha Centauri", "SystemAddress":200, "StarClass":"G" }"#,
+            r#"{ "timestamp":"2026-10-01T10:05:30Z", "event":"FSDJump", "StarSystem":"Alpha Centauri", "SystemAddress":200, "StarPos":[3.0,0.0,3.0], "JumpDist":4.3 }"#,
+        ],
+    );
+    assert!(m.active().unwrap().location.fsd_target.is_none(), "pre-jump target must not stick after arriving elsewhere");
+}

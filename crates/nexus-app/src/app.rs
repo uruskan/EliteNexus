@@ -357,6 +357,10 @@ impl NexusApp {
         let data_dir_for_compass = data_dir.clone();
         // `--tab surface`'s sample plan only in a screenshot run, which never saves it.
         let surface_tab = ov.tab.clone().filter(|_| shot.is_some());
+        let mut nav = pages::navigation::NavUi::new(ov.tab.as_deref());
+        if live_run {
+            nav.load_saved(&data_dir);
+        }
         NexusApp {
             core,
             settings,
@@ -399,7 +403,7 @@ impl NexusApp {
             hud: pages::hud::HudUi::new(ov.tab.as_deref()),
             // The `display` screenshot run shows Settings' Display card (Hide explanations, Show closed texts again).
             settings_ui: pages::settings::SettingsUi::new(shot_tab.as_deref()),
-            nav: pages::navigation::NavUi::new(ov.tab.as_deref()),
+            nav,
             rt,
             spansh: nexus_spansh::Spansh::new(),
             accounts: Default::default(),
@@ -1338,6 +1342,8 @@ impl NexusApp {
         let mut to_market = false;
         // The Fleet carrier page asks Navigation for a route to the carrier, or its planner.
         let mut carrier_action = None;
+        // Colonisation asks to open Fleet carrier › Cargo when hold drift is detected.
+        let mut colo_action = None;
         // Community goals asks for a route or a pin.
         let mut cg_action = None;
         // A link on the Dashboard opens the page it names.
@@ -1382,7 +1388,11 @@ impl NexusApp {
                 settings_changed |= changed;
                 cg_action = action;
             }
-            Page::Colonisation => settings_changed |= pages::colonisation::show(ui, gs, &self.market, &mut self.colo, &mut self.settings.colonisation, &self.settings.carrier_hold),
+            Page::Colonisation => {
+                let (changed, action) = pages::colonisation::show(ui, gs, &self.market, &mut self.colo, &mut self.settings.colonisation, &self.settings.carrier_hold);
+                settings_changed |= changed;
+                colo_action = action;
+            }
             Page::Ask => match pages::ask::show(ui, &mut self.assistant, &mut self.ask_ui, &mut self.settings.ai) {
                 pages::ask::AskAction::Ask(question) => {
                     let tools = crate::ai_tools::NexusTools {
@@ -1607,6 +1617,10 @@ impl NexusApp {
                 self.nav.tab = pages::navigation::Tab::Routes;
             }
             None => {}
+        }
+        if let Some(pages::colonisation::ColoAction::OpenCarrierCargo) = colo_action {
+            pages::carrier::open_tab(ui.ctx(), Some("carrier-cargo"));
+            self.page = Page::Carrier;
         }
         // A tour picked on Exploration, Exobiology or Mining becomes the active route.
         if let Some(route) = follow {
@@ -2554,6 +2568,7 @@ impl eframe::App for NexusApp {
         if let Some(copied) = copied {
             self.nav.copied = copied;
         }
+        self.nav.save_if_changed(&self.data_dir, self.live_run());
         #[cfg(voice_commands)]
         if pages::settings::voice_commands(ui.ctx(), &mut self.settings_ui, &mut self.settings.recognition.commands) {
             self.speech_match = Default::default();

@@ -67,25 +67,55 @@ impl Stock<'_> {
     }
 }
 
-/// Returns true when `prefs` changed (to be saved). `holds`: the corrections to the carriers' holds (Fleet carrier ›
-/// Cargo), by carrier id.
-pub fn show(ui: &mut Ui, gs: &GameState, market: &MarketService, st: &mut ColonisationUi, prefs: &mut ColonisationPrefs, holds: &BTreeMap<u64, HoldCorrection>) -> bool {
+/// What the Colonisation page asks of the app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColoAction {
+    /// Open Fleet carrier scrolled to the Cargo panel so the commander can reconcile hold drift.
+    OpenCarrierCargo,
+}
+
+/// Returns `(prefs_changed, action)`. `holds`: the corrections to the carriers' holds (Fleet carrier › Cargo), by
+/// carrier id.
+pub fn show(ui: &mut Ui, gs: &GameState, market: &MarketService, st: &mut ColonisationUi, prefs: &mut ColonisationPrefs, holds: &BTreeMap<u64, HoldCorrection>) -> (bool, Option<ColoAction>) {
     st.suppliers.tick();
     let col = &gs.colonisation;
     if col.depots.is_empty() && col.claims.is_empty() {
         widgets::empty(ui, icon::BUILDINGS, "No colonisation activity", "Dock at a construction site and its shopping list appears here automatically.");
-        return false;
+        return (false, None);
     }
     let before = prefs.clone();
+    let mut action = None;
     let now = Timestamp::now();
     // The commander's own carrier only: a squadron carrier's hold changes with every member, out of their journal.
-    let carrier = Some(&gs.carrier).filter(|c| c.active(now)).map(|c| c.hold(c.id.and_then(|id| holds.get(&id))));
+    let carrier_fix = gs.carrier.id.and_then(|id| holds.get(&id));
+    let carrier = Some(&gs.carrier).filter(|c| c.active(now)).map(|c| c.hold(carrier_fix));
+    let hold_gap = Some(&gs.carrier).filter(|c| c.active(now)).and_then(|c| c.hold_check(carrier_fix).gap()).filter(|g| *g != 0);
     let stock = Stock { gs, carrier };
     let mut depots: Vec<(&Depot, Involvement)> = col.depots.values().map(|d| (d, col.involvement(d))).collect();
     // Up to date first, then out of date, then finished; the latest visit first in each.
     depots.sort_by_key(|(d, _)| (d.finished(), d.is_stale(now), Reverse(d.updated)));
     let (hidden, shown): (Vec<_>, Vec<_>) = depots.into_iter().partition(|(d, _)| prefs.hidden.contains(&d.market_id));
     let (yours, visited): (Vec<_>, Vec<_>) = shown.into_iter().partition(|(_, inv)| inv.is_yours());
+
+    if let Some(gap) = hold_gap
+        && !yours.is_empty()
+    {
+        let (lead, detail) = if gap > 0 {
+            (
+                format!("Carrier cargo list is short by {} t.", group_digits(gap)),
+                "Carrier management shows more tonnes in the hold than your journals recorded (goods from before these journals, another PC, or bought via carrier market orders). Correct it on Fleet carrier › Cargo so 'On your carrier' and 'Still to get' stay accurate.",
+            )
+        } else {
+            (
+                format!("Carrier cargo list is over by {} t.", group_digits(-gap)),
+                "Your journals show more tonnes than carrier management's total (other commanders may have bought from the carrier's market, or tritium moved to the hold went into the tank). Correct it on Fleet carrier › Cargo so 'On your carrier' and 'Still to get' stay accurate.",
+            )
+        };
+        if widgets::callout(ui, Tone::Warn, &lead, detail, "Check carrier cargo") {
+            action = Some(ColoAction::OpenCarrierCargo);
+        }
+        widgets::page_gap(ui);
+    }
 
     heading(ui, "Your constructions", &constructions_note(&yours, now));
     if yours.is_empty() {
@@ -133,7 +163,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, market: &MarketService, st: &mut Coloni
         widgets::page_gap(ui);
     }
 
-    *prefs != before
+    (*prefs != before, action)
 }
 
 /// Where a depot card's figures come from, at the card's end.

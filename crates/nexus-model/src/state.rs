@@ -536,6 +536,7 @@ impl GameState {
             }
             Event::StartJump(s) => {
                 if s.jump_type == "Hyperspace" {
+                    self.location.last_start_jump = ts;
                     self.start_hyperspace(ts, s, alerts);
                 } else {
                     self.jump_voice = Default::default();
@@ -552,6 +553,7 @@ impl GameState {
                     system_address: t.system_address,
                     star_class: t.star_class.clone(),
                     remaining_jumps: t.remaining_jumps_in_route,
+                    set_at: ts,
                 });
                 self.warn_while_charging(ts, alerts);
             }
@@ -1718,7 +1720,24 @@ impl GameState {
         if !st.is_in_game() {
             return;
         }
+        let prev_dest_addr = self.location.destination.as_ref().map(|d| d.system);
         self.location.on_status(st);
+        // Single-hop FSD targets write no NavRouteClear when deselected or replaced by an in-system station/body:
+        // Status.json › Destination reflects the live cockpit target instead.
+        if self.nav_route.is_empty()
+            && !self.location.hyperspace
+            && !st.has(flags::FSD_JUMP | flags::FSD_CHARGING)
+            && let Some(t) = self.location.fsd_target.as_ref()
+        {
+            let cleared = match st.destination.as_ref() {
+                Some(d) if d.system != 0 => d.system != t.system_address || (d.system == self.location.system_address && d.body != 0),
+                None => prev_dest_addr == Some(t.system_address) && t.system_address != 0,
+                _ => false,
+            };
+            if cleared {
+                self.location.fsd_target = None;
+            }
+        }
         // A planetary mining location targeted on the body you're at: a Rhino dropped from a hovering ship takes it.
         if let Some(d) = st.destination.as_ref() {
             let here = d.system == self.location.system_address && Some(d.body) == self.location.body_id;

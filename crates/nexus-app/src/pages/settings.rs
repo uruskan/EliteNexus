@@ -261,7 +261,7 @@ fn voice(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
                 });
             });
         }
-        if cfg!(windows) && s.tts_engine.effective() != EngineKind::Piper {
+        if (cfg!(windows) || cfg!(target_os = "macos")) && s.tts_engine.effective() != EngineKind::Piper {
             // Under its label, the card's width: a SAPI voice's name is long ("Microsoft Zira Desktop - English
             // (United States)").
             g.stacked("Voice", "", |ui| {
@@ -323,8 +323,9 @@ fn voice(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
             if let Some((tone, text)) = voice_line(&cx.voice) {
                 say(ui, tone, &text);
             }
-            if cfg!(windows) && !s.tts_voice.is_empty() && !cx.voices.is_empty() && !cx.voices.iter().any(|v| v.id == s.tts_voice) {
-                let text = format!("The chosen voice isn't installed for {}: the default voice speaks instead.", s.tts_engine.label());
+            if (cfg!(windows) || cfg!(target_os = "macos")) && !s.tts_voice.is_empty() && !cx.voices.is_empty() && !cx.voices.iter().any(|v| v.id == s.tts_voice) {
+                let engine = if cfg!(target_os = "macos") { "macOS speech" } else { s.tts_engine.label() };
+                let text = format!("The chosen voice isn't installed for {engine}: the default voice speaks instead.");
                 say(ui, Tone::Warn, &text);
             }
         });

@@ -2333,7 +2333,7 @@ mod tests {
         let card = jump_card(&jumping, &ctx(Activity::Supercruise));
         assert!(!card.expanded.as_ref().expect("open").rows.iter().any(|r| matches!(r, Row::Lines(_))));
         // The FSD targets a system off the route: the route says nothing about what comes after it.
-        gs.location.fsd_target = Some(nexus_model::location::FsdTarget { name: "Achenar".into(), system_address: 99, star_class: "B".into(), remaining_jumps: None });
+        gs.location.fsd_target = Some(nexus_model::location::FsdTarget { name: "Achenar".into(), system_address: 99, star_class: "B".into(), remaining_jumps: None, ..Default::default() });
         assert!(read_jump(&gs, &src).expect("a target").ahead.is_empty());
         // A planned stop with no star given isn't called "Not scoopable", and one several jumps on says so.
         let planned = Stop { system: "Far".into(), star_class: String::new(), scoopable: None, jumps: 4 };
@@ -3289,7 +3289,7 @@ mod tests {
         gs.location.system = "Start".into();
         gs.location.system_address = 1;
         gs.nav_route = vec![hop("Start", 1, "K"), hop("Hop1", 2, "M"), hop("Hop2", 3, "K"), hop("Hop3", 4, "G"), hop("Hop4-Neutron", 5, "N")];
-        gs.location.fsd_target = Some(FsdTarget { name: "Hop1".into(), system_address: 2, star_class: "M".into(), remaining_jumps: Some(4) });
+        gs.location.fsd_target = Some(FsdTarget { name: "Hop1".into(), system_address: 2, star_class: "M".into(), remaining_jumps: Some(4), ..Default::default() });
         let mining = MiningPrefs::default();
         let src = Sources { route: Some(&route), pins: &[], mining: &mining, copied: None, high_value: 0, now: 0, compass: None };
 
@@ -3299,7 +3299,7 @@ mod tests {
         // After two intermediate jumps (now in Hop2, 2 hops left to the neutron waypoint):
         gs.location.system = "Hop2".into();
         gs.location.system_address = 3;
-        gs.location.fsd_target = Some(FsdTarget { name: "Hop3".into(), system_address: 4, star_class: "G".into(), remaining_jumps: Some(2) });
+        gs.location.fsd_target = Some(FsdTarget { name: "Hop3".into(), system_address: 4, star_class: "G".into(), remaining_jumps: Some(2), ..Default::default() });
         let j2 = read_jump(&gs, &src).expect("jump 2");
         assert_eq!((j2.jumps_left, j2.neutron_in), (Some(4), Some(2)));
         assert_eq!(active_leg_jumps(&gs, "Hop4-Neutron", 4), 2, "read_trade's leg countdown follows live hops too");
@@ -3308,7 +3308,7 @@ mod tests {
         gs.location.system = "Hop3".into();
         gs.location.system_address = 4;
         gs.nav_route.clear();
-        gs.location.fsd_target = Some(FsdTarget { name: "Hop4-Neutron".into(), system_address: 5, star_class: "N".into(), remaining_jumps: Some(1) });
+        gs.location.fsd_target = Some(FsdTarget { name: "Hop4-Neutron".into(), system_address: 5, star_class: "N".into(), remaining_jumps: Some(1), ..Default::default() });
         let j3 = read_jump(&gs, &src).expect("jump 3");
         assert_eq!((j3.jumps_left, j3.neutron_in), (Some(3), Some(1)), "Neutron next");
     }

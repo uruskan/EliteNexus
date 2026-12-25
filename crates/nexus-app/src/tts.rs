@@ -53,8 +53,8 @@ pub enum TtsCmd {
     /// Speak through this engine on Windows and Linux.
     #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
     Engine(EngineKind),
-    /// Windows: the voice's id (empty: the engine's default voice).
-    #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+    /// Windows & macOS: the voice's id (empty: the engine's default voice).
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     Voice(String),
     /// Windows: list the engine's voices again, so one installed while Elite Nexus runs shows up.
     ListVoices,
@@ -123,12 +123,38 @@ impl EngineKind {
 
 /// A voice the engine in use offers.
 #[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub struct VoiceInfo {
     /// The engine's id for it: what Settings keeps.
     pub id: String,
     /// As the engine names it.
     pub name: String,
+}
+
+/// Parses the output of macOS `/usr/bin/say -v '?'` into [`VoiceInfo`] entries.
+/// Each line has the form `<Voice Name>  <locale>  # <sample sentence>`.
+#[cfg_attr(any(windows, target_os = "linux"), allow(dead_code))]
+pub(crate) fn parse_macos_say_voices(output: &str) -> Vec<VoiceInfo> {
+    let mut out = Vec::new();
+    for line in output.lines() {
+        let left = line.split('#').next().unwrap_or("").trim();
+        if left.is_empty() {
+            continue;
+        }
+        let Some((name, locale)) = left.rsplit_once(char::is_whitespace) else {
+            continue;
+        };
+        let name = name.trim();
+        let locale = locale.trim();
+        if name.is_empty() || locale.is_empty() {
+            continue;
+        }
+        out.push(VoiceInfo {
+            id: name.to_string(),
+            name: format!("{name} ({locale})"),
+        });
+    }
+    out
 }
 
 /// What happened the last time Elite Nexus tried to speak, for Settings (under Test voice).
@@ -368,7 +394,7 @@ impl Engine {
             Engine::Sapi(sapi) => sapi.speak(text),
             #[cfg(target_os = "linux")]
             Engine::System { program, rate, volume } => {
-                program.map_or(Ok(()), |program| speak(program, text, *rate, *volume, stop))
+                program.map_or(Ok(()), |program| speak(program, text, "", *rate, *volume, stop))
             }
             Engine::Piper(piper) => piper.speak(text),
         }
@@ -713,15 +739,29 @@ const LINUX_PROGRAMS: [&str; 3] = ["spd-say", "espeak-ng", "espeak"];
 const PROGRAMS: &[&str] = if cfg!(target_os = "macos") { &["/usr/bin/say"] } else { &LINUX_PROGRAMS };
 
 #[cfg(not(any(windows, target_os = "linux")))]
-fn run(rx: Receiver<TtsCmd>, status: Arc<Mutex<VoiceStatus>>, _voices: Arc<Mutex<Vec<VoiceInfo>>>) {
+fn list_macos_voices(program: Option<&str>) -> Vec<VoiceInfo> {
+    let Some(program) = program else { return Vec::new() };
+    let Ok(out) = std::process::Command::new(program).args(["-v", "?"]).output() else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    parse_macos_say_voices(&String::from_utf8_lossy(&out.stdout))
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn run(rx: Receiver<TtsCmd>, status: Arc<Mutex<VoiceStatus>>, voices: Arc<Mutex<Vec<VoiceInfo>>>) {
     let program = find_program(std::env::var_os("PATH"), PROGRAMS);
     if program.is_none() {
         tracing::warn!("text-to-speech unavailable: none of {PROGRAMS:?} found");
+    } else if cfg!(target_os = "macos") {
+        *voices.lock() = list_macos_voices(program);
     }
-    let (mut rate, mut volume) = (1.0, 1.0);
+    let (mut voice, mut rate, mut volume) = (String::new(), 1.0, 1.0);
     let mut lines: VecDeque<Line> = VecDeque::new();
     // Takes a command; a Clear empties the lines waiting and answers true (the line being spoken stops too).
-    let take = |cmd: TtsCmd, lines: &mut VecDeque<Line>, rate: &mut f32, volume: &mut f32| -> bool {
+    let take = |cmd: TtsCmd, lines: &mut VecDeque<Line>, voice: &mut String, rate: &mut f32, volume: &mut f32| -> bool {
         match cmd {
             TtsCmd::Say(line) | TtsCmd::Test(line) => lines.push_back(line),
             TtsCmd::Clear => {
@@ -730,8 +770,13 @@ fn run(rx: Receiver<TtsCmd>, status: Arc<Mutex<VoiceStatus>>, _voices: Arc<Mutex
             }
             TtsCmd::Rate(r) => *rate = r,
             TtsCmd::Volume(v) => *volume = v,
-            // macOS uses its system voice.
-            TtsCmd::Engine(_) | TtsCmd::Voice(_) | TtsCmd::ListVoices => {}
+            TtsCmd::Voice(v) => *voice = v,
+            TtsCmd::ListVoices => {
+                if cfg!(target_os = "macos") {
+                    *voices.lock() = list_macos_voices(program);
+                }
+            }
+            TtsCmd::Engine(_) => {}
         }
         false
     };
@@ -739,7 +784,7 @@ fn run(rx: Receiver<TtsCmd>, status: Arc<Mutex<VoiceStatus>>, _voices: Arc<Mutex
         let Some(text) = next_line(&mut lines) else {
             match rx.recv() {
                 Ok(cmd) => {
-                    take(cmd, &mut lines, &mut rate, &mut volume);
+                    take(cmd, &mut lines, &mut voice, &mut rate, &mut volume);
                     continue;
                 }
                 Err(_) => break,
@@ -750,11 +795,11 @@ fn run(rx: Receiver<TtsCmd>, status: Arc<Mutex<VoiceStatus>>, _voices: Arc<Mutex
             continue;
         };
         // Commands that come while the line is spoken are taken between looks at the program; a Clear stops it.
-        let (r, v) = (rate, volume);
-        let result = speak(program, &text, r, v, || {
+        let (vo, r, v) = (voice.clone(), rate, volume);
+        let result = speak(program, &text, &vo, r, v, || {
             let mut stop = false;
             while let Ok(cmd) = rx.try_recv() {
-                stop |= take(cmd, &mut lines, &mut rate, &mut volume);
+                stop |= take(cmd, &mut lines, &mut voice, &mut rate, &mut volume);
             }
             stop
         });
@@ -781,12 +826,23 @@ fn find_program<'a>(path: Option<std::ffi::OsString>, programs: &[&'a str]) -> O
 /// How a speech program gets one line: its arguments, and what it reads on standard input (`None`: nothing, the text
 /// is an argument). Text on standard input can't be taken for an option, even when it starts with "-".
 #[cfg(not(windows))]
-fn invocation(program: &str, text: &str, rate: f32, volume: f32) -> (Vec<String>, Option<String>) {
+fn invocation(program: &str, text: &str, voice: &str, rate: f32, volume: f32) -> (Vec<String>, Option<String>) {
     match program {
         // -w waits until the line is spoken, so back-to-back alerts queue rather than interrupt.
         "spd-say" => (vec!["-w".into(), "-r".into(), spd_rate(rate).to_string(), "-i".into(), spd_volume(volume).to_string(), "--".into(), text.into()], None),
         // macOS: say returns once the line is spoken.
-        "say" => (say_rate(rate).map(|wpm| vec!["-r".into(), wpm.to_string()]).unwrap_or_default(), Some(say_input(text, volume))),
+        "say" => {
+            let mut args = Vec::new();
+            if !voice.trim().is_empty() {
+                args.push("-v".into());
+                args.push(voice.trim().into());
+            }
+            if let Some(wpm) = say_rate(rate) {
+                args.push("-r".into());
+                args.push(wpm.to_string());
+            }
+            (args, Some(say_input(text, volume)))
+        }
         _ => (vec!["-s".into(), espeak_wpm(rate).to_string(), "-a".into(), espeak_amplitude(volume).to_string(), "--stdin".into()], Some(text.into())),
     }
 }
@@ -795,12 +851,12 @@ fn invocation(program: &str, text: &str, rate: f32, volume: f32) -> (Vec<String>
 /// stuck program takes that long). The error is what the program printed, or how it ended. `stop` is asked every
 /// 50 ms meanwhile: true ends the program and the line (voice switched off).
 #[cfg(not(windows))]
-fn speak(program: &str, text: &str, rate: f32, volume: f32, mut stop: impl FnMut() -> bool) -> Result<(), String> {
+fn speak(program: &str, text: &str, voice: &str, rate: f32, volume: f32, mut stop: impl FnMut() -> bool) -> Result<(), String> {
     use std::io::{Read, Write};
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
     let name = std::path::Path::new(program).file_name().and_then(|n| n.to_str()).unwrap_or(program);
-    let (args, input) = invocation(name, text, rate, volume);
+    let (args, input) = invocation(name, text, voice, rate, volume);
     let mut cmd = Command::new(program);
     cmd.args(&args).stdout(Stdio::null()).stderr(Stdio::piped());
     if input.is_some() {
@@ -897,6 +953,26 @@ mod queue_tests {
         assert_eq!(next_line(&mut lines).as_deref(), Some("Arrived"));
         assert_eq!(next_line(&mut lines), None);
     }
+
+    #[test]
+    fn parses_macos_say_voice_list() {
+        let sample = "\
+Samantha            en_US    # Hello, my name is Samantha.
+Eddy (English (US)) en_US    # Hello! My name is Eddy.
+Daniel              en_GB    # Hello, my name is Daniel.
+
+# ignored comment
+";
+        let got = parse_macos_say_voices(sample);
+        assert_eq!(
+            got,
+            vec![
+                VoiceInfo { id: "Samantha".into(), name: "Samantha (en_US)".into() },
+                VoiceInfo { id: "Eddy (English (US))".into(), name: "Eddy (English (US)) (en_US)".into() },
+                VoiceInfo { id: "Daniel".into(), name: "Daniel (en_GB)".into() },
+            ]
+        );
+    }
 }
 
 // Linux CI runs these too, the macOS ones included (say through a stand-in script).
@@ -919,7 +995,7 @@ mod tests {
             std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("mode");
         }
         let mut asked = 0;
-        assert_eq!(speak(&script.to_string_lossy(), "Old body", 1.0, 1.0, || { asked += 1; asked > 2 }), Ok(()));
+        assert_eq!(speak(&script.to_string_lossy(), "Old body", "", 1.0, 1.0, || { asked += 1; asked > 2 }), Ok(()));
         assert!(started.elapsed() < Duration::from_secs(10));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -984,16 +1060,18 @@ mod tests {
         let (script, out) = (dir.join("say"), dir.join("heard.txt"));
         std::fs::write(&script, format!("#!/bin/sh\nprintf '%s|' \"$@\" > '{}'\ncat >> '{}'\n", out.display(), out.display())).expect("script");
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("mode");
-        speak(&script.to_string_lossy(), "-1 jump left", 1.5, 0.25, || false).expect("spoken");
+        speak(&script.to_string_lossy(), "-1 jump left", "", 1.5, 0.25, || false).expect("spoken");
         assert_eq!(std::fs::read_to_string(&out).expect("heard"), "-r|270|[[volm 0.25]] -1 jump left");
+        speak(&script.to_string_lossy(), "Arrived", "Samantha", 1.5, 0.25, || false).expect("spoken with voice");
+        assert_eq!(std::fs::read_to_string(&out).expect("heard"), "-v|Samantha|-r|270|[[volm 0.25]] Arrived");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_failing_program_says_why() {
         // `false` exits with an error and prints nothing.
-        let e = speak("false", "test", 1.0, 1.0, || false).expect_err("fails");
+        let e = speak("false", "test", "", 1.0, 1.0, || false).expect_err("fails");
         assert!(e.starts_with("it ended with"), "{e}");
-        assert!(speak("no-such-speech-program", "test", 1.0, 1.0, || false).is_err());
+        assert!(speak("no-such-speech-program", "test", "", 1.0, 1.0, || false).is_err());
     }
 }

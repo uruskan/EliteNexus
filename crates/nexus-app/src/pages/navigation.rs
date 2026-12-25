@@ -20,6 +20,8 @@ use nexus_model::location::distance;
 use nexus_model::GameState;
 use nexus_spansh::{CarrierRouteRequest, GalaxyAlgorithm, GalaxyRouteRequest, NeutronRouteRequest, RouteWaypoints, ServiceQuery, ShipProfile, Spansh};
 
+mod saved;
+
 /// A route waypoint, whichever planner produced it.
 #[derive(Debug, Clone)]
 pub struct Waypoint {
@@ -209,6 +211,8 @@ pub struct NavUi {
     /// Whose `planned` is (the model's key), and the other commanders' routes, by theirs.
     owner: Option<String>,
     parked: std::collections::BTreeMap<String, PlannedRoute>,
+    /// Fingerprint of the last saved routes snapshot so `routes.json` is written only on change.
+    saved_sig: u64,
     /// A link to another page was clicked.
     pub goto: Option<Goto>,
     /// A route asked for with one click ("Route my ship here"), for this planner: plotted as soon as no other plot
@@ -337,8 +341,11 @@ impl NavUi {
         if self.owner.as_deref() == to {
             return;
         }
-        // The first commander found: what's here is theirs.
+        // The first commander found: restore their saved route if one was loaded from disk.
         if self.owner.is_none() {
+            if self.planned.is_none() {
+                self.planned = to.and_then(|k| self.parked.remove(k));
+            }
             self.owner = to.map(str::to_string);
             return;
         }
@@ -351,6 +358,34 @@ impl NavUi {
         self.autoplot = None;
         self.fell_back = false;
         self.copied = None;
+    }
+
+    /// Loads per-commander unfinished routes saved from a previous live run (`nexus-data/routes.json`).
+    pub fn load_saved(&mut self, data_dir: &std::path::Path) {
+        self.parked = saved::load(data_dir);
+        if let Some(owner) = self.owner.as_deref()
+            && self.planned.is_none()
+        {
+            self.planned = self.parked.remove(owner);
+        }
+        self.saved_sig = saved::fingerprint(self.owner.as_deref(), self.planned.as_ref(), &self.parked);
+    }
+
+    /// Persists active/parked routes atomically whenever they change (live runs only).
+    pub fn save_if_changed(&mut self, data_dir: &std::path::Path, live_run: bool) {
+        if !live_run {
+            return;
+        }
+        let sig = saved::fingerprint(self.owner.as_deref(), self.planned.as_ref(), &self.parked);
+        if sig == self.saved_sig {
+            return;
+        }
+        let mut all: std::collections::BTreeMap<String, &PlannedRoute> = self.parked.iter().map(|(k, r)| (k.clone(), r)).collect();
+        if let (Some(owner), Some(route)) = (self.owner.as_ref(), self.planned.as_ref()) {
+            all.insert(owner.clone(), route);
+        }
+        saved::save(data_dir, &all);
+        self.saved_sig = sig;
     }
 
     /// The route commander `key` follows, shown or not (the overlay and the clipboard follow the one in the game).
@@ -393,6 +428,7 @@ impl Default for NavUi {
             planned: None,
             owner: None,
             parked: Default::default(),
+            saved_sig: 0,
             goto: None,
             autoplot: None,
             copied: None,
@@ -1601,7 +1637,7 @@ fn route_card(ui: &mut Ui, gs: &GameState, st: &mut NavUi, auto_copy: bool) {
     let card_dump = widgets::card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.with_layout(Layout::top_down(Align::Min), |ui| {
-            route_header(ui, st, &title, &subtitle, next.as_deref(), auto_copy);
+            back |= route_header(ui, st, &title, &subtitle, next.as_deref(), auto_copy, planned.is_some());
             ui.add_space(space::S20 - ui.spacing().item_spacing.y);
             route_figures(ui, gs, &shown, planned.as_ref(), kind);
             // What the figures mean here, when it needs saying.
@@ -1632,11 +1668,21 @@ fn plotted_at(t: Timestamp) -> String {
     if (Timestamp::now().0 - t.0).abs() < 18 * 3600 { t.to_local_string("%H:%M") } else { t.to_local_string("%-d %b, %H:%M") }
 }
 
-/// The route card's title and the line under it, and at the right the next system: a click copies it, and it says
-/// "copied" while it's the one Elite Nexus last put on the clipboard.
-fn route_header(ui: &mut Ui, st: &mut NavUi, title: &str, subtitle: &str, next: Option<&str>, auto_copy: bool) {
+/// The route card's title and the line under it, and at the right Clear route (when a planner/tour route is active)
+/// plus the next system chip: a click copies it, and it says "copied" while it's the one Elite Nexus last put on the
+/// clipboard. Returns true when Clear route was clicked.
+fn route_header(ui: &mut Ui, st: &mut NavUi, title: &str, subtitle: &str, next: Option<&str>, auto_copy: bool, can_clear: bool) -> bool {
+    let mut cleared = false;
     ui.horizontal_top(|ui| {
         ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+            ui.spacing_mut().item_spacing.x = space::S8;
+            if can_clear
+                && widgets::ghost_button(ui, &format!("{} Clear route", icon::X))
+                    .on_hover_text("Cancel this plotted route and remove it from the overlay (shows the in-game route again).")
+                    .clicked()
+            {
+                cleared = true;
+            }
             if let Some(next) = next {
                 let room = (ui.available_width() * 0.5).max(160.0);
                 next_chip(ui, st, next, room, auto_copy);
@@ -1650,6 +1696,7 @@ fn route_header(ui: &mut Ui, st: &mut NavUi, title: &str, subtitle: &str, next: 
             });
         });
     });
+    cleared
 }
 
 /// The chip's icon (Navigation.dc.html: 15).

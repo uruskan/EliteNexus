@@ -2014,3 +2014,84 @@ fn pending_counts_items_and_feed_waits_for_its_own_interval() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// GitHub #64: own-journal non-black-market `CarrierTradeOrder` updates the local market table directly (including
+/// 0-stock buy orders like `thargoidtitandrivecomponent` that Market.json omits), and `CarrierStats` populates
+/// docking access.
+#[test]
+fn own_carrier_trade_order_and_stats_update_local_market() {
+    let t = TempDb::new("carrier-order");
+    let db = t.db();
+    let mut st = station(3_700_000_001, "T3H-N6T", SYS_A, "Alpha", "FleetCarrier", &["dock", "commodities"], "Private Enterprise");
+    if let Ingest::Station(ref mut s) = st {
+        s.timestamp = 1_700_000_000;
+    }
+    db.ingest_many(vec![system(SYS_A, "Alpha", [0.0, 0.0, 0.0]), st]);
+    // CarrierStats records DockingAccess ("all") locally.
+    let stats = serde_json::json!({
+        "timestamp": "2026-12-25T10:00:00Z",
+        "event": "CarrierStats",
+        "CarrierID": 3_700_000_001u64,
+        "Callsign": "T3H-N6T",
+        "DockingAccess": "all"
+    });
+    assert_eq!(db.ingest_journal("CarrierStats", &stats), 1);
+
+    // Purchase order for a 0-stock rare/salvage item (`thargoidtitandrivecomponent`).
+    let order = serde_json::json!({
+        "timestamp": "2026-12-25T10:00:10Z",
+        "event": "CarrierTradeOrder",
+        "CarrierID": 3_700_000_001u64,
+        "BlackMarket": false,
+        "Commodity": "thargoidtitandrivecomponent",
+        "PurchaseOrder": 5,
+        "Price": 35_000_000
+    });
+    assert_eq!(db.ingest_journal("CarrierTradeOrder", &order), 1);
+
+    // Black-market orders are ignored.
+    let bm = serde_json::json!({
+        "timestamp": "2026-12-25T10:00:15Z",
+        "event": "CarrierTradeOrder",
+        "CarrierID": 3_700_000_001u64,
+        "BlackMarket": true,
+        "Commodity": "gold",
+        "PurchaseOrder": 10,
+        "Price": 50_000
+    });
+    assert_eq!(db.ingest_journal("CarrierTradeOrder", &bm), 0);
+    db.flush().expect("flush");
+
+    let hits = db
+        .search_commodity(&CommodityQuery {
+            commodity: "thargoidtitandrivecomponent".into(),
+            mode: TradeMode::SellToStation,
+            include_carriers: true,
+            ..Default::default()
+        })
+        .expect("search");
+    assert_eq!(hits.len(), 1);
+    assert_eq!((hits[0].market_id, hits[0].price, hits[0].quantity), (3_700_000_001, 35_000_000, 5));
+    assert_eq!(hits[0].carrier_access.as_deref(), Some("all"));
+
+    // Cancelling removes it from the local market.
+    let cancel = serde_json::json!({
+        "timestamp": "2026-12-25T10:00:20Z",
+        "event": "CarrierTradeOrder",
+        "CarrierID": 3_700_000_001u64,
+        "BlackMarket": false,
+        "Commodity": "thargoidtitandrivecomponent",
+        "CancelTrade": true
+    });
+    assert_eq!(db.ingest_journal("CarrierTradeOrder", &cancel), 1);
+    db.flush().expect("flush");
+    let after = db
+        .search_commodity(&CommodityQuery {
+            commodity: "thargoidtitandrivecomponent".into(),
+            mode: TradeMode::SellToStation,
+            include_carriers: true,
+            ..Default::default()
+        })
+        .expect("search");
+    assert!(after.is_empty());
+}

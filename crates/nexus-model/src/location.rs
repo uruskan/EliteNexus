@@ -127,6 +127,8 @@ pub struct FsdTarget {
     pub system_address: u64,
     pub star_class: String,
     pub remaining_jumps: Option<u32>,
+    /// When the game wrote `FSDTarget` (zero for synthetic targets without a timestamp).
+    pub set_at: Timestamp,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -168,6 +170,8 @@ pub struct Location {
     pub fsd_target: Option<FsdTarget>,
     pub destination: Option<StatusDestination>,
     pub last_arrival: Timestamp,
+    /// When the last hyperspace `StartJump` began, to distinguish a mid-jump next-hop `FSDTarget` from a stale one.
+    pub last_start_jump: Timestamp,
     /// The docking permission in force, and its pad.
     pub docking: Option<DockingGrant>,
 }
@@ -233,7 +237,10 @@ impl Location {
                 self.settlement = None;
                 self.settlement_pos = None;
                 self.supercruise = true;
-                if self.fsd_target.as_ref().is_some_and(|t| t.system_address == a.system_address) {
+                if self.fsd_target.as_ref().is_some_and(|t| {
+                    t.system_address == a.system_address
+                        || (!self.last_start_jump.is_zero() && !t.set_at.is_zero() && t.set_at < self.last_start_jump)
+                }) {
                     self.fsd_target = None;
                 }
             }
