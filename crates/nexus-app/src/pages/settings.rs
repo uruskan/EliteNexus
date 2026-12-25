@@ -83,6 +83,8 @@ pub struct SettingsUi {
     recognition_install: bool,
     #[cfg(voice_commands)]
     recognition_remove: bool,
+    #[cfg(all(voice_commands, target_os = "linux"))]
+    wayland_hotkeys_dialog: bool,
     #[cfg(any(windows, target_os = "linux"))]
     piper_data_present: bool,
     #[cfg(any(windows, target_os = "linux"))]

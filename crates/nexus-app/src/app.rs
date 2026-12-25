@@ -318,6 +318,8 @@ impl NexusApp {
         recognition.update_profile(&settings.recognition.commands);
         #[cfg(voice_commands)]
         recognition.configure(settings.recognition.enabled && live_run, &settings.recognition.microphone);
+        #[cfg(all(voice_commands, target_os = "linux"))]
+        recognition.configure_hotkeys(settings.recognition.wayland_hotkey_backend, settings.recognition.portal_restore_token.clone());
         speaker.set_rate(settings.tts_rate);
         speaker.set_volume(settings.tts_volume);
         speaker.set_voice(&settings.tts_voice);
@@ -612,6 +614,28 @@ impl NexusApp {
         };
         if let Some(gs) = self.core.model.write().active_mut() {
             gs.game_gone = gone;
+        }
+    }
+
+    /// Whether Elite Dangerous is currently running, for gating Wayland voice hotkeys.
+    #[cfg(all(voice_commands, target_os = "linux"))]
+    fn hotkey_game_running(&self) -> bool {
+        let process = self.game_process.running();
+        if process == Some(true) {
+            return true;
+        }
+        if process == Some(false) && self.game_seen_here {
+            return false;
+        }
+        // Read and let go before the model is locked: the core thread takes the two the other way round.
+        let (phase_live, last_live, live_events) = {
+            let status = self.core.status.read();
+            (matches!(status.phase, Phase::Live), status.last_live, status.live_events)
+        };
+        let live = game_live(phase_live, last_live, self.core.model.read().active());
+        match process {
+            Some(false) => live_events > 0 && live,
+            _ => live,
         }
     }
 
@@ -2462,6 +2486,11 @@ impl eframe::App for NexusApp {
         }
         self.screenshot_tick(ctx);
         self.drain_alerts();
+        #[cfg(all(voice_commands, target_os = "linux"))]
+        if let Some(token) = self.recognition.take_portal_restore_token() {
+            self.settings.recognition.portal_restore_token = Some(token);
+            self.settings_dirty = Some(Instant::now());
+        }
         #[cfg(voice_commands)]
         for update in self.recognition.hypotheses() {
             let commands = &self.settings.recognition.commands;
@@ -2469,7 +2498,20 @@ impl eframe::App for NexusApp {
                 && self.settings.recognition.enabled && self.recognition.status().listening
             {
                 let command = &commands[index];
-                self.recognition.trigger_hotkey(&command.hotkeys);
+                #[cfg(target_os = "linux")]
+                let allow_hotkey = if crate::overlay::platform::is_wayland_session() {
+                    let own_focused = ctx.input(|i| {
+                        i.raw.viewports.values().any(|v| v.focused == Some(true) && v.minimized != Some(true))
+                    });
+                    !own_focused && self.hotkey_game_running()
+                } else {
+                    true
+                };
+                #[cfg(not(target_os = "linux"))]
+                let allow_hotkey = true;
+                if allow_hotkey {
+                    self.recognition.trigger_hotkey(&command.hotkeys);
+                }
                 if !self.overrides.mute && let Some(reply) = command.random_reply() {
                     self.speaker.say(reply);
                 }

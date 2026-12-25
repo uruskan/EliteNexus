@@ -13,7 +13,7 @@ the summary it opens with (the lines before its first group), with a link to the
   and borderless windows and can be dragged when unlocked without stealing focus. VR mode keeps a regular window-manager
   window.
 - **Piper (Kristin)** is an optional offline English voice for Windows and Linux x64. Install it from Voice and alerts in Settings. The model stays loaded and generates each line on demand without storing audio.
-- **Voice commands on Windows and Linux x64** use the optional offline Vosk English Small model. Search the 55 presets, filter enabled commands and edit phrases, replies and hotkeys side by side. Added shorter commands and acknowledgements. Listening retries automatically after microphone or model failures. Game hotkeys work on Windows and X11.
+- **Voice commands on Windows and Linux x64** use the optional offline Vosk English Small model. Search the 55 presets, filter enabled commands and edit phrases, replies and hotkeys side by side. Added shorter commands and acknowledgements. Listening retries automatically after microphone or model failures. Game hotkeys work on Windows, Linux X11, and Linux Wayland (via `/dev/uinput`, the XDG RemoteDesktop portal with pure-Rust `zbus`, or XWayland XTest — configure under Settings › Voice commands › Wayland hotkeys; by fernandofig and MrProSpectrumPT).
 - **Voice packages** show download and installation progress for Piper and Vosk. Removing Vosk keeps your commands. Piper restarts an unresponsive voice process and retries the phrase once.
 - **Set course to a system** announces the destination selected in the galaxy map at Normal priority.
 - **Jump voice alerts** warn about the target star during hyperdrive charging. At jump start, **Arriving at a system**
@@ -34,8 +34,33 @@ the summary it opens with (the lines before its first group), with a link to the
   shared that you haven't scanned yet, from the galaxy database and Spansh, biology first: likely species with their
   chance, what they're likely to pay, and the footfall with its source and age (archived EDDN scans looked up for a
   few biology bodies, as the assistant's `system_bodies` tool does). Asked once per system, while the tab shows it.
+- **Engineering › Tech broker** (issue #49): browse Human and Guardian Technology Broker unlocks—including the
+  Pre-Engineered Frame Shift Drive (SCO) V1 (Classes 2–7), Guardian boosters, modules and weapons—checked live against
+  your materials and cargo with one-click **Where to get** lookups on missing ingredients.
+- **Ask › Image attachments** (issue #49): attach or drag-and-drop screenshots and images (PNG/JPEG/WebP, automatically
+  resized) onto the Ask co-pilot for multimodal analysis with Gemini, Claude and OpenAI-compatible vision models.
+- **Settings › Display › Minimize to system tray on close** (opt-in, off by default; issue #49): clicking the window's
+  close button hides Elite Nexus to the Windows notification area (with Open / Quit menu) or minimizes to the macOS
+  Dock while voice alerts, the overlay and the live market feed keep running.
+- **Navigation › Saved planned routes & Clear route** (Forum #145, issue #54): planned routes (Exact, Neutron, Fleet
+  carrier, Road to Riches, Exobiology tours and Ask routes) persist across restarts in `routes.json` per commander,
+  and a prominent **Clear route** button drops the active planned route in one click.
+- **macOS voice selection** (issue #53): Settings › Voice & alerts now lists and selects the system voices reported by
+  `/usr/bin/say -v ?` on macOS.
 
 ### Changed
+
+- **Visual polish & compact layouts (0.8.x colours on 0.9.0 layouts):** restored vibrant semantic colours across the
+  app (golden credits and payouts, purple Powerplay highlights and merit bars, green progress bars and positive BGS
+  contributions, cyan/green Market Buy/Sell prices, tinted summary card rims) and tightened vertical density on
+  Exploration (4-card summary row, inline `System Map | Newest First` switch, compact History rows), Market › Station
+  (slim filter bar and 20+ commodities visible without scrolling), Fleet carrier (**Market orders** paired beside
+  **Cargo** with inner scrolling above **Services** and **Jump history**, Forum #142), Exobiology, Colonisation and
+  Combat.
+- **Live market feed & disk I/O** (issue #65): reduced SQLite background write load on HDDs (larger commit batches,
+  `synchronous = NORMAL`, WAL auto-checkpoint tuning and direct EDDN fallback option).
+- **Piper speech fallback:** while Piper is selected but not yet installed, voice alerts fall back to system speech
+  instead of staying silent while still showing the install prompt in Settings.
 
 - **Live supporters list refresh**: on a live start, Elite Nexus now downloads `data/supporters.txt` from GitHub once
   in the background and caches it in `nexus-data` (a plain download sending nothing about the commander; skipped in test
@@ -67,6 +92,18 @@ community descriptions of its journal; not yet checked against a journal from a 
 
 ### Fixed
 
+- **Stuck FSD target in the overlay** (Forum #146/#148): jumping to a targeted system or deselecting/replacing a
+  single-hop FSD target in-game now clears the stale target immediately instead of leaving it stuck in the overlay
+  until restart.
+- **Own Fleet Carrier market orders & docking access in Market searches** (issue #64): setting or cancelling
+  non-black-market `CarrierTradeOrder` orders and reading `CarrierStats` now update the local galaxy database
+  immediately (so 0-stock buy orders appear right away and own carriers show their real docking access instead of
+  "Docking unknown"; local database only, never uploaded to EDDN).
+- **Colonisation › Carrier hold drift warning** (Forum #131–#133): when your carrier hold list diverges from carrier
+  management's total, Colonisation now shows a warning banner with a one-click **Check carrier cargo** jump to
+  Fleet carrier › Cargo.
+- **Segmented control & sidebar hitboxes** (issue #49): clicking anywhere within a segmented button's capsule or
+  sidebar item registers cleanly with a pointing-hand cursor.
 - **Long-session scroll stutter.** Scrolling Logbook, Exploration, Missions and Market no longer slows down over a long
   session: stale tooltip layers are pruned while the window is idle (keeping `ui-state.ron` and per-frame layer lookups
   bounded), UI state autosaves every five minutes instead of every 30 seconds without re-serialising unchanged

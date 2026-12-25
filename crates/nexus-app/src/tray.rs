@@ -210,7 +210,9 @@ mod win {
             hwnd_slot.store(hwnd as isize, Ordering::Release);
 
             // Load embedded app icon (resource ID 1 from build.rs/embed-resource), fallback to default app icon.
-            let mut hicon = LoadIconW(hinst, 1usize as *const u16);
+            #[allow(clippy::manual_dangling_ptr)]
+            let app_icon_res: *const u16 = std::ptr::without_provenance(1);
+            let mut hicon = LoadIconW(hinst, app_icon_res);
             if hicon.is_null() {
                 hicon = LoadIconW(null_mut(), IDI_APPLICATION);
             }

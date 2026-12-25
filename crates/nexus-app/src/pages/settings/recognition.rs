@@ -181,11 +181,51 @@ pub(super) fn show(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
             });
         }
         #[cfg(target_os = "linux")]
+        if crate::overlay::platform::is_wayland_session() {
+            let hk = service.hotkey_status();
+            let detail = match settings.wayland_hotkey_backend {
+                crate::recognition::WaylandHotkeyBackend::Auto => match hk.effective {
+                    Some(b) => format!("Automatic · {}", b.short_label()),
+                    None => "Automatic · no backend ready".into(),
+                },
+                crate::recognition::WaylandHotkeyBackend::Uinput => {
+                    if hk.uinput_writable {
+                        "/dev/uinput · enabled".into()
+                    } else {
+                        "/dev/uinput · permission needed".into()
+                    }
+                }
+                crate::recognition::WaylandHotkeyBackend::RemoteDesktopPortal => match hk.portal_state {
+                    crate::recognition::PortalState::Authorized => "XDG RemoteDesktop · enabled".into(),
+                    crate::recognition::PortalState::SavedToken => "XDG RemoteDesktop · saved".into(),
+                    crate::recognition::PortalState::Authorizing => "XDG RemoteDesktop · authorizing…".into(),
+                    crate::recognition::PortalState::NotAuthorized => "XDG RemoteDesktop · approval needed".into(),
+                    crate::recognition::PortalState::Unavailable => "XDG RemoteDesktop · unavailable".into(),
+                    crate::recognition::PortalState::Error(_) => "XDG RemoteDesktop · error".into(),
+                },
+                crate::recognition::WaylandHotkeyBackend::XWaylandXTest => {
+                    if hk.xtest_available {
+                        "XWayland XTest · ready".into()
+                    } else {
+                        "XWayland XTest · unavailable".into()
+                    }
+                }
+            };
+            g.row("Wayland hotkeys", &detail, |ui| {
+                if widgets::button(ui, "Advanced setup…").clicked() {
+                    cx.ui.wayland_hotkeys_dialog = true;
+                    service.recheck_hotkeys();
+                }
+            });
+        }
+        #[cfg(target_os = "linux")]
         g.content(|ui| {
-            widgets::footnote(
-                ui,
-                "Microphone input needs parec. Hotkeys require X11 and libXtst. Wayland supports spoken replies only.",
-            );
+            let note = if crate::overlay::platform::is_wayland_session() {
+                "Microphone input needs parec. On Wayland, hotkeys fire only while the game is running and Elite Nexus is not focused."
+            } else {
+                "Microphone input needs parec. Hotkeys require X11 and libXtst."
+            };
+            widgets::footnote(ui, note);
         });
         if status.present && !status.busy {
             g.content(|ui| {
@@ -239,6 +279,10 @@ pub(super) fn show(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
     } else if pending_install {
         ui.ctx().request_repaint();
     }
+    #[cfg(target_os = "linux")]
+    if cx.ui.wayland_hotkeys_dialog {
+        wayland_hotkeys_dialog(ui.ctx(), cx);
+    }
     cx.ui.recognition_install = pending_install;
     cx.ui.recognition_remove = pending_remove;
     if status.listening {
@@ -246,7 +290,168 @@ pub(super) fn show(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn wayland_hotkeys_dialog(ctx: &egui::Context, cx: &mut SettingsCtx<'_>) {
+    use crate::recognition::{PortalState, WaylandHotkeyBackend};
+    const UDEV_RULE_CMD: &str = "echo 'KERNEL==\"uinput\", TAG+=\"uaccess\", OPTIONS+=\"static_node=uinput\"' | sudo tee /etc/udev/rules.d/99-uinput.rules";
+    const UDEV_RELOAD_CMD: &str = "sudo modprobe uinput && sudo udevadm control --reload-rules && sudo udevadm trigger /dev/uinput";
+
+    let service = cx.recognition;
+    let hk = service.hotkey_status();
+    let settings = &mut cx.settings.recognition;
+    let dialog = modal_sized(ctx, "wayland_hotkeys_setup", "Wayland hotkey setup", 480.0, |ui| {
+        ui.label(
+            RichText::new("Choose how voice commands send keystrokes on Wayland.")
+                .color(pal::DIM),
+        );
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Backend").color(pal::TEXT));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let mut picked = settings.wayland_hotkey_backend;
+                let changed = widgets::select(ui, "wayland_hotkey_backend", picked.label(), 270.0, |ui| {
+                    let mut c = false;
+                    for candidate in [
+                        WaylandHotkeyBackend::Auto,
+                        WaylandHotkeyBackend::Uinput,
+                        WaylandHotkeyBackend::RemoteDesktopPortal,
+                        WaylandHotkeyBackend::XWaylandXTest,
+                    ] {
+                        c |= ui.selectable_value(&mut picked, candidate, candidate.label()).changed();
+                    }
+                    c
+                })
+                .unwrap_or(false);
+                if changed && picked != settings.wayland_hotkey_backend {
+                    settings.wayland_hotkey_backend = picked;
+                    service.configure_hotkeys(picked, settings.portal_restore_token.clone());
+                    cx.changed = true;
+                }
+            });
+        });
+        if settings.wayland_hotkey_backend == WaylandHotkeyBackend::Auto {
+            ui.add_space(6.0);
+            match hk.effective {
+                Some(active) => {
+                    ui.label(RichText::new(format!("Automatic selection: {}", active.short_label())).color(pal::DIM));
+                }
+                None => {
+                    ui.colored_label(pal::WARN, "No Wayland hotkey backend is ready yet.");
+                }
+            }
+        }
+
+        ui.add_space(12.0);
+        let inspect = match settings.wayland_hotkey_backend {
+            WaylandHotkeyBackend::Auto => hk.effective.unwrap_or(WaylandHotkeyBackend::Uinput),
+            other => other,
+        };
+        match inspect {
+            WaylandHotkeyBackend::Uinput => {
+                if hk.uinput_writable {
+                    ui.colored_label(pal::GOOD, "Enabled — /dev/uinput is writable.");
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("Works with every Wayland compositor and native Wayland Proton games without permission popups.").color(pal::DIM));
+                } else {
+                    ui.colored_label(pal::WARN, "/dev/uinput is not writable by your user.");
+                    ui.add_space(6.0);
+                    ui.label("To enable /dev/uinput without running as root:");
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("1. Create a udev rule granting desktop-session write access:").color(pal::DIM));
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Label::new(RichText::new(UDEV_RULE_CMD).monospace().color(pal::TEXT)).wrap());
+                        super::copy_button(ui, "uinput-rule", "Copy", UDEV_RULE_CMD);
+                    });
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("2. Load uinput and apply the rule now (no logout needed):").color(pal::DIM));
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Label::new(RichText::new(UDEV_RELOAD_CMD).monospace().color(pal::TEXT)).wrap());
+                        super::copy_button(ui, "uinput-reload", "Copy", UDEV_RELOAD_CMD);
+                    });
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("3. Click Re-check below.").color(pal::DIM));
+                }
+            }
+            WaylandHotkeyBackend::RemoteDesktopPortal => {
+                match &hk.portal_state {
+                    PortalState::Authorized => {
+                        ui.colored_label(pal::GOOD, "Enabled — authorized via XDG RemoteDesktop portal.");
+                    }
+                    PortalState::SavedToken => {
+                        ui.label(RichText::new("Saved portal permission found — restores automatically on the first hotkey.").color(pal::DIM));
+                        ui.add_space(6.0);
+                        if widgets::primary_button(ui, "Authorize now").clicked() {
+                            service.authorize_portal();
+                        }
+                    }
+                    PortalState::Authorizing => {
+                        ui.label(RichText::new("Waiting for desktop approval…").color(pal::DIM));
+                        ctx.request_repaint_after(Duration::from_millis(100));
+                    }
+                    PortalState::NotAuthorized => {
+                        ui.label(RichText::new("Approve keyboard access before playing. Commands during approval are skipped.").color(pal::DIM));
+                        ui.add_space(6.0);
+                        if widgets::primary_button(ui, "Authorize now").clicked() {
+                            service.authorize_portal();
+                        }
+                    }
+                    PortalState::Unavailable => {
+                        ui.colored_label(pal::WARN, "XDG RemoteDesktop portal (keyboard support) was not found on the session bus.");
+                    }
+                    PortalState::Error(msg) => {
+                        ui.colored_label(pal::WARN, format!("Portal error: {msg}"));
+                        ui.add_space(6.0);
+                        if widgets::button(ui, "Try again").clicked() {
+                            service.authorize_portal();
+                        }
+                    }
+                }
+            }
+            WaylandHotkeyBackend::XWaylandXTest => {
+                if hk.xtest_available {
+                    ui.colored_label(pal::GOOD, "Available — XWayland ($DISPLAY) and libXtst found.");
+                } else {
+                    ui.colored_label(pal::WARN, "Unavailable — requires XWayland ($DISPLAY) and libXtst.");
+                }
+                ui.add_space(4.0);
+                ui.label(RichText::new("On KDE Plasma or GNOME, XWayland may prompt to allow remote input or require enabling Legacy X11 App Support.").color(pal::DIM));
+            }
+            WaylandHotkeyBackend::Auto => {}
+        }
+
+        if let Some(err) = &hk.last_error {
+            ui.add_space(8.0);
+            ui.colored_label(pal::WARN, err);
+        }
+
+        ui.add_space(10.0);
+        widgets::footnote(
+            ui,
+            "Note: Wayland cannot verify which other app window has focus, so hotkeys fire whenever the game is running and Elite Nexus is not focused. Pause listening when typing in other apps.",
+        );
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            let recheck = widgets::button(ui, "Re-check").clicked();
+            if recheck {
+                service.recheck_hotkeys();
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                widgets::button(ui, "Close").clicked()
+            })
+            .inner
+        })
+        .inner
+    });
+    if dialog.inner || dialog.should_close() {
+        cx.ui.wayland_hotkeys_dialog = false;
+    }
+}
+
 fn modal<T>(ctx: &egui::Context, id: &str, title: &str, content: impl FnOnce(&mut Ui) -> T) -> egui::ModalResponse<T> {
+    modal_sized(ctx, id, title, 330.0, content)
+}
+
+fn modal_sized<T>(ctx: &egui::Context, id: &str, title: &str, width: f32, content: impl FnOnce(&mut Ui) -> T) -> egui::ModalResponse<T> {
     egui::Modal::new(egui::Id::new(id))
         .frame(
             egui::Frame::new()
@@ -255,7 +460,7 @@ fn modal<T>(ctx: &egui::Context, id: &str, title: &str, content: impl FnOnce(&mu
                 .inner_margin(egui::Margin::same(24)),
         )
         .show(ctx, |ui| {
-            ui.set_width(330.0);
+            ui.set_width(width);
             ui.label(RichText::new(title).font(display(size::TITLE3)).color(pal::TEXT));
             ui.add_space(4.0);
             content(ui)

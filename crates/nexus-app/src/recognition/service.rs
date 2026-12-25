@@ -35,6 +35,9 @@ pub struct Status {
     pub phrase: String,
 }
 
+#[cfg(target_os = "linux")]
+pub use super::hotkeys::{HotkeyStatus, PortalState};
+
 enum Request {
     Configure(bool, String),
     Grammar(String),
@@ -56,6 +59,10 @@ impl Recognition {
         let (tx, hypotheses) = bounded(64);
         let status = Arc::new(Mutex::new(Status::default()));
         let state = status.clone();
+        #[cfg(target_os = "linux")]
+        let hotkeys = super::hotkeys::GameHotkeys::start(ctx.clone());
+        #[cfg(not(target_os = "linux"))]
+        let hotkeys = super::hotkeys::GameHotkeys::start();
         if let Err(err) = std::thread::Builder::new()
             .name("nexus-recognition".into())
             .spawn(move || run(&root, &ctx, &rx, &state, &tx))
@@ -63,7 +70,7 @@ impl Recognition {
             status.lock().note = err.to_string();
         }
         Self {
-            hotkeys: super::hotkeys::GameHotkeys::start(),
+            hotkeys,
             requests,
             hypotheses,
             status,
@@ -85,6 +92,8 @@ impl Recognition {
     }
 
     pub fn configure(&self, enabled: bool, mic: &str) {
+        #[cfg(target_os = "linux")]
+        self.hotkeys.invalidate();
         let _ = self.requests.send(Request::Configure(enabled, mic.into()));
     }
 
@@ -95,6 +104,8 @@ impl Recognition {
         let _ = self.requests.send(Request::Install(mic.into()));
     }
     pub fn remove(&self) {
+        #[cfg(target_os = "linux")]
+        self.hotkeys.invalidate();
         let _ = self.requests.send(Request::Remove);
     }
 
@@ -104,6 +115,31 @@ impl Recognition {
 
     pub fn trigger_hotkey(&self, binding: &str) {
         self.hotkeys.trigger(binding);
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn configure_hotkeys(&self, backend: super::WaylandHotkeyBackend, restore_token: Option<String>) {
+        self.hotkeys.configure(backend, restore_token);
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn hotkey_status(&self) -> HotkeyStatus {
+        self.hotkeys.status()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn recheck_hotkeys(&self) {
+        self.hotkeys.recheck();
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn authorize_portal(&self) {
+        self.hotkeys.authorize_portal();
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn take_portal_restore_token(&self) -> Option<String> {
+        self.hotkeys.take_restore_token()
     }
 
     pub fn hypotheses(&self) -> impl Iterator<Item = Hypothesis> + '_ {

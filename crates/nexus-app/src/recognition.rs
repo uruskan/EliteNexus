@@ -28,6 +28,36 @@ impl Default for VoiceCommand {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum WaylandHotkeyBackend {
+    #[default]
+    Auto,
+    Uinput,
+    RemoteDesktopPortal,
+    XWaylandXTest,
+}
+
+#[cfg(all(voice_commands, target_os = "linux"))]
+impl WaylandHotkeyBackend {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Automatic",
+            Self::Uinput => "/dev/uinput (kernel virtual keyboard)",
+            Self::RemoteDesktopPortal => "XDG RemoteDesktop portal",
+            Self::XWaylandXTest => "XWayland XTest (libXtst)",
+        }
+    }
+
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Self::Auto => "Automatic",
+            Self::Uinput => "/dev/uinput",
+            Self::RemoteDesktopPortal => "XDG RemoteDesktop portal",
+            Self::XWaylandXTest => "XWayland XTest",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RecognitionSettings {
@@ -37,6 +67,8 @@ pub struct RecognitionSettings {
     pub vosk_min_confidence: u8,
     pub commands: Vec<VoiceCommand>,
     pub presets_seeded: bool,
+    pub wayland_hotkey_backend: WaylandHotkeyBackend,
+    pub portal_restore_token: Option<String>,
 }
 
 impl Default for RecognitionSettings {
@@ -47,6 +79,8 @@ impl Default for RecognitionSettings {
             compact_presets: false,
             vosk_min_confidence: 80,
             presets_seeded: false,
+            wayland_hotkey_backend: WaylandHotkeyBackend::Auto,
+            portal_restore_token: None,
             commands: vec![VoiceCommand {
                 phrases: vec!["voice check".into()],
                 description: "Voice check".into(),
@@ -129,3 +163,26 @@ impl VoiceCommand {
 }
 #[cfg(voice_commands)]
 pub use matching::SpeechMatch;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recognition_settings_default_and_roundtrip_wayland_fields() {
+        let legacy: RecognitionSettings = serde_json::from_str(r#"{ "enabled": true }"#).expect("legacy settings");
+        assert!(legacy.enabled);
+        assert_eq!(legacy.wayland_hotkey_backend, WaylandHotkeyBackend::Auto);
+        assert_eq!(legacy.portal_restore_token, None);
+
+        let updated = RecognitionSettings {
+            wayland_hotkey_backend: WaylandHotkeyBackend::Uinput,
+            portal_restore_token: Some("tok-123".into()),
+            ..legacy
+        };
+        let encoded = serde_json::to_string(&updated).expect("encode");
+        let decoded: RecognitionSettings = serde_json::from_str(&encoded).expect("decode");
+        assert_eq!(decoded.wayland_hotkey_backend, WaylandHotkeyBackend::Uinput);
+        assert_eq!(decoded.portal_restore_token.as_deref(), Some("tok-123"));
+    }
+}
