@@ -22,6 +22,11 @@ the summary it opens with (the lines before its first group), with a link to the
   B 7", "+2" for those that don't fit) instead of "Bio on 3 bodies"; a body drops off once all its signals are
   analysed. Open, it shows a chip per body with its number of signals, struck through once done. Once every body is
   found, it also opens for biology still to do, not only for planets worth mapping.
+- **Exploration › Current system: Known before you scan** (Settings › Exploration › Bodies known before you scan,
+  off by default; asked for in issue #46): on arrival in an unpopulated system, the planets and moons others have
+  shared that you haven't scanned yet, from the galaxy database and Spansh, biology first: likely species with their
+  chance, what they're likely to pay, and the footfall with its source and age (archived EDDN scans looked up for a
+  few biology bodies, as the assistant's `system_bodies` tool does). Asked once per system, while the tab shows it.
 
 ### Changed
 

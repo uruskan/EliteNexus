@@ -11,6 +11,8 @@ use nexus_model::GameState;
 use nexus_spansh::RichesRouteRequest;
 use std::collections::BTreeMap;
 
+mod known;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tab {
     #[default]
@@ -156,6 +158,8 @@ pub struct ExplorationUi {
     history_cache: Option<HistoryCache>,
     /// Cached totals and sorted system addresses for Unsold data (rebuilt only when events change).
     unsold_cache: Option<UnsoldCache>,
+    /// The planets others shared in the system you're in (Settings › Exploration › Bodies known before you scan).
+    known: known::KnownBodies,
 }
 
 struct HistoryCache {
@@ -257,8 +261,10 @@ impl ExplorationUi {
 /// The page's tabs, drawn in its header bar (`widgets::page_tabs`).
 pub const TABS: [(Tab, &str); 5] = [(Tab::Current, "Current system"), (Tab::Find, "Find valuable bodies"), (Tab::Unsold, "Unsold data"), (Tab::History, "History"), (Tab::Codex, "Codex")];
 
-/// Returns a route to follow when the commander picks one.
-pub fn show(ui: &mut Ui, gs: &GameState, st: &mut ExplorationUi, high_value: i64, spansh: &nexus_spansh::Spansh, rt: &tokio::runtime::Handle, db: Option<&nexus_galaxy::GalaxyDb>) -> Option<PlannedRoute> {
+/// Returns a route to follow when the commander picks one. `known_bodies`: Settings › Exploration › Bodies known before
+/// you scan.
+#[allow(clippy::too_many_arguments)]
+pub fn show(ui: &mut Ui, gs: &GameState, st: &mut ExplorationUi, high_value: i64, known_bodies: bool, spansh: &nexus_spansh::Spansh, rt: &tokio::runtime::Handle, db: Option<&nexus_galaxy::GalaxyDb>) -> Option<PlannedRoute> {
     let mut follow = None;
     if let Some(t) = widgets::page_tabs(ui, st.tab, &TABS) {
         st.tab = t;
@@ -271,6 +277,10 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut ExplorationUi, high_value: i64
             let addr = st.system.or(gs.exploration.current);
             let reset = st.scroll_addr != addr;
             st.scroll_addr = addr;
+            // Asked only while the tab shows the system you're in, and where first footfall is possible.
+            if addr == Some(gs.location.system_address) {
+                st.known.follow(ui.ctx(), gs, known_bodies && gs.location.info.population == 0, spansh, rt, db);
+            }
             // The whole tab scrolls (the bodies table draws only the rows in view), each system from its top.
             widgets::page_scroll_reset(ui, "current-system", reset, |ui| match addr.and_then(|a| gs.exploration.systems.get(&a)) {
                 Some(sys) => system_view(ui, gs, sys, st, high_value, db),
@@ -976,6 +986,7 @@ fn system_view(ui: &mut Ui, gs: &GameState, sys: &SystemScan, st: &mut Explorati
     if sys.bodies.values().all(|b| b.kind == BodyKind::BeltCluster) {
         // Nothing scanned: cards of zeros would only look broken.
         nothing_scanned(ui, gs, Some(sys), st);
+        known::panel(ui, sys, &st.known);
         signals_panel(ui, sys, here);
         return;
     }
@@ -1002,6 +1013,7 @@ fn system_view(ui: &mut Ui, gs: &GameState, sys: &SystemScan, st: &mut Explorati
         c.add(|ui| worth_card(ui, sys, &bodies));
     });
     go(st, to);
+    known::panel(ui, sys, &st.known);
     widgets::page_gap(ui);
 
     // The order, and in Newest First its filters after it, in a card above the bodies (so the switch stays where it is

@@ -48,6 +48,9 @@ pub struct Settings {
     /// Altitude (km) below which Follow my flight treats the commander as exploring the planet rather than
     /// the system (150 km by default).
     pub auto_page_altitude_km: f32,
+    /// Exploration › Current system lists, in an unpopulated system you're in, the planets and moons others have shared
+    /// that you haven't scanned yet (asks Spansh and EDGalaxyData). Off by default.
+    pub known_bodies: bool,
     pub accounts: Accounts,
     /// The first-run welcome has been completed.
     pub welcomed: bool,
@@ -371,6 +374,7 @@ impl Default for Settings {
             auto_copy_next_system: true,
             auto_page: false,
             auto_page_altitude_km: 150.0,
+            known_bodies: false,
             accounts: Accounts { eddn_listen: true, ..Default::default() },
             welcomed: false,
             wishlist: Vec::new(),

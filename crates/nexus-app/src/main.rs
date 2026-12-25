@@ -37,6 +37,7 @@ mod shopping;
 mod support;
 mod surface_finder;
 mod sync;
+mod system_bodies;
 #[cfg(test)]
 mod testutil;
 mod texts;
