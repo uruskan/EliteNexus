@@ -12,6 +12,13 @@ the summary it opens with (the lines before its first group), with a link to the
   (outside VR mode) request `override_redirect` with pointer-delta dragging so they appear reliably above fullscreen
   and borderless windows and can be dragged when unlocked without stealing focus. VR mode keeps a regular window-manager
   window.
+- **Piper (Kristin)** is an optional offline English voice for Windows and Linux x64. Install it from Voice and alerts in Settings. The model stays loaded and generates each line on demand without storing audio.
+- **Voice commands on Windows and Linux x64** use the optional offline Vosk English Small model. Search the 55 presets, filter enabled commands and edit phrases, replies and hotkeys side by side. Added shorter commands and acknowledgements. Listening retries automatically after microphone or model failures. Game hotkeys work on Windows and X11.
+- **Voice packages** show download and installation progress for Piper and Vosk. Removing Vosk keeps your commands. Piper restarts an unresponsive voice process and retries the phrase once.
+- **Set course to a system** announces the destination selected in the galaxy map at Normal priority.
+- **Jump voice alerts** warn about the target star during hyperdrive charging. At jump start, **Arriving at a system**
+  names the destination, mentions a scoopable star and counts down a known route. A low-fuel warning during the
+  jump waits until arrival. Speech priorities are unchanged.
 - **Native Wayland overlay (`wlr-layer-shell`)** (Linux; by fernandofig, pull request #38): on Wayland desktops supporting `zwlr_layer_shell_v1` (KDE
   Plasma, Sway, Hyprland, COSMIC), the in-game overlay now stays on top, anchors at the top of the screen, can be
   dragged when unlocked, and avoids stealing focus natively without needing `WAYLAND_DISPLAY= ./EliteNexus`. VR mode

@@ -43,6 +43,7 @@ mod testutil;
 mod texts;
 mod theme;
 mod tours;
+mod recognition;
 mod tts;
 mod untouched;
 mod update;

@@ -25,6 +25,7 @@ pub struct Settings {
     pub tts_engine: crate::tts::EngineKind,
     /// Windows: the engine's id for the voice. Empty = the engine's default voice.
     pub tts_voice: String,
+    pub recognition: crate::recognition::RecognitionSettings,
     /// Read within the field's range (2 to 30 s): a hand-edited huge value would overflow a `Duration`.
     #[serde(deserialize_with = "clamped_toast_seconds")]
     pub toast_seconds: f32,
@@ -366,6 +367,7 @@ impl Default for Settings {
             tts_volume: 0.9,
             tts_engine: Default::default(),
             tts_voice: String::new(),
+            recognition: Default::default(),
             toast_seconds: 7.0,
             ui_scale: 1.0,
             header: HeaderSize::Compact,

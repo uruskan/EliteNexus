@@ -141,7 +141,9 @@ Key facts for answering questions about it (current as of the 0.9.0 pre-release,
   Whisky; Elite Nexus finds the journals in the game's prefix in every Steam library (NotProton keeps Proton's
   compatdata layout), then CrossOver's bottles and ~/.wine, then Whisky's bottles. Data lives in
   ~/Library/Application Support/EliteNexus. Voice uses the system's say. Cockpit lights (3Dmigoto) is untested there.
-- Limits: PC only (Windows, Linux, macOS; no console build); no plugins, native VR panels or voice commands (VR players
+- Windows and Linux x64 offer optional offline Piper speech and Vosk English voice commands. Install either
+  from Settings. Hotkeys only go to the focused game on Windows and X11. Wayland supports spoken replies.
+- Limits: PC only (Windows, Linux, macOS; no console build); no plugins or native VR panels (VR players
   mirror the overlay with Desktop+, OVR Toolkit, XSOverlay or SteamVR's desktop view, and alerts can go to XSOverlay); the overlay can't show over a
   game in exclusive fullscreen (Borderless or Windowed works) or stay on top on Wayland desktops without `wlr-layer-shell` (such as GNOME, where XWayland works); no Frontier Companion API
   yet. It is an unofficial community tool, not endorsed by Frontier Developments.
