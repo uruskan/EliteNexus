@@ -129,14 +129,21 @@ else's report, idea or help. Thank you, commanders.
   ([PR #15](https://github.com/uruskan/EliteNexus/pull/15)), and browsing Find commodity by category, with rare
   goods as one entry ([PR #16](https://github.com/uruskan/EliteNexus/pull/16)).
 * **[MrProSpectrumPT](https://github.com/MrProSpectrumPT)**: Exploration › Current system in Newest First order
-  ([PR #25](https://github.com/uruskan/EliteNexus/pull/25)), and the fix for the window that grew and closed when
-  moved between screens with different display scales ([PR #27](https://github.com/uruskan/EliteNexus/pull/27)).
+  ([PR #25](https://github.com/uruskan/EliteNexus/pull/25)), the fix for the window that grew and closed when moved
+  between screens with different display scales ([PR #27](https://github.com/uruskan/EliteNexus/pull/27)), and
+  offline Piper speech, Vosk voice commands and Wayland XDG RemoteDesktop portal hotkeys
+  ([PR #51](https://github.com/uruskan/EliteNexus/pull/51)).
 * **[CallumCarmicheal](https://github.com/CallumCarmicheal)**: history from before December 2018 counted for the
   right commander ([PR #33](https://github.com/uruskan/EliteNexus/pull/33)), and the Inara key check for accounts
   with commander identity protection ([PR #34](https://github.com/uruskan/EliteNexus/pull/34)).
 * **[fernandofig](https://github.com/fernandofig)**: on Linux under Wayland, the overlay knowing which window is in
-  front, and the next system reaching the clipboard after a jump ([PR #36](https://github.com/uruskan/EliteNexus/pull/36)); the
-  overlay as a native Wayland layer that stays on top ([PR #38](https://github.com/uruskan/EliteNexus/pull/38)).
+  front, and the next system reaching the clipboard after a jump ([PR #36](https://github.com/uruskan/EliteNexus/pull/36));
+  the overlay as a native Wayland layer that stays on top ([PR #38](https://github.com/uruskan/EliteNexus/pull/38)),
+  X11/XWayland `override_redirect` stacking and dragging ([PR #52](https://github.com/uruskan/EliteNexus/pull/52)),
+  automatic XWayland overlay helper on GNOME ([PR #66](https://github.com/uruskan/EliteNexus/pull/66)), and Linux
+  Piper/Vosk and Wayland voice-command hotkeys.
+* **[huiitre](https://github.com/huiitre)**: Exploration › Current system: Known before you scan
+  ([PR #47](https://github.com/uruskan/EliteNexus/pull/47)).
 
 **Sponsors**
 

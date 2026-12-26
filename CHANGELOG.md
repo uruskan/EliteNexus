@@ -6,6 +6,31 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+## [0.9.0] - 2026-12-26
+
+A rebuilt interface that brings back the vibrant semantic colours and compact density of 0.8.x, alongside major new
+tools across trading, exploration, BGS, voice and Linux.
+
+- **Rebuilt interface with 0.8.x colours & compact layouts:** every page, chart, card and table follows one unified
+  design with a collapsible sidebar, Compact and Roomy headers, semantic colour highlights (gold credits, purple
+  Powerplay, green progress, cyan/green Market prices), and tighter layouts on Exploration, Market, Fleet carrier,
+  Exobiology, Colonisation and Combat.
+- **Offline Piper voice, Vosk voice commands & macOS voices:** optional offline Piper speech and 55-preset Vosk
+  voice commands on Windows and Linux (X11 and Wayland hotkeys), plus system voice selection on macOS.
+- **New pages & ship tools:** Community goals, BGS & Powerplay › Faction (briefing + 3D spatial map), Navigation ›
+  Surface compass with orbital-to-ground calls, Fleet › Plan a loadout as an interactive ship map with Undo/Redo,
+  Engineering › Tech broker & On-foot materials, Ask image attachments, Exploration › Known before you scan, Fleet
+  carrier Cargo & Covered for, saved Navigation routes with Clear route, Commander switching, and Minimize to tray.
+- **Faster, lighter live market feed:** live market data now streams over TLS via the signed RogueBeacon relay
+  instead of a raw EDDN firehose, with a fast galactic price index (seconds instead of minutes), background
+  database opening, and reduced HDD SQLite write load.
+- **Linux Wayland overlay & Law & Disorder (4.5):** native `wlr-layer-shell` overlay on KDE/Sway/Hyprland/COSMIC,
+  automatic XWayland overlay helper on GNOME, X11/XWayland `override_redirect` stacking, and journal/BGS/Combat
+  updates for Elite Dangerous 4.5.
+- **Seasonal Christmas theme & Winter frost HUD:** Sandra's Workshop at Frost Dock (Njambalba) holiday card,
+  interactive cockpit bobbleheads, Festive Flak fireworks, header lights & icicles, gentle falling snow with an
+  accumulating snowbank (pausing when unfocused; easy to toggle off), and a new **Winter frost** HUD colour preset.
+
 ### Added
 
 - **Overlay stacking and dragging on X11 and XWayland** (Linux): overlays running on X11 or through XWayland
@@ -61,6 +86,146 @@ the summary it opens with (the lines before its first group), with a link to the
 - **HUD & cockpit › HUD colours: Winter frost preset**: glacial ice-blue HUD colour theme that keeps hostiles crimson
   even without the shader hook and pairs with **Keep hostile red, friendly green and shield blue**.
 
+- **BGS & Powerplay › Faction has a map** (asked for by Falcon911 in GitHub discussion #29). **Map**, beside
+  **Briefing** in the top card, draws your faction's systems where they are in space: a disc per system, its size
+  your influence there, filled where you lead, green or red where you rose or fell over the period you chose, dashed
+  grey where that change isn't known. Conflicts have a red ring, the Go first stops their numbers, you are the orange
+  mark, and **Rivals** puts a dot on every system a rival you track is in. Drag, scroll to zoom, click a system to
+  select it everywhere; names show where they fit. The map says which way it looks (from above unless your systems
+  spread wider seen from a side) and lists the systems whose coordinates this PC doesn't know. The briefing stays as
+  it was, and stays the default.
+
+- **Switch between commanders** (asked for by Tuomasi on the Frontier Forums). With two or more commanders in your
+  journals, click the name at the foot of the sidebar: a short list shows each one with when they last played and
+  their ship, the one in the game marked, and a click shows that commander on every page, from credits and ships to
+  the Logbook (Every event lists only their journal files) and Navigation's planned route (each keeps their own). A
+  band at the top of the page says whose pages these are, with a Back button. Alerts, voice, the overlay, Ask and
+  uploads stay with the commander in the game, and the pages go back to them by themselves when a game starts or
+  changes commander; with two copies of the game running at once, they stay on your pick. The first time a second
+  commander is found, a band says where to switch. With one commander nothing changes.
+- **Surface compass** (asked for by fernandofig in GitHub discussion #23): guidance to a place on a body, as calls
+  on the overlay that say the one thing to do now, with when: "Hold level, nose down in 0:10" in orbital cruise,
+  "Steeper, aim 30° down" in the glide, "Ease right 8°, 12.6 km" flying in, "Land here" within 500 m, then
+  directions in the SRV and on foot to within 25 m. Open, the island says why and what comes next, with a row of the
+  steps down; VR's panel shows the same. **Guide** buttons on Mining's radar (a deposit) and on Exobiology (the next
+  sample, using the species' colony range) start it; after the third sample it turns to your ship by itself. Places
+  are kept per body on **Navigation › Surface**, a new tab: the plan in order, pasted coordinates (most forms, or a
+  line somebody shared), the deposits, landings and settlements known there, and the plan as text to share. The calls come only from fresh Status.json positions: when the game stops writing while you're
+  moving, they stop, the island turns yellow and says for how long and how far off you may be. In a taxi or as crew
+  there are no calls, only distance and arrival. The calls can be spoken: **Say the calls aloud** on the Surface tab,
+  or Settings › Voice › Navigation › Surface compass calls, off until you switch it on. The glide's height and speed
+  are estimates until a descent has been recorded.
+- **BGS & Powerplay: follow your faction.** A new **Faction** tab reads one minor faction across every system it is
+  in as a briefing: one sentence on what changed since you last looked, every system as a dot by its lead and its
+  change, a card for each faction pushing on you in several systems at once, your wars and elections with the days
+  won and what is at stake, what rose and fell, where to go first (with **Plot route**), what the next tick can
+  change (rules, never a forecast) and a sortable table of all systems. **Copy as orders** puts the briefing on the
+  clipboard for your squadron. Pick the faction by name or take your squadron's, and track rivals. The figures are
+  the game's own, from your journal and from EDDN while Elite Nexus listens to it; history is kept from the day you
+  follow a faction, and a system nobody reported shows as unknown, never as unchanged. What you did yourself, and
+  your Powerplay merits, are on the **Your work** tab.
+- **Community goals** (asked for by Alvarrune on the Frontier Forums): a page for the community goals you signed up
+  to, read from your journal. Each goal shows four stops: what's still out there to fetch (sellers near the goal from
+  the market database, with stock, price and the report's age; pin one or plan a route there), what you carry that
+  doesn't count yet, what you've handed in with your band and tier as the goal's board last showed them, and the
+  reward that's yours. A Pit wall beside it times your round trips from your journal and watches the goal's price and the sellers' stock.
+  The journal never says what a goal asks for, so the page learns it from your hand-ins or asks you to confirm its
+  guess. Rewards still waiting and your earlier goals show when you've joined none. Voice and the overlay warn when
+  you carry bounties and bonds worth twice your rebuy, when a goal ends within the hour with what it counts still aboard,
+  and when you arrive a jump from a reward still to collect (each with its own switch under Settings › Voice). Ask
+  answers "how is my community goal going?" from the same figures.
+- **Linux: the overlay knows which window is in front on Wayland** (GitHub pull request #36 by fernandofig): with
+  Elite Nexus running natively on Wayland, the overlay hides when you switch to another window and comes back when
+  the game or Elite Nexus is in front again. It asks XWayland, where the game runs under Proton or Wine; a game
+  running natively on Wayland (Proton's Wayland driver) with another Wayland window in front still can't be told
+  apart, so there the overlay stays visible. It needs XWayland running and libX11 1.7 or later; if XWayland stops
+  while Elite Nexus runs, the overlay is meant to stay visible until the next start (not tried on a real desktop yet).
+- **Linux: "copy next system" on Wayland** (GitHub pull request #36 by fernandofig): after a jump the next system now
+  reaches the clipboard on desktops that offer Wayland's data-control protocol (KDE Plasma, and wlroots desktops such
+  as Sway and Hyprland), even with the game in front. Elsewhere it goes through XWayland as before.
+- **A freeze leaves a line in nexus.log** (reported by Winblows on the Frontier Forums). When the window hasn't
+  finished drawing for five seconds, nexus.log says so, with the page it was on, once per freeze, so a report of a
+  freeze can be traced. How long the start took to the first frame is there too.
+- **Market › Find commodity › Rare Goods › Every rare good** (asked for by NetworX on the Frontier Forums): every
+  rare good one by one at its home station, with its system, how far it is from you, and the last price and stock
+  reported there however old, or "No report" where the database has none. Rare Goods now sits at the top of the
+  search field's list, where it's seen.
+- Engineering › Materials has an **On foot** view beside Ship: the goods, assets and data in your ship locker with the
+  same filter, each with what it's needed for in the suit and weapon upgrades, modifications and engineer referrals
+  Elite Nexus knows, and what your backpack carries. Asked for by NetworX on the Frontier Forums.
+- **Supporters skip the support card's wait.** If you sponsor on GitHub or bought a coffee, send your commander name
+  with the card's **Send your commander name** link (or the website's Thanks page): it opens a short issue form on
+  GitHub. That issue is public; to stay private, write your commander name in a private coffee message instead. Names
+  go into `data/supporters.txt`, a public list built into the app: a commander on it gets Close on the card at once,
+  from the next release after the name was added. Elite Nexus asks no server who you are.
+
+- **Fleet carrier › Cargo: what your carrier holds** (asked for by Alvarrune on the Frontier Forums): the goods you
+  moved to your carrier, took back, sold to its market or bought from it, kept from your journals, with when each last
+  changed. The game writes the hold's contents nowhere, and the journal doesn't record other commanders' trades
+  through the carrier's market or anything from before your first journal, so a line under the list compares it with
+  carrier management's total, and you can correct a commodity or start from empty; your corrections are kept and
+  later changes count on top of them.
+- **Fleet carrier: Covered for** (asked for by ejms07 on the Frontier Forums): how many weeks of upkeep your
+  carrier's balance pays for, on the Finance card. The journal doesn't record the upkeep, so it's estimated from the
+  services running, at the weekly costs Frontier's carrier data showed in 2025 and 2026 (shipyard and outfitting less
+  certain), and marked as such; hover it for the sum. A suspended service
+  is counted at its full rate (whether it costs less isn't confirmed), so then the figure is the least it covers
+  before jumps.
+- **Colonisation counts your carrier's hold**: beside what your ship carries, each construction's list shows what
+  your carrier holds of it and what's still to get, each as its own figure.
+- **Overlay: the carrier's cooldown** (asked for by Alvarrune on the Frontier Forums): the carrier's capsule counts
+  down to the departure and says the cooldown that follows ("Carrier → Colonia 7:42 +5:00", the cooldown in cyan),
+  then counts the cooldown itself until the carrier can jump again ("Carrier cooldown ≈4:12"); beside something else
+  its small capsule says "Cooldown". The journal doesn't write the cooldown: the 5 minutes are the game's usual figure,
+  and the open island says so. Before the departure, when it can jump again is an estimate ("≈12:42"); counted from
+  the departure because you weren't aboard ("≈"), the cooldown ends a little later, by however long the jump took.
+  With your own carrier and your squadron's both jumping, the island says which is which and shows the other beside
+  it.
+- **Overlay: the next jumps of the route** (asked for by Alvarrune on the Frontier Forums): open for the next jump
+  (charging, in hyperspace, in the galaxy map), the island lists the two stops after it too, each with its star and
+  whether you can scoop it, so you see the next three jumps; in hyperspace they follow the star you're arriving at, and
+  the route's last system is named once. They come from the galaxy map's route, else from a route planned for your ship
+  on Navigation. A planned stop with no star given says "Star not known" rather than guessing, and one several jumps on
+  (a neutron route's) says how many. The open island is a little taller to fit them; VR's panel, which is shorter,
+  leaves the list out.
+- **Overlay: what it says stays on screen** (asked for by NetworX on the Frontier Forums): a pinned market's order
+  went away after a few seconds, and "Keep it when idle" kept an empty capsule. Now the trade stop's small island
+  keeps what to do there and where ("Buy Tritium · Ray Gateway") from supercruise to the pad; near a body the body's
+  approach comes first (a pin doesn't say which body its station is on), open with the order on its last line and
+  small with the order in a capsule beside it; in
+  a cockpit panel or the station's menus the island keeps its words ("Pinned here · Buy Tritium", "Pad 36") instead
+  of turning into an empty capsule (it still doesn't open there, and alerts still wait for the panel to close); and
+  **Keep it when idle** keeps your next jump, or else a market you pinned (here, or the first one elsewhere), with an
+  empty capsule only when there's neither (a pinned fleet carrier by its callsign: it may have jumped since).
+- **Overlay: the Rhino's hold** (asked for by NetworX on the Frontier Forums): mining in the Rhino, the island says
+  the tonnes aboard ("Hold 12 t"): the Rhino's cargo list, shown while Status.json's figure agrees with it, so a list
+  from an earlier drive or the ship's hold never shows as the Rhino's. The game doesn't write how much the Rhino's hold
+  takes, so it can't say how full it is, and the open island says so.
+- **Overlay: the planets worth mapping after the FSS** (asked for by NetworX on the Frontier Forums): the open arrival
+  island lists the planets worth at least your High-value body setting once mapped and not mapped yet, the most
+  valuable first, with what each is and is worth; with more than fit, the last line says how many more and what
+  they're worth together. Once every body is found (closing the FSS, or found another way) it opens with that list
+  for eight seconds, once per system, as soon as the island is about the system.
+- **Settings › Voice: Speak these** (asked for by NetworX on the Frontier Forums): choose which alerts are spoken by
+  what they're about, each with a switch, what it announces and an example. Scans have three rows of their own:
+  Earth-like, water and ammonia worlds and terraformables; gas giants with life (most are worth little); and bodies
+  over High-value body, so a cheap gas giant can stay quiet while an Earth-like world is still announced. An alert
+  is spoken when its row is on and it reaches Speak from priority. Every row starts on, so nothing changes until you
+  switch one off.
+
+- **Texts you've read can go.** The sentences under a page's filters (what the view shows, and facts about the result
+  such as "The best 200 are listed") end in a small ×: closed, they go together with their line, and an info icon
+  moves up with the result count into the filters' card, showing them when you hover it and bringing them back when you
+  click it. Blue banners with news (Accounts & sync's promise,
+  a decommissioned carrier) close for good with an × at their top right; "The game is running" on HUD & cockpit
+  closes to a small sign while you play. The legend under Market's lists of what the price dots' colours mean closes
+  too, under every list at once, and gives the lists its row; each dot's tooltip says what its colour means. Closed
+  stays closed after a restart. Settings › Display has **Hide explanations**, to start every such sentence closed (a
+  line under a page's title that only says what the page is then moves into the title's tooltip), and **Show closed
+  texts again**. Warnings and lines that say what to do now stay.
+- **Exploration › Current system** can show bodies in system-map order or newest activity first. Automatic, basic,
+  FSS and DSS activity has badges and dates in Newest First, where mapping moves the same body back to the top.
+
 ### Changed
 
 - **Visual polish & compact layouts (0.8.x colours on 0.9.0 layouts):** restored vibrant semantic colours across the
@@ -102,6 +267,278 @@ community descriptions of its journal; not yet checked against a journal from a 
 - A ship newer than this version is taken to need a large pad in searches, so no station listed is too small for it
   (it was taken to fit a small pad), and the Market hint says so.
 - The Copperhead's new modules show by their names in the game, and its armour by its grade.
+
+- **The support card has a button for supporters.** "Already a supporter? Send your commander name" sits under
+  the two support buttons, where it's seen; it was a small link in the card's last line. The first commander names
+  are on the supporters list: those commanders close the card without the wait.
+
+- **Find commodity says what "100+" means, and lists more on request.** Each list holds the first 100 markets in its
+  order, a cap that keeps the page quick; the Show choice's tooltip now says so, and **Show 100 more** under a full
+  list adds the next 100, as often as you like. The counts and the line under the filters name the number listed.
+- **"Preparing the price index" can be made small.** Its X leaves an hourglass and its title while the index is
+  prepared (hover it for the text, click it for the banner), as other work in progress does; once the index is ready,
+  nothing is left.
+- **EDDN quiet.** The toolbar's EDDN item says **EDDN quiet**, with an amber dot, when the live market feed is
+  connected but nothing at all has arrived for two minutes. A stream that normally carries hundreds of messages a
+  minute going silent usually means the game's servers are down (the weekly maintenance) or EDDN itself has stopped;
+  the tooltip says so, says since when, and that Elite Nexus can't tell the two apart: it asks no server, it only sees
+  the silence. A slow minute never shows it, and connecting or a dropped connection shows **EDDN connecting** (spelled out now: "EDDN…" read as a label cut short). The
+  silence and its end are one alert each (**EDDN quiet**, **EDDN is back**) in the alert history; they're low
+  priority, so they're spoken only if you lower Speak from priority, and Settings › Voice › Speak these has a new
+  System group to switch them off.
+
+- **Fleet › Plan a loadout is a map of the ship.** Every slot of the hull is a part you can tap: hardpoints under
+  the nose, utility mounts, core internals and bulkheads down the middle, optional internals on the wings, each sized
+  by its slot, with its class and rating, its engineering and a bar for the rating. The map is drawn from the hull's
+  slots, the same way for all 49 hulls; it isn't the real ship's shape, and a note on it says so until you close it.
+  A card beside the map shows the part you tapped: its ratings as buttons that each say what picking them gains or
+  costs, the modules that fit, and the engineering as plain picks (blueprints with what they gain, grade, roll,
+  experimental effect, engineers, materials, your module's real figures). **Same on the other N** plans the same
+  engineering for every module of that kind, and **Lightest (D)**, **Best (A)** and **As it was** fit all core
+  modules at once. Six figures stay in view under the map (jump range, speed, shields, armour, power, cost): point
+  at a choice and they show what it would do before you pick it; click one for its detail, which holds everything the
+  old panels did (Overview, Defence, Weapons, Power & heat, Travel, Compare). New: **Undo** and **Redo** (Ctrl+Z,
+  Ctrl+Y) step through your changes (a drag of a number is one step), and **Against** picks what every change is
+  measured from, Overview's differences too. Save, Share and Where to buy are in the row over the map; Where to buy
+  still searches in one click. The figures and their sums are unchanged. Two things work differently: a module you
+  swap in keeps the engineering planned for the one it replaces where the game offers that blueprint for it (another
+  rating of the same drive), with its experimental effect only where the new module takes it, instead of coming plain;
+  and other bulkheads drop the engineering planned for the old ones, while going back to the bulkheads the plan started
+  with brings theirs back.
+- **Find commodity's summary and Abnormal prices answer in about a second**, where with the Spansh import they took
+  seconds to minutes: a commodity's galactic average now comes from a small price index instead of hundreds of
+  thousands of market rows (on a 6.7 GB database, gold's summary straight after a start went from 20 to 0.6 seconds,
+  Abnormal prices within 100 ly from almost two minutes to under half a second). The first start after this update
+  prepares that index once, in the background: about two minutes on a full database (well under a minute if Windows
+  still holds the file), while the window works as usual. A banner on those two tabs says so; until it's done they
+  still answer, the slow way. Closing Elite Nexus meanwhile is safe: the next start begins again. The database grows
+  by about 19 MB.
+- **Abnormal prices within 100 or 500 ly** reads only the markets in range, with the same results: prices up to 30
+  days old within 100 ly take under a second straight after a start (over three minutes before), and a few seconds
+  within 500 ly. The whole galaxy still reads the indexes of unusual prices: under half a second for 72 hours, a few
+  seconds for 30 days.
+
+- Overlay: while a cockpit panel or the station's menus are open, the small island keeps its words instead of
+  turning into an empty capsule; it still doesn't open there.
+- Overlay: **Keep it when idle** now keeps your next jump or a pinned market in view, not only an empty capsule.
+- Overlay: the carrier's island stays through the cooldown after a jump, and opens for five seconds at each
+  departure when nothing else is going on.
+- Overlay: the trade stop's small island leads with the order ("Buy Tritium") rather than the station's name.
+- Overlay: an arrival's small island says how many planets are worth mapping ("2 worth mapping") before "First
+  discovery".
+- Overlay: the island opens only for the moment it is showing; an opening for something it isn't about no longer
+  opens it on something else.
+- Overlay: the small island shares its width differently in every moment: the part on the right can always take at
+  least half when it needs it, where it used to get at most 60 %.
+- **Mining hotspots moved to the Mining page** (GitHub issue #4, asked for by nhok0169): Market › Mining hotspots is now
+  Mining › Ring hotspots, beside the Rhino's Where to mine, now called Where to mine (Rhino). The search, its results,
+  the pins and the links to a buyer's market work as before, and a "where to get it" panel's Ring hotspots link opens
+  it there. Each finder now says before its first search what it finds and from where: Ring hotspots, rings for
+  mining from your ship, from Elite Nexus's own database; Where to mine, bodies for the Rhino, from Spansh. Left open
+  on the Market page, it opens on the Mining page next time.
+
+- **Roomy is a header of its own again**: **Settings › Display › Header and tabs** now has two choices. **Compact**,
+  the default, is the header bar, tighter with More in a small window as Automatic was; **Roomy** puts the page's
+  title large with its line under it and the toolbar at its right, and the page's tabs under that as words with the
+  one you're on underlined in orange, on as many rows as they need, never under More. A settings file that says
+  Automatic, or Compact, keeps the bar; one that says Roomy gets the new Roomy header.
+- **Market › Sell my cargo warns when the best buyer wants less than you carry**: in Best buyer per commodity, a
+  demand below the tonnes in your hold shows in yellow with a warning sign. Its tooltip says how many of your tonnes
+  that buyer wants, that the price it pays falls once its demand is met, and which buyer in range takes the whole lot,
+  at what price, or that none does.
+
+- **Grey text is lighter and easier to read**: labels, captions, units and card titles now use a light grey
+  (`#BEBEC2`) instead of a dim one, so small text no longer looks washed out, as it did at 100 % on a Windows screen.
+  Values stay white and bolder, so the two still read as two levels. Lines and marks that should stay quiet (Mining's
+  map scale and landing rings, the trailing side of a conflict) keep the old grey.
+- **Market › Find commodity's summary is one slim row**: the commodity's name, its galactic average, the cheapest and
+  best prices in range and how many markets sell and buy it sit side by side in about a third of the height they took,
+  so the list shows two more markets (at 1600 × 1000, seven rather than five). What the whole database knows sits
+  beside them, or behind an info icon at the row's end in a narrow window.
+- **The page's header is one bar**: the title, your figures beside it, the page's tabs and the toolbar sit in one
+  panel level with the top of the sidebar, so the page starts much higher (at 1600x1000, Market 58 pt and the
+  Dashboard 38 pt higher). The tabs are pills, the one you're on highlighted as the sidebar highlights your page; when
+  everything fits they share the title's line, otherwise they take a second line inside the bar. What a page is for
+  is now in its title's tooltip.
+- **Fold the sidebar by hand**: a small arrow on the sidebar's edge, halfway down, folds it to icons or opens it to
+  page names, in any size of window, and the choice is remembered. Folded in a wide window, the page gets about
+  180 pt more width. **Settings › Display › Sidebar** chooses Automatic (icons in a window narrower than 1180 pt, as
+  before), Page names or Icons only. With icons only, the app's version and a newer version's arrow are there too.
+- **More room for the page in a small window**: in a window narrower than 1200 pt or lower than 900 pt (a laptop,
+  or larger text) the bar is tighter, and tabs that don't fit go under **More** at the end of their row; the tab
+  you're on always stays in view. **Settings › Display › Header and tabs** chooses Automatic, always Compact or
+  always Roomy.
+- **Explanations fold into their cards**: where a card's figures come from, what it can't show and how it works now
+  sit at the end of that card as a line with an info icon and a short title ("Where these figures come from"); a click
+  opens the whole text, and the app remembers what you opened. Nothing was cut. Warnings that change what to do now
+  stay in view. On Mining › Where to mine, Statistics, Colonisation, Combat, Fleet › Where to buy and Market.
+- **Market's tables end more quietly**: the live feed's line ("Live · 12 msgs/min …") is gone from every table; the
+  feed's state stays in the toolbar and on Database & feed. A table with an Updated column ends with what its dots
+  mean, small. Database & feed's cards are as tall as their content, and its latest messages scroll in a box of their
+  own, so the page no longer jumps as messages arrive.
+- **A quieter, clearer look** (docs/DESIGN.md): card titles are small and grey
+  instead of coloured with an icon, so what a card holds reads first; figures set their unit smaller and grey
+  (`19.6 ly`, `35.5 M Cr`); meters are slim, with an amount beside them instead of inside; badges are small rounded
+  tiles, tinted only when the colour means something; buttons have rounded corners, a delete button says so in red,
+  and keyboard focus shows a ring. Cards sit a little further apart, and source notes start with an info icon.
+  In a switch between views, the highlight slides to the one you pick. The
+  tables on Market and Fleet › Plan a loadout draw a hairline between rows instead of stripes, under small grey
+  headings, and outline the selected row. The notices at the top of the window (a settings file that couldn't be
+  read, an unclean exit, running from the zip, an old cockpit-light dimmer) are yellow banners: what happened and
+  what to do in one paragraph, their buttons at the right.
+- **The window's frame, redrawn**: the sidebar is a flat panel with grey group names, roomier rows that close up in
+  a short window before the list has to scroll, and at its foot your commander with **In game** or **Offline** and
+  the current system. The fuel gauge that was there has gone; your fuel is on the Dashboard's ship card.
+  The toolbar is quieter: credits in white, the EDDN rate with a small line showing how it went over the last ten
+  minutes, uploads as **Sent n** with an amber dot when a service is paused or rejecting, and flat round buttons; the
+  bell shows an orange dot for alerts you haven't seen instead of a number (hover it for how many).
+- **Charts** (Statistics, BGS & Powerplay, a market's price history, Fleet › Plan a loadout's firepower) are drawn one
+  way: a quiet grid with round amounts up the side, thin lines and narrow columns with rounded tops in one blue (a
+  legend names each colour where there are more), the last point or the best day labelled. Hovering a chart, or
+  Tab and the arrow keys, snaps to a day and lists its figures. Each chart has a **Chart** / **Table** switch
+  (remembered) for its figures as a table: the balance at the end of each day with its change, every day's jumps,
+  light years, credits and time, merits a day, each recorded price change. A market's price history steps from one
+  reported price to the next and runs to the latest report, with whole credits up the side, where "12 k" on every
+  line hid the change; the damage types on the Firepower card keep a colour each.
+- **The Dashboard is redesigned.** Your balance is the one big figure, with its change this session under it; ranks
+  (with how far you are to the next one), your ship's figures and its fuel, hull and cargo, the system's facts and the
+  station's services are laid out in clear blocks, and each card ends with a link to where there's more
+  (Engineering, Fleet, Find valuable bodies, Open the logbook). The line under the title says where you are, your
+  carrier by its name. Activity shows the last 12 events with an icon each and a copy button beside every system
+  name; Logbook › Activity still has them all. Fuel and hull turn red and say **Low** under a quarter. The Commander
+  card no longer runs under the Ship card in windows about 1,300 px wide. Activity lines for docking and undocking now
+  say the system.
+- **Navigation is redesigned.** The planners are cards to pick from, and each planner's form is a card with labelled
+  fields. The route is a card of its own: its figures, a ribbon of its stops showing where you are (between
+  waypoints too, on a neutron route), and a table of waypoints with copy buttons and their state (done, you are here,
+  next). **Next** copies the next system and says "copied" while that is the last thing Elite Nexus copied. The line
+  under the title says where your route goes. The fleet carrier planner shows your carrier and the nearest carrier
+  administrations as two cards.
+- **Galaxy map**: its controls, its layers and the card of what you pick look like the rest of the app, and a legend
+  says what each mark is. Fleet carriers are indigo and squadron carriers gold (green and purple mean other things
+  now), and you are orange. Search finds your route's stops, carriers and ships too.
+- **Fleet is redesigned.** **Ships** lists your ships beside the one you pick: each with its ident, pad, engineered
+  modules, where it is, its value and jump range, the one you fly first and marked Active. The ship's card leads with
+  its jump range, value, rebuy and cargo, copies its system with a button, and lists its modules over their slots with
+  their engineering as chips. **Plan a loadout** puts the build's name, cost and actions in one card and its slots in
+  rows; the pips and discount sit in a card above the panels; each figure says how it changed with an arrow; power is
+  a meter that turns yellow past 90 % of what the power plant makes and red over it; the tables line their figures up
+  on the right, and a click anywhere on a hull's row in Every hull starts a plan from it. **Where to buy** starts from
+  two cards, A ship or module and A whole build; its settings sit in one card above the stations it finds, each with
+  its kind, state, system (with a copy button), distance, how fresh its data is and the price; two stops, items no
+  station sells and prices Spansh doesn't have are notes among the results. Copying a build says so.
+- **Statistics is redesigned.** **Activity** says which days its period covers; its four tiles compare each figure
+  with as long a stretch just before and show a trend; Balance fills its card; **Money in and out** is one chart,
+  money in to the right of a line and money out to the left, under In, Out and Net, and names every category (no more
+  "1 more"); By day names its best day. **Career** shows where your credits came from and went, each activity's rank
+  as a meter, who you carried most and rolls by grade as ranked bars, and records and milestones in three cards.
+  **Ships** is a sortable table with the numbers lined up, and a click anywhere on a row opens the ship (a click on its
+  words used to select them instead). **All statistics** has Find a statistic and Show zeros at the top, and says how
+  many figures show.
+- **The Logbook is redesigned.** Each tab has its filter at the top and a line saying what the list shows and how
+  many. **Activity** is the Dashboard's Activity in full, by day, each system with a copy button. **Every event** says
+  how long a search took and shows the event you open as JSON beside the list, with Copy JSON. **Travel** opens with
+  your jumps, distance, systems visited and the system farthest from Sol, each system with a copy button; **Docking**
+  shows each station over its system and what kind it is; the **Credits ledger** adds up what it lists, in and out.
+- **Exobiology is redesigned.** **This system**: the sample you're taking with its three steps, colony range, value
+  and a "Too close" meter on the surface, beside what your unsold samples should pay (two lines a sample, the
+  first-logged bonus marked); the biological signals as a table whose genera and species are tags: analysed, being
+  sampled, predicted. Species you sampled where no DSS map named the genus are listed now. **Find planets**: each
+  strategy explains itself; the search's settings sit in one card above the results, each under its label, with Sure
+  value's all in view; the bonus hunt's findings are a bar with a line per outcome, and the planets and routes are
+  tables with a copy button beside every system. A search that fails says so in a banner, and while a new one runs the
+  last results stay.
+- **Exploration is redesigned.** The line under the title says what you've explored and what's unsold. **Current
+  system**: cards for the system, its value and the bodies worth the most; the bodies as a table with tags (landable,
+  high gravity, biology, first discovery and more) that wrap; a body's details beside the table, staying in view as
+  you scroll; signal sources with a copy button on every name. **Find valuable bodies**: its settings in one card, the
+  tour as a table. **Unsold data**: what it's worth together and what you've sold, then the systems; **History**: pick
+  what to show above the list. **Codex**: each entry over its system, New marked; a click opens the system with the
+  body. Every system name has a copy button, and so has a body's in its details; values worth the high-value amount
+  are bold instead of gold.
+- **Fleet carrier, Colonisation and Missions are redesigned.** **Fleet carrier**: your carrier and your squadron's
+  are tabs; the Carrier card leads with its name, its system with a copy button, its tritium, cargo and jump range;
+  the jump countdown or cooldown is the Jump card's big figure; finance is a row of figures with the tariffs under it,
+  and market orders, services and the jump history are tables and an activity list. **Colonisation**: each depot is a
+  card with its progress as figures and a meter, and what it still needs as a table beside them (above it in a narrow
+  window), with how far along each good is; a depot out of date says why in a note; where to buy lists each good's
+  nearest seller over its system, with a copy button and how fresh the price is; your claims and the depots you hid
+  are cards of their own. **Missions**: a massacre stack shows the kills to go beside each issuing faction's share;
+  active missions are a table with each mission over its faction, the destination system with a copy button over its
+  station, and the time left in yellow under six hours and red under one, with an icon; the goods your missions ask
+  for are rows with their tonnes; the history is a table with each outcome as a dot and a word.
+- **Engineering is redesigned.** The **Blueprint planner**'s choices sit in one card above everything they scope
+  (module, blueprint, the grade to reach and to start at, modules, experimental effect, Add to wishlist), with a line
+  saying the plan and its rolls; under it the blueprint, its effects at that grade as green and red tags, and **What
+  it needs**: what you hold and what you're short of as figures over a meter, then a table of each material with what
+  you have, need and lack; **Where to get it** opens right under its row. Who can do the grade and what a roll takes at
+  each grade are in view under it, no longer a click away. Beside it: upgrades from your ship, the wishlist and the
+  shopping list, each a table. **Materials** lists each kind in a table, every count beside a small meter that stays
+  grey until 90 % of what you can hold and then turns yellow with "Near cap" or "Full". **Engineers** opens with how
+  many are unlocked, invited and known, then a table with a copy button on each system; one engineer's card shows your
+  rank as a meter. **Suits & weapons** and **Synthesis** show what each recipe takes as tags, what you have against
+  what it needs, the ones you're short of in yellow. **Where to get it** (Engineering and Missions) is one table of
+  places, each with its system's copy button, distance and how fresh the report is.
+- **Mining is redesigned.** **Sessions and sites**: the live session is a card with where you are (the body, its
+  system with a copy button, the mining locations the Rhino worked as tags), the tonnes refined as its big figure with
+  the rate, duration and prospects under it, and what came out as a table beside it with the richest prospect of each
+  material. The **surface radar** has a legend: you in orange, the deposits in blue with their numbers and the ground
+  the Rhino refined on, your ship and where it landed in grey; under it the marks are a table with their distance,
+  bearing and your note. **Placing rigs** shows how many rigs fit as figures. **Surface mining sites** is a table (the
+  location over its system with a copy button, what came out as tags with your note under them, how many of the body's
+  locations you've worked, the last visit, a route there), with **Gave** above it to show only the locations that gave
+  a commodity; **Previous sessions** is a table too. **Where to mine**: its filters sit in one card ending with Search
+  (the distance from the star, the distance from the line and the stops are no longer under Options; the last two are
+  fields you step or type, up to 1,000 ly and 2,000 stops), with how many it found and how long Spansh took under it;
+  the bodies and the stops are tables with a copy button on every system and a stop's bodies as tags; **In this
+  system** and **Your grounds** are tables under the results.
+- **Combat and BGS & Powerplay are redesigned.** **Combat › Fights near you**: being wanted, a war where you are and
+  an anarchy are red and yellow banners at the top; your system's card has its name with a copy button, the combat
+  sites your scans logged as tags, and its conflicts as a table beside them; the search choices are a card above the
+  list, with a line saying what it shows and how many it found; the fights are one table, each system with its copy
+  button and its government and security as tags, the conflict and its state as a dot and a word, the sides with
+  their days won and stakes, the distance, how fresh the report is and **Plot route**. **How to fight legally** opens
+  with the coming rule change as a banner; each topic is a card with its icon, and your first conflict zone is four
+  numbered steps side by side. **BGS & Powerplay**: the period and the tick hour are a card above the page, with a
+  line saying what's counted; the Powerplay card leads with the merits you earned in the period as its big figure,
+  your rank, all your merits and the time pledged under it, beside **Merits by day**; each system's card has a copy
+  button and its merits as a tag, its factions a table with the harmful work in red (in a narrow window, each
+  faction's work as tags beside its name).
+- **HUD & cockpit and Bindings are redesigned.** **HUD colours**: the preview has a card of its own beside the
+  controls in a wide window (above them in a narrow one), with what each standard colour becomes as a row of tags
+  under it and anything the colours put at risk as a yellow note; **In the game** names the theme in use in large type,
+  with Apply, Undo and "Not applied yet" under it; the themes to start from are tiles in their colour; Saturation and
+  Brightness are number fields with − and +; **Matrix**'s nine numbers and a theme you paste in are monospaced on a
+  dark well. **Glare and exposure**: the three presets are cards that say what each one does (it was only on hover);
+  what the game uses now is a row of tags. **Cockpit lights**: the calibration is a card of its own (when, for which
+  game, what it found), Light kept and Reach are number fields, Remove is a red button that still asks first, and a
+  key something else uses has a yellow note under it. EDHM or another mod in the game folder, a game folder that
+  wasn't found and the game running are banners at the top of the tab. **Bindings**: your presets, conflicts, missing
+  essentials and devices in four cards, each count over its list, then one card of filters over
+  the actions table, each action over its category; the page scrolls as a whole, and the warning that the bindings
+  shown aren't the ones the game uses is a yellow banner.
+- **Settings, Accounts & sync, the welcome and Ask are redesigned.** **Settings**: each section is a card in two
+  columns, every row a setting with a line saying what it does and its control at the right; folders and the voice go
+  across the card under their label, so a long path wraps instead of being cut off, and a folder's field has
+  **Browse…** beside it. The journal's figures head its card, with its state as a dot and a word. Speech rate, volume,
+  how long banners stay, the high-value threshold and the planet-view height are number fields with − and +, and what
+  happened (a voice test, a folder you entered, the last screenshot) is a note in the card. **Accounts & sync**: the
+  promise (off until you switch it on, keys kept on this PC, history never uploaded) is a banner at the top, and each
+  service is a card with its state as a tag (Off, Sharing, Syncing, Paused, Error) and what it sends and never sends as
+  tags; a key is a masked field with **Save** and **Remove**, and the last upload, a pause or an error is a note in the
+  card. Before a commander is loaded, the journal problem is a banner over the journal folder's card. The **welcome**
+  shows what your journals hold as figures. **Ask**: your questions are tinted bubbles at the right, the answers sit at
+  the left with the sources each used as quiet rows over them, and the question box stays at the bottom; setup is a
+  card with numbered steps and a masked key field.
+- **Monospaced text** (the HUD colour matrix you paste in, a Logbook event's JSON, the likelihoods of a body's
+  predicted species on Exploration) is set in Hack, the font that comes with Elite Nexus, on Windows too. It was
+  Cascadia Mono or Consolas from Windows, so it looked different there than on Linux and macOS.
+- **The licence says what a changed version may call itself.** Elite Nexus stays free software under the GPL,
+  version 3 or later: anyone may run, change and share it. From this version on, two terms the GPL's section 7 allows
+  come with it (`LICENSE-ADDITIONAL-TERMS.md`): a changed version must say that it is one and must not be presented
+  as Elite Nexus or as its official successor, and the licence gives no trademark rights to the name or the icon.
+  `NAME-POLICY.md` says how the name may be used: unchanged copies keep it, a fork takes a name and an icon of its
+  own.
 
 ### Fixed
 
@@ -330,132 +767,6 @@ tried in the game.
   figures (hull value, Plan a loadout) wait for the ship data to carry it.
 - Smaller wording, plural and number fixes across the pages.
 
-## [0.9.0-beta.7] - 2026-12-09
-
-### Added
-
-- **BGS & Powerplay › Faction has a map** (asked for by Falcon911 in GitHub discussion #29). **Map**, beside
-  **Briefing** in the top card, draws your faction's systems where they are in space: a disc per system, its size
-  your influence there, filled where you lead, green or red where you rose or fell over the period you chose, dashed
-  grey where that change isn't known. Conflicts have a red ring, the Go first stops their numbers, you are the orange
-  mark, and **Rivals** puts a dot on every system a rival you track is in. Drag, scroll to zoom, click a system to
-  select it everywhere; names show where they fit. The map says which way it looks (from above unless your systems
-  spread wider seen from a side) and lists the systems whose coordinates this PC doesn't know. The briefing stays as
-  it was, and stays the default.
-
-## [0.9.0-beta.6] - 2026-12-09
-
-### Changed
-
-- **The support card has a button for supporters.** "Already a supporter? Send your commander name" sits under
-  the two support buttons, where it's seen; it was a small link in the card's last line. The first commander names
-  are on the supporters list: those commanders close the card without the wait.
-
-## [0.9.0-beta.5] - 2026-12-09
-
-**Four new things to try, and uploads that keep two commanders apart.** All of it is new since beta 4 and little of
-it has been flown: tell us what breaks.
-
-- **Community goals**: a page for the goals you signed up to, as four stops (out there, aboard, handed in, yours),
-  with alerts for a hold that can't make the end and a reward not collected.
-- **BGS & Powerplay › Faction**: follow your faction across every system it is in, with what changed since you last
-  looked, who is pushing on you, and its wars.
-- **Surface compass**: calls in the overlay that guide you to a place on a body, from orbit to the last metres on
-  foot.
-- **Switch between commanders**: with two commanders in your journals, the name at the sidebar's foot picks whose
-  pages you see.
-- **Asked for on the forums**: Engineering › Materials lists what your ship locker holds (On foot), Find
-  commodity lists every rare good at its home station, and Market › Station no longer hides Demand.
-- **Smoother**: the window opens at once however big the market database, long lists scroll smoothly again, and
-  a freeze leaves a line in the log.
-- **Fixes**: with two commanders, one could upload into the other's EDSM or Inara account; on Linux under Wayland
-  the overlay now knows which window is in front.
-
-### Added
-
-- **Switch between commanders** (asked for by Tuomasi on the Frontier Forums). With two or more commanders in your
-  journals, click the name at the foot of the sidebar: a short list shows each one with when they last played and
-  their ship, the one in the game marked, and a click shows that commander on every page, from credits and ships to
-  the Logbook (Every event lists only their journal files) and Navigation's planned route (each keeps their own). A
-  band at the top of the page says whose pages these are, with a Back button. Alerts, voice, the overlay, Ask and
-  uploads stay with the commander in the game, and the pages go back to them by themselves when a game starts or
-  changes commander; with two copies of the game running at once, they stay on your pick. The first time a second
-  commander is found, a band says where to switch. With one commander nothing changes.
-- **Surface compass** (asked for by fernandofig in GitHub discussion #23): guidance to a place on a body, as calls
-  on the overlay that say the one thing to do now, with when: "Hold level, nose down in 0:10" in orbital cruise,
-  "Steeper, aim 30° down" in the glide, "Ease right 8°, 12.6 km" flying in, "Land here" within 500 m, then
-  directions in the SRV and on foot to within 25 m. Open, the island says why and what comes next, with a row of the
-  steps down; VR's panel shows the same. **Guide** buttons on Mining's radar (a deposit) and on Exobiology (the next
-  sample, using the species' colony range) start it; after the third sample it turns to your ship by itself. Places
-  are kept per body on **Navigation › Surface**, a new tab: the plan in order, pasted coordinates (most forms, or a
-  line somebody shared), the deposits, landings and settlements known there, and the plan as text to share. The calls come only from fresh Status.json positions: when the game stops writing while you're
-  moving, they stop, the island turns yellow and says for how long and how far off you may be. In a taxi or as crew
-  there are no calls, only distance and arrival. The calls can be spoken: **Say the calls aloud** on the Surface tab,
-  or Settings › Voice › Navigation › Surface compass calls, off until you switch it on. The glide's height and speed
-  are estimates until a descent has been recorded.
-- **BGS & Powerplay: follow your faction.** A new **Faction** tab reads one minor faction across every system it is
-  in as a briefing: one sentence on what changed since you last looked, every system as a dot by its lead and its
-  change, a card for each faction pushing on you in several systems at once, your wars and elections with the days
-  won and what is at stake, what rose and fell, where to go first (with **Plot route**), what the next tick can
-  change (rules, never a forecast) and a sortable table of all systems. **Copy as orders** puts the briefing on the
-  clipboard for your squadron. Pick the faction by name or take your squadron's, and track rivals. The figures are
-  the game's own, from your journal and from EDDN while Elite Nexus listens to it; history is kept from the day you
-  follow a faction, and a system nobody reported shows as unknown, never as unchanged. What you did yourself, and
-  your Powerplay merits, are on the **Your work** tab.
-- **Community goals** (asked for by Alvarrune on the Frontier Forums): a page for the community goals you signed up
-  to, read from your journal. Each goal shows four stops: what's still out there to fetch (sellers near the goal from
-  the market database, with stock, price and the report's age; pin one or plan a route there), what you carry that
-  doesn't count yet, what you've handed in with your band and tier as the goal's board last showed them, and the
-  reward that's yours. A Pit wall beside it times your round trips from your journal and watches the goal's price and the sellers' stock.
-  The journal never says what a goal asks for, so the page learns it from your hand-ins or asks you to confirm its
-  guess. Rewards still waiting and your earlier goals show when you've joined none. Voice and the overlay warn when
-  you carry bounties and bonds worth twice your rebuy, when a goal ends within the hour with what it counts still aboard,
-  and when you arrive a jump from a reward still to collect (each with its own switch under Settings › Voice). Ask
-  answers "how is my community goal going?" from the same figures.
-- **Linux: the overlay knows which window is in front on Wayland** (GitHub pull request #36 by fernandofig): with
-  Elite Nexus running natively on Wayland, the overlay hides when you switch to another window and comes back when
-  the game or Elite Nexus is in front again. It asks XWayland, where the game runs under Proton or Wine; a game
-  running natively on Wayland (Proton's Wayland driver) with another Wayland window in front still can't be told
-  apart, so there the overlay stays visible. It needs XWayland running and libX11 1.7 or later; if XWayland stops
-  while Elite Nexus runs, the overlay is meant to stay visible until the next start (not tried on a real desktop yet).
-- **Linux: "copy next system" on Wayland** (GitHub pull request #36 by fernandofig): after a jump the next system now
-  reaches the clipboard on desktops that offer Wayland's data-control protocol (KDE Plasma, and wlroots desktops such
-  as Sway and Hyprland), even with the game in front. Elsewhere it goes through XWayland as before.
-- **A freeze leaves a line in nexus.log** (reported by Winblows on the Frontier Forums). When the window hasn't
-  finished drawing for five seconds, nexus.log says so, with the page it was on, once per freeze, so a report of a
-  freeze can be traced. How long the start took to the first frame is there too.
-- **Market › Find commodity › Rare Goods › Every rare good** (asked for by NetworX on the Frontier Forums): every
-  rare good one by one at its home station, with its system, how far it is from you, and the last price and stock
-  reported there however old, or "No report" where the database has none. Rare Goods now sits at the top of the
-  search field's list, where it's seen.
-- Engineering › Materials has an **On foot** view beside Ship: the goods, assets and data in your ship locker with the
-  same filter, each with what it's needed for in the suit and weapon upgrades, modifications and engineer referrals
-  Elite Nexus knows, and what your backpack carries. Asked for by NetworX on the Frontier Forums.
-- **Supporters skip the support card's wait.** If you sponsor on GitHub or bought a coffee, send your commander name
-  with the card's **Send your commander name** link (or the website's Thanks page): it opens a short issue form on
-  GitHub. That issue is public; to stay private, write your commander name in a private coffee message instead. Names
-  go into `data/supporters.txt`, a public list built into the app: a commander on it gets Close on the card at once,
-  from the next release after the name was added. Elite Nexus asks no server who you are.
-
-### Changed
-
-- **Find commodity says what "100+" means, and lists more on request.** Each list holds the first 100 markets in its
-  order, a cap that keeps the page quick; the Show choice's tooltip now says so, and **Show 100 more** under a full
-  list adds the next 100, as often as you like. The counts and the line under the filters name the number listed.
-- **"Preparing the price index" can be made small.** Its X leaves an hourglass and its title while the index is
-  prepared (hover it for the text, click it for the banner), as other work in progress does; once the index is ready,
-  nothing is left.
-- **EDDN quiet.** The toolbar's EDDN item says **EDDN quiet**, with an amber dot, when the live market feed is
-  connected but nothing at all has arrived for two minutes. A stream that normally carries hundreds of messages a
-  minute going silent usually means the game's servers are down (the weekly maintenance) or EDDN itself has stopped;
-  the tooltip says so, says since when, and that Elite Nexus can't tell the two apart: it asks no server, it only sees
-  the silence. A slow minute never shows it, and connecting or a dropped connection shows **EDDN connecting** (spelled out now: "EDDN…" read as a label cut short). The
-  silence and its end are one alert each (**EDDN quiet**, **EDDN is back**) in the alert history; they're low
-  priority, so they're spoken only if you lower Speak from priority, and Settings › Voice › Speak these has a new
-  System group to switch them off.
-
-### Fixed
-
 - **EDSM and Inara: with two commanders, one could upload into the other's account.** An EDSM account or Inara key
   went to the first commander Elite Nexus saw with it, for good. If that was your second commander (it played
   first after you entered the key, or, for Inara, it was the last one played when the app started, even with the
@@ -492,143 +803,9 @@ it has been flown: tell us what breaks.
 - **Market › Station** no longer sorts and filters every open market again on each frame: it does so when the
   prices, the filters or the sort change, which keeps scrolling smooth with several markets open.
 
-## [0.9.0-beta.4] - 2026-12-06
-
-**Two things that missed beta 3.** Fleet › Plan a loadout is now a map of the ship, and Find commodity's summary and
-Abnormal prices answer in about a second where they took seconds to minutes. The first start after this update
-prepares a small price index once, in the background (about two minutes on a full database); a banner on those two
-tabs says so.
-
-### Changed
-
-- **Fleet › Plan a loadout is a map of the ship.** Every slot of the hull is a part you can tap: hardpoints under
-  the nose, utility mounts, core internals and bulkheads down the middle, optional internals on the wings, each sized
-  by its slot, with its class and rating, its engineering and a bar for the rating. The map is drawn from the hull's
-  slots, the same way for all 49 hulls; it isn't the real ship's shape, and a note on it says so until you close it.
-  A card beside the map shows the part you tapped: its ratings as buttons that each say what picking them gains or
-  costs, the modules that fit, and the engineering as plain picks (blueprints with what they gain, grade, roll,
-  experimental effect, engineers, materials, your module's real figures). **Same on the other N** plans the same
-  engineering for every module of that kind, and **Lightest (D)**, **Best (A)** and **As it was** fit all core
-  modules at once. Six figures stay in view under the map (jump range, speed, shields, armour, power, cost): point
-  at a choice and they show what it would do before you pick it; click one for its detail, which holds everything the
-  old panels did (Overview, Defence, Weapons, Power & heat, Travel, Compare). New: **Undo** and **Redo** (Ctrl+Z,
-  Ctrl+Y) step through your changes (a drag of a number is one step), and **Against** picks what every change is
-  measured from, Overview's differences too. Save, Share and Where to buy are in the row over the map; Where to buy
-  still searches in one click. The figures and their sums are unchanged. Two things work differently: a module you
-  swap in keeps the engineering planned for the one it replaces where the game offers that blueprint for it (another
-  rating of the same drive), with its experimental effect only where the new module takes it, instead of coming plain;
-  and other bulkheads drop the engineering planned for the old ones, while going back to the bulkheads the plan started
-  with brings theirs back.
-- **Find commodity's summary and Abnormal prices answer in about a second**, where with the Spansh import they took
-  seconds to minutes: a commodity's galactic average now comes from a small price index instead of hundreds of
-  thousands of market rows (on a 6.7 GB database, gold's summary straight after a start went from 20 to 0.6 seconds,
-  Abnormal prices within 100 ly from almost two minutes to under half a second). The first start after this update
-  prepares that index once, in the background: about two minutes on a full database (well under a minute if Windows
-  still holds the file), while the window works as usual. A banner on those two tabs says so; until it's done they
-  still answer, the slow way. Closing Elite Nexus meanwhile is safe: the next start begins again. The database grows
-  by about 19 MB.
-- **Abnormal prices within 100 or 500 ly** reads only the markets in range, with the same results: prices up to 30
-  days old within 100 ly take under a second straight after a start (over three minutes before), and a few seconds
-  within 500 ly. The whole galaxy still reads the indexes of unusual prices: under half a second for 72 hours, a few
-  seconds for 30 days.
-
-### Fixed
-
 - **A long search held up the others**: while Abnormal prices scanned the galaxy, a market report from the live feed
   made every other search, and the feed itself, wait until the scan was done (half a second with the database in
   memory, several seconds straight after a start). Searches and the feed no longer wait for each other.
-
-## [0.9.0-beta.3] - 2026-12-06
-
-**The first things asked for since the beta began, and a second round of fixes.** The pages sit where they did, with
-one move: Mining hotspots is now on the Mining page, as Ring hotspots.
-
-- **Fleet carrier**: what your carrier holds, how many weeks of upkeep its balance covers, and Colonisation counts
-  the carrier's hold beside your ship's.
-- **Overlay**: the carrier's cooldown, the next three jumps of the route, a pinned order that stays in view, the
-  Rhino's hold, and the planets worth mapping once the FSS is done.
-- **Voice**: choose which alerts are spoken, by what they're about.
-- **Fixes**: "Jumping to" that stayed after the jump, a taxi's fuel shown as your ship's, Operations' ships named by
-  a symbol, history from before December 2018, and an Inara key rejected with identity protection on.
-
-### Added
-
-- **Fleet carrier › Cargo: what your carrier holds** (asked for by Alvarrune on the Frontier Forums): the goods you
-  moved to your carrier, took back, sold to its market or bought from it, kept from your journals, with when each last
-  changed. The game writes the hold's contents nowhere, and the journal doesn't record other commanders' trades
-  through the carrier's market or anything from before your first journal, so a line under the list compares it with
-  carrier management's total, and you can correct a commodity or start from empty; your corrections are kept and
-  later changes count on top of them.
-- **Fleet carrier: Covered for** (asked for by ejms07 on the Frontier Forums): how many weeks of upkeep your
-  carrier's balance pays for, on the Finance card. The journal doesn't record the upkeep, so it's estimated from the
-  services running, at the weekly costs Frontier's carrier data showed in 2025 and 2026 (shipyard and outfitting less
-  certain), and marked as such; hover it for the sum. A suspended service
-  is counted at its full rate (whether it costs less isn't confirmed), so then the figure is the least it covers
-  before jumps.
-- **Colonisation counts your carrier's hold**: beside what your ship carries, each construction's list shows what
-  your carrier holds of it and what's still to get, each as its own figure.
-- **Overlay: the carrier's cooldown** (asked for by Alvarrune on the Frontier Forums): the carrier's capsule counts
-  down to the departure and says the cooldown that follows ("Carrier → Colonia 7:42 +5:00", the cooldown in cyan),
-  then counts the cooldown itself until the carrier can jump again ("Carrier cooldown ≈4:12"); beside something else
-  its small capsule says "Cooldown". The journal doesn't write the cooldown: the 5 minutes are the game's usual figure,
-  and the open island says so. Before the departure, when it can jump again is an estimate ("≈12:42"); counted from
-  the departure because you weren't aboard ("≈"), the cooldown ends a little later, by however long the jump took.
-  With your own carrier and your squadron's both jumping, the island says which is which and shows the other beside
-  it.
-- **Overlay: the next jumps of the route** (asked for by Alvarrune on the Frontier Forums): open for the next jump
-  (charging, in hyperspace, in the galaxy map), the island lists the two stops after it too, each with its star and
-  whether you can scoop it, so you see the next three jumps; in hyperspace they follow the star you're arriving at, and
-  the route's last system is named once. They come from the galaxy map's route, else from a route planned for your ship
-  on Navigation. A planned stop with no star given says "Star not known" rather than guessing, and one several jumps on
-  (a neutron route's) says how many. The open island is a little taller to fit them; VR's panel, which is shorter,
-  leaves the list out.
-- **Overlay: what it says stays on screen** (asked for by NetworX on the Frontier Forums): a pinned market's order
-  went away after a few seconds, and "Keep it when idle" kept an empty capsule. Now the trade stop's small island
-  keeps what to do there and where ("Buy Tritium · Ray Gateway") from supercruise to the pad; near a body the body's
-  approach comes first (a pin doesn't say which body its station is on), open with the order on its last line and
-  small with the order in a capsule beside it; in
-  a cockpit panel or the station's menus the island keeps its words ("Pinned here · Buy Tritium", "Pad 36") instead
-  of turning into an empty capsule (it still doesn't open there, and alerts still wait for the panel to close); and
-  **Keep it when idle** keeps your next jump, or else a market you pinned (here, or the first one elsewhere), with an
-  empty capsule only when there's neither (a pinned fleet carrier by its callsign: it may have jumped since).
-- **Overlay: the Rhino's hold** (asked for by NetworX on the Frontier Forums): mining in the Rhino, the island says
-  the tonnes aboard ("Hold 12 t"): the Rhino's cargo list, shown while Status.json's figure agrees with it, so a list
-  from an earlier drive or the ship's hold never shows as the Rhino's. The game doesn't write how much the Rhino's hold
-  takes, so it can't say how full it is, and the open island says so.
-- **Overlay: the planets worth mapping after the FSS** (asked for by NetworX on the Frontier Forums): the open arrival
-  island lists the planets worth at least your High-value body setting once mapped and not mapped yet, the most
-  valuable first, with what each is and is worth; with more than fit, the last line says how many more and what
-  they're worth together. Once every body is found (closing the FSS, or found another way) it opens with that list
-  for eight seconds, once per system, as soon as the island is about the system.
-- **Settings › Voice: Speak these** (asked for by NetworX on the Frontier Forums): choose which alerts are spoken by
-  what they're about, each with a switch, what it announces and an example. Scans have three rows of their own:
-  Earth-like, water and ammonia worlds and terraformables; gas giants with life (most are worth little); and bodies
-  over High-value body, so a cheap gas giant can stay quiet while an Earth-like world is still announced. An alert
-  is spoken when its row is on and it reaches Speak from priority. Every row starts on, so nothing changes until you
-  switch one off.
-
-### Changed
-
-- Overlay: while a cockpit panel or the station's menus are open, the small island keeps its words instead of
-  turning into an empty capsule; it still doesn't open there.
-- Overlay: **Keep it when idle** now keeps your next jump or a pinned market in view, not only an empty capsule.
-- Overlay: the carrier's island stays through the cooldown after a jump, and opens for five seconds at each
-  departure when nothing else is going on.
-- Overlay: the trade stop's small island leads with the order ("Buy Tritium") rather than the station's name.
-- Overlay: an arrival's small island says how many planets are worth mapping ("2 worth mapping") before "First
-  discovery".
-- Overlay: the island opens only for the moment it is showing; an opening for something it isn't about no longer
-  opens it on something else.
-- Overlay: the small island shares its width differently in every moment: the part on the right can always take at
-  least half when it needs it, where it used to get at most 60 %.
-- **Mining hotspots moved to the Mining page** (GitHub issue #4, asked for by nhok0169): Market › Mining hotspots is now
-  Mining › Ring hotspots, beside the Rhino's Where to mine, now called Where to mine (Rhino). The search, its results,
-  the pins and the links to a buyer's market work as before, and a "where to get it" panel's Ring hotspots link opens
-  it there. Each finder now says before its first search what it finds and from where: Ring hotspots, rings for
-  mining from your ship, from Elite Nexus's own database; Where to mine, bodies for the Rhino, from Spansh. Left open
-  on the Market page, it opens on the Mining page next time.
-
-### Fixed
 
 - **Overlay: a fleet carrier's planned route on the ship's jump island**: a route planned on Navigation for your
   carrier fed the ship's jump island its next system, jumps left and where the route ends, and the trade island its
@@ -688,35 +865,6 @@ one move: Mining hotspots is now on the Mining page, as Ring hotspots.
   symbol without its number; station names from the live feed (the market database, the lines of the live EDDN feed) are
   cleaned the same way. Uploads still send the name as the journal writes it.
 
-## [0.9.0-beta.2] - 2026-12-05
-
-**Fixes for the first beta, from a day of testing it.** Nothing new to learn; the pages sit where they did.
-
-- **A window that opened tiny**: closed while minimised, Elite Nexus could come back 64 points square in the screen's
-  corner at every start. It keeps its size now, and a copy that saved the tiny window opens at the usual size.
-- **The same 16-point gap between cards on every page**, and cards that ran past the header's right edge or stopped
-  short of it (Market's lists, the Logbook, the Galaxy map, Accounts & sync) now end with it.
-- **Small windows**: Market › Station with one row of markets no longer runs under its legend, and Fleet › Plan a
-  loadout's open slot stays inside its column.
-- **Roomy is a header of its own again** (Settings › Display › Header and tabs): the page's title large, its tabs as
-  words under it. Compact, the bar, stays the default.
-- **Market › Sell my cargo** warns when the best buyer wants fewer tonnes than you carry, and names the best buyer
-  that takes the whole lot.
-
-### Changed
-
-- **Roomy is a header of its own again**: **Settings › Display › Header and tabs** now has two choices. **Compact**,
-  the default, is the header bar, tighter with More in a small window as Automatic was; **Roomy** puts the page's
-  title large with its line under it and the toolbar at its right, and the page's tabs under that as words with the
-  one you're on underlined in orange, on as many rows as they need, never under More. A settings file that says
-  Automatic, or Compact, keeps the bar; one that says Roomy gets the new Roomy header.
-- **Market › Sell my cargo warns when the best buyer wants less than you carry**: in Best buyer per commodity, a
-  demand below the tonnes in your hold shows in yellow with a warning sign. Its tooltip says how many of your tonnes
-  that buyer wants, that the price it pays falls once its demand is met, and which buyer in range takes the whole lot,
-  at what price, or that none does.
-
-### Fixed
-
 - **Market › Station: one or two markets ran under the legend in a low window**: a single row of markets kept the
   height of five goods rows even when the window couldn't give it, so a market ran past the bottom with its rows under
   the freshness legend (one market in a 1000 × 760 window under the Roomy header, for one). A single row now takes the
@@ -745,245 +893,6 @@ one move: Mining hotspots is now on the Mining page, as Ring hotspots.
   window), so the roll's values beside Its figures, the modules' prices and Where to buy it went under the right
   column. In a narrow column the roll's value now goes under its field, a slot's chips go under the module's name,
   Rolled moves down with its field, and a module's figures wrap instead of being cut. A wide window looks as before.
-
-## [0.9.0-beta.1] - 2026-12-04
-
-**The whole interface is rebuilt.** Every page, the sidebar, the toolbar and the charts now follow one design
-(`docs/DESIGN.md`): the same cards, tables, tags and meters everywhere, the figure that matters most set largest, a
-copy button beside system names, and the notes on where a figure comes from folded into the card they belong to. What
-each page does is the same; how it is laid out is new. In short:
-
-- **The window's frame**: a flat sidebar with your commander at its foot, which an arrow on its edge folds to icons,
-  and one bar at the top of every page holding its title, your figures, its tabs and the toolbar, so the page itself
-  starts higher.
-- **The Dashboard**: your balance is the one big figure; ranks, ship, system and station sit in clear blocks, each
-  with a link to where there is more.
-- **Navigation**: the planners are cards to pick from, and a route is a ribbon of its stops over a table of
-  waypoints. On Fleet carrier, planning the carrier's jumps comes first, beside the carrier's card, with the nearest
-  carrier administration under the route.
-- **Every other page** (Market, Fleet, Engineering, Exploration, Exobiology, Mining, Combat, BGS & Powerplay,
-  Missions, Fleet carrier, Colonisation, Statistics, the Logbook, HUD & cockpit, Bindings, Settings, Accounts & sync,
-  Ask) is rebuilt the same way: figures first, lists as tables with tags, a copy button beside system names.
-- **Charts** are drawn one way, each with a Chart / Table switch for its figures.
-- **New**: Exploration › Current system can list bodies newest activity first.
-- **Fixed**: the window that grew and closed when moved between screens with different display scales, the tiny
-  module lists in Fleet › Plan a loadout, and a long list of unsold samples pushing Exobiology's signals off the
-  screen.
-
-This is a beta of that rebuild: text sizes and the use of colour are still being tuned, and some cards still take more
-room than their figures need. It is a big change to something you look at every day, so tell me where a page reads
-worse than it did (GitHub issues or discussions). Smaller releases follow this one; faster market searches and a quicker start come first.
-
-### Changed
-
-- **Grey text is lighter and easier to read**: labels, captions, units and card titles now use a light grey
-  (`#BEBEC2`) instead of a dim one, so small text no longer looks washed out, as it did at 100 % on a Windows screen.
-  Values stay white and bolder, so the two still read as two levels. Lines and marks that should stay quiet (Mining's
-  map scale and landing rings, the trailing side of a conflict) keep the old grey.
-- **Market › Find commodity's summary is one slim row**: the commodity's name, its galactic average, the cheapest and
-  best prices in range and how many markets sell and buy it sit side by side in about a third of the height they took,
-  so the list shows two more markets (at 1600 × 1000, seven rather than five). What the whole database knows sits
-  beside them, or behind an info icon at the row's end in a narrow window.
-- **The page's header is one bar**: the title, your figures beside it, the page's tabs and the toolbar sit in one
-  panel level with the top of the sidebar, so the page starts much higher (at 1600x1000, Market 58 pt and the
-  Dashboard 38 pt higher). The tabs are pills, the one you're on highlighted as the sidebar highlights your page; when
-  everything fits they share the title's line, otherwise they take a second line inside the bar. What a page is for
-  is now in its title's tooltip.
-- **Fold the sidebar by hand**: a small arrow on the sidebar's edge, halfway down, folds it to icons or opens it to
-  page names, in any size of window, and the choice is remembered. Folded in a wide window, the page gets about
-  180 pt more width. **Settings › Display › Sidebar** chooses Automatic (icons in a window narrower than 1180 pt, as
-  before), Page names or Icons only. With icons only, the app's version and a newer version's arrow are there too.
-- **More room for the page in a small window**: in a window narrower than 1200 pt or lower than 900 pt (a laptop,
-  or larger text) the bar is tighter, and tabs that don't fit go under **More** at the end of their row; the tab
-  you're on always stays in view. **Settings › Display › Header and tabs** chooses Automatic, always Compact or
-  always Roomy.
-- **Explanations fold into their cards**: where a card's figures come from, what it can't show and how it works now
-  sit at the end of that card as a line with an info icon and a short title ("Where these figures come from"); a click
-  opens the whole text, and the app remembers what you opened. Nothing was cut. Warnings that change what to do now
-  stay in view. On Mining › Where to mine, Statistics, Colonisation, Combat, Fleet › Where to buy and Market.
-- **Market's tables end more quietly**: the live feed's line ("Live · 12 msgs/min …") is gone from every table; the
-  feed's state stays in the toolbar and on Database & feed. A table with an Updated column ends with what its dots
-  mean, small. Database & feed's cards are as tall as their content, and its latest messages scroll in a box of their
-  own, so the page no longer jumps as messages arrive.
-- **A quieter, clearer look** (docs/DESIGN.md): card titles are small and grey
-  instead of coloured with an icon, so what a card holds reads first; figures set their unit smaller and grey
-  (`19.6 ly`, `35.5 M Cr`); meters are slim, with an amount beside them instead of inside; badges are small rounded
-  tiles, tinted only when the colour means something; buttons have rounded corners, a delete button says so in red,
-  and keyboard focus shows a ring. Cards sit a little further apart, and source notes start with an info icon.
-  In a switch between views, the highlight slides to the one you pick. The
-  tables on Market and Fleet › Plan a loadout draw a hairline between rows instead of stripes, under small grey
-  headings, and outline the selected row. The notices at the top of the window (a settings file that couldn't be
-  read, an unclean exit, running from the zip, an old cockpit-light dimmer) are yellow banners: what happened and
-  what to do in one paragraph, their buttons at the right.
-- **The window's frame, redrawn**: the sidebar is a flat panel with grey group names, roomier rows that close up in
-  a short window before the list has to scroll, and at its foot your commander with **In game** or **Offline** and
-  the current system. The fuel gauge that was there has gone; your fuel is on the Dashboard's ship card.
-  The toolbar is quieter: credits in white, the EDDN rate with a small line showing how it went over the last ten
-  minutes, uploads as **Sent n** with an amber dot when a service is paused or rejecting, and flat round buttons; the
-  bell shows an orange dot for alerts you haven't seen instead of a number (hover it for how many).
-- **Charts** (Statistics, BGS & Powerplay, a market's price history, Fleet › Plan a loadout's firepower) are drawn one
-  way: a quiet grid with round amounts up the side, thin lines and narrow columns with rounded tops in one blue (a
-  legend names each colour where there are more), the last point or the best day labelled. Hovering a chart, or
-  Tab and the arrow keys, snaps to a day and lists its figures. Each chart has a **Chart** / **Table** switch
-  (remembered) for its figures as a table: the balance at the end of each day with its change, every day's jumps,
-  light years, credits and time, merits a day, each recorded price change. A market's price history steps from one
-  reported price to the next and runs to the latest report, with whole credits up the side, where "12 k" on every
-  line hid the change; the damage types on the Firepower card keep a colour each.
-- **The Dashboard is redesigned.** Your balance is the one big figure, with its change this session under it; ranks
-  (with how far you are to the next one), your ship's figures and its fuel, hull and cargo, the system's facts and the
-  station's services are laid out in clear blocks, and each card ends with a link to where there's more
-  (Engineering, Fleet, Find valuable bodies, Open the logbook). The line under the title says where you are, your
-  carrier by its name. Activity shows the last 12 events with an icon each and a copy button beside every system
-  name; Logbook › Activity still has them all. Fuel and hull turn red and say **Low** under a quarter. The Commander
-  card no longer runs under the Ship card in windows about 1,300 px wide. Activity lines for docking and undocking now
-  say the system.
-- **Navigation is redesigned.** The planners are cards to pick from, and each planner's form is a card with labelled
-  fields. The route is a card of its own: its figures, a ribbon of its stops showing where you are (between
-  waypoints too, on a neutron route), and a table of waypoints with copy buttons and their state (done, you are here,
-  next). **Next** copies the next system and says "copied" while that is the last thing Elite Nexus copied. The line
-  under the title says where your route goes. The fleet carrier planner shows your carrier and the nearest carrier
-  administrations as two cards.
-- **Galaxy map**: its controls, its layers and the card of what you pick look like the rest of the app, and a legend
-  says what each mark is. Fleet carriers are indigo and squadron carriers gold (green and purple mean other things
-  now), and you are orange. Search finds your route's stops, carriers and ships too.
-- **Fleet is redesigned.** **Ships** lists your ships beside the one you pick: each with its ident, pad, engineered
-  modules, where it is, its value and jump range, the one you fly first and marked Active. The ship's card leads with
-  its jump range, value, rebuy and cargo, copies its system with a button, and lists its modules over their slots with
-  their engineering as chips. **Plan a loadout** puts the build's name, cost and actions in one card and its slots in
-  rows; the pips and discount sit in a card above the panels; each figure says how it changed with an arrow; power is
-  a meter that turns yellow past 90 % of what the power plant makes and red over it; the tables line their figures up
-  on the right, and a click anywhere on a hull's row in Every hull starts a plan from it. **Where to buy** starts from
-  two cards, A ship or module and A whole build; its settings sit in one card above the stations it finds, each with
-  its kind, state, system (with a copy button), distance, how fresh its data is and the price; two stops, items no
-  station sells and prices Spansh doesn't have are notes among the results. Copying a build says so.
-- **Statistics is redesigned.** **Activity** says which days its period covers; its four tiles compare each figure
-  with as long a stretch just before and show a trend; Balance fills its card; **Money in and out** is one chart,
-  money in to the right of a line and money out to the left, under In, Out and Net, and names every category (no more
-  "1 more"); By day names its best day. **Career** shows where your credits came from and went, each activity's rank
-  as a meter, who you carried most and rolls by grade as ranked bars, and records and milestones in three cards.
-  **Ships** is a sortable table with the numbers lined up, and a click anywhere on a row opens the ship (a click on its
-  words used to select them instead). **All statistics** has Find a statistic and Show zeros at the top, and says how
-  many figures show.
-- **The Logbook is redesigned.** Each tab has its filter at the top and a line saying what the list shows and how
-  many. **Activity** is the Dashboard's Activity in full, by day, each system with a copy button. **Every event** says
-  how long a search took and shows the event you open as JSON beside the list, with Copy JSON. **Travel** opens with
-  your jumps, distance, systems visited and the system farthest from Sol, each system with a copy button; **Docking**
-  shows each station over its system and what kind it is; the **Credits ledger** adds up what it lists, in and out.
-- **Exobiology is redesigned.** **This system**: the sample you're taking with its three steps, colony range, value
-  and a "Too close" meter on the surface, beside what your unsold samples should pay (two lines a sample, the
-  first-logged bonus marked); the biological signals as a table whose genera and species are tags: analysed, being
-  sampled, predicted. Species you sampled where no DSS map named the genus are listed now. **Find planets**: each
-  strategy explains itself; the search's settings sit in one card above the results, each under its label, with Sure
-  value's all in view; the bonus hunt's findings are a bar with a line per outcome, and the planets and routes are
-  tables with a copy button beside every system. A search that fails says so in a banner, and while a new one runs the
-  last results stay.
-- **Exploration is redesigned.** The line under the title says what you've explored and what's unsold. **Current
-  system**: cards for the system, its value and the bodies worth the most; the bodies as a table with tags (landable,
-  high gravity, biology, first discovery and more) that wrap; a body's details beside the table, staying in view as
-  you scroll; signal sources with a copy button on every name. **Find valuable bodies**: its settings in one card, the
-  tour as a table. **Unsold data**: what it's worth together and what you've sold, then the systems; **History**: pick
-  what to show above the list. **Codex**: each entry over its system, New marked; a click opens the system with the
-  body. Every system name has a copy button, and so has a body's in its details; values worth the high-value amount
-  are bold instead of gold.
-- **Fleet carrier, Colonisation and Missions are redesigned.** **Fleet carrier**: your carrier and your squadron's
-  are tabs; the Carrier card leads with its name, its system with a copy button, its tritium, cargo and jump range;
-  the jump countdown or cooldown is the Jump card's big figure; finance is a row of figures with the tariffs under it,
-  and market orders, services and the jump history are tables and an activity list. **Colonisation**: each depot is a
-  card with its progress as figures and a meter, and what it still needs as a table beside them (above it in a narrow
-  window), with how far along each good is; a depot out of date says why in a note; where to buy lists each good's
-  nearest seller over its system, with a copy button and how fresh the price is; your claims and the depots you hid
-  are cards of their own. **Missions**: a massacre stack shows the kills to go beside each issuing faction's share;
-  active missions are a table with each mission over its faction, the destination system with a copy button over its
-  station, and the time left in yellow under six hours and red under one, with an icon; the goods your missions ask
-  for are rows with their tonnes; the history is a table with each outcome as a dot and a word.
-- **Engineering is redesigned.** The **Blueprint planner**'s choices sit in one card above everything they scope
-  (module, blueprint, the grade to reach and to start at, modules, experimental effect, Add to wishlist), with a line
-  saying the plan and its rolls; under it the blueprint, its effects at that grade as green and red tags, and **What
-  it needs**: what you hold and what you're short of as figures over a meter, then a table of each material with what
-  you have, need and lack; **Where to get it** opens right under its row. Who can do the grade and what a roll takes at
-  each grade are in view under it, no longer a click away. Beside it: upgrades from your ship, the wishlist and the
-  shopping list, each a table. **Materials** lists each kind in a table, every count beside a small meter that stays
-  grey until 90 % of what you can hold and then turns yellow with "Near cap" or "Full". **Engineers** opens with how
-  many are unlocked, invited and known, then a table with a copy button on each system; one engineer's card shows your
-  rank as a meter. **Suits & weapons** and **Synthesis** show what each recipe takes as tags, what you have against
-  what it needs, the ones you're short of in yellow. **Where to get it** (Engineering and Missions) is one table of
-  places, each with its system's copy button, distance and how fresh the report is.
-- **Mining is redesigned.** **Sessions and sites**: the live session is a card with where you are (the body, its
-  system with a copy button, the mining locations the Rhino worked as tags), the tonnes refined as its big figure with
-  the rate, duration and prospects under it, and what came out as a table beside it with the richest prospect of each
-  material. The **surface radar** has a legend: you in orange, the deposits in blue with their numbers and the ground
-  the Rhino refined on, your ship and where it landed in grey; under it the marks are a table with their distance,
-  bearing and your note. **Placing rigs** shows how many rigs fit as figures. **Surface mining sites** is a table (the
-  location over its system with a copy button, what came out as tags with your note under them, how many of the body's
-  locations you've worked, the last visit, a route there), with **Gave** above it to show only the locations that gave
-  a commodity; **Previous sessions** is a table too. **Where to mine**: its filters sit in one card ending with Search
-  (the distance from the star, the distance from the line and the stops are no longer under Options; the last two are
-  fields you step or type, up to 1,000 ly and 2,000 stops), with how many it found and how long Spansh took under it;
-  the bodies and the stops are tables with a copy button on every system and a stop's bodies as tags; **In this
-  system** and **Your grounds** are tables under the results.
-- **Combat and BGS & Powerplay are redesigned.** **Combat › Fights near you**: being wanted, a war where you are and
-  an anarchy are red and yellow banners at the top; your system's card has its name with a copy button, the combat
-  sites your scans logged as tags, and its conflicts as a table beside them; the search choices are a card above the
-  list, with a line saying what it shows and how many it found; the fights are one table, each system with its copy
-  button and its government and security as tags, the conflict and its state as a dot and a word, the sides with
-  their days won and stakes, the distance, how fresh the report is and **Plot route**. **How to fight legally** opens
-  with the coming rule change as a banner; each topic is a card with its icon, and your first conflict zone is four
-  numbered steps side by side. **BGS & Powerplay**: the period and the tick hour are a card above the page, with a
-  line saying what's counted; the Powerplay card leads with the merits you earned in the period as its big figure,
-  your rank, all your merits and the time pledged under it, beside **Merits by day**; each system's card has a copy
-  button and its merits as a tag, its factions a table with the harmful work in red (in a narrow window, each
-  faction's work as tags beside its name).
-- **HUD & cockpit and Bindings are redesigned.** **HUD colours**: the preview has a card of its own beside the
-  controls in a wide window (above them in a narrow one), with what each standard colour becomes as a row of tags
-  under it and anything the colours put at risk as a yellow note; **In the game** names the theme in use in large type,
-  with Apply, Undo and "Not applied yet" under it; the themes to start from are tiles in their colour; Saturation and
-  Brightness are number fields with − and +; **Matrix**'s nine numbers and a theme you paste in are monospaced on a
-  dark well. **Glare and exposure**: the three presets are cards that say what each one does (it was only on hover);
-  what the game uses now is a row of tags. **Cockpit lights**: the calibration is a card of its own (when, for which
-  game, what it found), Light kept and Reach are number fields, Remove is a red button that still asks first, and a
-  key something else uses has a yellow note under it. EDHM or another mod in the game folder, a game folder that
-  wasn't found and the game running are banners at the top of the tab. **Bindings**: your presets, conflicts, missing
-  essentials and devices in four cards, each count over its list, then one card of filters over
-  the actions table, each action over its category; the page scrolls as a whole, and the warning that the bindings
-  shown aren't the ones the game uses is a yellow banner.
-- **Settings, Accounts & sync, the welcome and Ask are redesigned.** **Settings**: each section is a card in two
-  columns, every row a setting with a line saying what it does and its control at the right; folders and the voice go
-  across the card under their label, so a long path wraps instead of being cut off, and a folder's field has
-  **Browse…** beside it. The journal's figures head its card, with its state as a dot and a word. Speech rate, volume,
-  how long banners stay, the high-value threshold and the planet-view height are number fields with − and +, and what
-  happened (a voice test, a folder you entered, the last screenshot) is a note in the card. **Accounts & sync**: the
-  promise (off until you switch it on, keys kept on this PC, history never uploaded) is a banner at the top, and each
-  service is a card with its state as a tag (Off, Sharing, Syncing, Paused, Error) and what it sends and never sends as
-  tags; a key is a masked field with **Save** and **Remove**, and the last upload, a pause or an error is a note in the
-  card. Before a commander is loaded, the journal problem is a banner over the journal folder's card. The **welcome**
-  shows what your journals hold as figures. **Ask**: your questions are tinted bubbles at the right, the answers sit at
-  the left with the sources each used as quiet rows over them, and the question box stays at the bottom; setup is a
-  card with numbered steps and a masked key field.
-- **Monospaced text** (the HUD colour matrix you paste in, a Logbook event's JSON, the likelihoods of a body's
-  predicted species on Exploration) is set in Hack, the font that comes with Elite Nexus, on Windows too. It was
-  Cascadia Mono or Consolas from Windows, so it looked different there than on Linux and macOS.
-- **The licence says what a changed version may call itself.** Elite Nexus stays free software under the GPL,
-  version 3 or later: anyone may run, change and share it. From this version on, two terms the GPL's section 7 allows
-  come with it (`LICENSE-ADDITIONAL-TERMS.md`): a changed version must say that it is one and must not be presented
-  as Elite Nexus or as its official successor, and the licence gives no trademark rights to the name or the icon.
-  `NAME-POLICY.md` says how the name may be used: unchanged copies keep it, a fork takes a name and an icon of its
-  own.
-
-### Added
-- **Texts you've read can go.** The sentences under a page's filters (what the view shows, and facts about the result
-  such as "The best 200 are listed") end in a small ×: closed, they go together with their line, and an info icon
-  moves up with the result count into the filters' card, showing them when you hover it and bringing them back when you
-  click it. Blue banners with news (Accounts & sync's promise,
-  a decommissioned carrier) close for good with an × at their top right; "The game is running" on HUD & cockpit
-  closes to a small sign while you play. The legend under Market's lists of what the price dots' colours mean closes
-  too, under every list at once, and gives the lists its row; each dot's tooltip says what its colour means. Closed
-  stays closed after a restart. Settings › Display has **Hide explanations**, to start every such sentence closed (a
-  line under a page's title that only says what the page is then moves into the title's tooltip), and **Show closed
-  texts again**. Warnings and lines that say what to do now stay.
-- **Exploration › Current system** can show bodies in system-map order or newest activity first. Automatic, basic,
-  FSS and DSS activity has badges and dates in Newest First, where mapping moves the same body back to the top.
-
-### Fixed
 
 - **The window grew and closed when moved between screens** (Windows 11): dragged between monitors set to different
   display scales, the window could get bigger with every move until Elite Nexus closed. It now takes the size and
