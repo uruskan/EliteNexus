@@ -6,6 +6,12 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+### Added
+
+- **Multi-monitor overlay selection**: when more than one monitor is connected, Settings › Overlay lets you choose
+  which monitor shows the overlay (or leave it on **Automatic**) across Windows, macOS, and Linux (Wayland
+  `wlr-layer-shell`, X11, XWayland, and the GNOME XWayland worker).
+
 ## [0.9.0] - 2026-12-26
 
 A rebuilt interface that brings back the vibrant semantic colours and compact density of 0.8.x, alongside major new

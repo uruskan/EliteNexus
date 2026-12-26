@@ -360,7 +360,11 @@ impl OutputHandler for WinitState {
     }
 
     fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, output: WlOutput) {
-        self.monitors.lock().unwrap().push(MonitorHandle::new(output));
+        let mut monitors = self.monitors.lock().unwrap();
+        let added = MonitorHandle::new(output);
+        if !monitors.contains(&added) {
+            monitors.push(added);
+        }
     }
 
     fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, updated: WlOutput) {
