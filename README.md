@@ -140,7 +140,8 @@ else's report, idea or help. Thank you, commanders.
   front, and the next system reaching the clipboard after a jump ([PR #36](https://github.com/uruskan/EliteNexus/pull/36));
   the overlay as a native Wayland layer that stays on top ([PR #38](https://github.com/uruskan/EliteNexus/pull/38)),
   X11/XWayland `override_redirect` stacking and dragging ([PR #52](https://github.com/uruskan/EliteNexus/pull/52)),
-  automatic XWayland overlay helper on GNOME ([PR #66](https://github.com/uruskan/EliteNexus/pull/66)), and Linux
+  automatic XWayland overlay helper on GNOME ([PR #66](https://github.com/uruskan/EliteNexus/pull/66)),
+  multi-monitor overlay selection ([PR #68](https://github.com/uruskan/EliteNexus/pull/68)), and Linux
   Piper/Vosk and Wayland voice-command hotkeys.
 * **[huiitre](https://github.com/huiitre)**: Exploration › Current system: Known before you scan
   ([PR #47](https://github.com/uruskan/EliteNexus/pull/47)).
@@ -169,6 +170,7 @@ else's report, idea or help. Thank you, commanders.
 * **John Shaw**
 * **Виктор Шатохин**
 * **CMDR Ash Cook**
+* **CMDR Diebugger**
 
   They bought a coffee, and so did others who left no name: thank you too.
 
@@ -210,6 +212,9 @@ else's report, idea or help. Thank you, commanders.
   ([discussion #23](https://github.com/uruskan/EliteNexus/discussions/23)).
 * **[weslocke](https://github.com/weslocke)**: the heads-up on EDDN listener limits that moved the live market feed
   onto RogueBeacon ([discussion #55](https://github.com/uruskan/EliteNexus/discussions/55)).
+* **[datalorians](https://github.com/datalorians)**: filtering restricted fleet carriers out of trade routes and
+  market searches by default, and showing their docking access in the lists
+  ([issue #71](https://github.com/uruskan/EliteNexus/issues/71)).
 
 **Bug reports and ideas on the Frontier Forums**
 

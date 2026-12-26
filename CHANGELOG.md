@@ -6,6 +6,8 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+## [0.9.1] - 2026-12-26
+
 ### Added
 
 - **Multi-monitor overlay selection (#68):** when more than one monitor is connected, Settings › Overlay lets you choose
