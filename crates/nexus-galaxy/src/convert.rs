@@ -296,6 +296,11 @@ pub(crate) fn convert_journal(
             .map(Ingest::Station)
             .into_iter()
             .collect(),
+        // Own-journal docking permission change: updates the carrier's docking access in the local database right away.
+        "CarrierDockingPermission" if source == Source::Journal => carrier_permission_station(v, ts)
+            .map(Ingest::Station)
+            .into_iter()
+            .collect(),
         _ => Vec::new(),
     }
 }
@@ -346,6 +351,18 @@ fn carrier_stats_station(v: &Value, ts: i64) -> Option<StationUpdate> {
     Some(StationUpdate {
         market_id,
         name: callsign,
+        station_type: Some("FleetCarrier".into()),
+        carrier_docking_access: Some(access),
+        timestamp: ts,
+        ..Default::default()
+    })
+}
+
+fn carrier_permission_station(v: &Value, ts: i64) -> Option<StationUpdate> {
+    let market_id = get_id(v, "CarrierID")?;
+    let access = get_text(v, "DockingAccess")?;
+    Some(StationUpdate {
+        market_id,
         station_type: Some("FleetCarrier".into()),
         carrier_docking_access: Some(access),
         timestamp: ts,

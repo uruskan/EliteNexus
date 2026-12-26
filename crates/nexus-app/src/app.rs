@@ -2647,8 +2647,14 @@ impl eframe::App for NexusApp {
         self.auto_copy_next();
         self.remember_deposits();
         self.follow_flight();
-        let here = self.core.model.read().active().and_then(|g| g.location.star_pos);
-        self.market.set_origin(here);
+        let (here, own_carriers) = {
+            let model = self.core.model.read();
+            match model.active() {
+                Some(g) => (g.location.star_pos, crate::finder::own_carriers(g)),
+                None => (None, [None; 2]),
+            }
+        };
+        self.market.set_origin(here, own_carriers);
         self.compass_logic();
         // The followed faction's history is kept from every start, whether the BGS page is opened or not.
         self.faction_watch.follow(self.settings.bgs.faction.as_deref(), &self.settings.bgs.rivals, self.settings.bgs.tick_hour_utc);

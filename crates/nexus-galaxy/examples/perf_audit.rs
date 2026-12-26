@@ -125,7 +125,7 @@ fn tests(db: &GalaxyDb) -> Vec<Test> {
             for age in [72.0, 720.0] {
                 for ratio in [2.0, 1.25] {
                     for mode in [TradeMode::BuyFromStation, TradeMode::SellToStation] {
-                        let q = DealQuery { mode, origin: Some(o), max_distance_ly: r, min_ratio: ratio, min_pad: None, include_carriers: true, max_age_hours: Some(age), cargo_capacity: 720, limit: 200 };
+                        let q = DealQuery { mode, origin: Some(o), max_distance_ly: r, min_ratio: ratio, min_pad: None, include_carriers: true, max_age_hours: Some(age), cargo_capacity: 720, limit: 200, ..Default::default() };
                         add(format!("abnormal {mode:?} {oname} {} {age:.0}h x{ratio}", label(r)), Box::new(move |db| db.price_deals(&q).map_or(0, |v| v.len())));
                     }
                 }
@@ -258,7 +258,7 @@ fn stall(db: &GalaxyDb, hours: f64, radius: Option<f64>) {
     let scan = {
         let db = db.clone();
         std::thread::spawn(move || {
-            let q = DealQuery { mode: TradeMode::BuyFromStation, origin: Some(ORRERE), max_distance_ly: radius, min_ratio: 2.0, min_pad: None, include_carriers: true, max_age_hours: Some(hours), cargo_capacity: 720, limit: 200 };
+            let q = DealQuery { mode: TradeMode::BuyFromStation, origin: Some(ORRERE), max_distance_ly: radius, min_ratio: 2.0, min_pad: None, include_carriers: true, max_age_hours: Some(hours), cargo_capacity: 720, limit: 200, ..Default::default() };
             let t = Instant::now();
             let n = db.price_deals(&q).map_or(0, |v| v.len());
             (ms(t), n)
@@ -308,7 +308,7 @@ fn compare(db: &GalaxyDb) {
                 for mode in [TradeMode::BuyFromStation, TradeMode::SellToStation] {
                     let ratios: &[f64] = if oname == "Orrere" && r == 100.0 { &[1.5, 2.0] } else { &[2.0] };
                     for &ratio in ratios {
-                        questions.push((format!("{mode:?} {oname} {r:.0}ly {age:.0}h x{ratio}"), DealQuery { mode, origin: Some(o), max_distance_ly: Some(r), min_ratio: ratio, min_pad: None, include_carriers: true, max_age_hours: Some(age), cargo_capacity: 720, limit: 500 }));
+                        questions.push((format!("{mode:?} {oname} {r:.0}ly {age:.0}h x{ratio}"), DealQuery { mode, origin: Some(o), max_distance_ly: Some(r), min_ratio: ratio, min_pad: None, include_carriers: true, max_age_hours: Some(age), cargo_capacity: 720, limit: 500, ..Default::default() }));
                     }
                 }
             }
@@ -394,7 +394,7 @@ fn unpriced(path: &str) {
     let db = GalaxyDb::open(path).expect("open");
     for hours in [72.0, 720.0] {
         for mode in [TradeMode::BuyFromStation, TradeMode::SellToStation] {
-            let q = DealQuery { mode, origin: Some(ORRERE), max_distance_ly: None, min_ratio: 2.0, min_pad: None, include_carriers: true, max_age_hours: Some(hours), cargo_capacity: 720, limit: 200 };
+            let q = DealQuery { mode, origin: Some(ORRERE), max_distance_ly: None, min_ratio: 2.0, min_pad: None, include_carriers: true, max_age_hours: Some(hours), cargo_capacity: 720, limit: 200, ..Default::default() };
             let deals = db.price_deals(&q).unwrap_or_default();
             let mut stmt = conn.prepare_cached("SELECT m.mean FROM market AS m JOIN commodities AS c ON c.id = m.commodity_id WHERE m.market_id = ?1 AND c.symbol = ?2").expect("prepare");
             let (mut carriers, mut unpriced, mut priced) = (0, 0, 0);
@@ -493,7 +493,7 @@ fn migrate(db: &GalaxyDb, open: f64) {
         (ms(t), avg)
     };
     let abnormal = |db: &GalaxyDb| {
-        let q = DealQuery { mode: TradeMode::BuyFromStation, origin: Some(ORRERE), max_distance_ly: Some(100.0), min_ratio: 2.0, min_pad: None, include_carriers: true, max_age_hours: Some(72.0), cargo_capacity: 720, limit: 200 };
+        let q = DealQuery { mode: TradeMode::BuyFromStation, origin: Some(ORRERE), max_distance_ly: Some(100.0), min_ratio: 2.0, min_pad: None, include_carriers: true, max_age_hours: Some(72.0), cargo_capacity: 720, limit: 200, ..Default::default() };
         let t = Instant::now();
         let n = db.price_deals(&q).map_or(0, |v| v.len());
         (ms(t), n)

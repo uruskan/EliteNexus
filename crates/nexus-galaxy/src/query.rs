@@ -2,7 +2,7 @@
 
 use crate::commodities::CommodityMeta;
 use crate::error::Result;
-use crate::index::{StationFilter, StationIndex};
+use crate::index::{StationFilter, StationIndex, allow_carriers};
 use crate::model::*;
 use crate::services::{MaterialTrader, Services, TechBroker};
 use crate::station::Pad;
@@ -87,6 +87,7 @@ pub(crate) fn opt_pos(x: Option<f64>, y: Option<f64>, z: Option<f64>) -> Option<
 }
 
 pub(crate) fn station_info(r: &Row, o: usize) -> rusqlite::Result<StationInfo> {
+    let is_carrier = r.get::<_, i64>(o + 10)? != 0;
     Ok(StationInfo {
         market_id: r.get::<_, i64>(o)? as u64,
         name: r.get(o + 1)?,
@@ -96,7 +97,7 @@ pub(crate) fn station_info(r: &Row, o: usize) -> rusqlite::Result<StationInfo> {
         pos: opt_pos(r.get(o + 5)?, r.get(o + 6)?, r.get(o + 7)?),
         dist_ls: r.get(o + 8)?,
         max_pad: Pad::from_code(r.get(o + 9)?).map(Pad::as_char),
-        is_carrier: r.get::<_, i64>(o + 10)? != 0,
+        is_carrier,
         is_planetary: r.get::<_, i64>(o + 11)? != 0,
         is_odyssey_settlement: r.get::<_, i64>(o + 12)? != 0,
         services: Services(r.get::<_, i64>(o + 13)? as u64),
@@ -108,7 +109,7 @@ pub(crate) fn station_info(r: &Row, o: usize) -> rusqlite::Result<StationInfo> {
         faction_state: r.get(o + 19)?,
         government: r.get(o + 20)?,
         allegiance: r.get(o + 21)?,
-        carrier_docking_access: r.get(o + 22)?,
+        carrier_docking_access: carrier_access(is_carrier, r.get(o + 22)?),
         updated_unix: r.get(o + 23)?,
         market_updated_unix: r.get(o + 24)?,
         commodity_count: r.get::<_, i64>(o + 25)?.clamp(0, i64::from(u32::MAX)) as u32,
@@ -258,6 +259,8 @@ pub(crate) fn search_commodity(
     let filter = StationFilter {
         min_pad: pad_code(q.min_pad) as u8,
         carriers: q.include_carriers,
+        restricted_carriers: q.include_restricted_carriers,
+        allow_carriers: allow_carriers(q.own_carriers),
         planetary: q.include_planetary,
         max_dist_ls: -1.0,
     };
@@ -286,7 +289,7 @@ pub(crate) fn search_commodity(
                 continue;
             };
             let updated = st.reported(r.get(3)?);
-            if updated < cutoff || !filter.passes(&st) {
+            if updated < cutoff || !filter.passes(market_id, &st) {
                 continue;
             }
             let d = match (q.origin, st.pos) {
@@ -517,6 +520,8 @@ pub(crate) fn latest_prices(
     let filter = StationFilter {
         min_pad: pad_code(q.min_pad) as u8,
         carriers: q.include_carriers,
+        restricted_carriers: q.include_restricted_carriers,
+        allow_carriers: allow_carriers(q.own_carriers),
         planetary: q.include_planetary,
         max_dist_ls: -1.0,
     };
@@ -540,7 +545,7 @@ pub(crate) fn latest_prices(
                     continue;
                 };
                 let updated = st.reported(r.get(3)?);
-                if updated < cutoff || !filter.passes(&st) || seen.contains(&(market_id, cid)) {
+                if updated < cutoff || !filter.passes(market_id, &st) || seen.contains(&(market_id, cid)) {
                     continue;
                 }
                 let d = match (q.origin, st.pos) {
@@ -778,6 +783,8 @@ pub(crate) fn stations_near(
     let filter = StationFilter {
         min_pad: pad_code(q.min_pad) as u8,
         carriers: q.include_carriers,
+        restricted_carriers: q.include_restricted_carriers,
+        allow_carriers: allow_carriers(q.own_carriers),
         planetary: q.include_planetary,
         max_dist_ls: q.max_dist_ls.filter(|d| d.is_finite()).unwrap_or(-1.0),
     };
@@ -795,7 +802,7 @@ pub(crate) fn stations_near(
                 {
                     return None;
                 }
-                if !filter.passes(s) {
+                if !filter.passes(id, s) {
                     return None;
                 }
                 let d = dist(q.origin, s.pos?);

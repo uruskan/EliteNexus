@@ -5311,13 +5311,20 @@ impl<'a> NameCell<'a> {
         let avail = ui.available_width();
         let left = TILE + 10.0;
         let p = ui.painter().clone();
-        let tag = self.tag.map(|(t, c)| {
-            let (fill, ink) = badge_colours(c);
-            (p.layout_no_wrap(t.to_owned(), BADGE_FONT.font(), ink), fill, ink)
-        });
-        let tag_w = tag.as_ref().map_or(0.0, |(g, ..)| g.size().x + 2.0 * TAG_PAD.x + space::S8);
         let font = if self.mono { NAME_MONO } else { NAME_TEXT }.font();
-        let name = truncated(&p, self.name, font, pal::TEXT, (avail - left - tag_w).max(24.0));
+        let raw_tag_w = self.tag.map_or(0.0, |(t, c)| {
+            let (_, ink) = badge_colours(c);
+            p.layout_no_wrap(t.to_owned(), BADGE_FONT.font(), ink).size().x + 2.0 * TAG_PAD.x + space::S8
+        });
+        let min_name_w = (avail - left).min(if self.mono { 66.0 } else { 48.0 }).max(24.0);
+        let name = truncated(&p, self.name, font, pal::TEXT, (avail - left - raw_tag_w).max(min_name_w));
+        let tag = self.tag.and_then(|(t, c)| {
+            let room = avail - left - name.size().x - space::S8 - 2.0 * TAG_PAD.x;
+            (room >= 16.0).then(|| {
+                let (fill, ink) = badge_colours(c);
+                (truncated(&p, t, BADGE_FONT.font(), ink, room), fill, ink)
+            })
+        });
         let system = self.system.map(|s| truncated(&p, s, CAPTION.font(), pal::DIM, (avail - left - 2.0 - COPY).max(24.0)));
         let line2 = system.as_ref().map_or(0.0, |g| g.size().y);
         let block = name.size().y + line2;
@@ -5325,14 +5332,20 @@ impl<'a> NameCell<'a> {
         let (rect, _) = ui.allocate_exact_size(Vec2::new(avail, TILE.max(block)), Sense::hover());
         let top = rect.center().y - block / 2.0;
         let name_rect = Rect::from_min_size(Pos2::new(rect.left() + left, top), name.size());
-        let resp = if self.plain { ui.interact(name_rect, id, Sense::hover()) } else { ui.interact(name_rect, id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand) };
+        let chip_rect = tag.as_ref().map(|(g, ..)| {
+            Rect::from_min_size(Pos2::new(name_rect.right() + space::S8, name_rect.center().y - g.size().y / 2.0 - TAG_PAD.y), g.size() + 2.0 * TAG_PAD)
+        });
+        let mut resp = if self.plain { ui.interact(name_rect, id, Sense::hover()) } else { ui.interact(name_rect, id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand) };
+        let name_hovered = resp.hovered();
+        if let Some(chip) = chip_rect {
+            resp = resp.union(ui.interact(chip, id.with("tag"), Sense::hover()));
+        }
         if ui.is_rect_visible(rect) {
             paint_tile(&p, Rect::from_center_size(Pos2::new(rect.left() + TILE / 2.0, rect.center().y), Vec2::splat(TILE)), self.icon, pal::TEXT);
-            if resp.hovered() && !self.plain {
+            if name_hovered && !self.plain {
                 p.hline(name_rect.x_range(), name_rect.bottom() - 1.5, Stroke::new(1.0, pal::TEXT));
             }
-            if let Some((g, fill, ink)) = tag {
-                let chip = Rect::from_min_size(Pos2::new(name_rect.right() + space::S8, name_rect.center().y - g.size().y / 2.0 - TAG_PAD.y), g.size() + 2.0 * TAG_PAD);
+            if let (Some((g, fill, ink)), Some(chip)) = (tag, chip_rect) {
                 p.rect_filled(chip, CornerRadius::same(5), fill);
                 p.galley(chip.min + TAG_PAD, g, ink);
             }

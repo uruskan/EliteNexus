@@ -8,7 +8,7 @@
 //!    station in range has one, the commodity's average is looked up across the whole database.
 
 use crate::error::Result;
-use crate::index::{StationFilter, StationIndex};
+use crate::index::{StationFilter, StationIndex, allow_carriers};
 use crate::model::*;
 use crate::query::{MAX_RADIUS, ReadPool, row_cutoff, station};
 use crate::station::Pad;
@@ -98,6 +98,8 @@ fn by_market(pool: &ReadPool, shared: &Shared, q: &DealQuery) -> Result<Vec<Deal
             _ => 0,
         },
         carriers: q.include_carriers,
+        restricted_carriers: q.include_restricted_carriers,
+        allow_carriers: allow_carriers(q.own_carriers),
         planetary: true,
         max_dist_ls: -1.0,
     };
@@ -108,7 +110,7 @@ fn by_market(pool: &ReadPool, shared: &Shared, q: &DealQuery) -> Result<Vec<Deal
         let idx = shared.stations.read();
         idx.iter()
             .filter_map(|(id, s)| {
-                if s.n_commodities == 0 || s.market_updated < cutoff || !filter.passes(s) {
+                if s.n_commodities == 0 || s.market_updated < cutoff || !filter.passes(id, s) {
                     return None;
                 }
                 let d = match (q.origin, s.pos) {
@@ -265,6 +267,8 @@ fn abnormal_prices(pool: &ReadPool, shared: &Shared, q: &DealQuery) -> Result<Ve
             _ => 0,
         },
         carriers: q.include_carriers,
+        restricted_carriers: q.include_restricted_carriers,
+        allow_carriers: allow_carriers(q.own_carriers),
         planetary: true,
         max_dist_ls: -1.0,
     };
@@ -291,7 +295,7 @@ fn abnormal_prices(pool: &ReadPool, shared: &Shared, q: &DealQuery) -> Result<Ve
                 // Station filters and distance from the in-memory index (no extra queries; its lock only per row).
                 let Some(s) = StationIndex::lookup(&shared.stations, market) else { continue };
                 let updated = s.reported(r.get(7)?);
-                if updated < cutoff || !filter.passes(&s) {
+                if updated < cutoff || !filter.passes(market, &s) {
                     continue;
                 }
                 let d = match (q.origin, s.pos) {

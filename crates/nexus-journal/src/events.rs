@@ -2757,6 +2757,19 @@ pub struct CarrierStats {
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
+pub struct CarrierDockingPermission {
+    #[serde(rename = "CarrierID")]
+    pub carrier_id: u64,
+    #[serde(rename = "CarrierType")]
+    pub carrier_type: Option<String>,
+    #[serde(rename = "DockingAccess")]
+    pub docking_access: String,
+    #[serde(rename = "AllowNotorious")]
+    pub allow_notorious: bool,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub struct CarrierJumpRequest {
     #[serde(rename = "CarrierType")]
     pub carrier_type: Option<String>,
@@ -3368,6 +3381,7 @@ journal_events! {
     ShipTargeted => ShipTargeted,
     // fleet carriers
     CarrierStats => CarrierStats,
+    CarrierDockingPermission => CarrierDockingPermission,
     CarrierJumpRequest => CarrierJumpRequest,
     CarrierJumpCancelled => CarrierLocation,
     CarrierLocation => CarrierLocation,

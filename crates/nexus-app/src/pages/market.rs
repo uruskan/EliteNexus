@@ -91,6 +91,8 @@ pub struct MarketPrefs {
     pub max_age_h: f64,
     pub min_qty: i64,
     pub carriers: bool,
+    /// Include fleet carriers restricted to owner, friends or squadron (shared with `carriers`).
+    pub restricted_carriers: bool,
     pub planetary: bool,
     /// Find commodity: the Rare Goods page (every rare good taken as one) is open instead of `commodity`. It's
     /// `Some("")`; a file saved before Find commodity lost its Category field may hold a category's name, and opens
@@ -119,6 +121,7 @@ pub struct MarketPrefs {
     pub abn_radius: Option<f64>,
     pub abn_age_h: f64,
     pub abn_carriers: bool,
+    pub abn_restricted_carriers: bool,
     /// Pinned market entries, oldest first, and whether their panel is open.
     pub pins: Vec<Pin>,
     pub pins_open: bool,
@@ -128,6 +131,7 @@ pub struct MarketPrefs {
     pub plan_cheapest: bool,
     pub plan_hold: bool,
     pub plan_carriers: bool,
+    pub plan_restricted_carriers: bool,
     /// Station tab: the markets open side by side (market ids, oldest first, at most [`MAX_TILES`]).
     pub tiles: Vec<u64>,
     /// Station tab: the list of markets on the left is shown.
@@ -142,6 +146,7 @@ pub struct MarketPrefs {
     pub seen_docked: (u64, i64),
     /// Services: fleet carriers and planetary ports among the stations listed.
     pub services_carriers: bool,
+    pub services_restricted_carriers: bool,
     pub services_planetary: bool,
 }
 
@@ -159,6 +164,7 @@ impl Default for MarketPrefs {
             max_age_h: 72.0,
             min_qty: 1,
             carriers: true,
+            restricted_carriers: false,
             planetary: true,
             rare_goods: None,
             rare_homes: false,
@@ -175,12 +181,14 @@ impl Default for MarketPrefs {
             abn_radius: None,
             abn_age_h: 72.0,
             abn_carriers: true,
+            abn_restricted_carriers: false,
             pins: Vec::new(),
             pins_open: true,
             plan_radius: 100.0,
             plan_cheapest: false,
             plan_hold: true,
             plan_carriers: true,
+            plan_restricted_carriers: false,
             tiles: Vec::new(),
             tiles_list: true,
             tiles_unknown: false,
@@ -188,6 +196,7 @@ impl Default for MarketPrefs {
             recent_markets: Vec::new(),
             seen_docked: (0, 0),
             services_carriers: false,
+            services_restricted_carriers: false,
             services_planetary: true,
         }
     }
@@ -429,13 +438,28 @@ type Res<T> = Result<Vec<T>, String>;
 /// The database's carriers by callsign (those the game listed here), and every station and carrier it places in this
 /// system.
 type HereView = (FxHashMap<String, StationInfo>, Vec<StationInfo>);
-/// Abnormal-price filters: mode, ratio ×100, radius, age, carriers, pad; and the system the distances are from and the
-/// hold the results are ranked for, so a jump or a ship swap scans again.
-type AbnKey = (TradeMode, u64, Option<u64>, u64, bool, Option<char>, u64, i64);
+/// Abnormal-price filters: mode, ratio ×100, radius, age, carriers, restricted carriers, pad; and the system the
+/// distances are from, the hold the results are ranked for, and the commander's own carriers.
+type AbnKey = (TradeMode, u64, Option<u64>, u64, bool, bool, Option<char>, u64, i64, [Option<u64>; 2]);
+/// Services query cache key: service, system, pad, carriers, restricted carriers, planetary, limit, own carriers.
+type ServicesKey = (usize, u64, Option<char>, bool, bool, bool, usize, [Option<u64>; 2]);
+/// Sell my cargo cache key: cargo time, tonnes, system, radius, max age, carriers, restricted carriers, own carriers.
+type SellKey = (i64, i64, u64, u64, u64, bool, bool, [Option<u64>; 2]);
 
 /// What an abnormal-prices scan depends on ([`AbnKey`]).
-fn abn_key(p: &MarketPrefs, system: u64, cargo: i64) -> AbnKey {
-    (p.abn_mode, (p.abn_ratio * 100.0) as u64, p.abn_radius.map(|r| r as u64), p.abn_age_h as u64, p.abn_carriers, p.min_pad, system, cargo)
+fn abn_key(p: &MarketPrefs, system: u64, cargo: i64, own_carriers: [Option<u64>; 2]) -> AbnKey {
+    (
+        p.abn_mode,
+        (p.abn_ratio * 100.0) as u64,
+        p.abn_radius.map(|r| r as u64),
+        p.abn_age_h as u64,
+        p.abn_carriers,
+        p.abn_restricted_carriers,
+        p.min_pad,
+        system,
+        cargo,
+        own_carriers,
+    )
 }
 
 /// Everything on a commodity's page.
@@ -547,9 +571,8 @@ pub struct MarketUi {
     shot_markets: usize,
     service: usize,
     stations: Slot<Res<StationHit>>,
-    /// What the Services list was searched for: (service, system, pad, carriers, planetary, how many). It searches again
-    /// when that changes.
-    services_key: Option<(usize, u64, Option<char>, bool, bool, usize)>,
+    /// What the Services list was searched for. It searches again when that changes.
+    services_key: Option<ServicesKey>,
     /// How many of the nearest stations Services lists (Show more adds [`SERVICES_STEP`]).
     services_limit: usize,
     hotspots: Slot<Res<HotspotHit>>,
@@ -557,8 +580,8 @@ pub struct MarketUi {
     /// Path typed into "import a downloaded dump".
     import_path: String,
     sell: Slot<Result<SellPlan, String>>,
-    /// (cargo snapshot time, tonnes, system, how far, how old a price may be): re-plan when any of them changes.
-    sell_key: (i64, i64, u64, u64, u64),
+    /// Re-plan Sell my cargo when the hold, position, filters or own carriers change.
+    sell_key: SellKey,
     /// The rule being composed in "Price alerts", and the prices it's measured against (with what they were found for).
     new_watch: PriceWatch,
     /// The answer with the key it was asked for ([`alert_ref_key`]): shown only while that is still the rule's key.
@@ -661,7 +684,7 @@ impl MarketUi {
             hotspot_prices: Slot::default(),
             import_path: String::new(),
             sell: Slot::default(),
-            sell_key: (0, 0, 0, 0, 0),
+            sell_key: (0, 0, 0, 0, 0, false, false, [None; 2]),
             new_watch: PriceWatch::default(),
             alert_ref: Slot::default(),
             alert_ref_key: None,
@@ -1098,6 +1121,16 @@ fn with_off(tip: &str, off: Option<&str>) -> String {
 /// Why Find commodity's filters are greyed out on the Rare Goods page's Every rare good.
 const RARE_HOMES_OFF: &str = "Not for Every rare good: it lists each rare good at its home station, nearest first, whatever the filters say. They apply to the other three views.";
 
+const RESTRICTED_TIP: &str = "Also include fleet carriers restricted to their owner, friends or squadron. Off: only open carriers (and your own, or carriers whose docking access was never reported).";
+
+/// Fleet carriers chip, plus the optional Restricted chip beside it while Fleet carriers is on.
+fn carrier_chips(ui: &mut Ui, carriers: &mut bool, restricted: &mut bool) {
+    widgets::chip_toggle(ui, carriers, "Fleet carriers");
+    if *carriers {
+        widgets::chip_toggle(ui, restricted, "Restricted").on_hover_text(RESTRICTED_TIP);
+    }
+}
+
 /// Find commodity's filters, all in view in its filter card: how far, which pad, how old a price may be, how much stock
 /// or demand, which kinds of market, and the order. `off`: why none of them applies to what's shown (Every rare good):
 /// they're greyed out, and their tooltips say so.
@@ -1122,7 +1155,7 @@ fn commodity_filters(f: &mut widgets::Filters<'_>, p: &mut MarketPrefs, off: Opt
         ui.add_enabled_ui(on, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = space::S8;
-                widgets::chip_toggle(ui, &mut p.carriers, "Fleet carriers");
+                carrier_chips(ui, &mut p.carriers, &mut p.restricted_carriers);
                 widgets::chip_toggle(ui, &mut p.planetary, "Planetary");
             });
         });
@@ -1135,7 +1168,7 @@ fn commodity_filters(f: &mut widgets::Filters<'_>, p: &mut MarketPrefs, off: Opt
 /// Whether any of Find commodity's filters differs from the defaults: then Back to the default filters shows.
 fn filters_changed(p: &MarketPrefs) -> bool {
     let d = MarketPrefs::default();
-    p.max_dist != d.max_dist || !p.pad_auto || p.max_age_h != d.max_age_h || p.min_qty != d.min_qty || p.carriers != d.carriers || p.planetary != d.planetary || p.sort != d.sort
+    p.max_dist != d.max_dist || !p.pad_auto || p.max_age_h != d.max_age_h || p.min_qty != d.min_qty || p.carriers != d.carriers || p.restricted_carriers != d.restricted_carriers || p.planetary != d.planetary || p.sort != d.sort
 }
 
 fn pad_rank(p: Option<char>) -> u8 {
@@ -1531,9 +1564,6 @@ struct Place<'a> {
     settlement: bool,
     /// A carrier's docking access as last reported.
     access: Option<&'a str>,
-    /// The list doesn't read who may dock (a route's or a run's stops): no tag, and the tooltip points to its whole
-    /// market, which says.
-    access_unread: bool,
     /// How far from you, ly, when no column says it (a trade route's ends).
     away: Option<f64>,
     /// From the system's arrival star, light seconds.
@@ -1559,9 +1589,7 @@ impl Place<'_> {
     /// the star.
     fn about(&self) -> String {
         let mut out = Vec::new();
-        if self.carrier && self.access_unread {
-            out.push("Fleet carrier: its owner sets these prices and who may dock. Its whole market says who may, as last reported.".to_string());
-        } else if self.carrier {
+        if self.carrier {
             out.push(format!("Fleet carrier: its owner sets these prices and who may dock. {}", access_tip(self.access)));
         } else if self.settlement {
             out.push("Settlement on a planet's surface.".to_string());
@@ -1585,11 +1613,8 @@ impl Place<'_> {
     fn show(&self, ui: &mut Ui) -> bool {
         let mut cell = crate::widgets::NameCell::new(self.icon(), self.name).system(self.system);
         if self.carrier {
-            cell = cell.mono();
-            if !self.access_unread {
-                let (word, col) = access_tag(self.access);
-                cell = cell.tag(word, col);
-            }
+            let (word, col) = access_tag(self.access);
+            cell = cell.mono().tag(word, col);
         }
         let about = self.about();
         let tip = if about.is_empty() { "Click for the station's whole market".to_string() } else { format!("{about}\n\nClick for its whole market.") };
@@ -1598,8 +1623,8 @@ impl Place<'_> {
 }
 
 /// Who may dock at a carrier in words, as last reported, for a tooltip.
-fn access_tip(access: Option<&str>) -> String {
-    match access {
+pub(crate) fn access_tip(access: Option<&str>) -> String {
+    match access.map(str::trim).filter(|a| !a.is_empty()) {
         Some(a) => format!("Docking: {}, as last reported with its market. Its owner can change that at any time, so it may differ when you get there.", carrier_access(a)),
         None => "Who may dock was never reported for this carrier: older reports of its market don't include it.".to_string(),
     }
@@ -1830,7 +1855,8 @@ fn commodity_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, 
     if reset {
         let d = MarketPrefs::default();
         let p = &mut st.prefs;
-        (p.max_dist, p.min_pad, p.pad_auto, p.max_age_h, p.min_qty, p.carriers, p.planetary, p.sort) = (d.max_dist, finder::ship_pad(gs), true, d.max_age_h, d.min_qty, d.carriers, d.planetary, d.sort);
+        (p.max_dist, p.min_pad, p.pad_auto, p.max_age_h, p.min_qty, p.carriers, p.restricted_carriers, p.planetary, p.sort) =
+            (d.max_dist, finder::ship_pad(gs), true, d.max_age_h, d.min_qty, d.carriers, d.restricted_carriers, d.planetary, d.sort);
     }
     if let Some(t) = look_up
         && !t.trim().is_empty()
@@ -1848,6 +1874,7 @@ fn commodity_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, 
         return None;
     }
     price_index_banner(ui, db);
+    let own = finder::own_carriers(gs);
     let q = CommodityQuery {
         commodity: p.commodity.clone(),
         mode: TradeMode::BuyFromStation,
@@ -1857,6 +1884,8 @@ fn commodity_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, 
         max_age_hours: Some(p.max_age_h),
         min_quantity: p.min_qty,
         include_carriers: p.carriers,
+        include_restricted_carriers: p.restricted_carriers,
+        own_carriers: own,
         include_planetary: p.planetary,
         limit: st.page_limit,
         sort: p.sort,
@@ -2031,7 +2060,7 @@ fn commodity_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, 
             }
             Side::Latest => (latest_table(ui, &page.latest, page.summary.average, selected, good, prefs, rare_page, rows), page.latest.is_empty()),
         };
-        let relax = if empty { empty_side(ui, page, side, prefs, origin.is_some()) } else { None };
+        let relax = if empty { empty_side(ui, page, side, prefs, origin.is_some(), own) } else { None };
         let mut more = false;
         if more_room {
             ui.add_space(space::S12);
@@ -2165,19 +2194,30 @@ fn load_page(db: &GalaxyDb, rare: bool, q: &CommodityQuery) -> nexus_galaxy::Res
         Some(category) => db.latest_rare_prices(category, q)?,
         None => db.latest_prices(q)?,
     };
-    let nearest = |mode| CommodityQuery {
+    let nearest = |mode, include_restricted| CommodityQuery {
         mode,
         max_distance_ly: None,
         min_pad: None,
         min_quantity: 1,
         include_carriers: true,
+        include_restricted_carriers: include_restricted,
         include_planetary: true,
         sort: Sort::Nearest,
         limit: 1,
         ..q.clone()
     };
     let hint = |mode, found: bool, any: u32| -> nexus_galaxy::Result<Option<CommodityHit>> {
-        if found || any == 0 { Ok(None) } else { Ok(search(&nearest(mode))?.into_iter().next()) }
+        if found || any == 0 {
+            return Ok(None);
+        }
+        // Prefer an open market (or own carrier) when explaining an empty list; fall back to restricted carriers only when none exists.
+        if let Some(h) = search(&nearest(mode, q.include_restricted_carriers))?.into_iter().next() {
+            return Ok(Some(h));
+        }
+        if !q.include_restricted_carriers {
+            return Ok(search(&nearest(mode, true))?.into_iter().next());
+        }
+        Ok(None)
     };
     let buy_hint = hint(TradeMode::BuyFromStation, !buy.is_empty(), summary.sellers)?;
     let sell_hint = hint(TradeMode::SellToStation, !sell.is_empty(), summary.buyers)?;
@@ -2238,17 +2278,22 @@ struct Relax {
     qty: Option<i64>,
     pad: bool,
     carriers: bool,
+    restricted_carriers: bool,
     planetary: bool,
 }
 
 impl Relax {
-    fn for_hit(h: &CommodityHit, p: &MarketPrefs, have_origin: bool) -> Relax {
+    fn for_hit(h: &CommodityHit, p: &MarketPrefs, have_origin: bool, own_carriers: [Option<u64>; 2]) -> Relax {
+        let is_restricted = h.is_carrier
+            && !own_carriers.contains(&Some(h.market_id))
+            && h.carrier_access.as_deref().is_some_and(|a| !a.is_empty() && !a.eq_ignore_ascii_case("all"));
         Relax {
             dist: h.distance_ly.filter(|d| have_origin && *d > p.max_dist),
             qty: (h.quantity < p.min_qty).then_some(h.quantity),
             // S leaves nothing out (every station has one), as in the database's searches.
             pad: p.min_pad.is_some_and(|m| m != 'S') && pad_rank(h.max_pad) < pad_rank(p.min_pad),
             carriers: h.is_carrier && !p.carriers,
+            restricted_carriers: is_restricted && !p.restricted_carriers,
             planetary: h.is_planetary && !p.planetary,
         }
     }
@@ -2264,7 +2309,9 @@ impl Relax {
         if self.pad {
             r.push(format!("no {} pad", p.min_pad.unwrap_or('L')));
         }
-        if self.carriers {
+        if self.restricted_carriers {
+            r.push("restricted fleet carrier (switched off)".into());
+        } else if self.carriers {
             r.push("fleet carrier (switched off)".into());
         }
         if self.planetary {
@@ -2285,6 +2332,7 @@ impl Relax {
             p.pad_auto = false;
         }
         p.carriers |= self.carriers;
+        p.restricted_carriers |= self.restricted_carriers;
         p.planetary |= self.planetary;
     }
 }
@@ -2292,7 +2340,7 @@ impl Relax {
 /// An empty list explained, in its table card under the heading row (`Market.dc.html`'s empty state): what the database
 /// knows, the nearest market outside the filters, and a button that widens them. Returns the loosened filters when
 /// clicked.
-fn empty_side(ui: &mut Ui, page: &CommodityPage, side: Side, p: &MarketPrefs, have_origin: bool) -> Option<Relax> {
+fn empty_side(ui: &mut Ui, page: &CommodityPage, side: Side, p: &MarketPrefs, have_origin: bool, own_carriers: [Option<u64>; 2]) -> Option<Relax> {
     let s = &page.summary;
     let (title, any, hint) = match side {
         Side::Buy => (format!("Nobody in range sells {}", s.name), s.sellers, page.buy_hint.as_ref()),
@@ -2328,10 +2376,17 @@ fn empty_side(ui: &mut Ui, page: &CommodityPage, side: Side, p: &MarketPrefs, ha
                 ui.add(egui::Label::new(role::SECONDARY.paragraph(l)).wrap().halign(egui::Align::Center));
             }
             if let Some(h) = hint {
-                let r = Relax::for_hit(h, p, have_origin);
+                let r = Relax::for_hit(h, p, have_origin, own_carriers);
                 let qty = if h.quantity > 0 { format!(", {} {}", group(h.quantity), if buyer { "wanted" } else { "in stock" }) } else { String::new() };
                 let dist = h.distance_ly.map(|d| format!(", {d:.0} ly away")).unwrap_or_default();
-                let kind = if h.is_carrier { " (fleet carrier)" } else { "" };
+                let kind = if h.is_carrier {
+                    match h.carrier_access.as_deref() {
+                        Some(a) if !a.is_empty() && !a.eq_ignore_ascii_case("all") => format!(" (fleet carrier, {})", carrier_access(a)),
+                        _ => " (fleet carrier)".to_string(),
+                    }
+                } else {
+                    String::new()
+                };
                 let nearest = format!("The nearest market that {verb} it: {}{kind} in {}{dist}, {}{qty}, {} ago.", h.station, h.system, cr(h.price), age(h.updated_unix).0);
                 ui.add(egui::Label::new(role::BODY.paragraph(nearest)).wrap().halign(egui::Align::Center));
                 let why = r.reasons(p);
@@ -2952,7 +3007,7 @@ pub(crate) fn access_badge(ui: &mut Ui, access: Option<&str>) -> egui::Response 
 
 /// A carrier's docking access as its tag says it (`Market.dc.html`): Open in `GOOD`, Squadron (and friends) in `GOLD`,
 /// Friends in `WARN`, Owner only in `BAD`, and Docking unknown, neutral, when it was never reported.
-fn access_tag(access: Option<&str>) -> (&'static str, Color32) {
+pub(crate) fn access_tag(access: Option<&str>) -> (&'static str, Color32) {
     match access.map(access_key).as_deref() {
         Some("all") => ("Open", pal::GOOD),
         Some("none") => ("Owner only", pal::BAD),
@@ -3283,7 +3338,10 @@ fn abnormal_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, h
             }
         });
         f.field("Include", "Fleet carriers' orders: their owners set the prices, and they move.", |ui| {
-            widgets::chip_toggle(ui, &mut p.abn_carriers, "Fleet carriers");
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = space::S8;
+                carrier_chips(ui, &mut p.abn_carriers, &mut p.abn_restricted_carriers);
+            });
         });
         f.action(|ui| refresh = widgets::icon_action(ui, icon::ARROW_CLOCKWISE, "Scan again with the latest prices").clicked());
     });
@@ -3292,7 +3350,8 @@ fn abnormal_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, h
     }
     price_index_banner(ui, db);
     let p = &st.prefs;
-    let key = abn_key(p, gs.location.system_address, cargo);
+    let own = finder::own_carriers(gs);
+    let key = abn_key(p, gs.location.system_address, cargo, own);
     // A distance needs to know where you are; the whole galaxy doesn't.
     let placed = p.abn_radius.is_none() || origin.is_some();
     if st.abn_key != Some(key) && !st.abn.busy() && placed {
@@ -3304,6 +3363,8 @@ fn abnormal_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, h
             min_ratio: p.abn_ratio,
             min_pad: p.min_pad,
             include_carriers: p.abn_carriers,
+            include_restricted_carriers: p.abn_restricted_carriers,
+            own_carriers: own,
             max_age_hours: Some(p.abn_age_h),
             cargo_capacity: cargo,
             limit: ABN_LIMIT,
@@ -3395,6 +3456,8 @@ fn abnormal_hint(p: &MarketPrefs) -> String {
     }
     if !p.abn_carriers {
         ways.push("include fleet carriers");
+    } else if !p.abn_restricted_carriers {
+        ways.push("include restricted fleet carriers");
     }
     if pad_rank(p.min_pad) > 1 {
         ways.push("choose a smaller landing pad");
@@ -3901,7 +3964,7 @@ fn plan_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, heigh
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = space::S8;
                     widgets::chip_toggle(ui, &mut p.plan_hold, "What's aboard first");
-                    widgets::chip_toggle(ui, &mut p.plan_carriers, "Fleet carriers");
+                    carrier_chips(ui, &mut p.plan_carriers, &mut p.plan_restricted_carriers);
                 });
             },
         );
@@ -3928,12 +3991,14 @@ fn plan_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, heigh
         use_hold: p.plan_hold,
         min_pad: pad,
         carriers: p.plan_carriers,
+        restricted_carriers: p.plan_restricted_carriers,
+        own_carriers: finder::own_carriers(gs),
         radius: p.plan_radius,
         cheapest: p.plan_cheapest,
         max_age_h: p.max_age_h,
     };
     // Re-plan when anything it depends on changes (a purchase changes the hold and the credits).
-    let key = format!("{:?}", (&input.orders, input.origin, input.cargo_used, input.credits, &input.hold, input.use_hold, input.min_pad, input.carriers, input.radius, input.cheapest, input.max_age_h, capacity));
+    let key = format!("{input:?}");
     if (again || st.plan_key.as_deref() != Some(key.as_str())) && !st.plan.busy() {
         st.plan_key = Some(key);
         let db = db.clone();
@@ -3964,7 +4029,7 @@ fn plan_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, heigh
             let mut lines: Vec<(String, String)> = s.buys.iter().map(|(name, t, price)| (format!("Buy {} t {name}", group(*t)), format!("at {}", cr(*price)))).collect();
             lines.extend(s.sells.iter().map(|(name, t, price)| (format!("Sell {} t {name}", group(*t)), format!("at {} = {}", cr(*price), short_credits(t * price)))));
             StopRow {
-                place: Place { name: &s.place.station, system: &s.place.system, carrier: s.place.is_carrier, access_unread: true, ..Default::default() },
+                place: Place { name: &s.place.station, system: &s.place.system, carrier: s.place.is_carrier, access: s.place.carrier_access.as_deref(), ..Default::default() },
                 market_id: s.place.market_id,
                 lines,
                 leg: stop_leg(i, s.leg_ly),
@@ -4169,7 +4234,7 @@ fn trip_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, marke
             f.field("Include", "Fleet carriers' markets (their owners set the prices and who may dock, and they move) and ports on planets' surfaces.", |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = space::S8;
-                    widgets::chip_toggle(ui, &mut p.carriers, "Fleet carriers");
+                    carrier_chips(ui, &mut p.carriers, &mut p.restricted_carriers);
                     widgets::chip_toggle(ui, &mut p.planetary, "Planetary");
                 });
             });
@@ -4228,7 +4293,7 @@ fn trip_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, marke
         return None;
     }
     // Planned again when anything it depends on changes: the goods, what's aboard, the filters, where you are.
-    let filters = finder::TripFilters { min_pad: p.min_pad, max_age_hours: Some(p.max_age_h), include_carriers: p.carriers, include_planetary: p.planetary };
+    let filters = finder::TripFilters { min_pad: p.min_pad, max_age_hours: Some(p.max_age_h), include_carriers: p.carriers, include_restricted_carriers: p.restricted_carriers, own_carriers: finder::own_carriers(gs), include_planetary: p.planetary };
     let key = format!("{:?}", (&lines, origin, filters));
     let all_aboard: Vec<(&str, i64)> = p.trip.iter().map(|g| (g.name.as_str(), aboard(&g.symbol))).filter(|(n, have)| *have > 0 && !lines.iter().any(|l| l.1 == *n)).collect();
     // A good set to an amount (more than 1 t); 1 t is any amount, whatever is still to buy.
@@ -4515,7 +4580,7 @@ fn routes_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, hei
             f.field("Include", "Fleet carriers' markets (their owners set the prices and who may dock, and they move) and ports on planets' surfaces.", |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = space::S8;
-                    widgets::chip_toggle(ui, &mut p.carriers, "Fleet carriers");
+                    carrier_chips(ui, &mut p.carriers, &mut p.restricted_carriers);
                     widgets::chip_toggle(ui, &mut p.planetary, "Planetary");
                 });
             });
@@ -4559,6 +4624,8 @@ fn routes_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, hei
             capital: Some(gs.cmdr.credits.max(0)),
             max_age_hours: Some(p.max_age_h),
             include_carriers: p.carriers,
+            include_restricted_carriers: p.restricted_carriers,
+            own_carriers: finder::own_carriers(gs),
             include_planetary: p.planetary,
             from_market: from.map(|s| s.market_id),
             ..Default::default()
@@ -4644,7 +4711,7 @@ fn routes_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, hei
     nav
 }
 
-/// A trade route's end for its name cell: who may dock isn't read for routes, and the row has no distance of its own.
+/// A trade route's end for its name cell, with who may dock and how far it is from you.
 fn route_end(s: &nexus_galaxy::TradeStation) -> Place<'_> {
     Place {
         name: &s.station,
@@ -4652,11 +4719,10 @@ fn route_end(s: &nexus_galaxy::TradeStation) -> Place<'_> {
         carrier: s.is_carrier,
         planetary: s.is_planetary,
         settlement: is_settlement(s.station_type.as_deref()),
-        access_unread: true,
+        access: s.carrier_access.as_deref(),
         away: Some(s.distance_from_origin_ly),
         dist_ls: s.dist_ls,
         pad: s.max_pad,
-        ..Default::default()
     }
 }
 
@@ -4667,7 +4733,7 @@ fn route_end(s: &nexus_galaxy::TradeStation) -> Place<'_> {
 /// scroll in `rows` (all of them shown when `None`). Returns where a click goes, and the route whose pin was clicked.
 fn routes_table(ui: &mut Ui, routes: &[TradeRoute], here: bool, prefs: &MarketPrefs, rows: Option<f32>) -> (Option<Nav>, Option<TradeRoute>) {
     let w = columns_width(ui, rows);
-    let prices = here || w >= 1000.0;
+    let prices = here || w >= 1080.0;
     let updated = w >= 1100.0;
     let (trip_w, price_w, hop_w, upd_w) = (120.0, 104.0, 104.0, 104.0);
     let stations = if here { 1.0 } else { 2.0 };
@@ -4885,7 +4951,7 @@ fn services_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, k
                 |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = space::S8;
-                        widgets::chip_toggle(ui, &mut p.services_carriers, "Fleet carriers");
+                        carrier_chips(ui, &mut p.services_carriers, &mut p.services_restricted_carriers);
                         widgets::chip_toggle(ui, &mut p.services_planetary, "Planetary");
                     });
                 },
@@ -4902,10 +4968,18 @@ fn services_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, k
     };
     // Searches by itself: when the tab opens, when a service or filter is picked, and after every jump.
     let p = &st.prefs;
-    let key = (st.service, gs.location.system_address, p.min_pad, p.services_carriers, p.services_planetary, st.services_limit);
+    let own = finder::own_carriers(gs);
+    let key = (st.service, gs.location.system_address, p.min_pad, p.services_carriers, p.services_restricted_carriers, p.services_planetary, st.services_limit, own);
     if st.services_key != Some(key) && !st.stations.busy() {
         st.services_key = Some(key);
-        let q = StationQuery { include_carriers: p.services_carriers, include_planetary: p.services_planetary, limit: st.services_limit, ..service_query(SERVICES[st.service].1, origin, p.min_pad) };
+        let q = StationQuery {
+            include_carriers: p.services_carriers,
+            include_restricted_carriers: p.services_restricted_carriers,
+            own_carriers: own,
+            include_planetary: p.services_planetary,
+            limit: st.services_limit,
+            ..service_query(SERVICES[st.service].1, origin, p.min_pad)
+        };
         let db = db.clone();
         st.stations.run(ui.ctx(), move || db.stations_near(&q).map_err(|e| e.to_string()));
     }
@@ -4928,6 +5002,8 @@ fn services_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, k
         let mut out = Vec::new();
         if !p.services_carriers {
             out.push("fleet carriers");
+        } else if !p.services_restricted_carriers {
+            out.push("restricted fleet carriers");
         }
         if !p.services_planetary {
             out.push("planetary ports");
@@ -5089,6 +5165,9 @@ const HOTSPOT_RINGS: usize = 50;
 /// waits for Find hotspots (opened from a "where to get it" panel, it runs at once). `height` and `top`: the body's,
 /// for [`with_notes`].
 fn hotspots_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, height: f32, top: f32) -> Option<Nav> {
+    if st.prefs.pad_auto {
+        st.prefs.min_pad = finder::ship_pad(gs);
+    }
     let mut find = std::mem::take(&mut st.hotspots_autorun);
     // One search at a time: a scan can't be stopped, so another click would only start a second one beside it.
     let finding = st.hotspots.busy() || st.hotspot_prices.busy();
@@ -5112,6 +5191,14 @@ fn hotspots_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, h
             f.field("Within", "Every ring Elite Nexus knows, up to the whole galaxy.", |ui| {
                 widgets::number_field(ui, &mut p.max_dist, 1.0..=MAX_SEARCH_LY, Steps::Through(LY), 0, " ly");
             });
+            pad_filter(f, p);
+            f.field("Include", "Buyers listed under the rings: fleet carriers (their owners set the prices and who may dock, and they move) and ports on planets' surfaces.", |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = space::S8;
+                    carrier_chips(ui, &mut p.carriers, &mut p.restricted_carriers);
+                    widgets::chip_toggle(ui, &mut p.planetary, "Planetary");
+                });
+            });
             f.action(|ui| find |= widgets::search_action(ui, "Find hotspots", finding.then_some("Finding…")));
         });
     }
@@ -5129,7 +5216,12 @@ fn hotspots_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, h
             mode: TradeMode::SellToStation,
             origin: Some(origin),
             max_distance_ly: Some(p.max_dist * 2.0),
+            min_pad: p.min_pad,
             max_age_hours: Some(72.0),
+            include_carriers: p.carriers,
+            include_restricted_carriers: p.restricted_carriers,
+            own_carriers: finder::own_carriers(gs),
+            include_planetary: p.planetary,
             limit: 10,
             ..Default::default()
         };
@@ -5706,9 +5798,23 @@ fn market_list(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi) {
             let docked = gs.location.station.as_ref().filter(|s| gs.location.docked && s.market_id != 0);
             match (docked, &gs.market) {
                 (Some(s), _) => {
-                    let carrier = s.station_type.eq_ignore_ascii_case("FleetCarrier");
+                    let carrier = nexus_galaxy::StationKind::parse(&s.station_type).is_some_and(|k| k.is_carrier());
+                    let access = carrier.then(|| {
+                        gs.market
+                            .as_ref()
+                            .filter(|m| m.market_id == s.market_id)
+                            .and_then(|m| m.carrier_docking_access.as_deref())
+                            .filter(|a| !a.trim().is_empty())
+                            .or_else(|| {
+                                [&gs.carrier, &gs.squadron_carrier]
+                                    .into_iter()
+                                    .find(|c| c.id == Some(s.market_id))
+                                    .map(|c| c.docking_access.as_str())
+                                    .filter(|a| !a.trim().is_empty())
+                            })
+                    });
                     let line = plain(&format!("Docked here · {}", gs.location.system));
-                    if list_row(ui, &s.name, list_icon(carrier, Some(&s.station_type)), None, &line, tiles.contains(&s.market_id), true).clicked() {
+                    if list_row(ui, &s.name, list_icon(carrier, Some(&s.station_type)), access, &line, tiles.contains(&s.market_id), true).clicked() {
                         open.push(s.market_id);
                     }
                 }
@@ -6392,7 +6498,6 @@ fn tile_header(ui: &mut Ui, m: &StationMarket, cx: &TileCtx, action: &mut Option
         away,
         dist_ls: s.dist_ls,
         pad: s.max_pad,
-        ..Default::default()
     };
     ui.horizontal_top(|ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
@@ -7116,9 +7221,16 @@ fn sell_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, heigh
         f.field("Landing pad", "The pad the ship you fly needs: buyers without one are left out.", |ui| {
             value_label(ui, &pad.map_or_else(|| "Any".to_string(), |p| format!("{p} · your ship's")));
         });
+        f.field("Include", "Fleet carriers' markets (their owners set the prices and who may dock, and they move).", |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = space::S8;
+                carrier_chips(ui, &mut p.carriers, &mut p.restricted_carriers);
+            });
+        });
         f.action(|ui| again = widgets::icon_action(ui, icon::ARROWS_CLOCKWISE, "Plan again with the latest prices").clicked());
     });
-    let key = (gs.inventory.cargo.updated.0, tons, gs.location.system_address, st.prefs.sell_radius.to_bits(), st.prefs.max_age_h.to_bits());
+    let own = finder::own_carriers(gs);
+    let key = (gs.inventory.cargo.updated.0, tons, gs.location.system_address, st.prefs.sell_radius.to_bits(), st.prefs.max_age_h.to_bits(), st.prefs.carriers, st.prefs.restricted_carriers, own);
     // Asked to plan again while it plans: once it's done (the key it remembers no longer matches).
     if again {
         st.sell_key.0 = i64::MIN;
@@ -7126,7 +7238,8 @@ fn sell_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, heigh
     if key != st.sell_key && !st.sell.busy() {
         st.sell_key = key;
         let (db, radius, age_h) = (db.clone(), st.prefs.sell_radius, st.prefs.max_age_h);
-        st.sell.run(ui.ctx(), move || finder::sell_plan(&db, origin, &hold, pad, radius, age_h));
+        let filters = finder::SellFilters { include_carriers: st.prefs.carriers, include_restricted_carriers: st.prefs.restricted_carriers, own_carriers: own };
+        st.sell.run(ui.ctx(), move || finder::sell_plan(&db, origin, &hold, pad, radius, age_h, filters));
     }
     let busy = st.sell.busy();
     const FINDING: &str = "Finding buyers";
@@ -7159,8 +7272,15 @@ fn sell_tab(ui: &mut Ui, gs: &GameState, db: &GalaxyDb, st: &mut MarketUi, heigh
     let count = if busy { String::new() } else { took_words(plan.stops.len(), "station", "stations", st.sell.took) };
     widgets::results_note(ui, "market.sell", &what, &fact, &count);
     if plan.stops.is_empty() {
+        let extra = if !st.prefs.carriers {
+            "include fleet carriers, "
+        } else if !st.prefs.restricted_carriers {
+            "include restricted carriers, "
+        } else {
+            ""
+        };
         widgets::loading(ui, busy, "Planning again", "", |ui| {
-            message_card(ui, icon::STOREFRONT, "No known buyer in range", "Widen Buyers within, or fill the database: Database & feed imports every station from Spansh.");
+            message_card(ui, icon::STOREFRONT, "No known buyer in range", &format!("Widen Buyers within, {extra}or fill the database: Database & feed imports every station from Spansh."));
         });
         return None;
     }
@@ -7393,7 +7513,7 @@ fn describe_watch(w: &PriceWatch) -> String {
     }
     s += &format!(", {} {} t+", if w.sell { "demand" } else { "stock" }, digits(w.min_qty.max(1)));
     if w.carriers {
-        s += ", carriers too";
+        s += if w.restricted_carriers { ", carriers (restricted too)" } else { ", carriers too" };
     }
     s
 }
@@ -7434,6 +7554,8 @@ fn alert_reference(gs: &GameState, db: &GalaxyDb, ctx: &egui::Context, st: &mut 
         max_age_hours: Some(72.0),
         min_quantity: w.min_qty.max(1),
         include_carriers: w.carriers,
+        include_restricted_carriers: w.restricted_carriers,
+        own_carriers: finder::own_carriers(gs),
         include_planetary: true,
         limit: 1,
         sort: Sort::BestPrice,
@@ -7450,7 +7572,7 @@ fn alert_reference(gs: &GameState, db: &GalaxyDb, ctx: &egui::Context, st: &mut 
 
 /// What the new alert's reference prices depend on: its commodity, side, range, pad, carriers, quantity and the system.
 fn alert_ref_key(w: &PriceWatch, gs: &GameState) -> String {
-    format!("{:?}", (w.commodity.trim().to_lowercase(), w.sell, w.max_ly.round() as i64, w.min_pad, w.carriers, w.min_qty, gs.location.system_address))
+    format!("{:?}", (w.commodity.trim().to_lowercase(), w.sell, w.max_ly.round() as i64, w.min_pad, w.carriers, w.restricted_carriers, w.min_qty, gs.location.system_address, finder::own_carriers(gs)))
 }
 
 /// The reference prices to show: only an answer asked for `key`, the rule as it stands. While a changed rule's prices
@@ -7555,7 +7677,10 @@ fn alerts_tab(ui: &mut Ui, gs: &GameState, svc: &MarketService, db: &GalaxyDb, s
                 }
             });
             f.field("Include", "Fleet carriers' orders: their owners set the prices, and they move.", |ui| {
-                widgets::chip_toggle(ui, &mut w.carriers, "Fleet carriers");
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = space::S8;
+                    carrier_chips(ui, &mut w.carriers, &mut w.restricted_carriers);
+                });
             });
             if let Some(r) = alert_ref_current(reference.as_ref(), &alert_ref_key(w, gs)).filter(|_| known) {
                 f.field("Measure it against", "Click one to make it the alert's price.", |ui| set = alert_reference_buttons(ui, w, r));
@@ -7653,10 +7778,15 @@ fn alerts_table(ui: &mut Ui, svc: &MarketService, watches: &mut Vec<PriceWatch>,
                         ui.spacing_mut().item_spacing.y = 2.0;
                         let ink = if w.enabled { pal::TEXT } else { pal::DIM };
                         ui.add(egui::Label::new(NAME.with_color(ink).text(&w.commodity)).truncate()).on_hover_text(describe_watch(w));
-                        let under = match (resolves, w.sell, w.carriers) {
-                            (false, ..) => "Unknown commodity: this rule can't fire".to_string(),
-                            (true, true, c) => format!("A station pays at least{}", if c { ", carriers too" } else { "" }),
-                            (true, false, c) => format!("A station sells for at most{}", if c { ", carriers too" } else { "" }),
+                        let suffix = match (w.carriers, w.restricted_carriers) {
+                            (true, true) => ", carriers (restricted too)",
+                            (true, false) => ", carriers too",
+                            (false, _) => "",
+                        };
+                        let under = match (resolves, w.sell) {
+                            (false, _) => "Unknown commodity: this rule can't fire".to_string(),
+                            (true, true) => format!("A station pays at least{suffix}"),
+                            (true, false) => format!("A station sells for at most{suffix}"),
                         };
                         let look = if resolves { FOOT } else { FOOT.with_color(pal::WARN) };
                         ui.add(egui::Label::new(look.text(under)).truncate());
@@ -8139,6 +8269,7 @@ mod tests {
             max_pad: Some('L'),
             is_carrier: false,
             is_planetary: false,
+            carrier_access: None,
             market_updated_unix: 0,
         };
         let r = TradeRoute {
@@ -8190,10 +8321,10 @@ mod tests {
     #[test]
     fn abnormal_prices_scan_again_after_a_jump_or_a_ship_swap() {
         let p = MarketPrefs::default();
-        let here = abn_key(&p, 1, 100);
-        assert_eq!(here, abn_key(&p, 1, 100));
-        assert_ne!(here, abn_key(&p, 2, 100), "a jump");
-        assert_ne!(here, abn_key(&p, 1, 720), "another hold");
+        let here = abn_key(&p, 1, 100, [None; 2]);
+        assert_eq!(here, abn_key(&p, 1, 100, [None; 2]));
+        assert_ne!(here, abn_key(&p, 2, 100, [None; 2]), "a jump");
+        assert_ne!(here, abn_key(&p, 1, 720, [None; 2]), "another hold");
     }
 
     /// A pasted list past the trip's 8 goods: those that found no room are reported, not dropped without a word.
@@ -8242,7 +8373,7 @@ mod tests {
     /// the route starts (numbered 0, left out of the stops and the jumps). Two stops in one system share a waypoint.
     #[test]
     fn a_trade_run_follows_with_every_stop_a_destination() {
-        let place = |id: u64, system: &str| runplan::Place { market_id: id, station: format!("{system} Port {id}"), system: system.into(), pos: None, is_carrier: false, max_pad: Some('L'), updated_unix: 0 };
+        let place = |id: u64, system: &str| runplan::Place { market_id: id, station: format!("{system} Port {id}"), system: system.into(), pos: None, is_carrier: false, carrier_access: None, max_pad: Some('L'), updated_unix: 0 };
         let stop = |id: u64, system: &str, leg: Option<f64>| runplan::Stop { place: place(id, system), buys: vec![("Gold".into(), 10, 9_000)], sells: Vec::new(), leg_ly: leg };
         let plan = RunPlan { stops: vec![stop(1, "One", Some(30.0)), stop(2, "Two", None), stop(3, "Two", Some(0.0)), stop(4, "Three", Some(45.0))], ..Default::default() };
         let route = run_route(&plan, 20.0);
@@ -8317,11 +8448,21 @@ mod tests {
             carrier_access: None,
             commodity: None,
         };
-        let r = Relax::for_hit(&hit, &p, true);
+        let r = Relax::for_hit(&hit, &p, true, [None; 2]);
         assert_eq!(r.reasons(&p), vec!["farther than 60 ly", "fewer than 100 t", "fleet carrier (switched off)"]);
         let mut wider = p.clone();
         r.apply(&mut wider);
-        assert_eq!((wider.max_dist, wider.min_qty, wider.carriers, wider.min_pad), (820.0, 45, true, Some('L')));
+        assert_eq!((wider.max_dist, wider.min_qty, wider.carriers, wider.restricted_carriers, wider.min_pad), (820.0, 45, true, false, Some('L')));
+
+        let restricted_hit = CommodityHit { carrier_access: Some("squadron".into()), ..hit.clone() };
+        let r_res = Relax::for_hit(&restricted_hit, &p, true, [None; 2]);
+        assert_eq!(r_res.reasons(&p), vec!["farther than 60 ly", "fewer than 100 t", "restricted fleet carrier (switched off)"]);
+        let mut wider_res = p.clone();
+        r_res.apply(&mut wider_res);
+        assert_eq!((wider_res.carriers, wider_res.restricted_carriers), (true, true));
+        // Commander's own restricted carrier does not require turning on Restricted.
+        let r_own = Relax::for_hit(&restricted_hit, &p, true, [Some(1), None]);
+        assert!(!r_own.restricted_carriers);
     }
 
     #[test]

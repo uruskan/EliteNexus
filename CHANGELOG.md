@@ -6,6 +6,25 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+### Fixed
+
+- **Market, Trade routes & planners — restricted fleet carriers filtered by default with docking access badges (#71):**
+  when **Fleet carriers** is enabled, carriers known to restrict docking (`Friends`, `Squadron`, `Squadron, friends`,
+  `Owner only`) are now excluded by default across **Trade routes**, **Find commodity**, **Shopping trip**, **Abnormal
+  prices**, **Run planner** (unpinned searches; pinned carriers stay active), **Sell my cargo** (which also gains an
+  **Include** filter), **Services**, **Price alerts**, **Mining › Ring hotspots**, **Colonisation › Where to buy**,
+  **Where to get it**, and Ask/MCP tools — keeping your own active personal and squadron carriers and the station
+  you're docked at (`From this station`) exempt. A **Restricted** chip beside **Fleet carriers** (and **Restricted
+  carriers** on **Colonisation › Where to buy**, plus pad/carrier filters on **Mining › Ring hotspots**) opts
+  restricted carriers back in whenever needed.
+- **Docking access badges everywhere & live `CarrierDockingPermission` tracking:** **Trade routes**, **Run planner**
+  stops, **Colonisation › Where to buy**, **Price alerts** details, the **Station** tab's docked carrier row, and
+  Ask/MCP tool results now surface each fleet carrier's last reported docking access (`Open`, `Friends`, `Squadron`,
+  `Squadron, friends`, `Owner only`, or `Docking unknown`) directly without opening the station detail view, with
+  narrow-column badge truncation and hover tooltips. Changing your own carrier's docking permission in-game
+  (`CarrierDockingPermission`) now updates both the carrier state and local market database with timestamp ordering so
+  older journal replays or `Docked` events cannot clobber newer docking access.
+
 ## [0.9.0] - 2026-12-26
 
 A rebuilt interface that brings back the vibrant semantic colours and compact density of 0.8.x, alongside major new

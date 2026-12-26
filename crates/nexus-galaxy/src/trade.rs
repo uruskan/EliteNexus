@@ -15,7 +15,7 @@
 //! as many buyers as the result holds: one seller per commodity is cheap to scan.
 
 use crate::error::Result;
-use crate::index::StationFilter;
+use crate::index::{StationFilter, allow_carriers};
 use crate::model::*;
 use crate::query::{MAX_RADIUS, ReadPool, station};
 use crate::station::Pad;
@@ -74,6 +74,8 @@ pub(crate) fn trade_routes(
             _ => 0,
         },
         carriers: q.include_carriers,
+        restricted_carriers: q.include_restricted_carriers,
+        allow_carriers: allow_carriers(q.own_carriers),
         planetary: q.include_planetary,
         max_dist_ls: q.max_dist_ls.filter(|d| d.is_finite()).unwrap_or(-1.0),
     };
@@ -86,7 +88,7 @@ pub(crate) fn trade_routes(
             .filter_map(|(id, s)| {
                 if s.n_commodities == 0
                     || s.market_updated < cutoff
-                    || (Some(id) != from_id && !filter.passes(s))
+                    || (Some(id) != from_id && !filter.passes(id, s))
                 {
                     return None;
                 }
@@ -311,6 +313,7 @@ fn trade_station(st: StationInfo, pos: [f64; 3], origin: [f64; 3]) -> TradeStati
         max_pad: st.max_pad,
         is_carrier: st.is_carrier,
         is_planetary: st.is_planetary,
+        carrier_access: crate::query::carrier_access(st.is_carrier, st.carrier_docking_access),
         market_updated_unix: st.market_updated_unix,
     }
 }

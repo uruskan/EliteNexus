@@ -28,9 +28,9 @@ pub const SPANSH_STATIONS_URL: &str = "https://downloads.spansh.co.uk/galaxy_sta
 
 /// Journal events the galaxy database learns from (plus Market.json as "Market"). Scan /
 /// FSSBodySignals / SAASignalsFound / Disembark feed the planets (footfall, biology).
-/// CarrierTradeOrder and CarrierStats update the local database only (never EDDN).
-const RELEVANT: [&str; 12] =
-    ["FSDJump", "Location", "CarrierJump", "Docked", "SAASignalsFound", "ApproachSettlement", "Market", "Scan", "FSSBodySignals", "Disembark", "CarrierTradeOrder", "CarrierStats"];
+/// CarrierTradeOrder, CarrierStats and CarrierDockingPermission update the local database only (never EDDN).
+const RELEVANT: [&str; 13] =
+    ["FSDJump", "Location", "CarrierJump", "Docked", "SAASignalsFound", "ApproachSettlement", "Market", "Scan", "FSSBodySignals", "Disembark", "CarrierTradeOrder", "CarrierStats", "CarrierDockingPermission"];
 
 /// Whether a journal line is worth parsing for the galaxy database. `Scan` is frequent and mostly
 /// stars, belt clusters and planets nobody lands on: those are skipped before they are copied.
@@ -198,10 +198,16 @@ impl MarketService {
         self.watch.write().rules = rules;
     }
 
-    /// The commander's position, for the rules' distance limits.
-    pub fn set_origin(&self, origin: Option<[f64; 3]>) {
-        if self.watch.read().origin != origin {
-            self.watch.write().origin = origin;
+    /// The commander's position and own active carriers, for the rules' distance and carrier-access filters.
+    pub fn set_origin(&self, origin: Option<[f64; 3]>, own_carriers: [Option<u64>; 2]) {
+        let changed = {
+            let s = self.watch.read();
+            s.origin != origin || s.own_carriers != own_carriers
+        };
+        if changed {
+            let mut s = self.watch.write();
+            s.origin = origin;
+            s.own_carriers = own_carriers;
         }
     }
 
@@ -404,6 +410,7 @@ struct WatchState {
     /// Each rule with its resolved commodity symbol (None = unknown commodity).
     rules: Vec<(PriceWatch, Option<String>)>,
     origin: Option<[f64; 3]>,
+    own_carriers: [Option<u64>; 2],
 }
 
 /// The same rule does not fire again for the same station within this time.
@@ -420,12 +427,12 @@ fn start_watcher(db: GalaxyDb, state: Arc<RwLock<WatchState>>, tx: Sender<Alert>
             if now_unix > 0 && now_unix - u.updated_unix > 900 {
                 continue;
             }
-            let (rules, origin) = {
+            let (rules, origin, own_carriers) = {
                 let s = state.read();
                 if !s.rules.iter().any(|(w, sym)| w.enabled && sym.is_some()) {
                     continue;
                 }
-                (s.rules.clone(), s.origin)
+                (s.rules.clone(), s.origin, s.own_carriers)
             };
             let dist = origin.zip(u.pos).map(|(a, b)| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt());
             let mut market: Option<Option<StationMarket>> = None;
@@ -436,7 +443,7 @@ fn start_watcher(db: GalaxyDb, state: Arc<RwLock<WatchState>>, tx: Sender<Alert>
                 }
                 // One station lookup per update, only when some rule could match.
                 let Some(m) = market.get_or_insert_with(|| db.station_market(u.market_id).ok().flatten()) else { break };
-                let Some(alert) = check_rule(w, sym, &u, m, dist) else { continue };
+                let Some(alert) = check_rule(w, sym, &u, m, dist, own_carriers) else { continue };
                 if fired.get(&(i, u.market_id)).is_some_and(|t| t.elapsed() < WATCH_COOLDOWN) {
                     continue;
                 }
@@ -535,11 +542,25 @@ fn back_alert(since: i64, now: i64) -> Alert {
         .speak("EDDN is back.")
 }
 
+/// Normalized carrier docking access (`all`, `none`, `friends`, `squadron`, `squadronfriends`), or `None` when absent.
+fn normalized_access(raw: Option<&str>) -> Option<String> {
+    let a: String = raw?.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_ascii_lowercase();
+    (!a.is_empty()).then_some(a)
+}
+
 /// The alert a rule raises for a freshly updated market, if it matches.
-fn check_rule(w: &PriceWatch, symbol: &str, u: &MarketUpdate, m: &StationMarket, dist: Option<f64>) -> Option<Alert> {
+fn check_rule(w: &PriceWatch, symbol: &str, u: &MarketUpdate, m: &StationMarket, dist: Option<f64>, own_carriers: [Option<u64>; 2]) -> Option<Alert> {
     // Every station has a small pad: S asks for nothing, as in the market searches (M and L need the pad reported).
     if let Some(p) = w.min_pad.filter(|p| pad_rank(*p) > 1)
         && !m.station.max_pad.is_some_and(|have| pad_rank(have) >= pad_rank(p))
+    {
+        return None;
+    }
+    let access = m.station.is_carrier.then(|| normalized_access(m.station.carrier_docking_access.as_deref())).flatten();
+    if m.station.is_carrier
+        && !w.restricted_carriers
+        && !own_carriers.contains(&Some(m.station.market_id))
+        && access.as_deref().is_some_and(|a| a != "all")
     {
         return None;
     }
@@ -556,7 +577,18 @@ fn check_rule(w: &PriceWatch, symbol: &str, u: &MarketUpdate, m: &StationMarket,
         None => format!("{} · {}", u.station, u.system),
     };
     let (verb, qty_word) = if w.sell { ("sells for", "demand") } else { ("can be bought for", "stock") };
-    let carrier = if u.is_carrier { " · fleet carrier" } else { "" };
+    let carrier = if u.is_carrier {
+        match access.as_deref() {
+            Some("all") => " · fleet carrier (open)".to_string(),
+            Some("none") => " · fleet carrier (owner only)".to_string(),
+            Some("friends") => " · fleet carrier (friends)".to_string(),
+            Some("squadron") => " · fleet carrier (squadron)".to_string(),
+            Some("squadronfriends") => " · fleet carrier (squadron, friends)".to_string(),
+            _ => " · fleet carrier".to_string(),
+        }
+    } else {
+        String::new()
+    };
     let spoken_dist = dist.map(|d| format!(", {d:.0} light years away")).unwrap_or_default();
     Some(
         Alert::new(Timestamp::now(), AlertKind::Trade, Priority::High, format!("{} {verb} {} Cr", row.name, digits(price)))
@@ -812,8 +844,8 @@ mod tests {
     fn price_alert_fires_for_the_matching_market_only() {
         let t = TempDb::new("alerts");
         let db = t.db();
-        let rule = PriceWatch { commodity: "Gold".into(), sell: true, price: 50_000, max_ly: 20.0, min_pad: Some('L'), carriers: false, min_qty: 10, enabled: true };
-        let state = Arc::new(RwLock::new(WatchState { rules: vec![(rule, db.commodity_symbol("Gold"))], origin: Some([0.0; 3]) }));
+        let rule = PriceWatch { commodity: "Gold".into(), sell: true, price: 50_000, max_ly: 20.0, min_pad: Some('L'), carriers: false, restricted_carriers: false, min_qty: 10, enabled: true };
+        let state = Arc::new(RwLock::new(WatchState { rules: vec![(rule, db.commodity_symbol("Gold"))], origin: Some([0.0; 3]), own_carriers: [None; 2] }));
         let (tx, rx) = crossbeam_channel::unbounded();
         start_watcher(db.clone(), state, tx, egui::Context::default());
 
@@ -831,6 +863,54 @@ mod tests {
         station(db, ("Alpha", 1001, 0.0), "Alpha Port", 5001, json!([good("gold", 0, 0, 61_000, 80)]));
         db.flush().unwrap();
         assert!(rx.recv_timeout(Duration::from_millis(700)).is_err(), "only one alert");
+    }
+
+    #[test]
+    fn price_alert_skips_restricted_carriers_unless_own_or_opted_in() {
+        let t = TempDb::new("alerts-carriers");
+        let db = t.db();
+        let now = nexus_journal::Timestamp::now().0;
+        let rule = PriceWatch { commodity: "Gold".into(), sell: true, price: 50_000, max_ly: 20.0, min_pad: Some('L'), carriers: true, restricted_carriers: false, min_qty: 10, enabled: true };
+        let state = Arc::new(RwLock::new(WatchState { rules: vec![(rule.clone(), db.commodity_symbol("Gold"))], origin: Some([0.0; 3]), own_carriers: [Some(6002), None] }));
+        let (tx, rx) = crossbeam_channel::unbounded();
+        start_watcher(db.clone(), state.clone(), tx, egui::Context::default());
+
+        let carrier_market = |id: u64, name: &str, access: &str, price: i64| {
+            let sys = nexus_galaxy::Ingest::System(nexus_galaxy::SystemUpdate { id64: 2001, name: "Alpha".into(), pos: Some([0.0; 3]), timestamp: now, details: None, source: nexus_galaxy::Source::Eddn });
+            let mkt = nexus_galaxy::Ingest::Market(nexus_galaxy::MarketSnapshot {
+                market_id: id,
+                system_name: "Alpha".into(),
+                station_name: name.into(),
+                station_type: Some("FleetCarrier".into()),
+                carrier_docking_access: Some(access.into()),
+                timestamp: now,
+                items: vec![nexus_galaxy::MarketItem { symbol: "gold".into(), buy: 0, sell: price, mean: 0, stock: 0, stock_bracket: None, demand: 100, demand_bracket: Some(2) }],
+                source: nexus_galaxy::Source::Eddn,
+                ..Default::default()
+            });
+            db.ingest_many(vec![sys, mkt]);
+        };
+
+        // Someone else's restricted carrier stays silent.
+        carrier_market(6001, "LOCK-01", "none", 90_000);
+        db.flush().unwrap();
+        assert!(rx.recv_timeout(Duration::from_millis(500)).is_err(), "restricted carrier skipped");
+
+        // Commander's own restricted carrier still alerts, and an open carrier alerts too.
+        carrier_market(6002, "MINE-02", "none", 91_000);
+        carrier_market(6003, "OPEN-03", "all", 92_000);
+        db.flush().unwrap();
+        let mut fired = [rx.recv_timeout(Duration::from_secs(5)).expect("first alert"), rx.recv_timeout(Duration::from_secs(5)).expect("second alert")];
+        fired.sort_by(|a, b| a.detail.cmp(&b.detail));
+        assert!(fired[0].detail.contains("MINE-02") && fired[0].detail.contains("owner only"), "{}", fired[0].detail);
+        assert!(fired[1].detail.contains("OPEN-03") && fired[1].detail.contains("(open)"), "{}", fired[1].detail);
+
+        // Opting into restricted carriers allows alerts from other restricted carriers.
+        state.write().rules = vec![(PriceWatch { restricted_carriers: true, ..rule }, db.commodity_symbol("Gold"))];
+        carrier_market(6004, "SQDN-04", "squadron", 93_000);
+        db.flush().unwrap();
+        let a = rx.recv_timeout(Duration::from_secs(5)).expect("restricted alert when opted in");
+        assert!(a.detail.contains("SQDN-04") && a.detail.contains("squadron"), "{}", a.detail);
     }
 
     /// Start-up history replay into the galaxy database with and without the body events, on this

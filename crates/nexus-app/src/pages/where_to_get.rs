@@ -100,14 +100,16 @@ struct Planets {
     matched: u64,
 }
 
+/// Cache key for [`WhereToGet`]: symbol, system, database open, pad, commander's own carriers.
+type WhereKey = (String, u64, bool, Option<char>, [Option<u64>; 2]);
+
 /// One list's "where to get it" panels: which one is open, and its answers.
 #[derive(Default)]
 pub struct WhereToGet {
     /// The symbol whose panel is open.
     open: Option<String>,
-    /// What the answers were found for: the symbol, the system you were in (a jump looks again) and whether the market
-    /// database was open (it opens in the background at start: once it is, it's asked too).
-    key: Option<(String, u64, bool)>,
+    /// What the answers were found for: a jump, ship swap, carrier change or database opening searches again.
+    key: Option<WhereKey>,
     local: Slot<Result<Local, String>>,
     planets: Slot<Result<Planets, String>>,
 }
@@ -156,10 +158,11 @@ impl WhereToGet {
             }
             // Stations with a pad your ship fits.
             let pad = crate::finder::ship_pad(gs);
-            let key = (symbol.to_string(), gs.location.system_address, src.db.is_some());
+            let own = crate::finder::own_carriers(gs);
+            let key = (symbol.to_string(), gs.location.system_address, src.db.is_some(), pad, own);
             if self.key.as_ref() != Some(&key) {
                 self.key = Some(key);
-                self.search(ui.ctx(), src, &wanted, origin, pad);
+                self.search(ui.ctx(), src, &wanted, origin, pad, own);
             }
             let local = match &self.local.last {
                 Some(Ok(l)) => Some(l),
@@ -185,7 +188,7 @@ impl WhereToGet {
 
     /// Starts the searches for what's wanted, around `origin`, at stations with a pad at least `pad` big: the market
     /// database's and Spansh's.
-    fn search(&mut self, ctx: &egui::Context, src: &Sources, wanted: &Wanted, origin: [f64; 3], pad: Option<char>) {
+    fn search(&mut self, ctx: &egui::Context, src: &Sources, wanted: &Wanted, origin: [f64; 3], pad: Option<char>, own_carriers: [Option<u64>; 2]) {
         self.local = Slot::default();
         self.planets = Slot::default();
         if let Some(db) = src.db {
@@ -216,6 +219,7 @@ impl WhereToGet {
                             origin: Some(origin),
                             min_pad: pad,
                             max_age_hours: Some(MARKET_AGE_H),
+                            own_carriers,
                             sort: Sort::Nearest,
                             limit: MARKETS,
                             ..Default::default()
@@ -362,7 +366,7 @@ impl WhereToGet {
             Wanted::Commodity(_) => widgets::footnote(
                 ui,
                 &format!(
-                    "The nearest Elite Nexus's market database knows: markets as someone last reported them, and rings someone scanned. A market or ring nobody reported isn't here. A fleet carrier ({}) says who may dock, as last reported.",
+                    "The nearest Elite Nexus's market database knows: markets as someone last reported them, and rings someone scanned. A market or ring nobody reported isn't here. A fleet carrier ({}) says who may dock, as last reported; carriers restricted to others are left out (open Where to buy it to include friends' or squadron carriers).",
                     icon::ANCHOR
                 ),
             ),
@@ -572,23 +576,8 @@ fn planet_row(b: &Rich, material: &str) -> Place {
 
 /// A fleet carrier's docking access as its tag: the word, its colour, and on hover what it means, as last reported.
 fn access_tag(access: Option<&str>) -> (&'static str, Color32, String) {
-    let key = access.map(|a| a.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_ascii_lowercase());
-    let (word, colour, who) = match key.as_deref() {
-        Some("all") => ("Open", pal::GOOD, "everyone"),
-        Some("none") => ("Owner only", pal::BAD, "nobody but the owner"),
-        Some("friends") => ("Friends", pal::WARN, "friends only"),
-        Some("squadron") => ("Squadron", pal::WARN, "squadron only"),
-        Some("squadronfriends") => ("Squadron, friends", pal::WARN, "squadron and friends"),
-        _ => ("Docking unknown", pal::TEXT, ""),
-    };
-    let tip = match access {
-        Some(a) => format!(
-            "Docking: {}, as last reported with its market. Its owner can change that at any time, so it may differ when you get there.",
-            if who.is_empty() { a } else { who }
-        ),
-        None => "Who may dock was never reported for this carrier: older reports of its market don't include it.".to_string(),
-    };
-    (word, colour, tip)
+    let (word, colour) = crate::pages::market::access_tag(access);
+    (word, colour, crate::pages::market::access_tip(access))
 }
 
 /// The places as a table: the place over its system, what's there, how far, and where the row comes from.
@@ -690,9 +679,9 @@ fn narrow_table(ui: &mut Ui, id: &str, rows: &[Place], now: i64) {
 /// after it, its meaning on hover over the name) over its system with a copy button. Not a link: there's nowhere to open
 /// it.
 fn place_cell(ui: &mut Ui, p: &Place) {
-    let mut cell = widgets::NameCell::new(p.icon, &p.name).system(&p.system);
+    let mut cell = widgets::NameCell::new(p.icon, &p.name).system(&p.system).plain();
     if let Some((t, c, _)) = &p.tag {
-        cell = cell.tag(t, *c);
+        cell = cell.mono().tag(t, *c);
     }
     let name = cell.show(ui);
     if let Some((_, _, tip)) = &p.tag {

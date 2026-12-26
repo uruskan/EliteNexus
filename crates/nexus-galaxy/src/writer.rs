@@ -568,12 +568,14 @@ struct StationRow {
     history_since: Option<i64>,
     /// The report this version stored with `history_since` (see the schema).
     history_at: Option<i64>,
+    /// When `carrier_access` was last reported (unix seconds); `None` on legacy rows.
+    carrier_access_updated: Option<i64>,
 }
 
 const STATION_ROW_COLS: &str = "market_id, system_id64, system_name, system_name_lower, name, type, dist_ls, max_pad, \
      is_planetary, is_carrier, is_odyssey_settlement, services, mat_trader, tech_broker, economy, second_economy, \
      economies, faction, faction_state, government, allegiance, carrier_access, x, y, z, updated, market_updated, \
-     n_commodities, prohibited, history_since, history_at";
+     n_commodities, prohibited, history_since, history_at, carrier_access_updated";
 
 fn opt_pos(x: Option<f64>, y: Option<f64>, z: Option<f64>) -> Option<[f64; 3]> {
     Some([x?, y?, z?])
@@ -611,6 +613,7 @@ impl StationRow {
             prohibited: None,
             history_since: None,
             history_at: None,
+            carrier_access_updated: None,
         }
     }
 
@@ -649,6 +652,7 @@ impl StationRow {
                     prohibited: r.get(28)?,
                     history_since: r.get(29)?,
                     history_at: r.get(30)?,
+                    carrier_access_updated: r.get(31)?,
                 })
             })
             .optional()?;
@@ -672,12 +676,12 @@ impl StationRow {
              services = ?12, mat_trader = ?13, tech_broker = ?14, economy = ?15, second_economy = ?16, \
              economies = ?17, faction = ?18, faction_state = ?19, government = ?20, allegiance = ?21, \
              carrier_access = ?22, x = ?23, y = ?24, z = ?25, updated = ?26, market_updated = ?27, \
-             n_commodities = ?28, prohibited = ?29, history_since = ?30, history_at = ?31 WHERE market_id = ?1"
+             n_commodities = ?28, prohibited = ?29, history_since = ?30, history_at = ?31, carrier_access_updated = ?32 WHERE market_id = ?1"
                 .to_string()
         } else {
             format!(
                 "INSERT INTO stations ({STATION_ROW_COLS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, \
-                 ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31)"
+                 ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32)"
             )
         };
         tx.prepare_cached(&sql)?.execute(params![
@@ -712,9 +716,28 @@ impl StationRow {
             self.prohibited,
             self.history_since,
             self.history_at,
+            self.carrier_access_updated,
         ])?;
         dirty.push(self.market_id);
         Ok(())
+    }
+
+    /// Updates `carrier_access` when `incoming` is non-empty and `ts` is at least as new as the stored access.
+    fn apply_carrier_access(&mut self, incoming: Option<&str>, ts: i64, existing: Option<&StationRow>) -> bool {
+        let Some(a) = incoming.map(str::trim).filter(|a| !a.is_empty()) else {
+            return false;
+        };
+        let prev_ts = existing.or(Some(&*self)).and_then(|e| {
+            e.carrier_access.as_ref()?;
+            Some(e.carrier_access_updated.unwrap_or(if e.market_updated > 0 { e.market_updated } else { e.updated }))
+        });
+        if prev_ts.is_none_or(|p| ts >= p) {
+            let changed = self.carrier_access.as_deref() != Some(a) || self.carrier_access_updated != Some(ts);
+            self.carrier_access = Some(a.to_string());
+            self.carrier_access_updated = Some(ts);
+            return changed;
+        }
+        false
     }
 
     fn apply_type(&mut self, raw: &str) {
@@ -1126,9 +1149,7 @@ impl Ctx {
         if let Some(t) = &m.station_type {
             row.apply_type(t);
         }
-        if let Some(a) = &m.carrier_docking_access {
-            row.carrier_access = Some(a.clone());
-        }
+        row.apply_carrier_access(m.carrier_docking_access.as_deref(), m.timestamp, existing.as_ref());
         if let Some(p) = &m.prohibited {
             row.prohibited = Some(serde_json::to_string(p).unwrap_or_default());
         }
@@ -1443,20 +1464,26 @@ impl Ctx {
 
     /// Adds or updates a station's details; returns whether anything changed.
     fn apply_station(&self, tx: &Transaction, st: &StationUpdate) -> Result<bool> {
-        let name = clean_station_name(&st.name);
-        let name = name.as_str();
-        if st.market_id == 0 || st.market_id > i64::MAX as u64 || name.is_empty() {
+        if st.market_id == 0 || st.market_id > i64::MAX as u64 {
             return Ok(false);
         }
         let mid = st.market_id as i64;
         let existing = StationRow::load(tx, mid)?;
+        let cleaned = clean_station_name(&st.name);
+        let name = if cleaned.is_empty() {
+            match &existing {
+                Some(e) if !e.name.is_empty() => e.name.as_str(),
+                _ => return Ok(false),
+            }
+        } else {
+            cleaned.as_str()
+        };
         if let Some(e) = &existing
             && st.timestamp < e.updated
         {
-            // Fill missing carrier docking access even from an earlier CarrierStats without rolling back `updated`.
-            if e.carrier_access.is_none() && st.carrier_docking_access.is_some() {
-                let mut row = e.clone();
-                row.carrier_access.clone_from(&st.carrier_docking_access);
+            // Apply newer (or previously missing) carrier docking access without rolling back `updated`.
+            let mut row = e.clone();
+            if row.apply_carrier_access(st.carrier_docking_access.as_deref(), st.timestamp, Some(e)) {
                 row.save(tx, Some(e), &mut self.dirty.borrow_mut())?;
                 return Ok(true);
             }
@@ -1530,9 +1557,7 @@ impl Ctx {
         if st.allegiance.is_some() {
             row.allegiance.clone_from(&st.allegiance);
         }
-        if st.carrier_docking_access.is_some() {
-            row.carrier_access.clone_from(&st.carrier_docking_access);
-        }
+        row.apply_carrier_access(st.carrier_docking_access.as_deref(), st.timestamp, existing.as_ref());
         row.updated = row.updated.max(st.timestamp);
         row.recompute_traders();
         let changed = existing.as_ref() != Some(&row);

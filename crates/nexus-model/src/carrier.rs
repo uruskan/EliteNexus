@@ -363,6 +363,18 @@ impl Carrier {
         }
     }
 
+    pub fn on_docking_permission(&mut self, p: &ev::CarrierDockingPermission) {
+        if self.id.is_some_and(|id| id != p.carrier_id) {
+            return;
+        }
+        self.id = Some(p.carrier_id);
+        if p.carrier_type.is_some() {
+            self.carrier_type.clone_from(&p.carrier_type);
+        }
+        self.docking_access = p.docking_access.clone();
+        self.allow_notorious = p.allow_notorious;
+    }
+
     /// Goods moved between the ship and this carrier, while docked on it (`CargoTransfer` names no carrier: the caller
     /// checks the station is this one). Transfers to the SRV aren't the carrier's.
     pub fn on_cargo_transfer(&mut self, t: &ev::CargoTransfer, ts: Timestamp) {
@@ -964,5 +976,27 @@ mod tests {
         let a = ev::SystemArrival { star_system: "Beta".into(), system_address: 200, market_id: Some(ID), ..Default::default() };
         c.on_carrier_jump(&a, at(PREPARE_SECS));
         assert_eq!(c.route_estimate(at(PREPARE_SECS + 60), 2), COOLDOWN_SECS - 60 + 2 * PREPARE_SECS + COOLDOWN_SECS);
+    }
+
+    #[test]
+    fn docking_permission_updates_access_and_notorious() {
+        let mut c = own();
+        c.on_docking_permission(&ev::CarrierDockingPermission {
+            carrier_id: ID,
+            carrier_type: Some("FleetCarrier".into()),
+            docking_access: "squadronfriends".into(),
+            allow_notorious: true,
+        });
+        assert_eq!(c.docking_access, "squadronfriends");
+        assert!(c.allow_notorious);
+        // Another carrier's event does not overwrite this carrier.
+        c.on_docking_permission(&ev::CarrierDockingPermission {
+            carrier_id: ID + 1,
+            carrier_type: Some("FleetCarrier".into()),
+            docking_access: "none".into(),
+            allow_notorious: false,
+        });
+        assert_eq!(c.docking_access, "squadronfriends");
+        assert!(c.allow_notorious);
     }
 }

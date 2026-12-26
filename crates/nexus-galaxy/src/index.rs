@@ -16,6 +16,7 @@ use rustc_hash::FxHashMap;
 pub(crate) const F_CARRIER: u8 = 1;
 pub(crate) const F_PLANETARY: u8 = 2;
 pub(crate) const F_SETTLEMENT: u8 = 4;
+pub(crate) const F_CARRIER_RESTRICTED: u8 = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct StationLite {
@@ -35,6 +36,9 @@ impl StationLite {
     pub fn is_carrier(&self) -> bool {
         self.flags & F_CARRIER != 0
     }
+    pub fn is_restricted_carrier(&self) -> bool {
+        self.flags & F_CARRIER_RESTRICTED != 0
+    }
     pub fn is_planetary(&self) -> bool {
         self.flags & F_PLANETARY != 0
     }
@@ -51,18 +55,35 @@ pub(crate) struct StationFilter {
     /// 0 = any.
     pub min_pad: u8,
     pub carriers: bool,
+    pub restricted_carriers: bool,
+    /// Commander's own personal/squadron carrier IDs (0 = none): never treated as restricted when `carriers` is true.
+    pub allow_carriers: [i64; 2],
     pub planetary: bool,
     /// Negative = no limit.
     pub max_dist_ls: f64,
 }
 
+/// Valid market IDs from an `own_carriers` pair, or `0` for absent/out-of-range slots.
+pub(crate) fn allow_carriers(ids: [Option<u64>; 2]) -> [i64; 2] {
+    ids.map(|id| id.filter(|&v| v > 0 && v <= i64::MAX as u64).map_or(0, |v| v as i64))
+}
+
 impl StationFilter {
-    pub fn passes(&self, s: &StationLite) -> bool {
+    pub fn passes(&self, market_id: i64, s: &StationLite) -> bool {
         if self.min_pad > 0 && s.max_pad < self.min_pad {
             return false;
         }
-        if !self.carriers && s.is_carrier() {
-            return false;
+        if s.is_carrier() {
+            if !self.carriers {
+                return false;
+            }
+            if !self.restricted_carriers
+                && s.is_restricted_carrier()
+                && market_id != self.allow_carriers[0]
+                && market_id != self.allow_carriers[1]
+            {
+                return false;
+            }
         }
         if !self.planetary && s.is_planetary() {
             return false;
@@ -78,13 +99,15 @@ impl StationFilter {
 }
 
 const COLS: &str = "market_id, x, y, z, services, market_updated, dist_ls, n_commodities, max_pad, is_carrier, \
-     is_planetary, is_odyssey_settlement, mat_trader, tech_broker";
+     is_planetary, is_odyssey_settlement, mat_trader, tech_broker, carrier_access";
 
 fn from_row(r: &rusqlite::Row) -> rusqlite::Result<(i64, StationLite)> {
     let pos = crate::query::opt_pos(r.get(1)?, r.get(2)?, r.get(3)?);
     let flag = |i: usize, f: u8| -> rusqlite::Result<u8> {
         Ok(if r.get::<_, i64>(i)? != 0 { f } else { 0 })
     };
+    let is_carrier = r.get::<_, i64>(9)? != 0;
+    let restricted = crate::query::carrier_access(is_carrier, r.get(14)?).is_some_and(|a| a != "all");
     Ok((
         r.get(0)?,
         StationLite {
@@ -94,7 +117,10 @@ fn from_row(r: &rusqlite::Row) -> rusqlite::Result<(i64, StationLite)> {
             dist_ls: r.get::<_, Option<f64>>(6)?.map_or(f32::NAN, |d| d as f32),
             n_commodities: r.get::<_, i64>(7)?.clamp(0, i64::from(u32::MAX)) as u32,
             max_pad: r.get::<_, i64>(8)?.clamp(0, 3) as u8,
-            flags: flag(9, F_CARRIER)? | flag(10, F_PLANETARY)? | flag(11, F_SETTLEMENT)?,
+            flags: (if is_carrier { F_CARRIER } else { 0 })
+                | flag(10, F_PLANETARY)?
+                | flag(11, F_SETTLEMENT)?
+                | (if restricted { F_CARRIER_RESTRICTED } else { 0 }),
             mat_trader: r.get::<_, i64>(12)?.clamp(0, 255) as u8,
             tech_broker: r.get::<_, i64>(13)?.clamp(0, 255) as u8,
         },

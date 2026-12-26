@@ -452,6 +452,10 @@ pub struct CommodityQuery {
     /// Minimum stock (buy mode) or demand (sell mode); values below 1 are treated as 1.
     pub min_quantity: i64,
     pub include_carriers: bool,
+    /// Include fleet carriers known to restrict docking (`friends`, `squadron`, `squadronfriends`, `none`).
+    pub include_restricted_carriers: bool,
+    /// Commander's own personal/squadron carrier IDs: exempt from the restricted-carrier filter.
+    pub own_carriers: [Option<u64>; 2],
     pub include_planetary: bool,
     pub limit: usize,
     pub sort: Sort,
@@ -468,6 +472,8 @@ impl Default for CommodityQuery {
             max_age_hours: None,
             min_quantity: 1,
             include_carriers: true,
+            include_restricted_carriers: false,
+            own_carriers: [None; 2],
             include_planetary: true,
             limit: 50,
             sort: Sort::BestPrice,
@@ -757,6 +763,10 @@ pub struct StationQuery {
     /// Maximum distance from the arrival star in light seconds.
     pub max_dist_ls: Option<f64>,
     pub include_carriers: bool,
+    /// Include fleet carriers known to restrict docking (`friends`, `squadron`, `squadronfriends`, `none`).
+    pub include_restricted_carriers: bool,
+    /// Commander's own personal/squadron carrier IDs: exempt from the restricted-carrier filter.
+    pub own_carriers: [Option<u64>; 2],
     pub include_planetary: bool,
     pub limit: usize,
 }
@@ -772,6 +782,8 @@ impl Default for StationQuery {
             min_pad: None,
             max_dist_ls: None,
             include_carriers: false,
+            include_restricted_carriers: false,
+            own_carriers: [None; 2],
             include_planetary: true,
             limit: 20,
         }
@@ -896,6 +908,10 @@ pub struct TradeQuery {
     pub capital: Option<i64>,
     pub max_age_hours: Option<f64>,
     pub include_carriers: bool,
+    /// Include fleet carriers known to restrict docking (`friends`, `squadron`, `squadronfriends`, `none`).
+    pub include_restricted_carriers: bool,
+    /// Commander's own personal/squadron carrier IDs: exempt from the restricted-carrier filter.
+    pub own_carriers: [Option<u64>; 2],
     pub include_planetary: bool,
     /// Maximum station distance from the arrival star (both ends), light seconds.
     pub max_dist_ls: Option<f64>,
@@ -918,6 +934,8 @@ impl Default for TradeQuery {
             capital: None,
             max_age_hours: Some(48.0),
             include_carriers: false,
+            include_restricted_carriers: false,
+            own_carriers: [None; 2],
             include_planetary: true,
             max_dist_ls: None,
             min_profit_per_ton: 1,
@@ -941,6 +959,9 @@ pub struct TradeStation {
     pub max_pad: Option<char>,
     pub is_carrier: bool,
     pub is_planetary: bool,
+    /// A fleet carrier's docking access as last reported (see [`CommodityHit::carrier_access`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub carrier_access: Option<String>,
     pub market_updated_unix: i64,
 }
 
@@ -975,10 +996,19 @@ pub struct DealQuery {
     pub min_ratio: f64,
     pub min_pad: Option<char>,
     pub include_carriers: bool,
+    /// Include fleet carriers known to restrict docking (`friends`, `squadron`, `squadronfriends`, `none`).
+    pub include_restricted_carriers: bool,
+    /// Commander's own personal/squadron carrier IDs: exempt from the restricted-carrier filter.
+    #[serde(skip_serializing_if = "no_own_carriers")]
+    pub own_carriers: [Option<u64>; 2],
     pub max_age_hours: Option<f64>,
     /// Tonnes one trip can move: caps a deal's value.
     pub cargo_capacity: i64,
     pub limit: usize,
+}
+
+fn no_own_carriers(ids: &[Option<u64>; 2]) -> bool {
+    ids[0].is_none() && ids[1].is_none()
 }
 
 impl Default for DealQuery {
@@ -990,6 +1020,8 @@ impl Default for DealQuery {
             min_ratio: 1.25,
             min_pad: None,
             include_carriers: true,
+            include_restricted_carriers: false,
+            own_carriers: [None; 2],
             max_age_hours: Some(48.0),
             cargo_capacity: 100,
             limit: 25,

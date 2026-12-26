@@ -1291,6 +1291,11 @@ impl GameState {
                     c.on_stats(s, ts);
                 }
             }
+            Event::CarrierDockingPermission(p) => {
+                if let Some(c) = self.carrier_for(p.carrier_type.as_deref(), p.carrier_id) {
+                    c.on_docking_permission(p);
+                }
+            }
             Event::CarrierBuy(b) => {
                 let squadron = b.carrier_type.as_deref() == Some("SquadronCarrier");
                 if let Some(c) = self.carrier_for(b.carrier_type.as_deref(), b.carrier_id) {

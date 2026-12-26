@@ -36,6 +36,8 @@ pub struct ColonisationPrefs {
     pub show_visited: bool,
     /// List the hidden depots, to bring one back.
     pub show_hidden: bool,
+    /// Include restricted fleet carriers (friends, squadron, owner only) in Where to buy.
+    pub restricted_carriers: bool,
 }
 
 /// A paragraph in a card: 13 pt `DIM` on lines of 19.
@@ -125,7 +127,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, market: &MarketService, st: &mut Coloni
         widgets::page_gap(ui);
     }
     for (d, inv) in &yours {
-        if depot_card(ui, &stock, d, *inv, now, market, st) {
+        if depot_card(ui, &stock, d, *inv, now, market, st, prefs) {
             prefs.hidden.push(d.market_id);
         }
         widgets::page_gap(ui);
@@ -141,7 +143,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, market: &MarketService, st: &mut Coloni
         if prefs.show_visited {
             ui.add_space(space::S12);
             for (d, inv) in &visited {
-                if depot_card(ui, &stock, d, *inv, now, market, st) {
+                if depot_card(ui, &stock, d, *inv, now, market, st, prefs) {
                     prefs.hidden.push(d.market_id);
                 }
                 widgets::page_gap(ui);
@@ -217,7 +219,8 @@ fn depot_name(d: &Depot) -> String {
 /// One depot's card; returns true when its Hide button was clicked. Its name and system, whose it is and how fresh, the
 /// progress as figures and a meter, and the goods it still needs as a table; on a wide card the figures sit beside the
 /// table. Where to buy the goods closes it.
-fn depot_card(ui: &mut Ui, stock: &Stock, d: &Depot, inv: Involvement, now: Timestamp, market: &MarketService, st: &mut ColonisationUi) -> bool {
+#[allow(clippy::too_many_arguments)]
+fn depot_card(ui: &mut Ui, stock: &Stock, d: &Depot, inv: Involvement, now: Timestamp, market: &MarketService, st: &mut ColonisationUi, prefs: &mut ColonisationPrefs) -> bool {
     let stale = d.is_stale(now);
     let mut hide = false;
     let kind = if d.colonisation_ship { "Colonisation ship · the system's first port" } else { "Construction site" };
@@ -242,7 +245,7 @@ fn depot_card(ui: &mut Ui, stock: &Stock, d: &Depot, inv: Involvement, now: Time
         // An expired colonisation ship needs nothing more; other out-of-date sites may still want the goods.
         if !d.finished() && !(stale && d.colonisation_ship) && !res.is_empty() {
             widgets::divider(ui);
-            suppliers_section(ui, stock.gs, d, market, st);
+            suppliers_section(ui, stock.gs, d, market, st, prefs);
         }
         widgets::block_gap(ui);
         widgets::explain(ui, "colonisation-depot-sources", "Where these figures come from", DEPOT_SOURCES);
@@ -382,23 +385,24 @@ fn needs_table(ui: &mut Ui, stock: &Stock, d: &Depot, res: &[&DepotResource]) {
 
 /// "Where do I buy this?": the nearest stations with stock for each commodity still needed, searched around the
 /// construction site (from the local market database).
-fn suppliers_section(ui: &mut Ui, gs: &GameState, d: &Depot, market: &MarketService, st: &mut ColonisationUi) {
+fn suppliers_section(ui: &mut Ui, gs: &GameState, d: &Depot, market: &MarketService, st: &mut ColonisationUi, prefs: &mut ColonisationPrefs) {
     let Some(db) = market.db.clone() else { return };
     let hold = gs.fleet.current().map(|s| i64::from(s.cargo_capacity)).filter(|c| *c > 0).unwrap_or(100);
     let pad = finder::ship_pad(gs);
     let busy = st.suppliers.busy() && st.for_depot == d.market_id;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = space::S12;
+    let mut run = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(space::S8, space::S8);
         if busy {
             widgets::busy_button(ui, "Searching");
         } else if widgets::button(ui, &format!("{} Where to buy", icon::MAGNIFYING_GLASS)).clicked() {
-            let needs: Vec<finder::Line> = d.resources.iter().filter(|r| r.remaining() > 0).map(|r| (r.symbol.clone(), r.name.clone(), r.remaining())).collect();
-            let (addr, here) = (d.system_address, gs.location.star_pos);
-            st.for_depot = d.market_id;
-            st.suppliers.run(ui.ctx(), move || {
-                let origin = db.system_by_id(addr).ok().flatten().and_then(|s| s.pos).or(here).ok_or("The construction site's position is not known yet.")?;
-                finder::suppliers(&db, origin, &needs, pad, hold, 7.0 * 24.0)
-            });
+            run = true;
+        }
+        let toggled = widgets::chip_toggle(ui, &mut prefs.restricted_carriers, "Restricted carriers")
+            .on_hover_text("Also include fleet carriers restricted to their owner, friends or squadron (such as a wingmate's construction carrier). Off: only open carriers and your own.")
+            .changed();
+        if toggled && st.for_depot == d.market_id && !busy {
+            run = true;
         }
         let pad_size = match pad.unwrap_or('L').to_ascii_uppercase() {
             'S' => "small",
@@ -407,6 +411,15 @@ fn suppliers_section(ui: &mut Ui, gs: &GameState, d: &Depot, market: &MarketServ
         };
         ui.add(Label::new(role::SECONDARY.text(format!("The nearest sellers with stock, for a {pad_size} pad and a {hold} t hold, from the local market database"))).wrap());
     });
+    if run {
+        let needs: Vec<finder::Line> = d.resources.iter().filter(|r| r.remaining() > 0).map(|r| (r.symbol.clone(), r.name.clone(), r.remaining())).collect();
+        let (addr, here, own, restricted) = (d.system_address, gs.location.star_pos, finder::own_carriers(gs), prefs.restricted_carriers);
+        st.for_depot = d.market_id;
+        st.suppliers.run(ui.ctx(), move || {
+            let origin = db.system_by_id(addr).ok().flatten().and_then(|s| s.pos).or(here).ok_or("The construction site's position is not known yet.")?;
+            finder::suppliers(&db, origin, &needs, pad, hold, 7.0 * 24.0, restricted, own)
+        });
+    }
     if st.for_depot != d.market_id {
         return;
     }
@@ -464,14 +477,20 @@ fn suppliers_table(ui: &mut Ui, d: &Depot, list: &[Supplier]) {
                         };
                         row.col(|ui| {
                             let glyph = if h.is_carrier { icon::ANCHOR } else { icon::BUILDINGS };
-                            let mut cell = NameCell::new(glyph, &h.station).system(&h.system);
+                            let mut cell = NameCell::new(glyph, &h.station).system(&h.system).plain();
+                            let mut tips = Vec::new();
                             if h.is_carrier {
-                                cell = cell.tag("Carrier", pal::TEXT);
+                                let (word, col) = crate::pages::market::access_tag(h.carrier_access.as_deref());
+                                cell = cell.mono().tag(word, col);
+                                tips.push(crate::pages::market::access_tip(h.carrier_access.as_deref()));
                             }
                             let others: Vec<String> = s.hits.iter().skip(1).map(|o| format!("{} — {} ({:.1} ly)", o.station, o.system, o.distance_ly.unwrap_or(0.0))).collect();
-                            let r = cell.show(ui);
                             if !others.is_empty() {
-                                r.on_hover_text(format!("Also selling:\n{}", others.join("\n")));
+                                tips.push(format!("Also selling:\n{}", others.join("\n")));
+                            }
+                            let r = cell.show(ui);
+                            if !tips.is_empty() {
+                                r.on_hover_text(tips.join("\n\n"));
                             }
                         });
                         row.col(|ui| {

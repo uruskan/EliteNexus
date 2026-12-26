@@ -71,7 +71,9 @@ CREATE TABLE IF NOT EXISTS stations (
     history_since         INTEGER,
     -- The report this version stored with history_since: an older version stores a report without first appearances
     -- and leaves both alone, so when market_updated has moved on from this the history has a gap and starts afresh.
-    history_at            INTEGER
+    history_at            INTEGER,
+    -- When carrier_access was last set (unix seconds); NULL on rows stored before this column (then market_updated/updated).
+    carrier_access_updated INTEGER
 );
 CREATE INDEX IF NOT EXISTS stations_system ON stations(system_id64);
 CREATE INDEX IF NOT EXISTS stations_unlinked ON stations(system_name_lower) WHERE system_id64 IS NULL;
@@ -248,6 +250,7 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("stations", "history_at", "INTEGER"),
     ("systems", "conflicts_updated", "INTEGER"),
     ("system_factions", "own", "INTEGER"),
+    ("stations", "carrier_access_updated", "INTEGER"),
 ];
 
 /// What earlier versions created and nothing reads any more: `market_goods`, a view whose rare goods queries read

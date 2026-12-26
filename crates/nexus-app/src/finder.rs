@@ -17,8 +17,16 @@ pub struct Supplier {
     pub hits: Vec<CommodityHit>,
 }
 
+/// The commander's own active personal and squadron carrier IDs, so restricted-carrier filters never hide a carrier
+/// they can always dock at.
+pub fn own_carriers(gs: &nexus_model::GameState) -> [Option<u64>; 2] {
+    let now = nexus_journal::Timestamp::now();
+    [gs.carrier.active(now).then_some(gs.carrier.id).flatten(), gs.squadron_carrier.active(now).then_some(gs.squadron_carrier.id).flatten()]
+}
+
 /// Nearest sellers for each commodity a construction site still needs.
-pub fn suppliers(db: &GalaxyDb, origin: [f64; 3], needs: &[Line], min_pad: Option<char>, hold: i64, max_age_hours: f64) -> Result<Vec<Supplier>, String> {
+#[allow(clippy::too_many_arguments)]
+pub fn suppliers(db: &GalaxyDb, origin: [f64; 3], needs: &[Line], min_pad: Option<char>, hold: i64, max_age_hours: f64, include_restricted_carriers: bool, own_carriers: [Option<u64>; 2]) -> Result<Vec<Supplier>, String> {
     needs
         .iter()
         .map(|(symbol, name, needed)| {
@@ -29,6 +37,8 @@ pub fn suppliers(db: &GalaxyDb, origin: [f64; 3], needs: &[Line], min_pad: Optio
                 min_pad,
                 max_age_hours: Some(max_age_hours),
                 min_quantity: (*needed).min(hold.max(1)),
+                include_restricted_carriers,
+                own_carriers,
                 sort: Sort::Nearest,
                 limit: 3,
                 ..Default::default()
@@ -65,13 +75,28 @@ pub struct SellPlan {
     pub per_item: Vec<(String, i64, Vec<CommodityHit>, Option<CommodityHit>)>,
 }
 
-/// Where to sell the hold: the best buyers of each commodity within `radius_ly`, and the stations
-/// that pay the most for everything together.
-pub fn sell_plan(db: &GalaxyDb, origin: [f64; 3], hold: &[Line], min_pad: Option<char>, radius_ly: f64, max_age_hours: f64) -> Result<SellPlan, String> {
-    sell_plan_with_limit(db, origin, hold, min_pad, radius_ly, max_age_hours, SELL_BUYERS)
+/// Carrier filters for [`sell_plan`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SellFilters {
+    pub include_carriers: bool,
+    pub include_restricted_carriers: bool,
+    pub own_carriers: [Option<u64>; 2],
 }
 
-fn sell_plan_with_limit(db: &GalaxyDb, origin: [f64; 3], hold: &[Line], min_pad: Option<char>, radius_ly: f64, max_age_hours: f64, buyer_limit: usize) -> Result<SellPlan, String> {
+impl Default for SellFilters {
+    fn default() -> Self {
+        SellFilters { include_carriers: true, include_restricted_carriers: false, own_carriers: [None; 2] }
+    }
+}
+
+/// Where to sell the hold: the best buyers of each commodity within `radius_ly`, and the stations
+/// that pay the most for everything together.
+pub fn sell_plan(db: &GalaxyDb, origin: [f64; 3], hold: &[Line], min_pad: Option<char>, radius_ly: f64, max_age_hours: f64, filters: SellFilters) -> Result<SellPlan, String> {
+    sell_plan_with_limit(db, origin, hold, min_pad, radius_ly, max_age_hours, filters, SELL_BUYERS)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sell_plan_with_limit(db: &GalaxyDb, origin: [f64; 3], hold: &[Line], min_pad: Option<char>, radius_ly: f64, max_age_hours: f64, filters: SellFilters, buyer_limit: usize) -> Result<SellPlan, String> {
     let mut per_item = Vec::with_capacity(hold.len());
     let mut stops: FxHashMap<u64, SellStop> = FxHashMap::default();
     let mut seen: FxHashMap<u64, FxHashSet<usize>> = FxHashMap::default();
@@ -85,6 +110,9 @@ fn sell_plan_with_limit(db: &GalaxyDb, origin: [f64; 3], hold: &[Line], min_pad:
             min_pad,
             max_age_hours: Some(max_age_hours),
             min_quantity: 1,
+            include_carriers: filters.include_carriers,
+            include_restricted_carriers: filters.include_restricted_carriers,
+            own_carriers: filters.own_carriers,
             sort: Sort::BestPrice,
             limit: buyer_limit,
             ..Default::default()
@@ -174,13 +202,15 @@ pub struct TripFilters {
     /// `None`: prices of any age.
     pub max_age_hours: Option<f64>,
     pub include_carriers: bool,
+    pub include_restricted_carriers: bool,
+    pub own_carriers: [Option<u64>; 2],
     pub include_planetary: bool,
 }
 
 impl Default for TripFilters {
     /// Every market the database knows.
     fn default() -> Self {
-        TripFilters { min_pad: None, max_age_hours: None, include_carriers: true, include_planetary: true }
+        TripFilters { min_pad: None, max_age_hours: None, include_carriers: true, include_restricted_carriers: true, own_carriers: [None; 2], include_planetary: true }
     }
 }
 
@@ -339,6 +369,8 @@ fn sellers(db: &GalaxyDb, at: [f64; 3], (symbol, _, tonnes): &Line, f: &TripFilt
         max_age_hours: f.max_age_hours,
         min_quantity: (*tonnes).max(1),
         include_carriers: f.include_carriers,
+        include_restricted_carriers: f.include_restricted_carriers,
+        own_carriers: f.own_carriers,
         include_planetary: f.include_planetary,
         sort: Sort::Nearest,
         limit,
@@ -372,7 +404,12 @@ fn why_missing(db: &GalaxyDb, origin: [f64; 3], (symbol, name, tonnes): &Line, f
             None => "its pads never reported".into(),
         });
     }
-    if h.is_carrier && !f.include_carriers {
+    let restricted = h.is_carrier
+        && h.carrier_access.as_deref().is_some_and(|a| !a.eq_ignore_ascii_case("all"))
+        && !f.own_carriers.contains(&Some(h.market_id));
+    if restricted && (!f.include_carriers || !f.include_restricted_carriers) {
+        fails.push("a restricted fleet carrier, and they're left out".into());
+    } else if h.is_carrier && !f.include_carriers {
         fails.push("a fleet carrier, and they're left out".into());
     }
     if h.is_planetary && !f.include_planetary {
@@ -681,7 +718,7 @@ mod tests {
         db.flush().unwrap();
 
         let hold = vec![("gold".to_string(), "Gold".to_string(), 100), ("silver".to_string(), "Silver".to_string(), 50)];
-        let plan = sell_plan(db, [0.0; 3], &hold, None, 50.0, 24.0).unwrap();
+        let plan = sell_plan(db, [0.0; 3], &hold, None, 50.0, 24.0, SellFilters::default()).unwrap();
         assert_eq!(plan.stops.len(), 2);
         assert_eq!(plan.stops[0].hit.station, "Beta Hub");
         assert_eq!(plan.stops[0].total, 100 * 55_000 + 50 * 5_000);
@@ -691,11 +728,11 @@ mod tests {
         assert_eq!(plan.per_item[0].3.as_ref().map(|h| h.station.as_str()), Some("Beta Hub"));
         assert_eq!(plan.per_item[1].3.as_ref().map(|h| h.station.as_str()), Some("Beta Hub"));
         // 2,000 t of gold: nobody in range wants that much.
-        let big = sell_plan(db, [0.0; 3], &[("gold".to_string(), "Gold".to_string(), 2_000)], None, 50.0, 24.0).unwrap();
+        let big = sell_plan(db, [0.0; 3], &[("gold".to_string(), "Gold".to_string(), 2_000)], None, 50.0, 24.0, SellFilters::default()).unwrap();
         assert!(big.per_item[0].3.is_none());
 
         // 500 t of steel with a 200 t hold: Alpha's 100 t is not enough, Beta is the nearest real supplier.
-        let s = suppliers(db, [0.0; 3], &[("steel".to_string(), "Steel".to_string(), 500)], None, 200, 24.0).unwrap();
+        let s = suppliers(db, [0.0; 3], &[("steel".to_string(), "Steel".to_string(), 500)], None, 200, 24.0, false, [None; 2]).unwrap();
         assert_eq!(s[0].hits[0].station, "Beta Hub");
     }
 
@@ -949,7 +986,7 @@ mod tests {
         db.flush().unwrap();
 
         let hold = [line("painite", "Painite", 10), line("gold", "Gold", 10)];
-        let plan = sell_plan_with_limit(db, [0.0; 3], &hold, None, 50.0, 24.0, 2).unwrap();
+        let plan = sell_plan_with_limit(db, [0.0; 3], &hold, None, 50.0, 24.0, SellFilters::default(), 2).unwrap();
         assert!(plan.capped, "both commodities hit the 2-buyer cap");
         assert_eq!(plan.total_stops, 4);
         assert_eq!(plan.stops[0].hit.station, "Combo Hub");

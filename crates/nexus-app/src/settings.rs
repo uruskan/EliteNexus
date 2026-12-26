@@ -292,6 +292,8 @@ pub struct PriceWatch {
     pub max_ly: f64,
     pub min_pad: Option<char>,
     pub carriers: bool,
+    /// Also fire on fleet carriers restricted to owner/friends/squadron.
+    pub restricted_carriers: bool,
     /// Minimum demand (selling) or stock (buying).
     pub min_qty: i64,
     pub enabled: bool,
@@ -299,7 +301,7 @@ pub struct PriceWatch {
 
 impl Default for PriceWatch {
     fn default() -> Self {
-        PriceWatch { commodity: "Tritium".into(), sell: true, price: 50_000, max_ly: 50.0, min_pad: Some('L'), carriers: false, min_qty: 100, enabled: true }
+        PriceWatch { commodity: "Tritium".into(), sell: true, price: 50_000, max_ly: 50.0, min_pad: Some('L'), carriers: false, restricted_carriers: false, min_qty: 100, enabled: true }
     }
 }
 

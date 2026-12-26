@@ -124,6 +124,7 @@ struct Me {
     /// The ship has the FSD Mk II: a neutron star boosts its jump ×6, not ×4.
     overcharge: bool,
     loadout: Option<String>,
+    own_carriers: [Option<u64>; 2],
 }
 
 fn arg_str(a: &Value, k: &str) -> Option<String> {
@@ -204,6 +205,7 @@ impl NexusTools {
             jump_range: ship.map(|s| s.max_jump_range).unwrap_or(0.0),
             overcharge: overcharges(ship),
             loadout: ship.and_then(|s| s.loadout_json.clone()),
+            own_carriers: finder::own_carriers(gs),
         })
     }
 
@@ -289,6 +291,7 @@ impl NexusTools {
             c.active(now).then(|| {
                 json!({
                     "name": c.name, "callsign": c.callsign, "system": c.system,
+                    "docking_access": (!c.docking_access.is_empty()).then_some(&c.docking_access),
                     "tritium_t": c.fuel, "cargo_t": c.space.cargo, "capacity_t": c.space.total_capacity,
                     "decommission_scrap_time": c.decommission.map(|d| d.scrap_time.to_iso()),
                 })
@@ -337,6 +340,8 @@ impl NexusTools {
             max_age_hours: Some(arg_f64(a, "max_age_hours").unwrap_or(72.0)),
             min_quantity: arg_f64(a, "min_quantity").map(|v| v as i64).unwrap_or(1),
             include_carriers: arg_bool(a, "include_carriers").unwrap_or(true),
+            include_restricted_carriers: arg_bool(a, "include_restricted_carriers").unwrap_or(false),
+            own_carriers: me.own_carriers,
             include_planetary: true,
             limit: arg_f64(a, "limit").map(|v| v as usize).unwrap_or(8).clamp(1, 25),
             sort: if arg_str(a, "sort").is_some_and(|s| s.eq_ignore_ascii_case("distance")) { Sort::Nearest } else { Sort::BestPrice },
@@ -347,6 +352,7 @@ impl NexusTools {
             "results": hits.iter().map(|h| json!({
                 "station": h.station, "system": h.system, "distance_ly": h.distance_ly.map(r1), "price": h.price,
                 "quantity": h.quantity, "pad": h.max_pad.map(String::from), "fleet_carrier": h.is_carrier,
+                "carrier_docking_access": h.carrier_access,
                 "arrival_distance_ls": h.dist_ls.map(|d| d.round()), "age_hours": hours_ago(h.updated_unix),
             })).collect::<Vec<_>>(),
         }))
@@ -403,6 +409,8 @@ impl NexusTools {
             min_ratio: arg_f64(a, "min_ratio").unwrap_or(1.3),
             min_pad: me.pad,
             include_carriers: arg_bool(a, "include_carriers").unwrap_or(true),
+            include_restricted_carriers: arg_bool(a, "include_restricted_carriers").unwrap_or(false),
+            own_carriers: me.own_carriers,
             max_age_hours: Some(arg_f64(a, "max_age_hours").unwrap_or(48.0).clamp(1.0, 720.0)),
             cargo_capacity: cargo,
             limit: arg_f64(a, "limit").map(|v| v as usize).unwrap_or(10).clamp(1, 25),
@@ -415,7 +423,7 @@ impl NexusTools {
                 "commodity": d.commodity_name, "station": d.station, "system": d.system, "distance_ly": d.distance_ly.map(r1),
                 "price": d.price, "galactic_average": d.average, "percent_better": ((d.ratio - 1.0) * 100.0).round(),
                 "quantity": d.quantity, "credits_better_than_average_per_hold": d.extra_value, "credits_for_one_hold": d.trade_value,
-                "pad": d.max_pad.map(String::from), "fleet_carrier": d.is_carrier, "age_hours": hours_ago(d.updated_unix),
+                "pad": d.max_pad.map(String::from), "fleet_carrier": d.is_carrier, "carrier_docking_access": d.carrier_access, "age_hours": hours_ago(d.updated_unix),
             })).collect::<Vec<_>>(),
         }))
     }
@@ -430,18 +438,23 @@ impl NexusTools {
         if hold.is_empty() {
             return Ok(json!({ "message": "The hold has no sellable cargo (mission cargo, stolen goods and limpets are left out)." }));
         }
-        let plan = finder::sell_plan(self.db()?, origin, &hold, me.pad, arg_f64(a, "max_distance_ly").unwrap_or(60.0), 72.0)?;
+        let filters = finder::SellFilters {
+            include_carriers: arg_bool(a, "include_carriers").unwrap_or(true),
+            include_restricted_carriers: arg_bool(a, "include_restricted_carriers").unwrap_or(false),
+            own_carriers: me.own_carriers,
+        };
+        let plan = finder::sell_plan(self.db()?, origin, &hold, me.pad, arg_f64(a, "max_distance_ly").unwrap_or(60.0), 72.0, filters)?;
         Ok(json!({
             "near": near,
             "hold": hold.iter().map(|(_, n, t)| json!({ "name": n, "tonnes": t })).collect::<Vec<_>>(),
             "best_single_stops": plan.stops.iter().take(5).map(|s| json!({
                 "station": s.hit.station, "system": s.hit.system, "distance_ly": s.hit.distance_ly.map(r1), "total_credits": s.total,
                 "buys": s.lines.iter().map(|(n, t, p)| json!({ "name": n, "tonnes": t, "price": p })).collect::<Vec<_>>(),
-                "fleet_carrier": s.hit.is_carrier, "age_hours": hours_ago(s.hit.updated_unix),
+                "fleet_carrier": s.hit.is_carrier, "carrier_docking_access": s.hit.carrier_access, "age_hours": hours_ago(s.hit.updated_unix),
             })).collect::<Vec<_>>(),
             "best_buyer_per_item": plan.per_item.iter().map(|(n, t, hits, _)| json!({
                 "name": n, "tonnes": t,
-                "best": hits.first().map(|h| json!({ "station": h.station, "system": h.system, "price": h.price, "demand": h.quantity, "distance_ly": h.distance_ly.map(r1) })),
+                "best": hits.first().map(|h| json!({ "station": h.station, "system": h.system, "price": h.price, "demand": h.quantity, "distance_ly": h.distance_ly.map(r1), "fleet_carrier": h.is_carrier, "carrier_docking_access": h.carrier_access })),
             })).collect::<Vec<_>>(),
         }))
     }
@@ -459,7 +472,9 @@ impl NexusTools {
             cargo_capacity: cargo,
             capital: Some(me.credits.max(0)),
             max_age_hours: Some(48.0),
-            include_carriers: false,
+            include_carriers: arg_bool(a, "include_carriers").unwrap_or(false),
+            include_restricted_carriers: arg_bool(a, "include_restricted_carriers").unwrap_or(false),
+            own_carriers: me.own_carriers,
             include_planetary: true,
             limit: arg_f64(a, "limit").map(|v| v as usize).unwrap_or(6).clamp(1, 20),
             ..Default::default()
@@ -470,8 +485,8 @@ impl NexusTools {
             "near": near, "cargo_capacity_t": q.cargo_capacity, "landing_pad": me.pad.map(String::from),
             "routes": routes.iter().map(|r| json!({
                 "commodity": r.commodity_name, "profit_per_ton": r.profit_per_ton, "tonnes": r.units, "profit_per_trip": r.total_profit,
-                "buy_at": { "station": r.from.station, "system": r.from.system, "price": r.buy_price, "stock": r.supply, "distance_ly": r1(r.from.distance_from_origin_ly), "age_hours": hours_ago(r.from.market_updated_unix) },
-                "sell_at": { "station": r.to.station, "system": r.to.system, "price": r.sell_price, "demand": r.demand, "distance_ly": r1(r.to.distance_from_origin_ly), "age_hours": hours_ago(r.to.market_updated_unix) },
+                "buy_at": { "station": r.from.station, "system": r.from.system, "price": r.buy_price, "stock": r.supply, "distance_ly": r1(r.from.distance_from_origin_ly), "fleet_carrier": r.from.is_carrier, "carrier_docking_access": r.from.carrier_access, "age_hours": hours_ago(r.from.market_updated_unix) },
+                "sell_at": { "station": r.to.station, "system": r.to.system, "price": r.sell_price, "demand": r.demand, "distance_ly": r1(r.to.distance_from_origin_ly), "fleet_carrier": r.to.is_carrier, "carrier_docking_access": r.to.carrier_access, "age_hours": hours_ago(r.to.market_updated_unix) },
                 "hop_ly": r1(r.hop_ly),
             })).collect::<Vec<_>>(),
         }))
@@ -502,13 +517,20 @@ impl NexusTools {
                 false => format!("No commodity called {}.", unknown.join(", ")),
             });
         }
-        let f = finder::TripFilters { min_pad: me.pad, max_age_hours: Some(72.0), include_carriers: arg_bool(a, "include_carriers").unwrap_or(true), include_planetary: true };
+        let f = finder::TripFilters {
+            min_pad: me.pad,
+            max_age_hours: Some(72.0),
+            include_carriers: arg_bool(a, "include_carriers").unwrap_or(true),
+            include_restricted_carriers: arg_bool(a, "include_restricted_carriers").unwrap_or(false),
+            own_carriers: me.own_carriers,
+            include_planetary: true,
+        };
         let trip = finder::shopping_trip(db, origin, &goods, &f)?;
         Ok(json!({
             "near": near, "total_ly": r1(trip.total_ly),
             "stops": trip.stops.iter().map(|s| json!({
                 "station": s.hit.station, "system": s.hit.system, "ly_from_previous": r1(s.leg_ly), "pad": s.hit.max_pad.map(String::from),
-                "fleet_carrier": s.hit.is_carrier, "arrival_distance_ls": s.hit.dist_ls.map(f64::round), "age_hours": hours_ago(s.hit.updated_unix),
+                "fleet_carrier": s.hit.is_carrier, "carrier_docking_access": s.hit.carrier_access, "arrival_distance_ls": s.hit.dist_ls.map(f64::round), "age_hours": hours_ago(s.hit.updated_unix),
                 "buy": s.buys.iter().map(|b| json!({ "name": b.name, "tonnes": b.tonnes, "price": b.price, "stock": b.stock })).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
             "left_out": trip.missing.iter().map(|m| json!({ "name": m.name, "why": m.why })).collect::<Vec<_>>(),
@@ -590,6 +612,7 @@ impl NexusTools {
                 max_distance_ly: Some(radius * 2.0),
                 min_pad: me.pad,
                 max_age_hours: Some(72.0),
+                own_carriers: me.own_carriers,
                 limit: 3,
                 ..Default::default()
             })
@@ -597,7 +620,7 @@ impl NexusTools {
         Ok(json!({
             "commodity": commodity, "near": near,
             "hotspots": spots.iter().map(|h| json!({ "ring": h.body_name, "system": h.system, "hotspots": h.count, "distance_ly": r1(h.distance_ly), "ring_type": h.ring_type })).collect::<Vec<_>>(),
-            "best_sell_prices": sells.iter().map(|h| json!({ "station": h.station, "system": h.system, "price": h.price, "demand": h.quantity, "distance_ly": h.distance_ly.map(r1), "age_hours": hours_ago(h.updated_unix) })).collect::<Vec<_>>(),
+            "best_sell_prices": sells.iter().map(|h| json!({ "station": h.station, "system": h.system, "price": h.price, "demand": h.quantity, "distance_ly": h.distance_ly.map(r1), "fleet_carrier": h.is_carrier, "carrier_docking_access": h.carrier_access, "age_hours": hours_ago(h.updated_unix) })).collect::<Vec<_>>(),
             "note": if spots.is_empty() { "No hotspots known nearby yet: they come from ring scans shared over EDDN and the Spansh import." } else { "" },
         }))
     }
@@ -650,7 +673,7 @@ impl NexusTools {
             "power": s.controlling_power, "powerplay_state": s.powerplay_state,
             "stations": stations.iter().take(25).map(|st| json!({
                 "name": st.name, "type": st.station_type, "pad": st.max_pad.map(String::from), "arrival_distance_ls": st.dist_ls.map(|d| d.round()),
-                "economy": st.economy, "faction": st.faction, "fleet_carrier": st.is_carrier,
+                "economy": st.economy, "faction": st.faction, "fleet_carrier": st.is_carrier, "carrier_docking_access": st.carrier_docking_access,
             })).collect::<Vec<_>>(),
             "factions": factions.iter().map(|f| json!({ "name": f.name, "influence": f.influence.map(|i| (i * 1000.0).round() / 10.0), "state": f.state })).collect::<Vec<_>>(),
         }))
@@ -1491,6 +1514,7 @@ pub static TOOLS: &[Tool] = &[
                     "min_quantity": { "type": "integer", "description": "Minimum stock (buy) or demand (sell)." },
                     "sort": { "type": "string", "enum": ["price", "distance"] },
                     "include_carriers": { "type": "boolean" },
+                    "include_restricted_carriers": { "type": "boolean" },
                     "limit": { "type": "integer" }
                 }),
                 &["commodity"],
@@ -1507,16 +1531,17 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "price_deals",
         title: "Price deals near you",
-        description: "Best deals and abnormal prices right now: stations and fleet carriers paying far above the galactic average for any commodity (mode sell) or selling far below it (mode buy), ranked by what one full hold of the commander's ship earns. The fastest way to find unusually profitable trades. For abnormal prices anywhere (most are fleet-carrier orders, e.g. a carrier paying 100× the normal price), use max_distance_ly 0 and min_ratio 2 or more.",
+        description: "Abnormal prices right now: stations and carriers paying far above average (sell) or selling far below (buy), ranked per full hold. Use max_distance_ly 0 and min_ratio >= 2 for galaxy-wide deals.",
         params: || {
             schema(
                 json!({
                     "mode": { "type": "string", "enum": ["sell", "buy"] },
                     "near_system": { "type": "string", "description": NEAR },
                     "max_distance_ly": { "type": "number", "description": "Default 80. 0 = anywhere in the galaxy." },
-                    "min_ratio": { "type": "number", "description": "How much better than average, e.g. 1.3 = 30 % (default); 2 = double; 10 = ten times." },
+                    "min_ratio": { "type": "number", "description": "Multiple vs average, e.g. 1.3 (default), 2, 10." },
                     "max_age_hours": { "type": "number", "description": "Only prices reported in the last N hours. Default 48." },
                     "include_carriers": { "type": "boolean" },
+                    "include_restricted_carriers": { "type": "boolean" },
                     "limit": { "type": "integer" }
                 }),
                 &[],
@@ -1533,7 +1558,7 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "untouched_biology",
         title: "Untouched biology",
-        description: "Find planets where a valuable exobiology species should grow (default Stratum Tectonicas, 19 M Cr, 95 M with the first-logged bonus) and that no data-sharing commander has DSS-mapped or sampled, so the ×5 first-logged bonus is likely still available. Searches Spansh around a system, leaves out populated systems and planets known to be footfalled, ranks by expected bonus value and distance.",
+        description: "Find unpopulated, unfootfalled Spansh planets suited to a valuable species (default Stratum Tectonicas, 95 M with x5 first-logged bonus) with no recorded DSS map or samples, ranked by value and distance.",
         params: || {
             schema(
                 json!({
@@ -1558,7 +1583,7 @@ pub static TOOLS: &[Tool] = &[
         name: "sell_my_cargo",
         title: "Where to sell your cargo",
         description: "Where to sell everything currently in the hold: the best single stations (limited by their demand) and the best buyer for each item.",
-        params: || schema(json!({ "max_distance_ly": { "type": "number", "description": "Default 60." }, "near_system": { "type": "string", "description": NEAR } }), &[]),
+        params: || schema(json!({ "max_distance_ly": { "type": "number", "description": "Default 60." }, "near_system": { "type": "string", "description": NEAR }, "include_carriers": { "type": "boolean" }, "include_restricted_carriers": { "type": "boolean" } }), &[]),
         working: "Planning your cargo sale…",
         noun: "your cargo",
         read_only: true,
@@ -1578,6 +1603,8 @@ pub static TOOLS: &[Tool] = &[
                     "radius_ly": { "type": "number", "description": "Both stations within this distance, default 40." },
                     "max_hop_ly": { "type": "number", "description": "Maximum distance between the two stations, default 25." },
                     "cargo_t": { "type": "integer", "description": "Another ship's cargo space." },
+                    "include_carriers": { "type": "boolean" },
+                    "include_restricted_carriers": { "type": "boolean" },
                     "limit": { "type": "integer" }
                 }),
                 &[],
@@ -2031,7 +2058,8 @@ pub static TOOLS: &[Tool] = &[
                 json!({
                     "goods": { "type": "array", "items": { "type": "string" }, "description": "Up to 8, tonnes first if they matter: \"20 t Cobalt\", \"Micro Controllers\"." },
                     "near_system": { "type": "string", "description": NEAR },
-                    "include_carriers": { "type": "boolean", "description": "Default true." }
+                    "include_carriers": { "type": "boolean", "description": "Default true." },
+                    "include_restricted_carriers": { "type": "boolean" }
                 }),
                 &["goods"],
             )

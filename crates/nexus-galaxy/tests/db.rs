@@ -320,11 +320,17 @@ fn carrier_access_reaches_the_lists() {
     }));
     db.flush().expect("flush");
     let q = CommodityQuery { commodity: "gold".into(), ..Default::default() };
-    let hits = db.search_commodity(&q).expect("q");
+    // Restricted carriers are left out by default, unless they are the commander's own or restricted carriers are opted in.
+    assert!(db.search_commodity(&q).expect("q").iter().all(|h| h.market_id != 4));
+    assert!(db.latest_prices(&q).expect("latest").iter().all(|l| l.market_id != 4));
+    let own = CommodityQuery { own_carriers: [Some(4), None], ..q.clone() };
+    assert_eq!(db.search_commodity(&own).expect("own").iter().find(|h| h.market_id == 4).and_then(|h| h.carrier_access.as_deref()), Some("squadronfriends"));
+    let all = CommodityQuery { include_restricted_carriers: true, ..q };
+    let hits = db.search_commodity(&all).expect("all");
     let access = |id: u64| hits.iter().find(|h| h.market_id == id).and_then(|h| h.carrier_access.clone());
     assert_eq!(access(4).as_deref(), Some("squadronfriends"));
     assert_eq!(access(1), None, "a station has none");
-    let latest = db.latest_prices(&q).expect("latest");
+    let latest = db.latest_prices(&all).expect("latest");
     assert_eq!(latest.iter().find(|l| l.market_id == 4).and_then(|l| l.carrier_access.as_deref()), Some("squadronfriends"));
     assert!(latest.iter().filter(|l| l.market_id != 4).all(|l| l.carrier_access.is_none()));
 }
@@ -2094,4 +2100,241 @@ fn own_carrier_trade_order_and_stats_update_local_market() {
         })
         .expect("search");
     assert!(after.is_empty());
+}
+
+#[test]
+fn restricted_carriers_filtered_across_trade_routes_deals_stations_and_permission_updates() {
+    let t = TempDb::new("restricted-carriers");
+    let db = t.db();
+    let ts = now() - 60;
+    let mkt = |id: u64, sys: &str, name: &str, access: Option<&str>, rows: &[(&str, i64, i64, i64, i64, i64)]| {
+        Ingest::Market(MarketSnapshot {
+            market_id: id,
+            system_name: sys.into(),
+            station_name: name.into(),
+            station_type: Some("FleetCarrier".into()),
+            carrier_docking_access: access.map(String::from),
+            timestamp: ts,
+            items: rows
+                .iter()
+                .map(|&(sym, buy, sell, mean, stock, demand)| MarketItem {
+                    symbol: sym.into(),
+                    buy,
+                    sell,
+                    mean,
+                    stock,
+                    stock_bracket: None,
+                    demand,
+                    demand_bracket: None,
+                })
+                .collect(),
+            source: Source::Eddn,
+            ..Default::default()
+        })
+    };
+    db.ingest_many(vec![
+        system(SYS_A, "Alpha", [0.0, 0.0, 0.0]),
+        system(SYS_B, "Beta", [10.0, 0.0, 0.0]),
+        station(1, "Alpha Port", SYS_A, "Alpha", "Coriolis", &["commodities"], "Industrial"),
+        station(2, "OPEN-01", SYS_B, "Beta", "FleetCarrier", &["commodities", "shipyard"], "Carrier"),
+        station(3, "UNKN-02", SYS_B, "Beta", "FleetCarrier", &["commodities", "shipyard"], "Carrier"),
+        station(4, "SQDF-03", SYS_B, "Beta", "FleetCarrier", &["commodities", "shipyard"], "Carrier"),
+        match station(5, "OWNR-04", SYS_B, "Beta", "FleetCarrier", &["commodities", "shipyard"], "Carrier") {
+            Ingest::Station(mut s) => {
+                s.timestamp = 1_700_000_000;
+                Ingest::Station(s)
+            }
+            other => other,
+        },
+        station(6, "FRND-05", SYS_B, "Beta", "FleetCarrier", &["commodities", "shipyard"], "Carrier"),
+        station(7, "SQDN-06", SYS_B, "Beta", "FleetCarrier", &["commodities", "shipyard"], "Carrier"),
+        Ingest::Market(MarketSnapshot {
+            market_id: 1,
+            system_name: "Alpha".into(),
+            station_name: "Alpha Port".into(),
+            station_type: Some("Coriolis".into()),
+            timestamp: ts,
+            items: vec![MarketItem { symbol: "gold".into(), buy: 40_000, sell: 39_000, mean: 45_000, stock: 1_000, stock_bracket: None, demand: 0, demand_bracket: None }],
+            source: Source::Eddn,
+            ..Default::default()
+        }),
+        mkt(2, "Beta", "OPEN-01", Some("All"), &[("gold", 0, 60_000, 0, 0, 500)]),
+        mkt(3, "Beta", "UNKN-02", None, &[("gold", 0, 55_000, 0, 0, 500)]),
+        mkt(4, "Beta", "SQDF-03", Some("Squadron Friends"), &[("gold", 1_000, 500_000, 0, 500, 500)]),
+        mkt(5, "Beta", "OWNR-04", Some("None"), &[("gold", 0, 450_000, 0, 0, 500)]),
+        mkt(6, "Beta", "FRND-05", Some("friends"), &[("gold", 0, 400_000, 0, 0, 500)]),
+        mkt(7, "Beta", "SQDN-06", Some("squadron"), &[("gold", 0, 350_000, 0, 0, 500)]),
+    ]);
+    db.flush().expect("flush");
+
+    // 1. Trade routes: open ("All") and unknown (None) pass; friends/squadron/squadronfriends/none are excluded by default.
+    let base_trade = TradeQuery {
+        origin: [0.0; 3],
+        radius_ly: 50.0,
+        max_hop_ly: 25.0,
+        cargo_capacity: 100,
+        include_carriers: true,
+        ..Default::default()
+    };
+    let open_routes = db.trade_routes(&base_trade).expect("open routes");
+    let to_ids: Vec<u64> = open_routes.iter().map(|r| r.to.market_id).collect();
+    assert_eq!(to_ids, vec![2, 3], "only open and unknown carriers pass by default: {to_ids:?}");
+    assert_eq!(open_routes[0].to.carrier_access.as_deref(), Some("all"));
+    assert_eq!(open_routes[1].to.carrier_access, None);
+    assert_eq!(open_routes[0].from.carrier_access, None);
+
+    // Commander's own carrier is exempt even when restricted.
+    let with_own = db.trade_routes(&TradeQuery { own_carriers: [Some(5), None], ..base_trade.clone() }).expect("own");
+    assert_eq!(with_own[0].to.market_id, 5);
+    assert_eq!(with_own[0].to.carrier_access.as_deref(), Some("none"));
+
+    // Docked at a restricted carrier: from_market bypasses the filter for the starting carrier.
+    let from_restricted = db.trade_routes(&TradeQuery { from_market: Some(4), ..base_trade.clone() }).expect("from");
+    assert!(!from_restricted.is_empty() && from_restricted.iter().all(|r| r.from.market_id == 4 && r.from.carrier_access.as_deref() == Some("squadronfriends")));
+
+    // Opting into restricted carriers returns all of them with their normalized access.
+    let all_routes = db.trade_routes(&TradeQuery { include_restricted_carriers: true, ..base_trade.clone() }).expect("all");
+    assert!(all_routes.iter().any(|r| r.to.market_id == 4 && r.to.carrier_access.as_deref() == Some("squadronfriends")));
+    assert!(all_routes.iter().any(|r| r.to.market_id == 5 && r.to.carrier_access.as_deref() == Some("none")));
+    assert!(all_routes.iter().any(|r| r.to.market_id == 6 && r.to.carrier_access.as_deref() == Some("friends")));
+    assert!(all_routes.iter().any(|r| r.to.market_id == 7 && r.to.carrier_access.as_deref() == Some("squadron")));
+
+    // 2. Price deals (both by-market with radius and whole-galaxy anomaly index) and stations_near respect the filter.
+    for radius in [Some(50.0), None] {
+        let dq = DealQuery { mode: TradeMode::SellToStation, origin: Some([0.0; 3]), max_distance_ly: radius, min_ratio: 1.5, include_carriers: true, ..Default::default() };
+        assert!(db.price_deals(&dq).expect("deals").is_empty(), "all >=1.5x deals are on restricted carriers");
+        let own_deals = db.price_deals(&DealQuery { own_carriers: [Some(4), None], ..dq.clone() }).expect("own deals");
+        assert_eq!(own_deals.iter().map(|d| d.market_id).collect::<Vec<_>>(), vec![4]);
+        let all_deals = db.price_deals(&DealQuery { include_restricted_carriers: true, ..dq }).expect("all deals");
+        assert_eq!(all_deals.len(), 4);
+    }
+    let sq = StationQuery { origin: [0.0; 3], services: Services::SHIPYARD, include_carriers: true, ..Default::default() };
+    let near_open: Vec<u64> = db.stations_near(&sq).expect("near").into_iter().map(|h| h.station.market_id).collect();
+    assert_eq!(near_open, vec![2, 3]);
+    let near_own: Vec<u64> = db.stations_near(&StationQuery { own_carriers: [Some(6), None], ..sq.clone() }).expect("near own").into_iter().map(|h| h.station.market_id).collect();
+    assert_eq!(near_own, vec![2, 3, 6]);
+    assert_eq!(db.stations_near(&StationQuery { include_restricted_carriers: true, ..sq }).expect("near all").len(), 6);
+
+    // 3. Journal CarrierDockingPermission updates stations.carrier_access and refreshes StationIndex immediately.
+    let fmt_ts = |secs: i64| nexus_journal::Timestamp(secs).to_iso();
+    let perm_open = serde_json::json!({
+        "timestamp": fmt_ts(ts + 30),
+        "event": "CarrierDockingPermission",
+        "CarrierID": 5u64,
+        "CarrierType": "FleetCarrier",
+        "DockingAccess": "all",
+        "AllowNotorious": false
+    });
+    assert_eq!(db.ingest_journal("CarrierDockingPermission", &perm_open), 1);
+    db.flush().expect("flush");
+    let after_open = db.trade_routes(&base_trade).expect("after open");
+    assert_eq!(after_open[0].to.market_id, 5, "carrier 5 opened via CarrierDockingPermission");
+    assert_eq!(after_open[0].to.carrier_access.as_deref(), Some("all"));
+
+    let perm_lock = serde_json::json!({
+        "timestamp": fmt_ts(ts + 45),
+        "event": "CarrierDockingPermission",
+        "CarrierID": 5u64,
+        "CarrierType": "FleetCarrier",
+        "DockingAccess": "none",
+        "AllowNotorious": false
+    });
+    assert_eq!(db.ingest_journal("CarrierDockingPermission", &perm_lock), 1);
+    db.flush().expect("flush");
+    let after_lock = db.trade_routes(&base_trade).expect("after lock");
+    assert!(after_lock.iter().all(|r| r.to.market_id != 5), "carrier 5 locked again via CarrierDockingPermission");
+}
+
+#[test]
+fn carrier_access_respects_timestamps_across_replay_docked_and_markets() {
+    let t = TempDb::new("carrier-access-ts");
+    let db = t.db();
+    let ts = 1_790_000_000i64;
+    db.ingest_many(vec![
+        system(SYS_A, "Alpha", [0.0, 0.0, 0.0]),
+        Ingest::Station(StationUpdate {
+            market_id: 50,
+            name: "TST-050".into(),
+            system_id64: Some(SYS_A),
+            system_name: Some("Alpha".into()),
+            station_type: Some("FleetCarrier".into()),
+            timestamp: ts,
+            ..Default::default()
+        }),
+        Ingest::Market(MarketSnapshot {
+            market_id: 50,
+            system_name: "Alpha".into(),
+            station_name: "TST-050".into(),
+            station_type: Some("FleetCarrier".into()),
+            carrier_docking_access: Some("None".into()),
+            timestamp: ts,
+            items: vec![MarketItem { symbol: "gold".into(), buy: 0, sell: 80_000, mean: 0, stock: 0, stock_bracket: None, demand: 100, demand_bracket: None }],
+            source: Source::Eddn,
+            ..Default::default()
+        }),
+    ]);
+    db.flush().expect("flush");
+    assert_eq!(db.station_market(50).expect("m").unwrap().station.carrier_docking_access.as_deref(), Some("none"));
+
+    // 1. Older startup-replayed CarrierStats / CarrierDockingPermission must NOT overwrite newer market carrier_access.
+    db.ingest(Ingest::Station(StationUpdate {
+        market_id: 50,
+        name: "TST-050".into(),
+        station_type: Some("FleetCarrier".into()),
+        carrier_docking_access: Some("all".into()),
+        timestamp: ts - 10_000,
+        ..Default::default()
+    }));
+    db.flush().expect("flush");
+    assert_eq!(db.station_market(50).expect("m").unwrap().station.carrier_docking_access.as_deref(), Some("none"));
+
+    // 2. A newer Docked event (carrier_docking_access: None) advances `updated`, but must not block a CarrierDockingPermission
+    // whose timestamp is newer than `carrier_access_updated` (`ts`).
+    db.ingest(Ingest::Station(StationUpdate {
+        market_id: 50,
+        name: "TST-050".into(),
+        system_id64: Some(SYS_A),
+        system_name: Some("Alpha".into()),
+        station_type: Some("FleetCarrier".into()),
+        carrier_docking_access: None,
+        timestamp: ts + 300,
+        ..Default::default()
+    }));
+    db.ingest(Ingest::Station(StationUpdate {
+        market_id: 50,
+        name: String::new(),
+        station_type: Some("FleetCarrier".into()),
+        carrier_docking_access: Some("all".into()),
+        timestamp: ts + 120,
+        ..Default::default()
+    }));
+    db.flush().expect("flush");
+    assert_eq!(db.station_market(50).expect("m").unwrap().station.carrier_docking_access.as_deref(), Some("all"));
+
+    // 3. A newer CarrierDockingPermission (`ts + 400`, "none") must NOT be overwritten by a market snapshot at `ts + 200`
+    // (which is newer than `market_updated = ts`, so the market rows update, while `carrier_access` stays "none").
+    db.ingest(Ingest::Station(StationUpdate {
+        market_id: 50,
+        name: String::new(),
+        station_type: Some("FleetCarrier".into()),
+        carrier_docking_access: Some("none".into()),
+        timestamp: ts + 400,
+        ..Default::default()
+    }));
+    db.flush().expect("flush");
+    db.ingest(Ingest::Market(MarketSnapshot {
+        market_id: 50,
+        system_name: "Alpha".into(),
+        station_name: "TST-050".into(),
+        station_type: Some("FleetCarrier".into()),
+        carrier_docking_access: Some("all".into()),
+        timestamp: ts + 200,
+        items: vec![MarketItem { symbol: "gold".into(), buy: 0, sell: 85_000, mean: 0, stock: 0, stock_bracket: None, demand: 100, demand_bracket: None }],
+        source: Source::Eddn,
+        ..Default::default()
+    }));
+    db.flush().expect("flush");
+    let m = db.station_market(50).expect("m").unwrap();
+    assert_eq!(m.station.carrier_docking_access.as_deref(), Some("none"));
+    assert_eq!(m.items[0].sell, 85_000);
 }
