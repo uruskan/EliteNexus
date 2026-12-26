@@ -282,8 +282,9 @@ small empty capsule only when there's neither.
 
 **Locked** (the lock in the toolbar, or Settings › Overlay), clicks go through it to the game and it never takes the
 focus, so the game keeps your keyboard and joystick. Unlock it to drag it elsewhere; a click on it then opens its page
-in the main window. **Where** puts it at the top left, centre or right of the game's screen; **Size** scales it
-(100 to 250 %), whatever size the main window uses.
+in the main window. **Monitor** (shown when more than one monitor is connected) lets you pick which monitor shows the
+overlay, or leave it on **Automatic** (the game's monitor on Windows, the default screen elsewhere). **Where** puts it
+at the top left, centre or right of that screen; **Size** scales it (100 to 250 %), whatever size the main window uses.
 
 **See-through** draws only the island, and the game shows all around it. The island has a soft shadow and changes
 shape as it opens and closes. It applies after a restart. Off, the island is an opaque window of its own that fits

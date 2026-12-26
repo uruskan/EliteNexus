@@ -6,6 +6,12 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+### Added
+
+- **Multi-monitor overlay selection (#68):** when more than one monitor is connected, Settings › Overlay lets you choose
+  which monitor shows the overlay (or leave it on **Automatic**) across Windows, macOS, and Linux (Wayland
+  `wlr-layer-shell`, X11, XWayland, and the GNOME XWayland worker).
+
 ### Fixed
 
 - **Market, Trade routes & planners — restricted fleet carriers filtered by default with docking access badges (#71):**

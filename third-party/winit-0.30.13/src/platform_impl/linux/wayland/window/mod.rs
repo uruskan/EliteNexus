@@ -71,6 +71,9 @@ pub struct Window {
     /// Observed monitors.
     monitors: Arc<Mutex<Vec<MonitorHandle>>>,
 
+    /// Output bound when created as a `wlr-layer-shell` surface.
+    layer_output: Option<MonitorHandle>,
+
     /// Source to wake-up the event-loop for window requests.
     event_loop_awakener: calloop::ping::Ping,
 
@@ -96,30 +99,42 @@ impl Window {
 
         let size: Size = attributes.inner_size.unwrap_or(LogicalSize::new(800., 600.).into());
 
-        let window = if attributes.window_level == WindowLevel::AlwaysOnTop
+        let (window, layer_output) = if attributes.window_level == WindowLevel::AlwaysOnTop
             && !attributes.decorations
             && state.layer_shell.is_some()
         {
             let layer_shell = state.layer_shell.as_ref().unwrap();
-            let namespace = attributes
+            let raw_name = attributes
                 .platform_specific
                 .name
                 .as_ref()
-                .map(|n| n.general.clone())
-                .unwrap_or_else(|| "elite-nexus-overlay".to_owned());
+                .map(|n| n.general.as_str())
+                .unwrap_or("elite-nexus-overlay");
+            let (namespace, target_id) = match raw_name.strip_prefix("elite-nexus-overlay:") {
+                Some(id) if !id.is_empty() => ("elite-nexus-overlay".to_owned(), Some(id)),
+                _ => (raw_name.to_owned(), None),
+            };
+            let target_output = target_id.and_then(|id| {
+                state.output_state.outputs().find(|output| {
+                    state.output_state.info(output).is_some_and(|info| {
+                        info.name.as_deref() == Some(id) || format!("wayland-{}", info.id) == id
+                    })
+                })
+            });
+            let layer_output = target_output.clone().map(MonitorHandle::new);
             let layer = layer_shell.create_layer_surface(
                 &queue_handle,
                 surface.clone(),
                 Layer::Overlay,
                 Some(namespace),
-                None,
+                target_output.as_ref(),
             );
             layer.set_anchor(Anchor::TOP | Anchor::LEFT);
             layer.set_keyboard_interactivity(KeyboardInteractivity::None);
             layer.set_exclusive_zone(-1);
             let logical_size: LogicalSize<u32> = size.to_logical(1.0);
             layer.set_size(logical_size.width.max(1), logical_size.height.max(1));
-            ShellSurface::Layer(layer)
+            (ShellSurface::Layer(layer), layer_output)
         } else {
             // We prefer server side decorations, however to not have decorations we ask for client
             // side decorations instead.
@@ -129,11 +144,14 @@ impl Window {
                 WindowDecorations::RequestClient
             };
 
-            ShellSurface::Xdg(state.xdg_shell.create_window(
-                surface.clone(),
-                default_decorations,
-                &queue_handle,
-            ))
+            (
+                ShellSurface::Xdg(state.xdg_shell.create_window(
+                    surface.clone(),
+                    default_decorations,
+                    &queue_handle,
+                )),
+                None,
+            )
         };
 
         let mut window_state = WindowState::new(
@@ -258,6 +276,7 @@ impl Window {
             window,
             display,
             monitors,
+            layer_output,
             window_id,
             compositor,
             window_state,
@@ -697,7 +716,7 @@ impl Window {
             .wl_surface()
             .data::<SurfaceData>()
             .and_then(|data| data.outputs().next().map(MonitorHandle::new));
-        from_surface.or_else(|| self.primary_monitor())
+        from_surface.or_else(|| self.layer_output.clone()).or_else(|| self.primary_monitor())
     }
 
     #[inline]

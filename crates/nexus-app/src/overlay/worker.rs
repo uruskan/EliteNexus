@@ -23,6 +23,8 @@ pub struct Frame {
     pub view: IslandView,
     pub look: Look,
     pub position: Option<[f32; 2]>,
+    #[serde(default)]
+    pub monitor_rect: Option<[f32; 4]>,
     pub in_front: bool,
 }
 
@@ -269,10 +271,13 @@ impl eframe::App for WorkerApp {
             Some(c) => (c.rect.size(), c.rect.min.to_vec2()),
             None => (canvas, Vec2::ZERO),
         };
-        let canvas_pos = frame
-            .position
-            .map(|[x, y]| Pos2::new(x, y))
-            .or_else(|| ctx.input(|i| i.viewport().monitor_size).map(|ms| super::window::place(frame.look.anchor, egui::Rect::from_min_size(Pos2::ZERO, ms), canvas)));
+        let canvas_pos = frame.position.map(|[x, y]| Pos2::new(x, y)).or_else(|| {
+            let rect = frame
+                .monitor_rect
+                .map(|[x, y, w, h]| egui::Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, h)))
+                .or_else(|| ctx.input(|i| i.viewport().monitor_size).map(|ms| egui::Rect::from_min_size(Pos2::ZERO, ms)))?;
+            Some(super::window::place(frame.look.anchor, rect, canvas))
+        });
         let pos = canvas_pos.map(|p| p + offset);
 
         if self.size != Some(size) {
@@ -420,6 +425,7 @@ mod tests {
             },
             look: Look { scale: 1.25, see_through: true, vr: false, anchor: Anchor::Centre, locked: true, christmas: false },
             position: Some([740.0, 0.0]),
+            monitor_rect: Some([1920.0, 0.0, 2560.0, 1440.0]),
             in_front: true,
         };
         let encoded = serde_json::to_string(&frame).unwrap();
@@ -442,7 +448,7 @@ mod tests {
         assert!(client.error().is_none());
         client.record_failure("third".into());
         assert!(client.error().is_some());
-        assert!(client.sync(&Frame { view: IslandView::default(), look: Look { scale: 1.0, see_through: false, vr: false, anchor: Anchor::Centre, locked: true, christmas: false }, position: None, in_front: true }).is_empty());
+        assert!(client.sync(&Frame { view: IslandView::default(), look: Look { scale: 1.0, see_through: false, vr: false, anchor: Anchor::Centre, locked: true, christmas: false }, position: None, monitor_rect: None, in_front: true }).is_empty());
         client.reset_error();
         assert!(client.error().is_none());
     }

@@ -46,6 +46,8 @@ pub struct SettingsCtx<'a> {
     pub overlay_see_through: bool,
     /// Error message when the GNOME XWayland overlay helper stopped retrying.
     pub overlay_worker_error: Option<&'a str>,
+    /// Monitors detected by the display backend, for Settings › Overlay.
+    pub monitors: &'a [crate::overlay::platform::MonitorInfo],
     /// What happened to the last screenshot saved as PNG this run.
     pub last_screenshot: Option<crate::screenshots::Outcome>,
     /// AI agents over MCP: listening, and the calls answered this run.
@@ -705,6 +707,40 @@ fn overlay(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
             note(g, Tone::Warn, err);
         }
         changed |= g.switch(&mut o.locked, "Locked", "Clicks go through to the game, which keeps the focus. Unlock it to drag it elsewhere; a click on it then opens its page here.");
+        if cx.monitors.len() > 1 {
+            let selected = match o.monitor.as_deref() {
+                None => "Automatic".to_string(),
+                Some(id) => cx
+                    .monitors
+                    .iter()
+                    .enumerate()
+                    .find(|(_, m)| m.id == id)
+                    .map(|(i, m)| crate::overlay::platform::monitor_label(m, i))
+                    .unwrap_or_else(|| format!("{id} (disconnected)")),
+            };
+            let hint = if cfg!(windows) {
+                "Automatic puts the overlay on the monitor where Elite Dangerous runs."
+            } else {
+                "Pick which monitor shows the overlay; Automatic uses the default screen."
+            };
+            g.stacked("Monitor", hint, |ui| {
+                widgets::select(ui, "overlay_monitor", &selected, ui.available_width().min(360.0), |ui| {
+                    if ui.selectable_label(o.monitor.is_none(), "Automatic").clicked() && o.monitor.is_some() {
+                        o.monitor = None;
+                        o.position = None;
+                        changed = true;
+                    }
+                    for (i, m) in cx.monitors.iter().enumerate() {
+                        let label = crate::overlay::platform::monitor_label(m, i);
+                        if ui.selectable_label(o.monitor.as_deref() == Some(m.id.as_str()), label).clicked() && o.monitor.as_deref() != Some(m.id.as_str()) {
+                            o.monitor = Some(m.id.clone());
+                            o.position = None;
+                            changed = true;
+                        }
+                    }
+                });
+            });
+        }
         g.stacked("Where", "", |ui| {
             let mut anchor = o.anchor;
             if widgets::segmented(ui, &mut anchor, &[(Anchor::Left, "Top left"), (Anchor::Centre, "Top centre"), (Anchor::Right, "Top right")]) {
@@ -712,7 +748,8 @@ fn overlay(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
                 o.position = None;
                 changed = true;
             }
-            if o.position.is_some() && widgets::button(ui, "Back to the top of the game's screen").on_hover_text("Where you dragged it is forgotten").clicked() {
+            let reset_label = if o.monitor.is_some() { "Back to the top of the screen" } else { "Back to the top of the game's screen" };
+            if o.position.is_some() && widgets::button(ui, reset_label).on_hover_text("Where you dragged it is forgotten").clicked() {
                 o.position = None;
                 changed = true;
             }
