@@ -1526,6 +1526,7 @@ impl NexusApp {
             Page::Logbook => pages::logbook::show(ui, gs, &mut self.log, &self.core.index, log_owner),
             Page::Statistics => pages::stats::show(ui, gs),
             Page::Settings => {
+                self.overlay.refresh_monitors();
                 let mut cx = pages::settings::SettingsCtx {
                     settings: &mut self.settings,
                     #[cfg(voice_commands)]
@@ -1764,6 +1765,7 @@ impl NexusApp {
             let about = self.settings_about();
             self.page_header(ui, Page::Settings.label(), about, self.page_tip(), None);
             self.banners(ui);
+            self.overlay.refresh_monitors();
         }
         let mut cx = pages::settings::SettingsCtx {
             settings: &mut self.settings,

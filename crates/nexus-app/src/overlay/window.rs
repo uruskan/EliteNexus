@@ -206,8 +206,9 @@ pub struct Overlay {
     /// The game or Elite Nexus is in front (None: the desktop can't say), and when that was asked.
     in_front: Option<bool>,
     asked: Option<f64>,
-    /// Monitors visible to the display backend, polled periodically so Settings › Overlay can offer them.
+    /// Monitors visible to the display backend, polled on demand while Settings › Overlay is open or a monitor is pinned.
     monitors: Vec<platform::MonitorInfo>,
+    monitors_asked: Option<f64>,
     /// The game's monitor (Windows), looked up every few seconds.
     monitor: Option<[i32; 4]>,
     monitor_asked: Option<f64>,
@@ -370,6 +371,7 @@ impl Overlay {
             in_front: None,
             asked: None,
             monitors: Vec::new(),
+            monitors_asked: None,
             monitor: None,
             monitor_asked: None,
             placed: None,
@@ -384,6 +386,18 @@ impl Overlay {
             demo,
             #[cfg(target_os = "linux")]
             worker: Default::default(),
+        }
+    }
+
+    /// Refreshes the detected monitor list (throttled) while Settings › Overlay is open.
+    pub fn refresh_monitors(&mut self) {
+        if !self.allowed {
+            return;
+        }
+        let t = self.clock();
+        if self.monitors_asked.is_none_or(|a| t - a >= 2.0) {
+            self.monitors_asked = Some(t);
+            self.monitors = self.desktop.monitors();
         }
     }
 
@@ -450,12 +464,6 @@ impl Overlay {
     /// lock only for this call); `live`: the journal is followed live and the game is running.
     pub fn logic(&mut self, ctx: &Context, gs: Option<&GameState>, src: &Sources<'_>, prefs: &mut OverlayPrefs, live: bool, christmas: bool) -> Requests {
         let mut req = Requests::default();
-        let t = self.clock();
-        if self.monitor_asked.is_none_or(|a| t - a >= 2.0) {
-            self.monitor_asked = Some(t);
-            self.monitors = self.desktop.monitors();
-            self.monitor = self.desktop.game_monitor();
-        }
         if !self.on(prefs) {
             if self.sent.open || self.worker_running() {
                 self.close();
@@ -482,6 +490,7 @@ impl Overlay {
             ctx.request_repaint();
             return req;
         }
+        let t = self.clock();
         // The compositor closed the layer surface a moment ago: it opens again after a while.
         if let Some(at) = self.layer_closed_at {
             if t - at < LAYER_REOPEN_AFTER {
@@ -518,6 +527,15 @@ impl Overlay {
                 // has the focus, rather than a brief Alt+Tab gap: clear a Some(false) left by an XWayland window.
                 None if platform::is_wayland_session() => self.in_front = None,
                 None => {}
+            }
+        }
+        let need_monitors = prefs.monitor.is_some() && self.monitors_asked.is_none();
+        if need_monitors || self.monitor_asked.is_none_or(|a| t - a >= 5.0) {
+            self.monitor_asked = Some(t);
+            self.monitor = self.desktop.game_monitor();
+            if prefs.monitor.is_some() {
+                self.monitors_asked = Some(t);
+                self.monitors = self.desktop.monitors();
             }
         }
         let look = self.look(prefs, christmas);

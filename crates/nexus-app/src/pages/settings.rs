@@ -707,7 +707,7 @@ fn overlay(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
             note(g, Tone::Warn, err);
         }
         changed |= g.switch(&mut o.locked, "Locked", "Clicks go through to the game, which keeps the focus. Unlock it to drag it elsewhere; a click on it then opens its page here.");
-        if cx.monitors.len() > 1 {
+        if cx.monitors.len() > 1 || o.monitor.is_some() {
             let selected = match o.monitor.as_deref() {
                 None => "Automatic".to_string(),
                 Some(id) => cx
