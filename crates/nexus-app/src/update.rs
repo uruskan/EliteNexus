@@ -126,6 +126,11 @@ fn plan_exit(plan: Option<ExitPlan>) {
     }
 }
 
+/// Whether the commander asked to restart now into a waiting update (so close-to-tray lets the window close).
+pub fn restart_planned() -> bool {
+    EXIT_PLAN.lock().ok().is_some_and(|p| p.as_ref().is_some_and(|plan| plan.restart))
+}
+
 /// The plan for the exit, if a new version is waiting (main.rs, after the window has closed).
 pub fn take_exit_plan() -> Option<ExitPlan> {
     EXIT_PLAN.lock().ok().and_then(|mut p| p.take())
@@ -494,6 +499,7 @@ impl Updater {
         let Some(exe) = self.exe.clone() else { return };
         plan_exit(Some(ExitPlan { exe, restart: true, from: self.current.to_string() }));
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        ctx.request_repaint();
     }
 
     fn give_up_staged(&mut self, prefs: &mut UpdatePrefs) {
@@ -1216,8 +1222,14 @@ mod tests {
 
     #[test]
     fn the_exit_plan_is_taken_once() {
+        plan_exit(None);
+        assert!(!restart_planned());
+        plan_exit(Some(ExitPlan { exe: PathBuf::from("EliteNexus.exe"), restart: false, from: "0.8.3".into() }));
+        assert!(!restart_planned(), "a staged update waiting for normal exit must not bypass close-to-tray");
         plan_exit(Some(ExitPlan { exe: PathBuf::from("EliteNexus.exe"), restart: true, from: "0.8.3".into() }));
+        assert!(restart_planned());
         assert!(take_exit_plan().is_some_and(|p| p.restart));
+        assert!(!restart_planned());
         assert!(take_exit_plan().is_none());
     }
 }

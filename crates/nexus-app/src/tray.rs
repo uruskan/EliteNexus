@@ -66,6 +66,12 @@ impl Tray {
         self.quit_req.load(Ordering::Acquire)
     }
 
+    /// True when a root-viewport close request should be cancelled and hidden to the tray/Dock instead of exiting.
+    /// Explicit tray Quit and an update's "Restart now" must always bypass close-to-tray so the process exits cleanly.
+    pub fn should_hide_on_close(&self, update_restart: bool, close_requested: bool) -> bool {
+        hide_on_close(self.is_active(), self.quit_requested(), update_restart, close_requested)
+    }
+
     /// Starts or stops the tray icon to match `on` (always `false` on non-live / screenshot runs).
     pub fn set_enabled(&mut self, on: bool, ctx: &egui::Context) {
         let on = on && Self::is_supported();
@@ -95,6 +101,10 @@ impl Tray {
         }
         None
     }
+}
+
+fn hide_on_close(active: bool, quit_requested: bool, update_restart: bool, close_requested: bool) -> bool {
+    close_requested && active && !quit_requested && !update_restart
 }
 
 #[cfg(windows)]
@@ -315,5 +325,20 @@ mod win {
             st.quit_req.store(true, Ordering::Release);
             st.ctx.request_repaint();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hide_on_close;
+
+    #[test]
+    fn close_to_tray_yields_to_tray_quit_and_update_restart() {
+        assert!(!hide_on_close(true, false, false, false), "no close requested");
+        assert!(!hide_on_close(false, false, false, true), "tray inactive");
+        assert!(hide_on_close(true, false, false, true), "normal window X hides to tray");
+        assert!(!hide_on_close(true, true, false, true), "tray Quit exits");
+        assert!(!hide_on_close(true, false, true, true), "update Restart now exits to swap and relaunch");
+        assert!(!hide_on_close(true, true, true, true));
     }
 }

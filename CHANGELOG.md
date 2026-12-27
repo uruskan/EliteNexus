@@ -8,6 +8,9 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ### Fixed
 
+- **Updates › Restart now with Minimize to system tray on close:** clicking **Restart now** on the update banner or in
+  **Settings › About** now closes Elite Nexus so the staged update can be swapped in and relaunched instead of being
+  intercepted and hidden to the system tray or Dock.
 - **Voice › Piper installation on Windows 10 and older Windows 11 builds (#70):** Piper's `.tar.bz2` runtime and voice
   archives are now unpacked in-process with the built-in `bzip2`/`tar` decoder instead of `System32\tar.exe`, fixing
   `unable to run program "bzip2 -d"` errors and external `bzip2` pipe hangs on Windows builds whose `tar.exe` lacks

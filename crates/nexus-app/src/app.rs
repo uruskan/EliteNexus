@@ -2674,10 +2674,11 @@ impl eframe::App for NexusApp {
             }
             Some(crate::tray::TrayEvent::Quit) => {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                ctx.request_repaint();
             }
             None => {}
         }
-        if tray_on && self.tray.is_active() && !self.tray.quit_requested() && ctx.input(|i| i.viewport().close_requested()) {
+        if tray_on && self.tray.should_hide_on_close(crate::update::restart_planned(), ctx.input(|i| i.viewport().close_requested())) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             if cfg!(target_os = "macos") {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
