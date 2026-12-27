@@ -1350,6 +1350,9 @@ impl Ctx {
             .optional()?;
         let details_newer = match &existing {
             None => true,
+            Some((_, _, updated)) if *updated == 0 => true,
+            // An EDDN or journal arrival carries Conflicts[] and Happiness, which Spansh strips from the same timestamp.
+            Some((_, _, updated)) if s.source == Source::Spansh => s.timestamp > *updated,
             Some((_, _, updated)) => s.timestamp >= *updated,
         };
         match &existing {

@@ -39,6 +39,7 @@ pub use job::{
     DEFAULT_JOB_TIMEOUT, JobEnvelope, JobOptions, JobProgress, JobState, PlannerBody, Plotted,
     ProgressFn, RoutePlanner,
 };
+pub use lookup::FactionSystems;
 pub use records::{
     BodyParent, BodyRecord, FactionPresence, FieldValues, Landmark, MarketEntry, NameCount,
     NameShare, OutfittingEntry, PowerProgress, RingRecord, SearchableField, ShipyardEntry,

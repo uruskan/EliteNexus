@@ -141,6 +141,46 @@ pub struct SystemUpdate {
     pub source: Source,
 }
 
+impl SystemUpdate {
+    /// Normalises Spansh display/symbol strings (`allegiance`, `government`, `economy`, `security`, faction states)
+    /// into the canonical spellings stored in the database, and parses an ISO-8601 `updated_at` timestamp when given.
+    pub fn normalize_spansh(&mut self, updated_at: Option<&str>) {
+        if let Some(ts) = updated_at.and_then(crate::util::parse_ts) {
+            self.timestamp = ts;
+        }
+        let trim = |s: &mut Option<String>| {
+            *s = s.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
+        };
+        let norm_states = |v: &mut Vec<String>| {
+            *v = v.iter().filter_map(|s| crate::names::state(s)).collect();
+        };
+        if let Some(d) = &mut self.details {
+            d.allegiance = d.allegiance.as_deref().and_then(crate::names::allegiance);
+            d.government = d.government.as_deref().and_then(crate::names::government);
+            d.economy = d.economy.as_deref().and_then(crate::names::economy);
+            d.second_economy = d.second_economy.as_deref().and_then(crate::names::economy);
+            d.security = d.security.as_deref().and_then(crate::names::security);
+            trim(&mut d.controlling_faction);
+            d.controlling_faction_state = d.controlling_faction_state.as_deref().and_then(crate::names::state);
+            trim(&mut d.controlling_power);
+            d.powerplay_state = d.powerplay_state.as_deref().and_then(crate::names::state);
+            if let Some(fs) = &mut d.factions {
+                for f in fs.iter_mut() {
+                    f.name = f.name.trim().to_string();
+                    f.state = f.state.as_deref().and_then(crate::names::state);
+                    f.government = f.government.as_deref().and_then(crate::names::government);
+                    f.allegiance = f.allegiance.as_deref().and_then(crate::names::allegiance);
+                    f.happiness = f.happiness.as_deref().and_then(crate::names::happiness);
+                    norm_states(&mut f.active_states);
+                    norm_states(&mut f.pending_states);
+                    norm_states(&mut f.recovering_states);
+                }
+                fs.retain(|f| !f.name.is_empty());
+            }
+        }
+    }
+}
+
 /// State of a system (from `FSDJump` / `Location` / `CarrierJump` or a dump).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SystemDetails {

@@ -9,9 +9,19 @@ use crate::records::{
     BodyRecord, FieldValues, SearchableField, SearchableFields, SmartSearchResponse, StationRecord,
     SystemNames, SystemPoint, SystemRecord,
 };
-use crate::search::{SearchKind, SearchRequest, filter};
+use crate::search::{MAX_PAGE_SIZE, SearchKind, SearchRequest, SortDir, filter};
 use crate::util::Coords;
 use crate::{Error, Result, Spansh};
+
+/// Every system Spansh currently lists `faction` in, up to the caller's page cap (`500` systems per page).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FactionSystems {
+    /// Canonical faction spelling on Spansh (`"CHIMERA"` when asked for `"Chimera"`).
+    pub faction: String,
+    /// Total matching systems Spansh reports (`>= systems.len()`).
+    pub total: u64,
+    pub systems: Vec<SystemRecord>,
+}
 
 /// `{"record": {…}}` (`/api/system|body|station/{id}`) or `{"system": {…}}` (`/api/dump`,
 /// `/api/nearest`).
@@ -178,7 +188,7 @@ impl Spansh {
         Ok(fields.fields)
     }
 
-    /// Values of a group field (e.g. `primary_economy`), optionally filtered:
+    /// Values of a group field (e.g. `primary_economy` or `minor_faction_presences/name`), optionally filtered:
     /// `GET /api/{kind}/field_values/{field}?q=`.
     pub async fn field_values(
         &self,
@@ -186,7 +196,11 @@ impl Spansh {
         field: &str,
         query: Option<&str>,
     ) -> Result<FieldValues> {
-        if field.is_empty() || !field.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        let valid_path = !field.is_empty()
+            && field
+                .split('/')
+                .all(|seg| !seg.is_empty() && seg.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
+        if !valid_path {
             return Err(Error::InvalidRequest(format!(
                 "invalid field name {field:?}"
             )));
@@ -198,5 +212,85 @@ impl Spansh {
             &format!("{kind} field {field}"),
         )
         .await
+    }
+
+    /// Minor-faction autocomplete (`GET /api/systems/field_values/minor_faction_presences/name?q=`): exact
+    /// case-insensitive match first, then prefix matches, then substring matches in Spansh's own order.
+    pub async fn autocomplete_factions(&self, query: &str, limit: usize) -> Result<Vec<String>> {
+        let query = query.trim();
+        if query.is_empty() || limit == 0 {
+            return Ok(Vec::new());
+        }
+        let raw = self
+            .field_values(SearchKind::Systems, "minor_faction_presences/name", Some(query))
+            .await?
+            .names();
+        let ql = query.to_lowercase();
+        let mut exact = Vec::new();
+        let mut prefix = Vec::new();
+        let mut rest = Vec::new();
+        let mut seen: Vec<String> = Vec::new();
+        for name in raw {
+            let trimmed = name.trim();
+            if trimmed.is_empty() || seen.iter().any(|s| s.eq_ignore_ascii_case(trimmed)) {
+                continue;
+            }
+            seen.push(trimmed.to_owned());
+            let nl = trimmed.to_lowercase();
+            if nl == ql {
+                exact.push(trimmed.to_owned());
+            } else if nl.starts_with(&ql) {
+                prefix.push(trimmed.to_owned());
+            } else {
+                rest.push(trimmed.to_owned());
+            }
+        }
+        let mut out = exact;
+        out.extend(prefix);
+        out.extend(rest);
+        out.truncate(limit);
+        Ok(out)
+    }
+
+    /// Every system Spansh currently lists `faction` in (`POST /api/systems/search`), resolving letter-case through
+    /// [`Self::autocomplete_factions`] when Spansh's exact keyword filter returns nothing for the typed case.
+    pub async fn faction_systems(&self, faction: &str, max_pages: u32) -> Result<FactionSystems> {
+        let asked = faction.trim();
+        if asked.is_empty() || max_pages == 0 {
+            return Ok(FactionSystems::default());
+        }
+        let req_for = |name: &str, page: u32| {
+            SearchRequest::new()
+                .filter("minor_faction_presences", serde_json::json!([filter::combined_names([name])]))
+                .sort_by("name", SortDir::Asc)
+                .size(MAX_PAGE_SIZE)
+                .page(page)
+        };
+        let mut canonical = asked.to_owned();
+        let mut first = self.search_systems(&req_for(&canonical, 0)).await?;
+        if first.count == 0
+            && let Some(exact) = self
+                .autocomplete_factions(asked, 8)
+                .await?
+                .into_iter()
+                .find(|n| n.eq_ignore_ascii_case(asked))
+            && exact != canonical
+        {
+            canonical = exact;
+            first = self.search_systems(&req_for(&canonical, 0)).await?;
+        }
+        let total = first.count;
+        let pages = (total.min(u64::from(u32::MAX)) as u32)
+            .div_ceil(MAX_PAGE_SIZE)
+            .min(max_pages);
+        let mut systems = first.results;
+        for page in 1..pages {
+            let next = self.search_systems(&req_for(&canonical, page)).await?;
+            if next.results.is_empty() {
+                break;
+            }
+            systems.extend(next.results);
+        }
+        Ok(FactionSystems { faction: canonical, total, systems })
     }
 }

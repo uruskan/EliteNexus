@@ -6,6 +6,16 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+### Added
+
+- **BGS & Powerplay › Faction — one-click Spansh system import & faction lookup (discussion #29):** **Import from
+  Spansh** on the **Faction** briefing, **Map** view and empty screen fetches every system Spansh currently lists the
+  followed minor faction in (coordinates, controlling faction, and every faction's influence and states, resolving
+  letter-case automatically) without needing the 4.5 GB station dump and without overwriting newer or same-time journal
+  or EDDN reports already on the PC, while live EDDN and journal arrivals continue updating all imported systems from
+  there. The faction picker also gains **Find on Spansh** so a newly installed copy can look up and import any minor
+  faction before visiting its systems.
+
 ### Fixed
 
 - **Updates › Restart now with Minimize to system tray on close:** clicking **Restart now** on the update banner or in

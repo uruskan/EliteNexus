@@ -1517,7 +1517,7 @@ impl NexusApp {
                 }
             }
             Page::Bgs => {
-                let (changed, action) = pages::bgs::show(ui, gs, &mut self.settings.bgs, &mut self.faction_watch);
+                let (changed, action) = pages::bgs::show(ui, gs, &mut self.settings.bgs, &mut self.faction_watch, &self.spansh, self.rt.handle());
                 settings_changed |= changed;
                 if let Some(pages::bgs_faction::Action::PlotTo(s)) = action {
                     map_action = Some(pages::galaxy_map::MapAction::PlotTo(s));

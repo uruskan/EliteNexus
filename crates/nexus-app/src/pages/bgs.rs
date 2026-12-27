@@ -108,13 +108,20 @@ pub fn open_tab(ctx: &egui::Context, name: Option<&str>, st: &mut BgsPrefs) {
 }
 
 /// Returns true when `st` changed (to be saved), and what the page asks the app to do.
-pub fn show(ui: &mut Ui, gs: &GameState, st: &mut BgsPrefs, watch: &mut FactionWatch) -> (bool, Option<bgs_faction::Action>) {
+pub fn show(
+    ui: &mut Ui,
+    gs: &GameState,
+    st: &mut BgsPrefs,
+    watch: &mut FactionWatch,
+    spansh: &nexus_spansh::Spansh,
+    rt: &tokio::runtime::Handle,
+) -> (bool, Option<bgs_faction::Action>) {
     let before = st.clone();
     if let Some(tab) = widgets::page_tabs(ui, st.tab, &TABS) {
         st.tab = tab;
     }
     let action = match st.tab {
-        Tab::Faction => bgs_faction::show(ui, gs, st, watch),
+        Tab::Faction => bgs_faction::show(ui, gs, st, watch, spansh, rt),
         Tab::Work => {
             work(ui, gs, st);
             None

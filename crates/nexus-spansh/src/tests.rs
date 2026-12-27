@@ -1249,3 +1249,41 @@ async fn searches_post_json() {
             .expect("sample")
     );
 }
+
+#[tokio::test]
+async fn faction_systems_resolves_case_and_paginates() {
+    let mock = mock::serve(vec![
+        (200, r#"{"count":0,"from":0,"results":[]}"#),
+        (
+            200,
+            r#"{"min_max":{},"values":{"name":["The Chimera's Crew","CHIMERA","Nameless Chimera"]}}"#,
+        ),
+        (
+            200,
+            r#"{"count":501,"from":0,"results":[{"id64":10460612947,"name":"HIP 23093","x":-141.875,"y":60.09375,"z":-221.1875,"updated_at":"2026-11-19T06:03:54Z","controlling_minor_faction":"CHIMERA","minor_faction_presences":[{"name":"CHIMERA","influence":0.509453,"state":"None","pending_states":["Expansion"]}]}]}"#,
+        ),
+        (
+            200,
+            r#"{"count":501,"from":500,"results":[{"id64":358596252346,"name":"HIP 21750","x":-120.0,"y":40.0,"z":-210.0,"updated_at":"2026-12-10T03:21:42Z","minor_faction_presences":[{"name":"CHIMERA","influence":0.155138,"active_states":["War"]}]}]}"#,
+        ),
+    ])
+    .await;
+    let spansh = fast(&mock.base);
+    assert!(spansh.field_values(SearchKind::Systems, "../bad", None).await.is_err());
+    assert!(spansh.field_values(SearchKind::Systems, "a//b", None).await.is_err());
+
+    let found = spansh.faction_systems("Chimera", 5).await.expect("faction systems");
+    assert_eq!(found.faction, "CHIMERA");
+    assert_eq!(found.total, 501);
+    assert_eq!(found.systems.len(), 2);
+    assert_eq!(found.systems[0].name, "HIP 23093");
+    assert_eq!(found.systems[1].minor_faction_presences[0].active_states, vec!["War"]);
+
+    let seen = mock.requests();
+    assert_eq!(seen.len(), 4);
+    assert_eq!(seen[1].path, "/api/systems/field_values/minor_faction_presences/name?q=Chimera");
+    let retry_body: Value = serde_json::from_str(&seen[2].body).expect("retry json");
+    assert_eq!(retry_body["filters"]["minor_faction_presences"][0]["name"]["value"][0], "CHIMERA");
+    let page2_body: Value = serde_json::from_str(&seen[3].body).expect("page 1 json");
+    assert_eq!(page2_body["page"], 1);
+}

@@ -836,4 +836,101 @@ mod feed_cursor_tests {
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn spansh_faction_import_preserves_same_second_conflicts_and_adds_missing_systems() {
+        let dir = std::env::temp_dir().join(format!("nexus-galaxy-spansh-faction-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = GalaxyDb::open(dir.join("galaxy.db")).unwrap();
+        db.follow_factions(vec!["CHIMERA".into()], 13);
+
+        // System 1: already reported by the commander's journal with war won-days and stake at t = 1_790_001_000.
+        let t_same = 1_790_001_000;
+        db.ingest(Ingest::System(SystemUpdate {
+            id64: 1001,
+            name: "Shivis".into(),
+            pos: Some([10.0, 0.0, 0.0]),
+            timestamp: t_same,
+            source: Source::Journal,
+            details: Some(SystemDetails {
+                population: Some(1_000_000),
+                controlling_faction: Some("CHIMERA".into()),
+                factions: Some(vec![
+                    FactionUpdate { name: "CHIMERA".into(), influence: Some(0.42), active_states: vec!["War".into()], ..Default::default() },
+                    FactionUpdate { name: "Rival Union".into(), influence: Some(0.42), active_states: vec!["War".into()], ..Default::default() },
+                ]),
+                conflicts: Some(vec![ConflictUpdate {
+                    kind: ConflictKind::War,
+                    status: ConflictStatus::Active,
+                    sides: [
+                        ConflictSideUpdate { faction: "CHIMERA".into(), stake: Some("Frost Keep".into()), won_days: 2 },
+                        ConflictSideUpdate { faction: "Rival Union".into(), stake: Some("Union Port".into()), won_days: 1 },
+                    ],
+                }]),
+                ..Default::default()
+            }),
+        }));
+        db.flush().unwrap();
+
+        // Spansh import brings Shivis at the exact same timestamp (without Conflicts[]) plus a missing system HIP 23093.
+        let mut shivis_spansh = SystemUpdate {
+            id64: 1001,
+            name: "Shivis".into(),
+            pos: Some([10.0, 0.0, 0.0]),
+            timestamp: t_same,
+            source: Source::Spansh,
+            details: Some(SystemDetails {
+                factions: Some(vec![
+                    FactionUpdate { name: "CHIMERA".into(), influence: Some(0.42), active_states: vec!["War".into()], ..Default::default() },
+                    FactionUpdate { name: "Rival Union".into(), influence: Some(0.42), active_states: vec!["War".into()], ..Default::default() },
+                ]),
+                conflicts: None,
+                ..Default::default()
+            }),
+        };
+        shivis_spansh.normalize_spansh(None);
+
+        let mut hip = SystemUpdate {
+            id64: 1002,
+            name: "HIP 23093".into(),
+            pos: Some([-141.875, 60.09375, -221.1875]),
+            timestamp: 0,
+            source: Source::Spansh,
+            details: Some(SystemDetails {
+                population: Some(500_000),
+                controlling_faction: Some("CHIMERA".into()),
+                factions: Some(vec![
+                    FactionUpdate { name: "CHIMERA".into(), influence: Some(0.51), pending_states: vec!["Expansion".into()], ..Default::default() },
+                    FactionUpdate { name: "Nagii Union".into(), influence: Some(0.49), ..Default::default() },
+                ]),
+                conflicts: None,
+                ..Default::default()
+            }),
+        };
+        hip.normalize_spansh(Some("2026-11-19T06:03:54Z"));
+
+        db.ingest_many(vec![Ingest::System(shivis_spansh), Ingest::System(hip)]);
+        db.flush().unwrap();
+
+        let ov = db
+            .faction_overview(&faction::FactionQuery {
+                faction: "chimera".into(),
+                origin: Some([0.0, 0.0, 0.0]),
+                today: faction::tick_day(t_same, 13),
+                days: 30,
+            })
+            .unwrap();
+        assert_eq!(ov.systems.len(), 2, "both journal and Spansh-imported systems appear");
+        let shivis = ov.systems.iter().find(|s| s.name == "Shivis").expect("Shivis");
+        assert!(shivis.own_report, "same-second Spansh snapshot must keep journal own_report");
+        assert_eq!(shivis.conflicts.len(), 1);
+        assert_eq!(shivis.conflicts[0].won, Some((2, 1)), "same-second Spansh snapshot must not wipe war score");
+        assert_eq!(shivis.conflicts[0].my_stake.as_deref(), Some("Frost Keep"));
+        let hip_sys = ov.systems.iter().find(|s| s.name == "HIP 23093").expect("HIP 23093");
+        assert!(!hip_sys.own_report);
+
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

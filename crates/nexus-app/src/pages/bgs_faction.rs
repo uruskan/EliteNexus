@@ -164,11 +164,23 @@ struct Cx<'a> {
     placed: bool,
     /// Systems the faction is known to be in only by name (an imported factions dump, no influence figures): not drawn.
     nameless: usize,
+    /// Where the ship is, for the map.
+    you: Option<[f64; 3]>,
+    /// A one-click Spansh import is running for this faction.
+    importing_spansh: bool,
 }
 
-pub fn show(ui: &mut Ui, gs: &GameState, st: &mut BgsPrefs, watch: &mut FactionWatch) -> Option<Action> {
+pub fn show(
+    ui: &mut Ui,
+    gs: &GameState,
+    st: &mut BgsPrefs,
+    watch: &mut FactionWatch,
+    spansh: &nexus_spansh::Spansh,
+    rt: &tokio::runtime::Handle,
+) -> Option<Action> {
     let ctx = ui.ctx().clone();
     let mut view = View::load(&ctx);
+    let live = view.shot.is_none();
     // A screenshot run works on a copy of the choices: its sample faction is never saved.
     let mut scratch;
     let st: &mut BgsPrefs = match &mut view.shot {
@@ -185,19 +197,45 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut BgsPrefs, watch: &mut FactionW
     let now = view.shot.as_ref().map_or_else(|| Timestamp::now().0, |s| s.now);
     let squadron = view.shot.as_ref().map_or_else(|| squadron_faction(gs), |s| s.squadron.map(str::to_string));
 
-    let Some(faction) = st.faction.clone().filter(|_| !view.picking) else {
-        picker(ui, st, &mut view, watch, squadron.as_deref(), now);
+    let Some(mut faction) = st.faction.clone().filter(|_| !view.picking) else {
+        picker(ui, st, &mut view, watch, squadron.as_deref(), now, (spansh, rt));
         view.store(&ctx);
         return None;
     };
-    if view.shot.is_none() {
+    if live {
         watch.poll(&ctx, gs.location.star_pos);
+        if let Some(done) = watch.take_spansh_done() {
+            if done.imported == 0 {
+                widgets::toast_refused(&ctx, format!("Spansh has no systems for {}", done.asked));
+            } else {
+                if done.faction != faction && done.faction.eq_ignore_ascii_case(&faction) {
+                    faction.clone_from(&done.faction);
+                    st.faction = Some(done.faction.clone());
+                    watch.follow(st.faction.as_deref(), &st.rivals, st.tick_hour_utc);
+                }
+                let msg = if done.total > done.imported as u64 {
+                    format!(
+                        "Imported {} of {} systems from Spansh",
+                        nexus_data::names::group_digits(done.imported as i64),
+                        nexus_data::names::group_digits(done.total as i64)
+                    )
+                } else {
+                    format!("Imported {} from Spansh", count(done.imported, "system"))
+                };
+                widgets::toast(&ctx, msg);
+            }
+        }
+        if let Some(err) = watch.spansh_error() {
+            widgets::banner(ui, widgets::Tone::Warn, "Couldn\u{2019}t import from Spansh", err);
+            widgets::page_gap(ui);
+        }
     }
     let Some(o) = watch.overview().cloned().filter(|o| o.faction.eq_ignore_ascii_case(&faction)) else {
         match watch.error() {
             // Opening isn't a failure: the database is on its way (about a minute on a cold disk).
             Some(e) if crate::market::db_opening() => widgets::empty(ui, icon::SCALES, &format!("Finding {faction}\u{2026}"), e),
             Some(e) => widgets::banner(ui, widgets::Tone::Danger, "The galaxy database couldn\u{2019}t be read", e),
+            None if live && watch.importing_spansh() => widgets::empty(ui, icon::SCALES, &format!("Importing {faction} from Spansh\u{2026}"), "Fetching every system Spansh currently lists it in."),
             None if watch.loading() => widgets::empty(ui, icon::SCALES, &format!("Finding {faction}\u{2026}"), "Reading every system it is in from the galaxy database on this PC."),
             None => widgets::empty(ui, icon::SCALES, &format!("Waiting for {faction}"), "The galaxy database on this PC hasn\u{2019}t answered yet."),
         }
@@ -210,7 +248,7 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut BgsPrefs, watch: &mut FactionW
     };
 
     // "Since you looked": this visit and the one before, and how many ticks lie between then and now.
-    if view.shot.is_none() {
+    if live {
         visit(&ctx, st, now);
     }
     let looked = match &view.shot {
@@ -230,40 +268,61 @@ pub fn show(ui: &mut Ui, gs: &GameState, st: &mut BgsPrefs, watch: &mut FactionW
     if b.rows.is_empty() {
         let nameless = watch.without_figures().len();
         if nameless > 0 {
-            let hint = format!("{} The figures come from your own journal as you fly and, if you listen to it (Accounts & sync), from EDDN: visit one of its systems.", nameless_words(nameless));
+            let hint = format!("{} Import its current standings from Spansh in one click, or let them fill from your journal as you fly and from EDDN (Accounts & sync).", nameless_words(nameless));
             widgets::empty(ui, icon::SCALES, &format!("{faction} has no influence figures on this PC yet"), &hint);
         } else {
-            widgets::empty(ui, icon::SCALES, &format!("{faction} isn\u{2019}t in any system this PC knows"), "The galaxy database fills from your own journal as you fly and, if you listen to it (Accounts & sync), from EDDN. Visit one of its systems, or check the name.");
+            widgets::empty(ui, icon::SCALES, &format!("{faction} isn\u{2019}t in any system this PC knows"), "Import every system Spansh currently lists it in, or let the galaxy database fill from your own journal as you fly and from EDDN (Accounts & sync).");
         }
         widgets::page_gap(ui);
-        if widgets::button(ui, "Follow another faction").clicked() {
-            view.picking = true;
-        }
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = space::S8;
+            if live && watch.importing_spansh() {
+                widgets::busy_button(ui, "Importing from Spansh\u{2026}");
+            } else if widgets::primary_button(ui, "Import from Spansh")
+                .on_hover_text("Fetch every system Spansh currently lists this faction in; live EDDN and your journal keep them updated from there")
+                .clicked()
+                && live
+            {
+                watch.import_from_spansh(&ctx, &faction, spansh, rt);
+            }
+            if widgets::button(ui, "Follow another faction").clicked() {
+                view.picking = true;
+            }
+        });
         view.store(&ctx);
         return None;
     }
     let here_name = view.shot.as_ref().map_or(gs.location.system.as_str(), |s| s.here).to_string();
+    let here = b.rows.iter().position(|r| r.sys.name.eq_ignore_ascii_case(&here_name));
+    let you = if view.shot.is_some() { here.and_then(|h| b.rows[h].sys.pos) } else { gs.location.star_pos };
     let cx = Cx {
         now,
-        here: b.rows.iter().position(|r| r.sys.name.eq_ignore_ascii_case(&here_name)),
+        here,
         selected: view.selected.and_then(|id| b.rows.iter().position(|r| r.sys.id64 == id)),
         here_name: &here_name,
         since_look,
         map: st.view == FactionView::Map,
         placed: view.shot.is_some() || gs.location.star_pos.is_some(),
         nameless: watch.without_figures().len(),
+        you,
+        importing_spansh: live && watch.importing_spansh(),
     };
     let mut action = None;
+    let mut import_spansh = false;
     if cx.map {
-        // Where the ship is: the game's own word, or in a screenshot run the sample's system.
-        let you = if view.shot.is_some() { cx.here.and_then(|h| b.rows[h].sys.pos) } else { gs.location.star_pos };
-        map_page(ui, &b, st, &mut view, &cx, you, &mut action);
+        map_page(ui, &b, st, &mut view, &cx, &mut action, &mut import_spansh);
+        if import_spansh && live {
+            watch.import_from_spansh(&ctx, &faction, spansh, rt);
+        }
         view.store(&ctx);
         return action;
     }
 
     view.scroll_here(ui, 0);
-    hero(ui, &b, st, &mut view, &cx);
+    hero(ui, &b, st, &mut view, &cx, &mut import_spansh);
+    if import_spansh && live {
+        watch.import_from_spansh(&ctx, &faction, spansh, rt);
+    }
     widgets::page_gap(ui);
     widgets::cards_weighted(ui, &[1.8, 1.0], &[520.0, 300.0], |c| {
         c.add(|ui| stories(ui, &b, st, &mut view, cx.now, &mut action));
@@ -302,14 +361,14 @@ fn visit(ctx: &egui::Context, st: &mut BgsPrefs, now: i64) {
 // ---------------------------------------------------------------------------------------------
 // The top card
 
-fn hero(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, cx: &Cx) {
+fn hero(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, cx: &Cx, import_spansh: &mut bool) {
     widgets::card(ui, "", |ui| {
         let avail = ui.available_width();
         let wide = avail >= 880.0;
         let left_w = if wide { (avail * 0.40).clamp(380.0, 560.0) } else { avail };
         let origin = ui.cursor().min;
         let mut left = ui.new_child(egui::UiBuilder::new().id_salt("bgs-hero-words").max_rect(Rect::from_min_size(origin, Vec2::new(left_w, f32::INFINITY))).layout(Layout::top_down(Align::Min)));
-        hero_words(&mut left, b, st, view, cx);
+        hero_words(&mut left, b, st, view, cx, import_spansh);
         let used = left.min_rect();
         let chart = if wide {
             // As tall as the words beside it, and in a very wide window taller: a chart 1,600 wide and 380 high is a
@@ -346,7 +405,7 @@ fn chart_height(width: f32, page: f32) -> f32 {
     (width * 0.36).clamp(380.0, (page * 0.5).max(380.0))
 }
 
-fn hero_words(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, cx: &Cx) {
+fn hero_words(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, cx: &Cx, import_spansh: &mut bool) {
     title_row(ui, b, st, view);
     ui.add_space(space::S12);
     ui.add(Label::new(role::HEADING.paragraph(b.headline(cx.since_look))).wrap());
@@ -380,6 +439,7 @@ fn hero_words(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, cx: &C
             ui.ctx().copy_text(b.orders());
             widgets::toast(ui.ctx(), "Copied the orders");
         }
+        spansh_import_button(ui, cx.importing_spansh, import_spansh);
         let mut drop = None;
         for r in &st.rivals {
             if widgets::chip(ui, &format!("{r}  {}", icon::X)).on_hover_text("A rival you track: its rise shows even in one system. Click to stop tracking it.").clicked() {
@@ -392,11 +452,22 @@ fn hero_words(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, cx: &C
     });
     ui.add_space(space::S12);
     let source = if b.has_history {
-        format!("From your journal and from EDDN, as far as this PC has heard. Kept: {}.", b.kept_words())
+        format!("From your journal, EDDN and Spansh, as far as this PC has heard. Kept: {}.", b.kept_words())
     } else {
-        "From your journal and from EDDN, as far as this PC has heard. No system has two tick days kept yet.".to_string()
+        "From your journal, EDDN and Spansh, as far as this PC has heard. No system has two tick days kept yet.".to_string()
     };
     widgets::footnote(ui, &source);
+}
+
+fn spansh_import_button(ui: &mut Ui, importing: bool, clicked: &mut bool) {
+    if importing {
+        widgets::busy_button(ui, "Importing from Spansh\u{2026}");
+    } else if widgets::button(ui, "Import from Spansh")
+        .on_hover_text("Fetch every system Spansh currently lists this faction in, without overwriting newer reports already on this PC")
+        .clicked()
+    {
+        *clicked = true;
+    }
 }
 
 /// What the Conflicts figure counts: how many run and how many are only declared, and that each is as old as its
@@ -1103,7 +1174,7 @@ fn coverage(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, cx: &Cx) {
             "bgs.faction.source",
             "Where these figures come from",
             &format!(
-                "Every figure here is a report of the game\u{2019}s own numbers: from your journal when you arrive in a system, and from other commanders through EDDN while Elite Nexus runs and listens to it (Accounts & sync). Nothing is uploaded for this page.\n\nFrom the day you follow a faction, Elite Nexus keeps the last report of each tick day for every system the faction is in ({kept}). A tick nobody reported has no figure. A change is only shown where both ends of the period were reported.\n\nThe game doesn\u{2019}t say when its tick ran: the hour is yours to set, and a report that arrives just before the real tick is counted for the day it arrived in."
+                "Every figure here is a report of the game\u{2019}s own numbers: from your journal when you arrive in a system, from other commanders through EDDN while Elite Nexus runs and listens to it (Accounts & sync), and on request from Spansh (**Import from Spansh**). Nothing is uploaded for this page.\n\n**Import from Spansh** fetches every system Spansh currently lists the faction in, with each faction\u{2019}s influence and states at Spansh\u{2019}s last report; newer or same-time reports already on this PC are kept. Spansh doesn\u{2019}t store war day scores or assets at stake, so conflicts from Spansh show who is fighting until a jump from your journal or EDDN adds the score.\n\nFrom the day you follow a faction, Elite Nexus keeps the last report of each tick day for every system the faction is in ({kept}). A tick nobody reported has no figure. A change is only shown where both ends of the period were reported.\n\nThe game doesn\u{2019}t say when its tick ran: the hour is yours to set, and a report that arrives just before the real tick is counted for the day it arrived in."
             ),
         );
     });
@@ -1289,11 +1360,11 @@ fn view_switch(ui: &mut Ui, st: &mut BgsPrefs) {
 
 /// The tab as its map: the territory beside the selected system (the briefing's own card), where to go first and the
 /// systems the map can't place; under them how much is known, and the table, which is the map's table view.
-fn map_page(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, cx: &Cx, you: Option<[f64; 3]>, action: &mut Option<Action>) {
+fn map_page(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, cx: &Cx, action: &mut Option<Action>, import_spansh: &mut bool) {
     let off = map::unplaced(b);
     view.scroll_here(ui, 0);
     widgets::cards_weighted(ui, &[2.3, 1.0], &[560.0, 300.0], |c| {
-        c.add(|ui| map_card(ui, b, st, view, cx, you));
+        c.add(|ui| map_card(ui, b, st, view, cx, import_spansh));
         c.add(|ui| {
             system_card(ui, b, st, view, cx, action);
             if !off.is_empty() {
@@ -1316,7 +1387,7 @@ fn map_page(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, cx: &Cx,
     all_systems(ui, b, view, cx);
 }
 
-fn map_card(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, cx: &Cx, you: Option<[f64; 3]>) {
+fn map_card(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, cx: &Cx, import_spansh: &mut bool) {
     widgets::card(ui, "", |ui| {
         let top = ui.cursor().min.y;
         title_row(ui, b, st, view);
@@ -1333,7 +1404,7 @@ fn map_card(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, cx: &Cx,
             rivals.extend(b.pushes.first().map(|p| p.faction.to_string()));
         }
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = space::S16;
+            ui.spacing_mut().item_spacing.x = space::S8;
             if b.has_history {
                 widgets::segmented(ui, &mut st.span, &[(Span::Look, "Since you looked"), (Span::One, "Last tick"), (Span::Three, "3 ticks"), (Span::Seven, "7 ticks")]);
             } else {
@@ -1346,6 +1417,7 @@ fn map_card(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, cx: &Cx,
                     "A dot on every system the faction pushing hardest on you is in. Track a faction as a rival (the button beside it in a system\u{2019}s card) to draw that one instead."
                 });
             }
+            spansh_import_button(ui, cx.importing_spansh, import_spansh);
         });
         ui.add_space(space::S12);
 
@@ -1354,7 +1426,7 @@ fn map_card(ui: &mut Ui, b: &Brief, st: &mut BgsPrefs, view: &mut View, cx: &Cx,
         let mut named: Vec<usize> = b.pushes.first().map(|p| p.at.iter().take(5).map(|a| a.row).collect()).unwrap_or_default();
         named.extend(b.fell.iter().take(3).copied());
         named.extend(b.rose.iter().take(3).copied());
-        let input = map::MapIn { b, here: cx.here, you, selected: cx.selected, rivals: &shown, stops: &stops, named: &named, now: cx.now };
+        let input = map::MapIn { b, here: cx.here, you: cx.you, selected: cx.selected, rivals: &shown, stops: &stops, named: &named, now: cx.now };
         map::legend(ui, &input);
         ui.add_space(space::S8);
 
@@ -1403,8 +1475,17 @@ fn off_map(ui: &mut Ui, b: &Brief, rows: &[usize], view: &mut View) {
 // ---------------------------------------------------------------------------------------------
 // Choosing a faction
 
-fn picker(ui: &mut Ui, st: &mut BgsPrefs, view: &mut View, watch: &mut FactionWatch, squadron: Option<&str>, now: i64) {
-    let mut follow: Option<String> = None;
+fn picker(
+    ui: &mut Ui,
+    st: &mut BgsPrefs,
+    view: &mut View,
+    watch: &mut FactionWatch,
+    squadron: Option<&str>,
+    now: i64,
+    (spansh, rt): (&nexus_spansh::Spansh, &tokio::runtime::Handle),
+) {
+    let live = view.shot.is_none();
+    let mut follow: Option<(String, bool)> = None;
     let width = ui.available_width().min(680.0);
     let margin = ((ui.available_width() - width) / 2.0).max(0.0);
     ui.add_space(space::S24);
@@ -1423,7 +1504,7 @@ fn picker(ui: &mut Ui, st: &mut BgsPrefs, view: &mut View, watch: &mut FactionWa
                     ui.horizontal(|ui| {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if widgets::primary_button(ui, "Follow").clicked() {
-                                follow = Some(name.to_string());
+                                follow = Some((name.to_string(), false));
                             }
                             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                                 ui.add(Label::new(role::HEADING.text(name)).truncate());
@@ -1437,10 +1518,13 @@ fn picker(ui: &mut Ui, st: &mut BgsPrefs, view: &mut View, watch: &mut FactionWa
                 let w = ui.available_width();
                 widgets::search_field(ui, &mut view.query, "Faction name", w);
                 let text = view.query.trim().to_string();
+                if live {
+                    watch.poll_spansh_search(&text);
+                }
                 if text.chars().count() >= 2 {
                     watch.search(ui.ctx(), &text);
                     ui.add_space(space::S8);
-                    let hits = watch.hits();
+                    let hits: Vec<nexus_galaxy::faction::FactionHit> = watch.hits().to_vec();
                     if hits.is_empty() {
                         let said = match watch.search_error() {
                             _ if watch.searching() => "Searching\u{2026}".to_string(),
@@ -1457,7 +1541,7 @@ fn picker(ui: &mut Ui, st: &mut BgsPrefs, view: &mut View, watch: &mut FactionWa
                             ui.set_height(44.0);
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if widgets::button(ui, "Follow").clicked() {
-                                    follow = Some(hit.name.clone());
+                                    follow = Some((hit.name.clone(), false));
                                 }
                                 ui.label(role::SECONDARY.tabular().text(format!("{}, leads {}", count(hit.systems, "system"), hit.leads)));
                                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -1466,9 +1550,59 @@ fn picker(ui: &mut Ui, st: &mut BgsPrefs, view: &mut View, watch: &mut FactionWa
                             });
                         });
                     }
+                    if live {
+                        ui.add_space(space::S12);
+                        if watch.searching_spansh() {
+                            widgets::busy_button(ui, "Searching Spansh\u{2026}");
+                        } else if widgets::button(ui, "Find on Spansh")
+                            .on_hover_text("Look up minor factions on Spansh and import the chosen faction\u{2019}s systems when you follow it")
+                            .clicked()
+                        {
+                            watch.search_spansh(ui.ctx(), &text, spansh, rt);
+                        }
+                        if let Some(err) = watch.spansh_search_error() {
+                            ui.add_space(space::S8);
+                            ui.add(Label::new(role::SECONDARY.with_color(pal::WARN).text(format!("Couldn\u{2019}t ask Spansh: {err}"))).wrap());
+                        } else if watch.spansh_searched_for(&text) {
+                            let remote: Vec<String> = watch
+                                .spansh_hits()
+                                .iter()
+                                .filter(|name| !hits.iter().take(8).any(|h| h.name.eq_ignore_ascii_case(name)))
+                                .cloned()
+                                .collect();
+                            if remote.is_empty() {
+                                ui.add_space(space::S8);
+                                let msg = if watch.spansh_hits().is_empty() {
+                                    "Spansh has no minor faction matching that name."
+                                } else {
+                                    "Every Spansh match is already listed above."
+                                };
+                                ui.add(Label::new(role::SECONDARY.text(msg)).wrap());
+                            } else {
+                                ui.add_space(space::S8);
+                                for (n, name) in remote.iter().enumerate() {
+                                    if n > 0 {
+                                        widgets::hairline(ui);
+                                    }
+                                    ui.horizontal(|ui| {
+                                        ui.set_height(44.0);
+                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                            if widgets::button(ui, "Follow").on_hover_text("Follow this faction and import its current systems from Spansh").clicked() {
+                                                follow = Some((name.clone(), true));
+                                            }
+                                            ui.label(role::SECONDARY.text("on Spansh"));
+                                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                                ui.add(Label::new(role::BODY.semibold().text(name)).truncate());
+                                            });
+                                        });
+                                    });
+                                }
+                            }
+                        }
+                    }
                 }
                 ui.add_space(space::S20);
-                widgets::footnote(ui, "History starts the day you follow: one figure per system per tick, from your own journal and from EDDN if you listen to it. Nothing is uploaded, and following costs nothing while the page is closed.");
+                widgets::footnote(ui, "History starts the day you follow: one figure per system per tick, from your own journal, from EDDN if you listen to it, and on request from Spansh. Nothing is uploaded, and following costs nothing while the page is closed.");
                 if st.faction.is_some() {
                     ui.add_space(space::S16);
                     ui.horizontal(|ui| {
@@ -1486,13 +1620,17 @@ fn picker(ui: &mut Ui, st: &mut BgsPrefs, view: &mut View, watch: &mut FactionWa
             });
         });
     });
-    if let Some(name) = follow {
+    if let Some((name, from_spansh)) = follow {
         if st.faction.as_deref().is_none_or(|f| !f.eq_ignore_ascii_case(&name)) {
             st.rivals.retain(|r| !r.eq_ignore_ascii_case(&name));
             st.looked = 0;
             st.looking = now;
         }
-        st.faction = Some(name);
+        st.faction = Some(name.clone());
+        watch.follow(st.faction.as_deref(), &st.rivals, st.tick_hour_utc);
+        if from_spansh && live {
+            watch.import_from_spansh(ui.ctx(), &name, spansh, rt);
+        }
         view.picking = false;
         view.selected = None;
         view.query.clear();
@@ -1528,7 +1666,7 @@ mod tests {
         let (o, _) = sample::sample(Kind::Big);
         let b = Brief::new(&o, 1, &[]);
         let r = &b.rows[0];
-        let cx = |placed| Cx { now: 0, here: None, selected: None, here_name: "", since_look: false, map: false, placed, nameless: 0 };
+        let cx = |placed| Cx { now: 0, here: None, selected: None, here_name: "", since_look: false, map: false, placed, nameless: 0, you: None, importing_spansh: false };
         assert_eq!(distance(r, &cx(false)), None);
         assert_eq!(distance_text(None), "\u{2014}");
         assert_eq!(distance(r, &cx(true)).is_some(), r.sys.pos.is_some());
