@@ -61,7 +61,9 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphic
 cpal = "0.15.3"
 
 [target.'cfg(all(target_arch = "x86_64", any(all(windows, target_env = "msvc"), all(target_os = "linux", target_env = "gnu"))))'.dependencies]
+bzip2 = "0.6"
 getrandom = "0.4"
+tar = { version = "0.4", default-features = false }
 
 [target.'cfg(not(windows))'.dependencies]
 # The AI agents' socket (src/mcp/unix.rs): this user's id and the other end's. The C library is linked anyway.
@@ -75,8 +77,6 @@ sha2 = "0.10"
 libloading = "0.8"
 
 [target.'cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))'.dependencies]
-bzip2 = "0.6"
-tar = { version = "0.4", default-features = false }
 futures-lite = "2"
 zbus = { version = "5", default-features = false, features = ["tokio"] }
 

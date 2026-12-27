@@ -118,7 +118,31 @@ pub(super) fn remove(root: &Path) -> Result<()> {
 }
 
 #[cfg(windows)]
-use crate::tts::piper_install::extract;
+fn extract(archive: &Path, dest: &Path) -> Result<()> {
+    use std::{os::windows::process::CommandExt, process::Command};
+
+    let system_root =
+        std::env::var_os("SystemRoot").context("finding the Windows system folder")?;
+    let tar = PathBuf::from(system_root).join("System32/tar.exe");
+    ensure!(
+        tar.is_absolute() && tar.is_file(),
+        "Windows tar.exe is unavailable"
+    );
+    let result = Command::new(tar)
+        .arg("-xf")
+        .arg(archive)
+        .arg("-C")
+        .arg(dest)
+        .creation_flags(0x0800_4000) // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
+        .output()
+        .context("running Windows tar.exe")?;
+    ensure!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    Ok(())
+}
 
 #[cfg(target_os = "linux")]
 fn extract(archive: &Path, dest: &Path) -> Result<()> {

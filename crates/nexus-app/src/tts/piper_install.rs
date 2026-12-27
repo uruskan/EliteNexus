@@ -241,35 +241,14 @@ fn install_staged(staging: &Path, dest: &Path, report: &mut impl FnMut(Progress)
     Ok(())
 }
 
-#[cfg(all(windows, target_arch = "x86_64", target_env = "msvc"))]
-pub(crate) fn extract(archive: &Path, dest: &Path) -> Result<()> {
-    use std::{os::windows::process::CommandExt, process::Command};
-
-    let system_root =
-        std::env::var_os("SystemRoot").context("finding the Windows system folder")?;
-    let tar = PathBuf::from(system_root).join("System32/tar.exe");
-    anyhow::ensure!(
-        tar.is_absolute() && tar.is_file(),
-        "Windows tar.exe is unavailable"
-    );
-    let result = Command::new(tar)
-        .arg("-xf")
-        .arg(archive)
-        .arg("-C")
-        .arg(dest)
-        .creation_flags(0x0800_4000) // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
-        .output()
-        .context("running Windows tar.exe")?;
-    anyhow::ensure!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    Ok(())
-}
-
-#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
-pub(crate) fn extract(archive: &Path, dest: &Path) -> Result<()> {
+#[cfg(all(
+    target_arch = "x86_64",
+    any(
+        all(windows, target_env = "msvc"),
+        all(target_os = "linux", target_env = "gnu")
+    )
+))]
+fn extract(archive: &Path, dest: &Path) -> Result<()> {
     tar::Archive::new(bzip2::read::BzDecoder::new(fs::File::open(archive)?)).unpack(dest)?;
     Ok(())
 }
@@ -338,5 +317,36 @@ impl Progress {
     pub fn stage(&mut self, stage: &'static str, report: &mut impl FnMut(Self)) {
         self.stage = stage;
         report(*self);
+    }
+}
+
+#[cfg(all(test, voice_commands))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extract_unpacks_tar_bz2_without_external_tools() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("nexus-piper-extract-test-{}", std::process::id()));
+        remove_folder(&root)?;
+        fs::create_dir_all(&root)?;
+        let archive = root.join("sample.tar.bz2");
+        {
+            let file = fs::File::create(&archive)?;
+            let encoder = bzip2::write::BzEncoder::new(file, bzip2::Compression::fast());
+            let mut builder = tar::Builder::new(encoder);
+            let payload = b"sherpa-onnx test payload";
+            let mut header = tar::Header::new_gnu();
+            header.set_size(payload.len() as u64);
+            header.set_mode(0o644);
+            header.set_cksum();
+            builder.append_data(&mut header, "pkg/lib/runtime.dll", &payload[..])?;
+            builder.into_inner()?.finish()?;
+        }
+        let dest = root.join("out");
+        fs::create_dir(&dest)?;
+        extract(&archive, &dest)?;
+        assert_eq!(fs::read(dest.join("pkg/lib/runtime.dll"))?, b"sherpa-onnx test payload");
+        remove_folder(&root)?;
+        Ok(())
     }
 }
