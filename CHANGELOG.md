@@ -6,6 +6,8 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+## [0.9.2] - 2026-12-27
+
 ### Added
 
 - **BGS & Powerplay › Faction — one-click Spansh system import & faction lookup (discussion #29):** **Import from

@@ -206,8 +206,8 @@ else's report, idea or help. Thank you, commanders.
   ([issue #30](https://github.com/uruskan/EliteNexus/issues/30)).
 * **[zykzv8bmpz-blip](https://github.com/zykzv8bmpz-blip)**: the overlay's "Jumping to" that stayed after the jump
   ([issue #35](https://github.com/uruskan/EliteNexus/issues/35)).
-* **[Falcon911](https://github.com/Falcon911)**: following your own faction and its rivals on BGS & Powerplay, and the
-  faction map ([discussion #29](https://github.com/uruskan/EliteNexus/discussions/29)).
+* **[Falcon911](https://github.com/Falcon911)**: following your own faction and its rivals on BGS & Powerplay, the
+  faction map, and one-click Spansh system import ([discussion #29](https://github.com/uruskan/EliteNexus/discussions/29)).
 * **[fernandofig](https://github.com/fernandofig)**: the surface compass
   ([discussion #23](https://github.com/uruskan/EliteNexus/discussions/23)).
 * **[weslocke](https://github.com/weslocke)**: the heads-up on EDDN listener limits that moved the live market feed
@@ -215,6 +215,8 @@ else's report, idea or help. Thank you, commanders.
 * **[datalorians](https://github.com/datalorians)**: filtering restricted fleet carriers out of trade routes and
   market searches by default, and showing their docking access in the lists
   ([issue #71](https://github.com/uruskan/EliteNexus/issues/71)).
+* **[MOOOOs](https://github.com/MOOOOs)**: Piper voice installation on Windows builds whose `tar.exe` lacks `bzip2`
+  ([issue #70](https://github.com/uruskan/EliteNexus/issues/70)).
 
 **Bug reports and ideas on the Frontier Forums**
 
