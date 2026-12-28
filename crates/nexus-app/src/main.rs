@@ -35,6 +35,7 @@ mod screenshots;
 mod secrets;
 mod settings;
 mod shopping;
+mod shutdown;
 mod support;
 mod surface_finder;
 mod sync;
@@ -172,6 +173,7 @@ fn main() -> eframe::Result {
             return Ok(());
         }
     };
+    let _shutdown = shutdown::install();
     let log_file = std::fs::OpenOptions::new().create(true).append(true).open(data_dir.join("nexus.log")).ok();
     let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,wgpu=warn,naga=warn,eframe=warn".into());
     match log_file {

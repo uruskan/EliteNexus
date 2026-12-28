@@ -6,6 +6,13 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+### Fixed
+
+- **Graceful shutdown on Unix termination signals (Linux & macOS):** Elite Nexus now catches `SIGTERM`, `SIGINT`, and
+  `SIGHUP` (when not ignored, preserving `nohup`) and closes cleanly through its normal exit path — saving settings
+  and routes, flushing uploads, settling the galaxy database, and clearing the running marker so the next start
+  doesn't warn of an unclean shutdown (for example when closed by `min-ed-launcher`).
+
 ## [0.9.2] - 2026-12-27
 
 ### Added
