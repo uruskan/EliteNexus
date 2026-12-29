@@ -110,6 +110,7 @@ pub const UI_SCALES: [(f32, &str); 6] = [(0.9, "90 %"), (1.0, "100 %"), (1.1, "1
 enum Section {
     Journal,
     Voice,
+    Commands,
     Display,
     Overlay,
     Exploration,
@@ -124,15 +125,15 @@ enum Section {
 fn columns(n: usize) -> Vec<Vec<Section>> {
     use Section::*;
     match n {
-        2 => vec![vec![Journal, Voice, Display, Exploration, About], vec![Game, Overlay, Screenshots, Agents]],
-        _ => vec![vec![Journal, Voice, Display, Exploration, Overlay, Game, Screenshots, Agents, About]],
+        2 => vec![vec![Journal, Display, Exploration, About], vec![Game, Overlay, Screenshots, Agents]],
+        _ => vec![vec![Journal, Display, Exploration, Overlay, Game, Screenshots, Agents, About]],
     }
 }
 
 /// A card is at least this wide: two columns from 776 pt of page.
 const CARD_MIN: f32 = 380.0;
 
-pub fn show(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
+pub fn show(ui: &mut Ui, cx: &mut SettingsCtx<'_>, voice_page: bool) {
     let show_piper_confirmation = cx.ui.confirm_piper_install;
     // Opened just now: the voices are listed again, so one installed meanwhile is offered.
     let pass = ui.ctx().cumulative_pass_nr();
@@ -152,7 +153,14 @@ pub fn show(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
     let width = (avail - gap * (n as f32 - 1.0)) / n as f32;
     let origin = ui.cursor().min;
     let mut bottom = origin.y;
-    for (i, column) in columns(n).into_iter().enumerate() {
+    let layout = if !voice_page {
+        columns(n)
+    } else if n == 2 && cfg!(voice_commands) {
+        vec![vec![Section::Voice], vec![Section::Commands]]
+    } else {
+        vec![vec![Section::Voice, Section::Commands]]
+    };
+    for (i, column) in layout.into_iter().enumerate() {
         let rect = egui::Rect::from_min_size(egui::pos2(origin.x + i as f32 * (width + gap), origin.y), egui::vec2(width, f32::INFINITY));
         let mut col = ui.new_child(egui::UiBuilder::new().id_salt(("settings-column", i)).max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
         col.spacing_mut().item_spacing.y = gap;
@@ -161,8 +169,12 @@ pub fn show(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
                 Section::Journal => journal(&mut col, cx),
                 Section::Voice => {
                     voice(&mut col, cx);
+                }
+                Section::Commands => {
                     #[cfg(voice_commands)]
                     recognition::show(&mut col, cx);
+                    #[cfg(all(windows, voice_commands))]
+                    { cx.changed |= crate::flight_audio::show(&mut col, &mut cx.settings.flight_sounds); }
                 }
                 Section::Display => {
                     let card = col.scope(|ui| display(ui, cx)).response.rect;
@@ -227,7 +239,26 @@ pub(crate) fn say(ui: &mut Ui, tone: Tone, text: &str) {
     widgets::callout(ui, tone, lead, rest, "");
 }
 
-/// Settings › Voice and alerts.
+// The stored f32 for 0.90 is just below 0.9. Step from the displayed hundredths
+// so the next multiple of 0.1 is 1.00, preserving typed rates such as 0.95.
+fn displayed_speech_rate(rate: f32) -> f64 {
+    (f64::from(rate) * 100.0).round() / 100.0
+}
+
+#[test]
+fn speech_rate_buttons_round_trip_stored_values() {
+    let step = |rate, up| Steps::By(0.1).step(displayed_speech_rate(rate), up, 0.5, 2.0) as f32;
+    assert_eq!(step(step(1.0, false), true), 1.0);
+    for tenth in 5..=20 {
+        let stored = tenth as f32 / 10.0;
+        assert_eq!(step(stored, true), (tenth + 1).min(20) as f32 / 10.0);
+        assert_eq!(step(stored, false), (tenth - 1).max(5) as f32 / 10.0);
+    }
+    assert_eq!(step(0.95, true), 1.0);
+    assert_eq!(step(0.95, false), 0.9);
+}
+
+/// Voice & Alerts.
 fn voice(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
     let s = &mut *cx.settings;
     let mut changed = false;
@@ -267,15 +298,41 @@ fn voice(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
                 });
             });
         }
-        if (cfg!(windows) || cfg!(target_os = "macos")) && s.tts_engine.effective() != EngineKind::Piper {
+        if cfg!(windows) || cfg!(target_os = "macos") || s.tts_engine.effective() == EngineKind::Piper {
             // Under its label, the card's width: a SAPI voice's name is long ("Microsoft Zira Desktop - English
             // (United States)").
-            g.stacked("Voice", "", |ui| {
-                let name = voice_name(&s.tts_voice, &cx.voices);
+            let piper = s.tts_engine.effective() == EngineKind::Piper;
+            let default = if piper { "Kristin · Medium" } else { "Default" };
+            if piper {
+                use crate::flight_audio::{LANGUAGES, locale};
+                g.row("Language", "Built-in alerts and replies follow the voice language.", |ui| {
+                    let current = locale(&s.tts_voice).to_owned();
+                    let label = LANGUAGES.iter().find(|r| r.0 == current).map_or("English (US)", |r| r.1);
+                    widgets::select(ui, "piper_locale", label, 185.0, |ui| {
+                        for &(code, name, _, _) in LANGUAGES {
+                            let first = cx.voices.iter().find(|v| locale(&v.id) == code);
+                            if code != "en_US" && first.is_none() { continue; }
+                            if ui.selectable_label(current == code, name).clicked() {
+                                if current != code {
+                                    s.tts_voice = if code == "en_US" { String::new() } else { first.map(|v| v.id.clone()).unwrap_or_default() };
+                                    changed = true;
+                                }
+                                ui.close();
+                            }
+                        }
+                    });
+                });
+            }
+            g.stacked("Voice", if piper { "Use Test voice to compare speakers at the same speed." } else { "" }, |ui| {
+                let name = if s.tts_voice.is_empty() { default.to_owned() } else { voice_name(&s.tts_voice, &cx.voices) };
                 let w = ui.available_width();
                 let open = widgets::select(ui, "ttsvoice", &name, w, |ui| {
-                    changed |= ui.selectable_value(&mut s.tts_voice, String::new(), "Default").changed();
+                    let current = crate::flight_audio::locale(&s.tts_voice).to_owned();
+                    if !piper || current == "en_US" {
+                        changed |= ui.selectable_value(&mut s.tts_voice, String::new(), default).changed();
+                    }
                     for v in &cx.voices {
+                        if piper && crate::flight_audio::locale(&v.id) != current { continue; }
                         changed |= ui.selectable_value(&mut s.tts_voice, v.id.clone(), &v.name).changed();
                     }
                 });
@@ -289,7 +346,7 @@ fn voice(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
             });
         }
         g.row("Speech rate", "", |ui| {
-            let mut v = f64::from(s.tts_rate);
+            let mut v = displayed_speech_rate(s.tts_rate);
             if widgets::number_field(ui, &mut v, 0.5..=2.0, Steps::By(0.1), 2, "×").changed() {
                 s.tts_rate = v as f32;
                 changed = true;
@@ -341,7 +398,7 @@ fn voice(ui: &mut Ui, cx: &mut SettingsCtx<'_>) {
                 let confirm_id = ui.id().with("confirm_remove_piper");
                 let confirming = ui.data(|data| data.get_temp::<bool>(confirm_id)).unwrap_or(false);
                 if confirming {
-                    ui.label("Remove the Piper voice and runtime?");
+                    ui.label("Remove Piper and all installed voice packs? Reinstalling restores Kristin only.");
                     ui.horizontal(|ui| {
                         if widgets::button(ui, "Remove Piper").clicked() {
                             if s.tts_engine == EngineKind::Piper {

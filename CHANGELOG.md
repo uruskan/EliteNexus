@@ -6,6 +6,12 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+* Piper groups compatible installed voices by language and localizes built-in announcements, compass calls and standard command replies. The default download remains Kristin.
+* Speech rate buttons now step back from 0.90× to 1.00× and across the full range.
+* Windows x64 players can assign a local WAV file to each of 20 live journal events.
+* Voice & Alerts is now below Navigation. Optional announcements cover docking, planetary landings and supercruise.
+* Windows voice commands support five mouse buttons, numpad keys and timed holds.
+
 ## [0.9.2] - 2026-12-27
 
 ### Added

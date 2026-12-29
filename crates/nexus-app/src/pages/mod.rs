@@ -43,6 +43,7 @@ pub enum Page {
     Ask,
     Dashboard,
     Navigation,
+    Voice,
     Exploration,
     Exobiology,
     GalaxyMap,
@@ -68,7 +69,7 @@ pub enum Page {
 
 impl Page {
     pub const GROUPS: &'static [(&'static str, &'static [Page])] = &[
-        ("Cockpit", &[Page::Ask, Page::Dashboard, Page::Navigation]),
+        ("Cockpit", &[Page::Ask, Page::Dashboard, Page::Navigation, Page::Voice]),
         ("Exploration", &[Page::Exploration, Page::Exobiology, Page::GalaxyMap]),
         ("Economy", &[Page::Market, Page::Mining, Page::Colonisation, Page::Carrier]),
         ("Commander", &[Page::Engineering, Page::Fleet, Page::Missions, Page::CommunityGoals, Page::Combat, Page::Bgs]),
@@ -83,6 +84,7 @@ impl Page {
             Page::Ask => "Ask",
             Page::Dashboard => "Dashboard",
             Page::Navigation => "Navigation",
+            Page::Voice => "Voice & Alerts",
             Page::Exploration => "Exploration",
             Page::Exobiology => "Exobiology",
             Page::GalaxyMap => "Galaxy map",
@@ -111,6 +113,7 @@ impl Page {
             Page::Ask => icon::SPARKLE,
             Page::Dashboard => icon::GAUGE,
             Page::Navigation => icon::NAVIGATION_ARROW,
+            Page::Voice => icon::MICROPHONE,
             Page::Exploration => icon::PLANET,
             Page::Exobiology => icon::PLANT,
             Page::GalaxyMap => icon::GLOBE_HEMISPHERE_WEST,

@@ -15,6 +15,8 @@ mod sapi;
 #[cfg(any(windows, target_os = "linux"))]
 mod piper;
 #[cfg(any(windows, target_os = "linux"))]
+mod speech;
+#[cfg(any(windows, target_os = "linux"))]
 pub(crate) mod piper_install;
 #[cfg(target_os = "linux")]
 mod piper_linux;
@@ -116,7 +118,7 @@ impl EngineKind {
             EngineKind::WinRt if cfg!(windows) => "Windows speech",
             EngineKind::WinRt => "System speech",
             EngineKind::Sapi => "SAPI",
-            EngineKind::Piper => "Piper (Kristin)",
+            EngineKind::Piper => "Piper",
         }
     }
 }
@@ -224,8 +226,8 @@ impl Speaker {
         }
     }
 
-    pub fn test(&self) {
-        let _ = self.tx.send(TtsCmd::Test(Line { text: "Voice check. All systems nominal.".into(), asked: Instant::now(), urgent: false }));
+    pub fn test(&self, phrase: &str) {
+        let _ = self.tx.send(TtsCmd::Test(Line { text: phrase.into(), asked: Instant::now(), urgent: false }));
     }
 
     #[cfg(any(windows, target_os = "linux"))]
@@ -315,7 +317,7 @@ impl Engine {
             Engine::Sapi(sapi) => sapi.voices(),
             #[cfg(target_os = "linux")]
             Engine::System { .. } => Vec::new(),
-            Engine::Piper(_) => Vec::new(),
+            Engine::Piper(piper) => piper.voices(),
         }
     }
 
@@ -351,7 +353,7 @@ impl Engine {
             Engine::Sapi(sapi) => sapi.set_voice(id),
             #[cfg(target_os = "linux")]
             Engine::System { .. } => true,
-            Engine::Piper(_) => id.is_empty(),
+            Engine::Piper(piper) => piper.select(id),
         }
     }
 

@@ -20,7 +20,7 @@
   #include <dlfcn.h>
 #endif
 
-int main() {
+int main(int argc, char** argv) {
     std::ios::sync_with_stdio(false);
 #ifdef _WIN32
     if (_setmode(_fileno(stdout), _O_BINARY) == -1) return 1;
@@ -42,9 +42,15 @@ int main() {
         symbol("SherpaOnnxDestroyOfflineTtsGeneratedAudio"));
     if (!create || !destroy || !generate || !free_audio) return 1;
     SherpaOnnxOfflineTtsConfig config{};
-    config.model.vits.model = "model/en_US-kristin-medium.onnx";
-    config.model.vits.tokens = "model/tokens.txt";
-    config.model.vits.data_dir = "model/espeak-ng-data";
+    const std::string voice = argc > 1 ? argv[1] : "";
+    if (voice.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != std::string::npos) return 2;
+    const auto root = voice.empty() ? std::string("model/") : "voices/" + voice + "/";
+    const auto model = root + (voice.empty() ? "en_US-kristin-medium" : voice) + ".onnx";
+    const auto tokens = root + "tokens.txt";
+    const auto data = root + "espeak-ng-data";
+    config.model.vits.model = model.c_str();
+    config.model.vits.tokens = tokens.c_str();
+    config.model.vits.data_dir = data.c_str();
     config.model.vits.length_scale = 1.0f;
     config.model.vits.noise_scale = 0.667f;
     config.model.vits.noise_scale_w = 0.8f;

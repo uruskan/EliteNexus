@@ -47,6 +47,7 @@ mod tours;
 mod recognition;
 mod tray;
 mod tts;
+mod flight_audio;
 mod untouched;
 mod update;
 mod widgets;

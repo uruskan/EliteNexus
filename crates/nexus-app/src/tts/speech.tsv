@@ -1,0 +1,127 @@
+Warning. Fuel low	Atenção. Pouco combustível	Atenção. Combustível baixo	Atención. Queda poco combustible	Attention. Carburant faible	Achtung. Wenig Treibstoff	Attenzione. Carburante in esaurimento	Peringatan. Bahan bakar menipis
+Warning. Hull integrity critical	Atenção. Integridade do casco em estado crítico	Atenção. Integridade do casco em estado crítico	Atención. Integridad del casco crítica	Attention. Intégrité de la coque critique	Warnung. Hüllenintegrität kritisch	Attenzione. Integrità dello scafo critica	Peringatan. Kondisi lambung kritis
+Interdiction attempt	Tentativa de interdição	Tentativa de interdição	Intento de interdicción	Tentative d’interdiction	Abfangversuch	Tentativo di interdizione	Upaya penyergapan
+Warning. Next star is not scoopable	Atenção. Não é possível reabastecer na próxima estrela	Atenção. Não é possível reabastecer na próxima estrela	Atención. No se puede repostar en la próxima estrella	Attention. Impossible de faire le plein à la prochaine étoile	Achtung. Am nächsten Stern kann nicht getankt werden	Attenzione. Rifornimento impossibile alla prossima stella	Peringatan. Tidak bisa mengisi bahan bakar di bintang berikutnya
+Set course to $	Rota definida para %	Rota definida para %	Rumbo fijado a %	Cap sur %	Kurs auf % gesetzt	Rotta impostata per %	Rute ditetapkan ke %
+Arriving at $	A chegar a %	Chegando a %	Llegando a %	Arrivée à %	Ankunft in %	In arrivo a %	Tiba di %
+This system has a scoopable star	É possível reabastecer neste sistema	É possível reabastecer neste sistema	Se puede repostar en este sistema	Ravitaillement possible dans ce système	In diesem System kann getankt werden	Rifornimento possibile in questo sistema	Pengisian bahan bakar tersedia di sistem ini
+This is the final jump	Este é o último salto	Este é o último salto	Este es el último salto	Dernier saut	Dies ist der letzte Sprung	Questo è l’ultimo salto	Ini lompatan terakhir
+One jump remaining after this	Depois deste falta um salto	Depois deste falta um salto	Queda un salto después de este	Il restera un saut	Danach noch ein Sprung	Dopo questo resta un salto	Setelah ini tersisa satu lompatan
+# jumps remaining after this	Depois deste faltam % saltos	Depois deste faltam % saltos	Quedan % saltos después de este	Il restera % sauts	Danach noch % Sprünge	Dopo questo restano % salti	Setelah ini tersisa % lompatan
+Caution. @ ahead	Atenção. % em frente	Atenção. % à frente	Atención. % por delante	Attention. % en vue	Vorsicht. % voraus	Attenzione. % davanti	Waspada. % di depan
+Neutron star	Estrela de neutrões	Estrela de nêutrons	Estrella de neutrones	Étoile à neutrons	Neutronenstern	Stella di neutroni	Bintang neutron
+White dwarf	Anã branca	Anã branca	Enana blanca	Naine blanche	Weißer Zwerg	Nana bianca	Katai putih
+Black hole	Buraco negro	Buraco negro	Agujero negro	Trou noir	Schwarzes Loch	Buco nero	Lubang hitam
+Supermassive black hole	Buraco negro supermassivo	Buraco negro supermassivo	Agujero negro supermasivo	Trou noir supermassif	Supermassereiches schwarzes Loch	Buco nero supermassiccio	Lubang hitam supermasif
+Discovery scan: # bodies	Análise de descoberta. % corpos celestes	Varredura de descoberta. % corpos celestes	Escaneo de descubrimiento. % cuerpos	Analyse de découverte. % corps célestes	Entdeckungsscan. % Himmelskörper	Scansione di scoperta. % corpi celesti	Pemindaian penemuan. % benda langit
+Earth-like world	Planeta semelhante à Terra	Planeta semelhante à Terra	Planeta similar a la Tierra	Planète semblable à la Terre	Erdähnliche Welt	Pianeta simile alla Terra	Planet mirip Bumi
+Water world	Planeta aquático	Planeta aquático	Mundo acuático	Monde aquatique	Wasserwelt	Mondo acquatico	Planet air
+Ammonia world	Planeta de amoníaco	Planeta de amônia	Mundo de amoníaco	Monde d’ammoniac	Ammoniakwelt	Mondo di ammoniaca	Planet amonia
+Terraformable	Terraformável	Terraformável	Terraformable	Terraformable	Terraformierbar	Terraformabile	Bisa diterraformasi
+Gas giant with life	Gigante gasoso com vida	Gigante gasoso com vida	Gigante gaseoso con vida	Géante gazeuse abritant la vie	Gasriese mit Leben	Gigante gassoso con vita	Raksasa gas dengan kehidupan
+High value	Valor elevado	Alto valor	Alto valor	Valeur élevée	Hoher Wert	Valore elevato	Bernilai tinggi
+Worth about @ when mapped	Valor após cartografia, cerca de %	Valor após mapeamento, cerca de %	Valor al cartografiar, unos %	Valeur après cartographie, environ %	Kartiert etwa % wert	Valore dopo la mappatura, circa %	Nilai setelah dipetakan sekitar %
+Worth about @	Valor aproximado de %	Valor aproximado de %	Valor aproximado de %	Valeur estimée à %	Ungefähr % wert	Valore stimato di %	Nilai sekitar %
+# genera mapped	Géneros cartografados, %	Gêneros mapeados, %	Géneros cartografiados, %	Genres cartographiés, %	Kartierte Gattungen, %	Generi mappati, %	Genus yang dipetakan, %
+# biological signals on $	% sinais biológicos em %	% sinais biológicos em %	% señales biológicas en %	% signaux biologiques sur %	% biologische Signale auf %	% segnali biologici su %	% sinyal biologis di %
+Likely worth @	Valor provável de %	Valor provável de %	Valor probable de %	Valeur probable de %	Geschätzter Wert, %	Valore probabile di %	Perkiraan nilai %
+Sample one logged. Move # metres	Primeira amostra registada. Afasta-te % metros	Primeira amostra registrada. Afaste-se % metros	Primera muestra registrada. Aléjate % metros	Premier échantillon enregistré. Éloignez-vous de % mètres	Erste Probe erfasst. Entferne dich % Meter	Primo campione registrato. Spostati di % metri	Sampel pertama tercatat. Bergerak sejauh % meter
+Analysis complete. $. @	Análise concluída. %. %	Análise concluída. %. %	Análisis completado. %. %	Analyse terminée. %. %	Analyse abgeschlossen. %. %	Analisi completata. %. %	Analisis selesai. %. %
+# billion credits	% mil milhões de créditos	% bilhões de créditos	% mil millones de créditos	% milliards de crédits	% Milliarden Credits	% miliardi di crediti	% miliar kredit
+# million credits	% milhões de créditos	% milhões de créditos	% millones de créditos	% millions de crédits	% Millionen Credits	% milioni di crediti	% juta kredit
+# thousand credits	% mil créditos	% mil créditos	% mil créditos	% mille crédits	% Tausend Credits	% mila crediti	% ribu kredit
+# credits	% créditos	% créditos	% créditos	% crédits	% Credits	% crediti	% kredit
+Motherlode detected. $	Núcleo detetado. %	Núcleo detectado. %	Núcleo detectado. %	Noyau détecté. %	Kern entdeckt. %	Nucleo rilevato. %	Inti terdeteksi. %
+$, # percent	%, % por cento	%, % por cento	%, % por ciento	%, % pour cent	%, % Prozent	%, % per cento	%, % persen
+Mining location #. You refined $ here before	Zona de mineração %. Já refinaste % aqui	Local de mineração %. Você já refinou % aqui	Zona minera %. Ya refinaste % aquí	Site minier %. Vous avez déjà raffiné % ici	Abbaugebiet %. Hier hast du bereits % raffiniert	Sito minerario %. Hai già raffinato % qui	Lokasi tambang %. Anda pernah memurnikan % di sini
+Massacre mission complete	Missão de massacre concluída	Missão de massacre concluída	Misión de masacre completada	Mission de massacre terminée	Massakermission abgeschlossen	Missione di massacro completata	Misi pembantaian selesai
+EDDN has gone quiet	A rede EDDN deixou de transmitir	A rede EDDN deixou de transmitir	La red EDDN ha dejado de transmitir	Le réseau EDDN ne transmet plus	EDDN sendet keine Daten mehr	La rete EDDN non trasmette più	EDDN berhenti mengirim data
+EDDN is back	A rede EDDN voltou a transmitir	A rede EDDN voltou a transmitir	La red EDDN vuelve a transmitir	Le réseau EDDN transmet à nouveau	EDDN sendet wieder	La rete EDDN trasmette di nuovo	EDDN kembali mengirim data
+$ sells for @ at $	Venda de % por % em %	Venda de % por % em %	Venta de % por % en %	Vente de % pour % à %	Verkauf von % für % bei %	Vendita di % per % presso %	Jual % seharga % di %
+$ can be bought for @ at $	Compra de % por % em %	Compra de % por % em %	Compra de % por % en %	Achat de % pour % à %	Kauf von % für % bei %	Acquisto di % per % presso %	Beli % seharga % di %
+# light years away	a % anos-luz	a % anos-luz	a % años luz	à % années-lumière	% Lichtjahre entfernt	a % anni luce	berjarak % tahun cahaya
+in this system	neste sistema	neste sistema	en este sistema	dans ce système	in diesem System	in questo sistema	di sistem ini
+one jump from here	a um salto daqui	a um salto daqui	a un salto de aquí	à un saut d’ici	einen Sprung entfernt	a un salto da qui	satu lompatan dari sini
+You are carrying @ in bounties and bonds, more than twice your rebuy	Transportas % em recompensas e títulos de combate, mais do dobro do custo de recompra	Você transporta % em recompensas e títulos de combate, mais do que o dobro da recompra	Llevas % en recompensas y bonos, más del doble del coste de recompra	Vous transportez % en primes et obligations, plus du double du coût de rachat	Du hast % an Prämien und Kampfanleihen, mehr als das Doppelte der Rückkaufkosten	Hai % in taglie e titoli di combattimento, oltre il doppio del costo di riacquisto	Anda membawa % dalam hadiah dan obligasi, lebih dari dua kali biaya pembelian kembali
+The community goal ends in @, with @. Hand in at $	O objetivo comunitário termina dentro de %. %. Entrega em %	O objetivo comunitário termina em %. %. Entregue em %	El objetivo comunitario termina en %. %. Entrega en %	L’objectif communautaire se termine dans %. %. Livraison à %	Das Gemeinschaftsziel endet in %. %. Abgabe bei %	L’obiettivo comunitario termina tra %. %. Consegna a %	Tujuan komunitas berakhir dalam %. %. Serahkan di %
+a minute	um minuto	um minuto	un minuto	une minute	einer Minute	un minuto	satu menit
+# minutes	% minutos	% minutos	% minutos	% minutes	% Minuten	% minuti	% menit
+# tonnes aboard	% toneladas a bordo	% toneladas a bordo	% toneladas a bordo	% tonnes à bord	% Tonnen an Bord	% tonnellate a bordo	% ton di kapal
+your vouchers aboard	Vales a bordo	Vales a bordo	Vales a bordo	Bons à bord	Gutscheine an Bord	Buoni a bordo	Voucher di kapal
+your exploration data aboard	Dados de exploração a bordo	Dados de exploração a bordo	Datos de exploración a bordo	Données d’exploration à bord	Erkundungsdaten an Bord	Dati di esplorazione a bordo	Data eksplorasi di kapal
+it aboard	Carga a bordo	Carga a bordo	Carga a bordo	Cargaison à bord	Fracht an Bord	Carico a bordo	Muatan di kapal
+Your journals show no payment of your community goal reward	Não há registo do pagamento da recompensa comunitária	Não há registro do pagamento da recompensa comunitária	No consta el pago de la recompensa comunitaria	Aucun paiement de la récompense communautaire enregistré	Keine Auszahlung der Gemeinschaftsbelohnung verzeichnet	Nessun pagamento registrato per la ricompensa comunitaria	Tidak ada catatan pembayaran hadiah komunitas
+Unless the game has paid it, it is at $	Se ainda não recebeste, recolhe a recompensa em %	Se ainda não recebeu, retire a recompensa em %	Si aún no la has cobrado, recógela en %	Si elle reste à payer, récupérez-la à %	Falls noch offen, abholen bei %	Se non è già stata pagata, ritirala presso %	Jika belum dibayar, ambil di %
+Congratulations commander. @ rank: $	Parabéns, comandante. Nova patente em %, %	Parabéns, comandante. Nova patente em %, %	Enhorabuena, comandante. Nuevo rango en %, %	Félicitations, commandant. Nouveau rang en %, %	Glückwunsch, Kommandant. Neuer Rang in %, %	Congratulazioni, comandante. Nuovo grado in %, %	Selamat, Komandan. Pangkat baru dalam %, %
+Combat	Combate	Combate	Combate	Combat	Kampf	Combattimento	Pertempuran
+Trade	Comércio	Comércio	Comercio	Commerce	Handel	Commercio	Perdagangan
+Exploration	Exploração	Exploração	Exploración	Exploration	Erkundung	Esplorazione	Eksplorasi
+Mercenary	Mercenário	Mercenário	Mercenario	Mercenaire	Söldner	Mercenario	Tentara bayaran
+Exobiologist	Exobiologia	Exobiologia	Exobiología	Exobiologie	Exobiologie	Esobiologia	Eksobiologi
+Empire	Império	Império	Imperio	Empire	Imperium	Impero	Kekaisaran
+Federation	Federação	Federação	Federación	Fédération	Föderation	Federazione	Federasi
+CQC	CQC	CQC	CQC	CQC	CQC	CQC	CQC
+Voice online	Voz ativa	Voz ativa	Voz activada	Voix activée	Sprachausgabe aktiv	Voce attiva	Suara aktif
+Gear toggled	Estado do trem de aterragem alterado	Estado do trem de pouso alterado	Tren de aterrizaje conmutado	Train d’atterrissage actionné	Fahrwerk umgeschaltet	Carrello azionato	Roda pendaratan dialihkan
+Scoop toggled	Coletor acionado	Coletor acionado	Colector accionado	Collecteur actionné	Frachtluke umgeschaltet	Collettore azionato	Pengambil kargo dialihkan
+Lights toggled	Luzes comutadas	Estado das luzes alterado	Luces conmutadas	Feux actionnés	Beleuchtung umgeschaltet	Luci commutate	Lampu dialihkan
+Assist toggled	Assistência de voo comutada	Assistência de voo alterada	Asistencia de vuelo conmutada	Assistance de vol modifiée	Flugassistent umgeschaltet	Assistenza al volo commutata	Bantuan terbang dialihkan
+Boosting	A acelerar	Acelerando	Acelerando	Accélération	Schub aktiviert	Accelerazione	Mempercepat
+Cruise requested	Supercruzeiro solicitado	Supercruzeiro solicitado	Supercrucero solicitado	Supernavigation demandée	Supercruise angefordert	Supercrociera richiesta	Jelajah super diminta
+Jump requested	Salto solicitado	Salto solicitado	Salto solicitado	Saut demandé	Sprung angefordert	Salto richiesto	Lompatan diminta
+Drive requested	Ativação do motor solicitada	Ativação do motor solicitada	Activación del motor solicitada	Activation du moteur demandée	Antrieb angefordert	Attivazione del motore richiesta	Aktivasi mesin diminta
+Acknowledged	Confirmado	Confirmado	Confirmado	Bien reçu	Bestätigt	Confermato	Dikonfirmasi
+Understood	Entendido	Entendido	Entendido	Compris	Verstanden	Capito	Dimengerti
+Copy	Recebido	Recebido	Recibido	Reçu	Verstanden	Ricevuto	Diterima
+too far away: ask again within 7.5 km	Demasiado longe. Volta a pedir a menos de sete quilómetros e meio	Muito longe. Tente novamente a menos de sete quilômetros e meio	Demasiado lejos. Vuelve a solicitarlo a menos de siete kilómetros y medio	Trop loin. Réessayez à moins de sept kilomètres et demi	Zu weit entfernt. Unter siebeneinhalb Kilometern erneut anfragen	Troppo lontano. Riprova entro sette chilometri e mezzo	Terlalu jauh. Coba lagi dalam jarak tujuh setengah kilometer
+no free landing pad right now	Não há plataformas disponíveis	Não há plataformas disponíveis	No hay plataformas disponibles	Aucune plateforme disponible	Kein freier Landeplatz	Nessuna piattaforma libera	Tidak ada landasan kosong
+your ship is too large for its landing pads	A nave é demasiado grande para as plataformas	A nave é grande demais para as plataformas	La nave es demasiado grande	Vaisseau trop grand pour les plateformes	Schiff zu groß für die Landeplätze	Nave troppo grande per le piattaforme	Kapal terlalu besar untuk landasan
+the station is hostile to you	A estação é hostil	A estação é hostil	La estación es hostil	La station est hostile	Die Station ist feindlich	La stazione è ostile	Stasiun bermusuhan
+you have offences against the station	Tens infrações nesta estação	Você tem infrações nesta estação	Tienes infracciones en esta estación	Vous avez commis des infractions dans cette station	Verstöße gegen diese Station liegen vor	Hai commesso infrazioni presso la stazione	Anda memiliki pelanggaran di stasiun ini
+recall your fighter first	Recolhe primeiro o caça	Recolha o caça primeiro	Recupera primero el caza	Rappelez d’abord le chasseur	Zuerst den Jäger zurückrufen	Richiama prima il caccia	Panggil kembali pesawat tempur terlebih dahulu
+access is restricted (a carrier's owner decides who may dock)	Acesso restrito pelo proprietário do porta-naves	Acesso restrito pelo proprietário do porta-naves	Acceso restringido por el dueño del portanaves	Accès limité par le propriétaire du porte-vaisseaux	Zugang vom Trägerbesitzer beschränkt	Accesso limitato dal proprietario della portaerei	Akses dibatasi pemilik kapal induk
+the carrier is about to jump	O porta-naves está prestes a saltar	O porta-naves está prestes a saltar	El portanaves está a punto de saltar	Le porte-vaisseaux va sauter	Trägersprung steht bevor	La portaerei sta per saltare	Kapal induk akan melompat
+its docking is offline	Acoplagem indisponível	Acoplagem indisponível	Acoplamiento no disponible	Amarrage indisponible	Andocken außer Betrieb	Attracco non disponibile	Layanan merapat tidak tersedia
+no reason given	Motivo não indicado	Motivo não indicado	Sin motivo indicado	Aucune raison indiquée	Kein Grund angegeben	Nessun motivo indicato	Alasan tidak diberikan
+No position. Hold what you have	Posição indisponível. Mantém o rumo	Sem posição. Mantenha o rumo	Sin posición. Mantén el rumbo	Position inconnue. Maintenez le cap	Keine Position. Kurs halten	Posizione sconosciuta. Mantieni la rotta	Posisi tidak tersedia. Pertahankan arah
+$ is on this body. Calls begin in orbital cruise	% fica neste astro. Instruções a partir do cruzeiro orbital	% fica neste astro. Instruções a partir do cruzeiro orbital	% está en este cuerpo. Instrucciones al entrar en crucero orbital	% se trouve sur cet astre. Guidage en croisière orbitale	% liegt auf diesem Himmelskörper. Hinweise ab Orbitalflug	% si trova su questo corpo. Indicazioni in crociera orbitale	% berada di benda langit ini. Panduan dimulai saat jelajah orbit
+It is behind the planet	O destino fica atrás do planeta	O destino fica atrás do planeta	Está detrás del planeta	La cible est derrière la planète	Ziel hinter dem Planeten	La destinazione è dietro al pianeta	Tujuan berada di balik planet
+Stay high	Mantém a altitude elevada	Mantenha a altitude elevada	Mantén la altitud elevada	Restez en altitude	Höhe halten	Resta in quota	Tetap di ketinggian
+Hold level	Mantém o voo nivelado	Mantenha o voo nivelado	Mantén el vuelo nivelado	Maintenez le vol horizontal	Waagerecht fliegen	Mantieni il volo livellato	Pertahankan posisi datar
+Nose down now	Baixa o nariz agora	Abaixe o nariz agora	Baja el morro ahora	Baissez le nez maintenant	Nase jetzt senken	Abbassa il muso ora	Turunkan hidung sekarang
+Nose down in #	Baixa o nariz dentro de % segundos	Abaixe o nariz em % segundos	Baja el morro en % segundos	Baissez le nez dans % secondes	Nase in % Sekunden senken	Abbassa il muso tra % secondi	Turunkan hidung dalam % detik
+Aim # down	Aponta % graus para baixo	Aponte % graus para baixo	Apunta % grados hacia abajo	Visez % degrés vers le bas	% Grad nach unten zielen	Punta % gradi verso il basso	Arahkan % derajat ke bawah
+Hold this slope	Mantém esta inclinação	Mantenha esta inclinação	Mantén esta inclinación	Gardez cette pente	Neigung halten	Mantieni questa inclinazione	Pertahankan kemiringan ini
+Steeper	Aumenta a inclinação	Aumente a inclinação	Aumenta la inclinación	Accentuez la pente	Steiler	Aumenta l’inclinazione	Lebih curam
+Shallower	Reduz a inclinação	Reduza a inclinação	Reduce la inclinación	Réduisez la pente	Flacher	Riduci l’inclinazione	Lebih landai
+Land here	Aterra aqui	Pouse aqui	Aterriza aquí	Atterrissez ici	Hier landen	Atterra qui	Mendarat di sini
+You are there. $	Chegaste ao destino. %	Você chegou ao destino. %	Has llegado. %	Vous êtes arrivé. %	Ziel erreicht. %	Sei arrivato. %	Anda telah tiba. %
+Straight on	Segue em frente	Siga em frente	Sigue recto	Tout droit	Geradeaus	Prosegui dritto	Lurus terus
+Turn around	Dá meia-volta	Dê meia-volta	Da media vuelta	Faites demi-tour	Umkehren	Fai inversione	Putar balik
+Turn @	Vira %	Vire %	Gira %	Tournez %	Drehen, %	Gira %	Belok %
+Ease @	Vira ligeiramente %	Vire suavemente %	Gira ligeramente %	Tournez légèrement %	Leicht drehen, %	Gira leggermente %	Belok sedikit %
+left # degrees	à esquerda % graus	à esquerda % graus	a la izquierda % grados	à gauche de % degrés	links % Grad	a sinistra di % gradi	kiri % derajat
+right # degrees	à direita % graus	à direita % graus	a la derecha % grados	à droite de % degrés	rechts % Grad	a destra di % gradi	kanan % derajat
+It is ahead	Em frente	À frente	Delante	Devant	Voraus	Davanti	Di depan
+It is behind you	Atrás de ti	Atrás de você	Detrás de ti	Derrière vous	Hinter dir	Dietro di te	Di belakang Anda
+On your left	À tua esquerda	À sua esquerda	A tu izquierda	À votre gauche	Links von dir	Alla tua sinistra	Di sebelah kiri Anda
+On your right	À tua direita	À sua direita	A tu derecha	À votre droite	Rechts von dir	Alla tua destra	Di sebelah kanan Anda
+left	à esquerda	à esquerda	a la izquierda	à gauche	links	a sinistra	kiri
+right	à direita	à direita	a la derecha	à droite	rechts	a destra	kanan
+Samples done. Your ship: @	Amostras concluídas. Para a nave, %	Amostras concluídas. Para a nave, %	Muestras completadas. Hacia la nave, %	Échantillons terminés. Vers le vaisseau, %	Proben vollständig. Zum Schiff, %	Campioni completati. Verso la nave, %	Sampel selesai. Menuju kapal, %
+Far enough	Já estás suficientemente longe	Distância suficiente	Distancia suficiente	Distance suffisante	Weit genug	Distanza sufficiente	Sudah cukup jauh
+Keep going, @	Continua mais %	Continue por mais %	Continúa otros %	Continuez encore %	Noch % weiter	Continua per altri %	Lanjutkan sejauh %
+# metres	% metros	% metros	% metros	% mètres	% Meter	% metri	% meter
+# kilometres	% quilómetros	% quilômetros	% kilómetros	% kilomètres	% Kilometer	% chilometri	% kilometer
+Docking requested	Acoplagem solicitada	Pouso solicitado	Acoplamiento solicitado	Amarrage demandÃ©	Landeerlaubnis angefordert	Attracco richiesto	Izin merapat diminta
+Docking granted	Acoplagem autorizada	Pouso autorizado	Acoplamiento autorizado	Amarrage autorisÃ©	Landung genehmigt	Attracco autorizzato	Izin merapat diberikan
+Docking denied	Acoplagem recusada	Pouso negado	Acoplamiento denegado	Amarrage refusÃ©	Landung verweigert	Attracco negato	Izin merapat ditolak
+Docking cancelled	Acoplagem cancelada	Pouso cancelado	Acoplamiento cancelado	Amarrage annulÃ©	Landung abgebrochen	Attracco annullato	Permintaan dibatalkan
+Docking permission expired	AutorizaÃ§Ã£o expirada	AutorizaÃ§Ã£o expirada	Permiso caducado	Autorisation expirÃ©e	Genehmigung abgelaufen	Autorizzazione scaduta	Izin berakhir
+Docking complete	Acoplagem concluÃ­da	Acoplagem concluÃ­da	Acoplamiento completado	Amarrage terminÃ©	Angedockt	Attracco completato	Kapal telah merapat
+Undocked	Nave desacoplada	Nave desacoplada	Nave desacoplada	DÃ©samarrage terminÃ©	Abgedockt	Sgancio completato	Kapal lepas dari dermaga
+Touchdown	Aterragem concluÃ­da	Pouso concluÃ­do	Aterrizaje completado	Atterrissage terminÃ©	Landung abgeschlossen	Atterraggio completato	Pendaratan selesai
+Liftoff	Descolagem	Decolagem	Despegue	DÃ©collage	Start	Decollo	Lepas landas
+Entering supercruise	A entrar em supercruzeiro	Entrando em supercruzeiro	Entrando en supercrucero	Passage en supernavigation	Eintritt in den Supercruise	Ingresso in supercrociera	Memasuki jelajah super
+Leaving supercruise	A sair de supercruzeiro	Saindo de supercruzeiro	Saliendo de supercrucero	Sortie de supernavigation	Supercruise verlassen	Uscita dalla supercrociera	Keluar dari jelajah super
+Pad #	Plataforma %	Plataforma %	Plataforma %	Plateforme %	Landeplatz %	Piattaforma %	Landasan %

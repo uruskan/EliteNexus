@@ -12,6 +12,7 @@ unsafe extern "system" {
 
 pub(super) struct Piper {
     folder: PathBuf,
+    voice: String,
     worker: Option<Worker>,
     rate: f32,
     volume: f32,
@@ -26,8 +27,24 @@ impl Piper {
         let folder = super::piper_install::installed().ok_or("Piper is not installed")?;
         let folder = std::path::absolute(folder).map_err(|e| e.to_string())?;
         // Load the model at selection and keep it warm. Each utterance is synthesized on demand.
-        let worker = Some(Worker::start(&folder)?);
-        Ok(Self { folder, worker, rate: 1.0, volume: 1.0, _install_lock: lock })
+        Ok(Self { folder, voice: String::new(), worker: None, rate: 1.0, volume: 1.0, _install_lock: lock })
+    }
+
+    pub(super) fn voices(&self) -> Vec<super::VoiceInfo> {
+        crate::flight_audio::VOICES.iter().filter(|(id, _)| {
+            let dir = self.folder.join("voices").join(id);
+            dir.join(format!("{id}.onnx")).is_file() && dir.join("tokens.txt").is_file() && dir.join("espeak-ng-data").is_dir()
+        }).map(|(id, name)| super::VoiceInfo { id: id.to_string(), name: name.to_string() }).collect()
+    }
+
+    pub(super) fn select(&mut self, id: &str) -> bool {
+        if !id.is_empty() && !self.voices().iter().any(|v| v.id == id) { return false; }
+        if self.voice != id || self.worker.is_none() {
+            let Ok(worker) = Worker::start(&self.folder, id) else { return false };
+            self.voice = id.to_owned();
+            self.worker = Some(worker);
+        }
+        true
     }
 
     pub(super) fn set_rate(&mut self, rate: f32) {
@@ -39,7 +56,8 @@ impl Piper {
     }
 
     pub(super) fn speak(&mut self, text: &str) -> Result<(), String> {
-        let text: String = text.chars().take(400).map(|c| if c.is_control() { ' ' } else { c }).collect();
+        let localized = super::speech::translate(&self.voice, text);
+        let text: String = localized.chars().take(400).map(|c| if c.is_control() { ' ' } else { c }).collect();
         let text = text.trim();
         if text.is_empty() || self.volume == 0.0 {
             return Ok(());
@@ -52,7 +70,7 @@ impl Piper {
         // Keep a healthy process across alerts. An idle process can exit or stop reading its pipe.
         for attempt in 0..2 {
             if self.worker.is_none() {
-                self.worker = Some(Worker::start(&self.folder)?);
+                self.worker = Some(Worker::start(&self.folder, &self.voice)?);
             }
             match self.worker.as_mut().ok_or("Piper did not start")?.generate(text, self.rate) {
                 Ok(wav) => return Ok(wav),
@@ -92,12 +110,13 @@ struct Worker {
 }
 
 impl Worker {
-    fn start(folder: &Path) -> Result<Self, String> {
+    fn start(folder: &Path, voice: &str) -> Result<Self, String> {
         let helper = folder.join(super::piper_install::HELPER);
         if !helper.is_file() || !folder.join("model/en_US-kristin-medium.onnx").is_file() {
             return Err("the Piper installation is incomplete".into());
         }
         let mut command = Command::new(helper);
+        if !voice.is_empty() { command.arg(voice); }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -194,6 +213,7 @@ mod tests {
         })?;
         assert!(last.0 > 0 && last.0 == last.1);
         let mut piper = Piper::open().map_err(anyhow::Error::msg)?;
+        assert!(piper.select(""));
         let pid = piper.worker.as_ref().expect("loaded").process.id();
         for _ in 0..3 {
             assert!(valid_wav(&piper.synthesize("Voice check.").map_err(anyhow::Error::msg)?));

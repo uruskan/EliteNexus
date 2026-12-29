@@ -1853,9 +1853,12 @@ fn surface_mining_remembers_the_location() {
     assert_eq!((site.visits, site.landings.len()), (2, 2));
     assert_eq!(site.spots.len(), 2, "refined at the second deposit again: no new one");
 
-    // A landing by a location never worked raises nothing; the ship landing itself (recalled) neither.
+    // A new site produces only the optional landing call, never a mining reminder. Recall stays silent.
     let alerts = feed(&mut m, &[landing("Touchdown", "2026-10-05T10:00:00Z", 7, 11.0, 21.0, true).as_str()]);
-    assert!(alerts.is_empty());
+    assert_eq!(alerts.len(), 1);
+    assert_eq!(alerts[0].topic, nexus_model::Topic::LandingStatus);
+    assert_eq!(alerts[0].speech.as_deref(), Some("Touchdown."));
+    assert!(!alerts[0].topic.info().unwrap().default);
     let alerts = feed(&mut m, &[landing("Touchdown", "2026-10-05T10:05:00Z", 4, 10.2, 20.1, false).as_str()]);
     assert!(alerts.is_empty(), "the ship landing itself (recalled), in the session that worked it");
 }
@@ -2457,4 +2460,22 @@ fn stale_pre_jump_fsd_target_clears_on_arrival_to_different_system() {
         ],
     );
     assert!(m.active().unwrap().location.fsd_target.is_none(), "pre-jump target must not stick after arriving elsewhere");
+}
+
+#[test]
+fn docking_decisions_offer_optional_speech() {
+    let mut m = Model::default();
+    feed(&mut m, LOGIN);
+    let calls = feed(&mut m, &[
+        r#"{ "timestamp":"2026-10-01T10:01:00Z", "event":"DockingRequested", "StationName":"Test" }"#,
+        r#"{ "timestamp":"2026-10-01T10:01:01Z", "event":"DockingDenied", "StationName":"Test", "Reason":"NoSpace" }"#,
+        r#"{ "timestamp":"2026-10-01T10:01:05Z", "event":"DockingGranted", "StationName":"Test", "LandingPad":36 }"#,
+        r#"{ "timestamp":"2026-10-01T10:01:06Z", "event":"DockingGranted", "StationName":"Test" }"#,
+    ]);
+    assert_eq!(calls.len(), 4);
+    assert_eq!(calls[0].speech.as_deref(), Some("Docking requested."));
+    assert!(calls[1].speech.as_deref().unwrap().starts_with("Docking denied."));
+    assert_eq!(calls[2].speech.as_deref(), Some("Docking granted. Pad 36."));
+    assert_eq!(calls[3].speech.as_deref(), Some("Docking granted."));
+    assert!(calls.iter().all(|a| !a.topic.info().unwrap().default));
 }
