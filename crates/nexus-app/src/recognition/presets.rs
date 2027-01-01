@@ -485,6 +485,7 @@ pub fn add_missing(commands: &mut Vec<VoiceCommand>) -> usize {
             description: title.to_owned(),
             game_binding: Some(binding.to_owned()),
             hotkeys: String::new(),
+            hold_ms: 55,
             replies: replies(title),
         });
     }

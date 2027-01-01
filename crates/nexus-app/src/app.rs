@@ -713,6 +713,11 @@ impl NexusApp {
         // The scan alerts count from Settings › Exploration › High-value body.
         self.core.high_value.store(self.settings.high_value_threshold, std::sync::atomic::Ordering::Relaxed);
         // Journal alerts first, then price alerts from the market watcher.
+        for key in self.core.sounds.try_iter() {
+            if self.live_run() && !self.overrides.mute {
+                self.settings.flight_sounds.trigger(key);
+            }
+        }
         let mut incoming: Vec<Alert> = self.core.alerts.try_iter().collect();
         incoming.extend(self.market.alerts.try_iter());
         // The EDDN stream going silent and coming back: once each per silence. Never in a screenshot run.
@@ -732,6 +737,13 @@ impl NexusApp {
             }
         }
         for a in incoming {
+            // Optional speech only. Keep routine manoeuvres out of the overlay and history.
+            if matches!(a.topic, nexus_model::Topic::DockingStatus | nexus_model::Topic::LandingStatus | nexus_model::Topic::CruiseStatus) {
+                if !self.overrides.mute && self.settings.speaks(&a) && let Some(words) = a.speech {
+                    self.speaker.say_line(words, false);
+                }
+                continue;
+            }
             // A repeat within 20 seconds is left out of everything: not spoken, nor opening the island, again.
             if !self.alert_history.push(&a) {
                 continue;
@@ -1330,13 +1342,13 @@ impl NexusApp {
             return;
         }
         #[cfg(voice_commands)]
-        if self.shot.is_some() && self.page == Page::Settings && self.overrides.tab.as_deref() == Some("commands") {
+        if self.shot.is_some() && matches!(self.page, Page::Settings | Page::Voice) && self.overrides.tab.as_deref() == Some("commands") {
             pages::settings::commands_preview(ui, &self.settings.recognition.commands);
             return;
         }
         let status = self.core.status.read().clone();
         // Settings with a journal problem draws its header bar (`before_commander`), and the banners under it.
-        let settings_bar = self.page == Page::Settings && matches!(status.phase, Phase::Error(_));
+        let settings_bar = matches!(self.page, Page::Settings | Page::Voice) && matches!(status.phase, Phase::Error(_));
         if !matches!(status.phase, Phase::Live) && !settings_bar {
             // No header bar here: the page keeps the room the bar's top would leave.
             ui.add_space(NO_BAR_TOP);
@@ -1367,7 +1379,7 @@ impl NexusApp {
         let model = self.core.model.read();
         let Some(gs) = self.switcher.shown(&model) else {
             drop(model);
-            if self.page != Page::Settings {
+            if !matches!(self.page, Page::Settings | Page::Voice) {
                 ui.add_space(NO_BAR_TOP);
                 self.banners(ui);
             }
@@ -1525,7 +1537,7 @@ impl NexusApp {
             }
             Page::Logbook => pages::logbook::show(ui, gs, &mut self.log, &self.core.index, log_owner),
             Page::Statistics => pages::stats::show(ui, gs),
-            Page::Settings => {
+            Page::Settings | Page::Voice => {
                 self.overlay.refresh_monitors();
                 let mut cx = pages::settings::SettingsCtx {
                     settings: &mut self.settings,
@@ -1550,7 +1562,7 @@ impl NexusApp {
                     update: &mut self.update,
                     live: self.overrides.journal_dir.is_none() && self.shot.is_none(),
                 };
-                pages::settings::show(ui, &mut cx);
+                pages::settings::show(ui, &mut cx, self.page == Page::Voice);
                 settings_changed = cx.changed;
                 test_voice = cx.test_voice;
                 #[cfg(any(windows, target_os = "linux"))]
@@ -1760,10 +1772,10 @@ impl NexusApp {
     /// usual; every other page shows the problem with the journal folder setting right under it (a laptop reading
     /// another PC's journals has no Saved Games folder of its own to fall back on).
     fn before_commander(&mut self, ui: &mut Ui, status: &crate::core::CoreStatus, _icon: &str, title: &str, hint: &str) {
-        let settings_page = self.page == Page::Settings;
+        let settings_page = matches!(self.page, Page::Settings | Page::Voice);
         if settings_page {
-            let about = self.settings_about();
-            self.page_header(ui, Page::Settings.label(), about, self.page_tip(), None);
+            let about = if self.page == Page::Voice { page_about(self.page) } else { self.settings_about() };
+            self.page_header(ui, self.page.label(), about, self.page_tip(), None);
             self.banners(ui);
             self.overlay.refresh_monitors();
         }
@@ -1791,9 +1803,9 @@ impl NexusApp {
             live: self.overrides.journal_dir.is_none() && self.shot.is_none(),
         };
         // Scrolls: with the settings banner above it, a short window would otherwise cut off the folder's buttons.
-        widgets::page_scroll(ui, ("page", Page::Settings as u8, settings_page), |ui| {
+        widgets::page_scroll(ui, ("page", self.page as u8, settings_page), |ui| {
             if settings_page {
-                pages::settings::show(ui, &mut cx);
+                pages::settings::show(ui, &mut cx, self.page == Page::Voice);
             } else {
                 pages::settings::journal_problem(ui, &mut cx, title, hint);
             }
@@ -1829,7 +1841,7 @@ impl NexusApp {
             self.mcp.apply(on, || agent_tools(&self.core, self.market.db.clone(), self.rt.handle(), &self.agents_spansh), self.rt.handle());
         }
         if test_voice {
-            self.speaker.test();
+            self.speaker.test(crate::flight_audio::preview(&self.settings));
         }
         if restart {
             self.core = start_core(ctx, self.overrides.journal_dir.as_ref().or(self.settings.journal_dir.as_ref()), self.market.history_sink(), &self.settings);
@@ -2549,6 +2561,7 @@ fn page_about(page: Page) -> &'static str {
         Page::Bindings => "Your controls, from the game's bindings files",
         Page::Hud => "The game's HUD colours and cockpit lights",
         Page::Accounts => "Uploads to EDDN, EDSM, Inara and EDAstro: each off until you switch it on",
+        Page::Voice => "Choose a voice, configure spoken alerts and manage voice commands",
         Page::Settings => "Changes save as you make them",
         Page::Kit => "Every token, type role and component of docs/DESIGN.md, with sample data",
         Page::Dashboard | Page::Exploration | Page::Exobiology | Page::Engineering | Page::Fleet | Page::Missions | Page::Combat => "",
@@ -2608,7 +2621,7 @@ impl eframe::App for NexusApp {
                 #[cfg(not(target_os = "linux"))]
                 let allow_hotkey = true;
                 if allow_hotkey {
-                    self.recognition.trigger_hotkey(&command.hotkeys);
+                    self.recognition.trigger_hotkey(command);
                 }
                 if !self.overrides.mute && let Some(reply) = command.random_reply() {
                     self.speaker.say(reply);

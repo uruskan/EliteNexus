@@ -113,8 +113,11 @@ impl Recognition {
         let _ = self.requests.send(Request::Grammar(grammar(commands)));
     }
 
-    pub fn trigger_hotkey(&self, binding: &str) {
-        self.hotkeys.trigger(binding);
+    pub fn trigger_hotkey(&self, command: &VoiceCommand) {
+        #[cfg(windows)]
+        self.hotkeys.trigger(&command.hotkeys, command.hold_ms);
+        #[cfg(target_os = "linux")]
+        self.hotkeys.trigger(&command.hotkeys);
     }
 
     #[cfg(target_os = "linux")]

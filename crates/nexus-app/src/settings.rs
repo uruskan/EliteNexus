@@ -21,6 +21,7 @@ pub struct Settings {
     pub tts_topics: std::collections::BTreeMap<String, bool>,
     pub tts_rate: f32,
     pub tts_volume: f32,
+    pub flight_sounds: crate::flight_audio::Sounds,
     /// Windows: the speech engine that speaks.
     pub tts_engine: crate::tts::EngineKind,
     /// Windows: the engine's id for the voice. Empty = the engine's default voice.
@@ -375,6 +376,7 @@ impl Default for Settings {
             tts_topics: Default::default(),
             tts_rate: 1.0,
             tts_volume: 0.9,
+            flight_sounds: Default::default(),
             tts_engine: Default::default(),
             tts_voice: String::new(),
             recognition: Default::default(),

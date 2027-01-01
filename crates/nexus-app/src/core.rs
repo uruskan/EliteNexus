@@ -138,6 +138,7 @@ pub struct Core {
     pub index: Arc<RwLock<JournalIndex>>,
     pub status: Arc<RwLock<CoreStatus>>,
     pub alerts: Receiver<Alert>,
+    pub sounds: Receiver<&'static str>,
     /// Settings › Exploration › High-value body, for the scan alerts: the app keeps it current.
     pub high_value: Arc<AtomicI64>,
     subscribers: Arc<RwLock<Vec<Sender<LiveMsg>>>>,
@@ -162,15 +163,16 @@ impl Core {
         let subscribers: Arc<RwLock<Vec<Sender<LiveMsg>>>> = Arc::new(RwLock::new(Vec::new()));
         let stop = Arc::new(AtomicBool::new(false));
         let high_value = Arc::new(AtomicI64::new(high_value));
+        let (sound_tx, sounds) = crossbeam_channel::bounded(64);
         let (alert_tx, alert_rx) = crossbeam_channel::unbounded();
         {
             let (model, index, status, subscribers, stop, high_value) = (model.clone(), index.clone(), status.clone(), subscribers.clone(), stop.clone(), high_value.clone());
             std::thread::Builder::new()
                 .name("nexus-core".into())
-                .spawn(move || run(journal_dir, model, index, status, subscribers, alert_tx, stop, high_value, repaint, history_sink, drops, exobio_cleared, cg_received))
+                .spawn(move || run(journal_dir, model, index, status, subscribers, alert_tx, sound_tx, stop, high_value, repaint, history_sink, drops, exobio_cleared, cg_received))
                 .expect("spawn core thread");
         }
-        Core { model, index, status, alerts: alert_rx, high_value, subscribers, stop }
+        Core { model, index, status, sounds, alerts: alert_rx, high_value, subscribers, stop }
     }
 
     /// Receive every live journal event / companion update (for uploaders etc.).
@@ -201,6 +203,7 @@ fn run(
     status: Arc<RwLock<CoreStatus>>,
     subscribers: Arc<RwLock<Vec<Sender<LiveMsg>>>>,
     alert_tx: Sender<Alert>,
+    sound_tx: Sender<&'static str>,
     stop: Arc<AtomicBool>,
     high_value: Arc<AtomicI64>,
     repaint: impl Fn(),
@@ -341,6 +344,9 @@ fn run(
                         let ctx = EventCtx { ts: le.raw.ts, name: &le.raw.name, line: &le.raw.line, live: true };
                         if !guarded(|| m.apply(&ctx, &le.event, &mut alerts)) {
                             failed.push(format!("A {} event couldn't be handled and was skipped (crash.log in the data folder has the details).", le.raw.name));
+                        }
+                        if let Some(key) = crate::flight_audio::event_key(&le.event) {
+                            let _ = sound_tx.try_send(key);
                         }
                         index.write().set_owner(live_file_id, m.active.as_deref());
                         let ectx = EventContext::capture(&m);

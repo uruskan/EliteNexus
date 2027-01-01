@@ -27,6 +27,7 @@ struct CommandEditor {
 struct HotkeyRecording {
     row: usize,
     keys: Vec<egui::Key>,
+    side_button: Option<&'static str>,
     modifiers: egui::Modifiers,
 }
 
@@ -41,6 +42,7 @@ impl HotkeyRecording {
         .into_iter()
         .filter_map(|(active, name)| active.then_some(name))
         .chain(self.keys.iter().map(|key| key.name()))
+        .chain(self.side_button)
         .collect::<Vec<_>>()
         .join(" + ")
     }
@@ -672,11 +674,33 @@ fn command_table(ui: &mut Ui, window: &mut CommandEditor) -> bool {
                                 window.recording = Some(HotkeyRecording {
                                     row: index,
                                     keys: Vec::new(),
+                                    side_button: None,
                                     modifiers: egui::Modifiers::NONE,
                                 });
                                 ui.ctx().request_repaint();
                             }
                         });
+                        #[cfg(windows)]
+                        {
+                            g.row("Mouse or numpad", "Choose instead of recording. Keeps Ctrl, Alt and Shift.", |ui| {
+                                widgets::select(ui, "special_input", "Choose input…", 164.0, |ui| {
+                                    for &key in crate::recognition::SPECIAL_KEYS {
+                                        if ui.selectable_label(command.hotkeys.ends_with(key), key).clicked() {
+                                            let mut parts: Vec<_> = command.hotkeys.split(" + ")
+                                                .filter(|s| matches!(*s, "Ctrl" | "Shift" | "Alt")).collect();
+                                            parts.push(key);
+                                            command.hotkeys = parts.join(" + ");
+                                            changed = true;
+                                            ui.close();
+                                            break;
+                                        }
+                                    }
+                                });
+                            });
+                            g.row("Hold (ms)", "55 ms for a normal press. Ends on the next shortcut or loss of game focus.", |ui| {
+                                changed |= widgets::whole_field(ui, &mut command.hold_ms, 55..=5000, Steps::By(5.0), " ms").changed();
+                            });
+                        }
                     });
                     changed |= variants(ui, "What you say", &mut command.phrases, "phrase");
                     changed |= variants(ui, "Spoken replies", &mut command.replies, "reply");
@@ -730,6 +754,19 @@ fn record_hotkey(ui: &mut Ui, window: &mut CommandEditor) -> bool {
     ui.input_mut(|input| {
         cancel = !input.focused;
         for event in &input.events {
+            #[cfg(windows)]
+            if !finished && let egui::Event::PointerButton { button, pressed: true, modifiers, .. } = event {
+                recording.side_button = match button {
+                    egui::PointerButton::Extra1 => Some("Mouse 4"),
+                    egui::PointerButton::Extra2 => Some("Mouse 5"),
+                    _ => None,
+                };
+                if recording.side_button.is_some() {
+                    recording.modifiers = *modifiers;
+                    finished = true;
+                    break;
+                }
+            }
             let (key, pressed, repeat, modifiers) = match event {
                 egui::Event::Key {
                     key,
@@ -762,7 +799,7 @@ fn record_hotkey(ui: &mut Ui, window: &mut CommandEditor) -> bool {
                 finished = true;
             }
         }
-        if recording.keys.is_empty() {
+        if !finished && recording.keys.is_empty() {
             if input.modifiers.any() {
                 recording.modifiers = input.modifiers;
             } else {
@@ -783,6 +820,8 @@ fn record_hotkey(ui: &mut Ui, window: &mut CommandEditor) -> bool {
 
     let dialog = modal(ui.ctx(), "record_voice_hotkey", "Recording", |ui| {
         ui.label("Press a key or hold a combination, then release. Esc cancels.");
+        #[cfg(windows)]
+        ui.label("Press Mouse 4 or 5 here. Use the selector for other mouse buttons and numpad keys.");
         ui.label(RichText::new(recording.label()).strong());
         ui.add_space(12.0);
         ui.horizontal(|ui| {

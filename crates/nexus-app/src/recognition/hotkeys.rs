@@ -6,31 +6,83 @@ use windows_sys::Win32::UI::{
     WindowsAndMessaging::{GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId},
 };
 
-pub(super) struct GameHotkeys(Sender<(isize, String)>);
+use std::time::Instant;
+
+struct Request {
+    window: isize,
+    binding: String,
+    hold_ms: u32,
+}
+
+pub(super) struct GameHotkeys {
+    sender: Option<Sender<Request>>,
+    worker: Option<thread::JoinHandle<()>>,
+}
+
+impl Drop for GameHotkeys {
+    fn drop(&mut self) {
+        self.sender.take();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
 
 impl GameHotkeys {
     pub(super) fn start() -> Self {
-        let (sender, receiver) = bounded::<(isize, String)>(1);
-        if let Err(error) = thread::Builder::new().name("nexus-game-hotkeys".into()).spawn(move || {
-            for (window, binding) in receiver {
-                if let Err(reason) = send_to_game(window, &binding) {
-                    tracing::warn!(%binding, %reason, "Voice hotkey failed");
+        let (sender, receiver) = bounded::<Request>(8);
+        let worker = thread::Builder::new().name("nexus-game-hotkeys".into()).spawn(move || {
+            let mut active: Option<Held> = None;
+            loop {
+                let request = if let Some(held) = &active {
+                    let wait = held.until.saturating_duration_since(Instant::now());
+                    if wait.is_zero() || foreground_game().is_none_or(|(w, _)| w != held.window) {
+                        active.take();
+                        continue;
+                    }
+                    match receiver.recv_timeout(wait.min(Duration::from_millis(10))) {
+                        Ok(req) => req,
+                        Err(crossbeam_channel::RecvTimeoutError::Timeout) => continue,
+                        Err(_) => break,
+                    }
+                } else if let Ok(req) = receiver.recv() {
+                    req
+                } else {
+                    break;
+                };
+                // A new command ends the preceding hold so its modifiers cannot leak.
+                active.take();
+                match send_to_game(request.window, &request.binding, request.hold_ms) {
+                    Ok(held) => active = held,
+                    Err(reason) => tracing::warn!(binding = %request.binding, %reason, "Voice hotkey failed"),
                 }
             }
-        }) {
-            tracing::warn!(%error, "Could not start voice hotkeys");
-        }
-        Self(sender)
+        }).map_err(|error| tracing::warn!(%error, "Could not start voice hotkeys")).ok();
+        Self { sender: Some(sender), worker }
     }
 
-    pub(super) fn trigger(&self, binding: &str) {
-        if binding.trim().is_empty() {
-            return;
-        }
-        if let Some((window, _)) = foreground_game()
-            && let Err(error) = self.0.try_send((window, binding.to_owned()))
+    pub(super) fn trigger(&self, binding: &str, hold_ms: u32) {
+        if !binding.trim().is_empty()
+            && let Some((window, _)) = foreground_game()
+            && let Some(sender) = &self.sender
+            && let Err(error) = sender.try_send(Request { window, binding: binding.to_owned(), hold_ms })
         {
             tracing::warn!(%error, "Could not queue voice hotkey");
+        }
+    }
+}
+
+struct Held {
+    window: isize,
+    until: Instant,
+    releases: Vec<INPUT>,
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let up = insert(&self.releases);
+        if up < self.releases.len() && insert(&self.releases[up..]) != self.releases.len() - up {
+            tracing::warn!("Windows could not release the hotkey");
         }
     }
 }
@@ -57,12 +109,12 @@ fn foreground_game() -> Option<(isize, u32)> {
     }
 }
 
-fn send_to_game(window: isize, binding: &str) -> Result<(), String> {
+fn send_to_game(window: isize, binding: &str, hold_ms: u32) -> Result<Option<Held>, String> {
     let Some((foreground, thread)) = foreground_game() else {
-        return Ok(());
+        return Ok(None);
     };
     if foreground != window {
-        return Ok(());
+        return Ok(None);
     }
     // SAFETY: GetKeyboardLayout accepts the game window's thread ID.
     let layout = unsafe { GetKeyboardLayout(thread) };
@@ -70,39 +122,27 @@ fn send_to_game(window: isize, binding: &str) -> Result<(), String> {
     let mut pressed = Vec::new();
     for vk in keys {
         // SAFETY: these are virtual keys. Only release keys this worker pressed.
-        if unsafe { GetAsyncKeyState(i32::from(vk)) } < 0 {
+        if unsafe { GetAsyncKeyState(i32::from(if vk == NUM_ENTER { VK_RETURN } else { vk })) } < 0 {
             continue;
         }
-        pressed.push(scan_event(vk, layout)?);
+        pressed.push((input_event(vk, layout, false)?, input_event(vk, layout, true)?));
     }
     if pressed.is_empty() || foreground_game().is_none_or(|(active, _)| active != window) {
-        return Ok(());
+        return Ok(None);
     }
-    let down = insert(&pressed);
-    let error = (down != pressed.len()).then(std::io::Error::last_os_error);
-    if down != 0 {
-        if error.is_none() {
-            thread::sleep(Duration::from_millis(55));
-        }
-        pressed.truncate(down);
-        pressed.reverse();
-        for input in &mut pressed {
-            // SAFETY: every input in this vector was constructed as INPUT_KEYBOARD.
-            unsafe { input.Anonymous.ki.dwFlags |= KEYEVENTF_KEYUP };
-        }
-        let up = insert(&pressed);
-        if up < pressed.len() && insert(&pressed[up..]) != pressed.len() - up {
-            return Err(format!(
-                "Windows could not release the hotkey: {}",
-                std::io::Error::last_os_error()
-            ));
-        }
+    let (downs, mut releases): (Vec<_>, Vec<_>) = pressed.into_iter().unzip();
+    let down = insert(&downs);
+    releases.truncate(down);
+    releases.reverse();
+    let held = Held {
+        window,
+        until: Instant::now() + Duration::from_millis(u64::from(hold_ms.clamp(55, 5000))),
+        releases,
+    };
+    if down != downs.len() {
+        return Err(format!("Windows accepted {down} presses: {}", std::io::Error::last_os_error()));
     }
-    if let Some(error) = error {
-        return Err(format!("Windows accepted {down} key presses: {error}"));
-    }
-    tracing::debug!(%binding, "Sent voice hotkey to Elite Dangerous");
-    Ok(())
+    Ok(Some(held))
 }
 
 fn insert(input: &[INPUT]) -> usize {
@@ -110,9 +150,32 @@ fn insert(input: &[INPUT]) -> usize {
     unsafe { SendInput(input.len() as u32, input.as_ptr(), size_of::<INPUT>() as i32) as usize }
 }
 
-fn scan_event(vk: u16, layout: HKL) -> Result<INPUT, String> {
+const NUM_ENTER: u16 = 0x100;
+const SPECIAL_CODES: [u16; super::SPECIAL_KEYS.len()] = [
+    VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2,
+    VK_NUMPAD0, VK_NUMPAD1, VK_NUMPAD2, VK_NUMPAD3, VK_NUMPAD4,
+    VK_NUMPAD5, VK_NUMPAD6, VK_NUMPAD7, VK_NUMPAD8, VK_NUMPAD9,
+    VK_DECIMAL, VK_ADD, VK_SUBTRACT, VK_MULTIPLY, VK_DIVIDE, NUM_ENTER,
+];
+
+fn input_event(vk: u16, layout: HKL, up: bool) -> Result<INPUT, String> {
+    let mouse = match vk {
+        VK_LBUTTON => Some((MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, 0)),
+        VK_RBUTTON => Some((MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, 0)),
+        VK_MBUTTON => Some((MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, 0)),
+        VK_XBUTTON1 | VK_XBUTTON2 => Some((MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, if vk == VK_XBUTTON1 { 1 } else { 2 })),
+        _ => None,
+    };
+    if let Some((press, release, data)) = mouse {
+        return Ok(INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 { mi: MOUSEINPUT {
+                dx: 0, dy: 0, mouseData: data, dwFlags: if up { release } else { press }, time: 0, dwExtraInfo: 0,
+            } },
+        });
+    }
     // SAFETY: maps a virtual key using a keyboard layout handle returned by Windows.
-    let scan = unsafe { MapVirtualKeyExW(u32::from(vk), MAPVK_VK_TO_VSC_EX, layout) };
+    let scan = if vk == NUM_ENTER { 0xe01c } else { unsafe { MapVirtualKeyExW(u32::from(vk), MAPVK_VK_TO_VSC_EX, layout) } };
     if scan == 0 {
         return Err(format!("No scan code for virtual key {vk}"));
     }
@@ -123,7 +186,7 @@ fn scan_event(vk: u16, layout: HKL) -> Result<INPUT, String> {
             ki: KEYBDINPUT {
                 wVk: 0,
                 wScan: (scan & 0xff) as u16,
-                dwFlags: KEYEVENTF_SCANCODE | extended,
+                dwFlags: KEYEVENTF_SCANCODE | extended | if up { KEYEVENTF_KEYUP } else { 0 },
                 time: 0,
                 dwExtraInfo: 0,
             },
@@ -156,6 +219,10 @@ fn virtual_keys(binding: &str, layout: HKL) -> Result<Vec<u16>, String> {
         };
         if let Some(vk) = modifier {
             modifiers.push(vk);
+            continue;
+        }
+        if let Some(index) = super::SPECIAL_KEYS.iter().position(|name| *name == part) {
+            keys.push(SPECIAL_CODES[index]);
             continue;
         }
         let key = Key::from_name(part).ok_or_else(|| format!("Unknown key {part:?}"))?;
@@ -220,4 +287,41 @@ fn virtual_keys(binding: &str, layout: HKL) -> Result<Vec<u16>, String> {
         }
     }
     Ok(chord)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn special_inputs_are_distinct_and_releasable() {
+        // SAFETY: thread zero selects the calling thread.
+        let layout = unsafe { GetKeyboardLayout(0) };
+        let mut seen = std::collections::HashSet::new();
+        for name in super::super::SPECIAL_KEYS {
+            let keys = virtual_keys(&format!("Ctrl + {name}"), layout).unwrap();
+            assert_eq!(keys[0], VK_LCONTROL);
+            assert!(seen.insert(keys[1]));
+            for up in [false, true] {
+                let input = input_event(keys[1], layout, up).unwrap();
+                // SAFETY: input_event tags each initialized union member.
+                unsafe {
+                    if input.r#type == INPUT_MOUSE {
+                        let m = input.Anonymous.mi;
+                        if matches!(*name, "Mouse 4" | "Mouse 5") {
+                            assert_eq!(m.mouseData, if *name == "Mouse 4" { 1 } else { 2 });
+                            assert_eq!(m.dwFlags, if up { MOUSEEVENTF_XUP } else { MOUSEEVENTF_XDOWN });
+                        }
+                    } else {
+                        let k = input.Anonymous.ki;
+                        assert_eq!(k.dwFlags & KEYEVENTF_KEYUP != 0, up);
+                        if *name == "Num Enter" {
+                            assert_ne!(k.dwFlags & KEYEVENTF_EXTENDEDKEY, 0);
+                        }
+                    }
+                }
+            }
+        }
+        assert_ne!(virtual_keys("1", layout).unwrap(), virtual_keys("Num 1", layout).unwrap());
+    }
 }

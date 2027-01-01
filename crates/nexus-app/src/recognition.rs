@@ -10,6 +10,7 @@ pub struct VoiceCommand {
     pub phrases: Vec<String>,
     pub description: String,
     pub hotkeys: String,
+    pub hold_ms: u32,
     #[serde(alias = "reply", deserialize_with = "output_variants")]
     pub replies: Vec<String>,
     pub game_binding: Option<String>,
@@ -22,6 +23,7 @@ impl Default for VoiceCommand {
             phrases: Vec::new(),
             description: String::new(),
             hotkeys: String::new(),
+            hold_ms: 55,
             replies: Vec::new(),
             game_binding: None,
         }
@@ -90,6 +92,13 @@ impl Default for RecognitionSettings {
         }
     }
 }
+
+#[cfg(all(voice_commands, windows))]
+pub const SPECIAL_KEYS: &[&str] = &[
+    "Mouse 1", "Mouse 2", "Mouse 3", "Mouse 4", "Mouse 5",
+    "Num 0", "Num 1", "Num 2", "Num 3", "Num 4", "Num 5", "Num 6", "Num 7", "Num 8", "Num 9",
+    "Num Decimal", "Num Add", "Num Subtract", "Num Multiply", "Num Divide", "Num Enter",
+];
 
 #[cfg(voice_commands)]
 #[cfg(windows)]
@@ -167,6 +176,17 @@ pub use matching::SpeechMatch;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timed_shortcut_preserves_legacy_taps() {
+        let mut cmd: VoiceCommand = serde_json::from_str(r#"{"hotkeys":"C"}"#).unwrap();
+        assert_eq!(cmd.hold_ms, 55);
+        cmd.hold_ms = 1500;
+        cmd.hotkeys = "Ctrl + Mouse 5".into();
+        let saved = serde_json::to_string(&cmd).unwrap();
+        let restored: VoiceCommand = serde_json::from_str(&saved).unwrap();
+        assert_eq!((restored.hold_ms, restored.hotkeys.as_str()), (1500, "Ctrl + Mouse 5"));
+    }
 
     #[test]
     fn recognition_settings_default_and_roundtrip_wayland_fields() {

@@ -66,6 +66,9 @@ pub enum Topic {
     NotScoopable,
     FuelLow,
     Docking,
+    DockingStatus,
+    LandingStatus,
+    CruiseStatus,
     NextCopied,
     RouteReady,
     /// The surface compass's call changed (raised by the app from Status.json, not the journal). Off until switched on.
@@ -141,7 +144,10 @@ pub const TOPICS: &[TopicInfo] = &[
     t(Topic::StarAhead, "navigation.star_ahead", K::Navigation, "Neutron star, black hole or white dwarf next", "Once per jump, as soon as the star is known during charging or at jump start. “Caution. Neutron star ahead.”", (Normal, Normal), true),
     t(Topic::NotScoopable, "navigation.not_scoopable", K::Navigation, "Next star can't be scooped", "As the hyperdrive charges, if the target is known. “Warning. Next star is not scoopable.”", (High, High), true),
     t(Topic::FuelLow, "navigation.fuel_low", K::Navigation, "Fuel low", "When the game reports low fuel during a jump, wait until you arrive. “Warning. Fuel low.”", (High, High), true),
-    t(Topic::Docking, "navigation.docking", K::Navigation, "Docking granted or denied", "", (Normal, Normal), false),
+    TopicInfo { default: false, ..t(Topic::Docking, "navigation.docking", K::Navigation, "Docking granted or denied", "Assigned pad or reason for refusal. Off by default.", (Normal, Normal), true) },
+    TopicInfo { default: false, ..t(Topic::DockingStatus, "navigation.docking_status", K::Navigation, "Docking and departure", "Request, cancellation, timeout, docking and undocking. Off by default.", (Normal, Normal), true) },
+    TopicInfo { default: false, ..t(Topic::LandingStatus, "navigation.landing_status", K::Navigation, "Planetary landing and liftoff", "Touchdown and liftoff in your ship. Off by default.", (Normal, Normal), true) },
+    TopicInfo { default: false, ..t(Topic::CruiseStatus, "navigation.cruise_status", K::Navigation, "Supercruise", "Entering and leaving supercruise. Off by default.", (Normal, Normal), true) },
     t(Topic::NextCopied, "navigation.next_copied", K::Navigation, "Next system copied", "", (Low, Low), false),
     t(Topic::RouteReady, "navigation.route_ready", K::Navigation, "Route ready", "", (Low, Low), false),
     TopicInfo { default: false, ..t(Topic::CompassCall, "navigation.compass_call", K::Navigation, "Surface compass calls", "Each new call of the surface compass while it guides you to a place on a body (Navigation › Surface): \u{201c}Hold level. Nose down in 10 seconds.\u{201d} \u{201c}Steeper. Aim 30 degrees down.\u{201d} Off until you switch it on.", (Normal, Normal), true) },
@@ -292,8 +298,8 @@ mod tests {
             assert_eq!(group, i.kind.label().to_ascii_lowercase(), "{}", i.key);
             assert_eq!(i.spoken, !i.says.is_empty(), "{}", i.key);
             assert!(i.priority.0 <= i.priority.1, "{}", i.key);
-            // Every topic spoke before the list came; the compass came after it, and talks a lot, so it starts off.
-            assert!(i.default || i.topic == Topic::CompassCall, "{}: every topic spoke before the list came", i.key);
+            // New flight announcements are opt-in.
+            assert!(i.default || matches!(i.topic, Topic::CompassCall | Topic::Docking | Topic::DockingStatus | Topic::LandingStatus | Topic::CruiseStatus), "{}: every topic spoke before the list came", i.key);
         }
         assert_eq!(TOPICS.len(), Topic::Other as usize, "every topic but Other has its row");
         assert!(Topic::Other.info().is_none());

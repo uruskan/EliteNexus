@@ -306,6 +306,9 @@ impl GameState {
         let ts = ctx.ts;
         self.last_event = ts;
         self.events_applied += 1;
+        if ctx.live && let Some((topic, words)) = flight_call(event) {
+            alerts.push_with(|| Alert::new(ts, AlertKind::Navigation, Priority::Normal, words).about(topic).speak(words));
+        }
         // A session's time runs to each of its lines (not to a new game's first lines: the last session may have ended in
         // a crash, which writes nothing).
         if !matches!(event, Event::LoadGame(_) | Event::Fileheader(_)) {
@@ -591,7 +594,7 @@ impl GameState {
                 let station = station_name(&d.station_name, d.station_name_localised.as_deref());
                 self.location.docking = None;
                 self.feed(ts, "DockingDenied", format!("Docking denied at {station}: {reason}"));
-                alerts.push_with(|| Alert::new(ts, AlertKind::Navigation, Priority::Normal, "Docking denied").about(Topic::Docking).detail(format!("{station}: {reason}")));
+                alerts.push_with(|| Alert::new(ts, AlertKind::Navigation, Priority::Normal, "Docking denied").about(Topic::Docking).speak(format!("Docking denied. {reason}.")).detail(format!("{station}: {reason}")));
             }
             Event::DockingGranted(d) => {
                 let station = station_name(&d.station_name, d.station_name_localised.as_deref());
@@ -601,7 +604,9 @@ impl GameState {
                     None => station,
                 };
                 self.feed(ts, "DockingGranted", format!("Docking granted: {detail}"));
-                alerts.push_with(|| Alert::new(ts, AlertKind::Navigation, Priority::Normal, "Docking granted").about(Topic::Docking).detail(detail));
+                alerts.push_with(|| Alert::new(ts, AlertKind::Navigation, Priority::Normal, "Docking granted").about(Topic::Docking)
+                    .speak(d.landing_pad.map_or_else(|| "Docking granted.".to_owned(), |pad| format!("Docking granted. Pad {pad}.")))
+                    .detail(detail));
             }
             Event::DockingCancelled(_) | Event::DockingTimeout(_) => self.location.docking = None,
             Event::ApproachBody(b) => {
@@ -2097,5 +2102,39 @@ impl Model {
         if let Some(gs) = self.active_mut().filter(|gs| gs.cmdr.legacy == legacy_file) {
             gs.apply_companion(c, live, alerts);
         }
+    }
+}
+
+fn flight_call(event: &Event) -> Option<(Topic, &'static str)> {
+    match event {
+        Event::DockingRequested(_) => Some((Topic::DockingStatus, "Docking requested.")),
+        Event::DockingCancelled(_) => Some((Topic::DockingStatus, "Docking cancelled.")),
+        Event::DockingTimeout(_) => Some((Topic::DockingStatus, "Docking permission expired.")),
+        Event::Docked(_) => Some((Topic::DockingStatus, "Docking complete.")),
+        Event::Undocked(_) => Some((Topic::DockingStatus, "Undocked.")),
+        Event::SupercruiseEntry(_) => Some((Topic::CruiseStatus, "Entering supercruise.")),
+        Event::SupercruiseExit(_) => Some((Topic::CruiseStatus, "Leaving supercruise.")),
+        Event::Touchdown(t) | Event::Liftoff(t) if t.on_station != Some(true)
+            && t.on_planet != Some(false) && t.taxi != Some(true)
+            && t.multicrew != Some(true) && t.player_controlled != Some(false) => {
+            Some((Topic::LandingStatus, if matches!(event, Event::Touchdown(_)) { "Touchdown." } else { "Liftoff." }))
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod flight_tests {
+    use super::*;
+    #[test]
+    fn flight_announcements_exclude_recall_and_station_landings() {
+        let mut t = nexus_journal::events::Landing::default();
+        assert_eq!(flight_call(&Event::Touchdown(t.clone().into())), Some((Topic::LandingStatus, "Touchdown.")));
+        t.player_controlled = Some(false);
+        assert!(flight_call(&Event::Touchdown(t.clone().into())).is_none());
+        t.player_controlled = Some(true);
+        t.on_station = Some(true);
+        assert!(flight_call(&Event::Liftoff(t.into())).is_none());
+        assert_eq!(flight_call(&Event::DockingTimeout(Default::default())), Some((Topic::DockingStatus, "Docking permission expired.")));
     }
 }

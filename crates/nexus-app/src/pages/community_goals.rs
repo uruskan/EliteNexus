@@ -672,7 +672,7 @@ fn aboard_stop(ui: &mut Ui, ctx: &Ctx, g: &Goal, asks: Option<&Asks>, held: i64,
                 ui.add_space(space::S8);
                 route_button(ui, &g.station, &g.system, waiting, act);
             }
-            widgets::card_bottom(ui, |ui| para(ui, "At twice your rebuy the overlay and the voice say so once (Settings › Voice)."));
+            widgets::card_bottom(ui, |ui| para(ui, "At twice your rebuy the overlay and the voice say so once (Voice & Alerts)."));
         }
         Some(Asks::ExplorationData) => {
             para(ui, "Unsold exploration data, at what it would sell for. Lost if you are destroyed.");
@@ -1037,7 +1037,7 @@ fn pit_wall(ui: &mut Ui, ctx: &Ctx, g: &Goal, asks: Option<&Asks>, held: i64, lo
             (Stage::Waiting, _) => {
                 calls.push((icon::GIFT, pal::TEXT, "It stays on this page".into(), "Until your journal shows the reward taken, or you press I have it.".into()));
                 calls.push((icon::INFO, pal::TEXT, "The game pays some rewards by itself".into(), "And writes no line for them in the journal. If the credits arrived, the reward is yours already.".into()));
-                calls.push((icon::MAP_PIN, pal::TEXT, "The voice speaks when you pass near".into(), "Within one jump of its system, once a session (Settings › Voice › Community goal reward nearby).".into()));
+                calls.push((icon::MAP_PIN, pal::TEXT, "The voice speaks when you pass near".into(), "Within one jump of its system, once a session (Voice & Alerts › Community goal reward nearby).".into()));
                 calls.push((icon::CLOCK, pal::TEXT, "Don't leave it for weeks".into(), "The game keeps a reward only for a while; the journal doesn't say how long.".into()));
             }
             (_, Some(Asks::Bounties | Asks::CombatBonds)) => {

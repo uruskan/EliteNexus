@@ -82,11 +82,11 @@ pub fn show(ui: &mut Ui, gs: &GameState, run: &mut CompassRun, st: &mut SurfaceU
                 widgets::card_with(ui, &title, |ui| {
                     let r = widgets::toggle(ui, &mut speak, "Say the calls aloud");
                     if voice_off {
-                        r.on_hover_text("Voice is off: switch it on in Settings › Voice. This is its Surface compass calls row.");
+                        r.on_hover_text("Voice is off: switch it on in Voice & Alerts. This is its Surface compass calls row.");
                     } else if too_low {
-                        r.on_hover_text("Settings › Voice › Speak from priority is above Normal, the calls' priority: lower it to hear them.");
+                        r.on_hover_text("Voice & Alerts › Speak from priority is above Normal, the calls' priority: lower it to hear them.");
                     } else {
-                        r.on_hover_text("Each new call, spoken (Settings › Voice › Surface compass calls)");
+                        r.on_hover_text("Each new call, spoken (Voice & Alerts › Surface compass calls)");
                     }
                 }, |ui| {
                     match (&body, &plan) {
