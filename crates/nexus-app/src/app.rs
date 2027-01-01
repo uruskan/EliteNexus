@@ -245,6 +245,7 @@ impl NexusApp {
             ov.tab = (!rest.is_empty()).then(|| rest.join(","));
         }
         crate::theme::install(&cc.egui_ctx);
+        crate::shutdown::attach(cc.egui_ctx.clone());
         crate::gpu::watch(cc.wgpu_render_state.as_ref());
         let (mut settings, settings_problem) = Settings::load(&data_dir);
         crate::texts::install(&cc.egui_ctx, settings.texts.clone());
@@ -2678,7 +2679,11 @@ impl eframe::App for NexusApp {
             }
             None => {}
         }
-        if tray_on && self.tray.should_hide_on_close(crate::update::restart_planned(), ctx.input(|i| i.viewport().close_requested())) {
+        let shutdown_requested = crate::shutdown::requested();
+        if shutdown_requested {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        if tray_on && self.tray.should_hide_on_close(crate::update::restart_planned() || shutdown_requested, ctx.input(|i| i.viewport().close_requested())) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             if cfg!(target_os = "macos") {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
