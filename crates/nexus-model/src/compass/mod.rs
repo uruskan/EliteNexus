@@ -72,6 +72,12 @@ pub const GLIDE_SLOWING_S: f64 = 1.7;
 /// The slopes a glide holds, degrees below the horizon: shallower than about 12° to 15° it aborts, steeper than about
 /// 60° too. UNMEASURED: the shallow end is reported twice, the steep end in one place only (checked 2026-12).
 pub const GLIDE_SLOPE_DEG: (f64, f64) = (15.0, 60.0);
+/// Higher than any pad, lower than any glide begins: below it an altitude from the average radius is not orbital cruise but
+/// the moment after leaving a pad (recorded at -742 m).
+const OFF_THE_PAD_M: f64 = 10_000.0;
+/// Seconds the way left at the point to nose down should last at the speed flown there. Recorded approaches: 30 went
+/// well, 9 was a scramble, 4 overshot (January 2027). A choice, not a limit of the game's.
+pub const APPROACH_S: f64 = 10.0;
 /// How steep to be when the glide begins: the count to nose down ends where a straight line to the glide's end has this
 /// slope at [`GLIDE_ALT_M`]. A choice inside the 30° to 45° that descents into a glide are reported to take.
 pub const DESCENT_DEG: f64 = 35.0;
@@ -173,11 +179,22 @@ pub fn slope_for_entry(radius_m: f64, alt_m: f64, entry: f64) -> f64 {
     if alt_m <= GLIDE_ALT_M { entry } else { slope_at(radius_m, GLIDE_ALT_M, entry, alt_m).unwrap_or(entry) }
 }
 
-/// Seconds until it is time to nose down when flying level at `ground_mps`: to the point where a straight line down is
-/// [`DESCENT_DEG`] as the glide begins and the glide ends over the place. Negative: it is past.
+/// How far before the place to nose down, along the surface: a straight line from there is [`DESCENT_DEG`] down as the
+/// glide begins, and the glide ends over the place.
+fn descent_reach_m(radius_m: f64, alt_m: f64) -> Option<f64> {
+    glide_reach_m(radius_m, alt_m, slope_for_entry(radius_m, alt_m, DESCENT_DEG))
+}
+
+/// The fastest to come up to the point to nose down, m/s over the ground: the way left from there takes
+/// [`APPROACH_S`]. Pitching down alone takes about six seconds, and the place swings aside ever faster close in.
+pub fn approach_mps(radius_m: f64, alt_m: f64) -> Option<f64> {
+    descent_reach_m(radius_m, alt_m).map(|r| r / APPROACH_S)
+}
+
+/// Seconds until it is time to nose down when flying level at `ground_mps` ([`descent_reach_m`]). Negative: it
+/// is past.
 pub fn descend_in_s(radius_m: f64, alt_m: f64, dist_m: f64, ground_mps: f64) -> f64 {
-    let reach = glide_reach_m(radius_m, alt_m, slope_for_entry(radius_m, alt_m, DESCENT_DEG)).unwrap_or(0.0);
-    (dist_m - reach) / ground_mps
+    (dist_m - descent_reach_m(radius_m, alt_m).unwrap_or(0.0)) / ground_mps
 }
 
 /// The slope flown, degrees down (positive while descending), from the ground and vertical speeds.
@@ -419,6 +436,10 @@ pub struct Numbers {
     pub long_m: Option<f64>,
     /// Seconds to arrive, while closing in.
     pub arrive_s: Option<f64>,
+    /// In the body's orbital cruise, as the journal says; None when it hasn't. The position starts far above it.
+    pub in_cruise: Option<bool>,
+    /// How high orbital cruise goes here, m: where the journal said it began. None until it has.
+    pub cruise_top_m: Option<f64>,
 }
 
 impl Numbers {
@@ -571,6 +592,43 @@ pub fn sample_rule(here: (f64, f64), heading: f64, samples: &[(f64, f64)], range
 // ---------------------------------------------------------------------------------------------
 // The phase of the trip
 
+/// Where a body's orbital cruise begins, learned on the way down through it. The journal says when, not how high, and its
+/// clock and Status.json's agree to about a second: the slower the crossing, the closer, so the slowest is kept.
+#[derive(Debug, Clone, Default)]
+pub struct CruiseTop {
+    /// The body last seen from above its orbital cruise.
+    above: Option<String>,
+    known: Option<Crossing>,
+}
+
+#[derive(Debug, Clone)]
+struct Crossing {
+    body: String,
+    alt_m: f64,
+    /// Up or down, m/s.
+    rate_mps: f64,
+}
+
+impl CruiseTop {
+    /// At `body`, `alt_m` up. Only a crossing seen from above counts: started inside, where it began isn't known.
+    pub fn see(&mut self, body: &str, in_cruise: Option<bool>, alt_m: f64, vertical_mps: Option<f64>) {
+        if in_cruise != Some(true) {
+            if self.above.as_deref() != Some(body) {
+                self.above = Some(body.to_string());
+            }
+        } else if self.above.take().as_deref() == Some(body) {
+            let rate_mps = vertical_mps.map_or(f64::MAX, f64::abs);
+            if self.known.as_ref().is_none_or(|k| k.body != body || rate_mps <= k.rate_mps) {
+                self.known = Some(Crossing { body: body.to_string(), alt_m, rate_mps });
+            }
+        }
+    }
+
+    pub fn top_m(&self, body: &str) -> Option<f64> {
+        self.known.as_ref().filter(|k| k.body == body).map(|k| k.alt_m)
+    }
+}
+
 /// Where you are in the trip, from Status.json's flags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Phase {
@@ -596,6 +654,7 @@ impl Phase {
             return None;
         }
         let has = st.has(flags::HAS_LAT_LONG);
+        let high = st.has(flags::ALTITUDE_FROM_AVERAGE_RADIUS) && st.altitude.is_none_or(|h| h > OFF_THE_PAD_M);
         Some(if st.on_foot() {
             // A position counts on foot even without the flag: no recording says the game sets it there (the
             // exobiology radar reads the latitude and longitude alone).
@@ -611,7 +670,7 @@ impl Phase {
             Phase::Landed
         } else if st.has2(flags2::GLIDE_MODE) {
             Phase::Glide
-        } else if has && (st.has(flags::SUPERCRUISE) || st.has(flags::ALTITUDE_FROM_AVERAGE_RADIUS)) {
+        } else if has && (st.has(flags::SUPERCRUISE) || high) {
             Phase::Orbit
         } else if has {
             Phase::Flight
@@ -916,6 +975,8 @@ mod tests {
         assert_eq!(Phase::of(&st(ship | flags::SUPERCRUISE | flags::HAS_LAT_LONG | flags::ALTITUDE_FROM_AVERAGE_RADIUS, 0)), Some(Phase::Orbit));
         assert_eq!(Phase::of(&st(ship | flags::HAS_LAT_LONG, flags2::GLIDE_MODE)), Some(Phase::Glide));
         assert_eq!(Phase::of(&st(ship | flags::HAS_LAT_LONG, 0)), Some(Phase::Flight));
+        let off_the_pad = Status { altitude: Some(-742.0), ..st(ship | flags::HAS_LAT_LONG | flags::ALTITUDE_FROM_AVERAGE_RADIUS, 0) };
+        assert_eq!(Phase::of(&off_the_pad), Some(Phase::Flight), "recorded, January 2027");
         assert_eq!(Phase::of(&st(ship | flags::HAS_LAT_LONG | flags::LANDED, 0)), Some(Phase::Landed));
         assert_eq!(Phase::of(&st(flags::IN_SRV | flags::HAS_LAT_LONG, 0)), Some(Phase::Srv));
         assert_eq!(Phase::of(&st(flags::HAS_LAT_LONG, flags2::ON_FOOT | flags2::ON_FOOT_ON_PLANET)), Some(Phase::Foot));

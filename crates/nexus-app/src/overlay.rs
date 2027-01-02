@@ -1362,7 +1362,7 @@ fn lasting(c: &Context, moment: Moment) -> bool {
 /// the count to going down and the way down, and data that stopped.
 fn call_lasts(v: &CompassView) -> bool {
     use nexus_model::compass::call::Kind;
-    v.phase == nexus_model::compass::Phase::Glide || matches!(v.call.kind, Kind::NoseDown | Kind::Steeper | Kind::Shallower | Kind::HoldSlope | Kind::NoPosition) || (v.call.kind == Kind::Hold && matches!(v.call.lead, nexus_model::compass::call::Lead::Countdown { secs, .. } if secs <= 30))
+    v.phase == nexus_model::compass::Phase::Glide || matches!(v.call.kind, Kind::SlowDown | Kind::NoseDown | Kind::Steeper | Kind::Shallower | Kind::HoldSlope | Kind::NoPosition) || (v.call.kind == Kind::Hold && matches!(v.call.lead, nexus_model::compass::call::Lead::Countdown { secs, .. } if secs <= 30))
 }
 
 fn quiet(keep_minimal: bool) -> IslandView {
@@ -3307,7 +3307,7 @@ mod tests {
         assert_eq!(alert_lines("Nothing for 14 min. The game's servers may be down for maintenance, or EDDN itself stopped: Elite Nexus can't tell which.").1, None);
         assert!(!open_texts("route").iter().any(|r| r.contains("Neutron next")), "{:?}", open_texts("route"));
         assert!(open_texts("jump").iter().any(|r| r.contains("Neutron in 3")));
-        assert_eq!(open_texts("compass-drop")[0], "Hold level | ");
+        assert_eq!(open_texts("compass-drop")[0], "Hold course | ");
         assert_eq!(open_texts("compass-taxi")[0], "12.6 km | ");
         assert!(open_texts("compass-taxi")[1].ends_with("· 0:41 at this speed"), "{:?}", open_texts("compass-taxi"));
         assert!(open_texts("compass-foot")[1].starts_with("Then you are far enough"), "{:?}", open_texts("compass-foot"));

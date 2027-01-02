@@ -607,12 +607,14 @@ impl GameState {
             Event::ApproachBody(b) => {
                 // Near a body, not in hyperspace: a jump that wrote StartJump but no arrival is over.
                 self.location.hyperspace = false;
+                self.location.orbital_cruise = Some(true);
                 self.location.body = Some(b.body.clone());
                 self.location.body_id = Some(b.body_id);
                 self.location.body_type = Some("Planet".into());
                 self.mining.at_body(b.system_address, Some(b.body_id));
             }
             Event::LeaveBody(_) => {
+                self.location.orbital_cruise = Some(false);
                 self.location.lat_lon = None;
                 self.mining.leave_body();
             }

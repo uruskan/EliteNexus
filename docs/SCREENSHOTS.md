@@ -163,6 +163,6 @@ overlay's own window never opens in a screenshot run):
   cooldown), `alert`, `quiet`, `cg-vouchers`, `cg-ending`, `cg-reward` (Community goals' alerts: vouchers worth twice
   the rebuy, a goal ending with its goods aboard, a reward a jump away).
 * **Surface compass:** `compass-arrive` (no position yet), `compass-far` (orbital cruise, the place behind the planet),
-  `compass-drop` (hold level, the count to nose down), `compass-glide`, `compass-low` (flying in), `compass-landed`,
+  `compass-drop` (hold course, the count to nose down), `compass-glide`, `compass-low` (flying in), `compass-landed`,
   `compass-srv`, `compass-foot` (keep going to far enough for the third sample), `compass-return` (back to the ship),
   `compass-stale` (no position for 7 s), `compass-taxi` (distance and arrival only).

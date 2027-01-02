@@ -4,7 +4,7 @@
 
 use nexus_model::compass::call::{Call, Caller, Goal, Kind, Phrase, Situation, Speech};
 use nexus_model::compass::plan::{body_key, Place, Plans, Rule, Stop};
-use nexus_model::compass::{sample_rule, wrap180, Fix, Freshness, Numbers, Phase, Track};
+use nexus_model::compass::{sample_rule, wrap180, CruiseTop, Fix, Freshness, Numbers, Phase, Track};
 use nexus_model::GameState;
 use std::path::{Path, PathBuf};
 
@@ -88,6 +88,7 @@ pub struct CompassRun {
     /// The body where the way back was added after a third sample.
     samples_done: Option<String>,
     there_since: Option<f64>,
+    cruise_top: CruiseTop,
     /// The phrases to say once that were, on this approach.
     told: Vec<String>,
     spoken: Option<Said>,
@@ -225,8 +226,13 @@ impl CompassRun {
             }
             None => None,
         };
+        let in_cruise = gs.location.orbital_cruise;
+        if let Some(h) = fix.filter(|_| phase == Phase::Orbit).and_then(|f| f.alt) {
+            self.cruise_top.see(&key, in_cruise, h, motion.vertical_mps);
+        }
+        let cruise_top_m = self.cruise_top.top_m(&key);
         let numbers = match (&stop.rule, fix) {
-            (None, Some(f)) => Some(Numbers::of(&f, &motion, (stop.place.lat, stop.place.lon))),
+            (None, Some(f)) => Some(Numbers { in_cruise, cruise_top_m, ..Numbers::of(&f, &motion, (stop.place.lat, stop.place.lon)) }),
             _ => None,
         };
         let goal = Goal {
@@ -465,6 +471,37 @@ mod tests {
         assert_eq!(say(180.0, 20.0).as_deref(), Some("Stay high."));
         assert_eq!(say(210.0, 30.0).as_deref(), Some("Turn left to 1 8 0."));
         assert_eq!(say(180.0, 40.0).as_deref(), Some("On course."));
+        assert_eq!(say(173.0, 50.0), None, "7 degrees off can wait");
+    }
+
+    /// Where orbital cruise begins is learned on the way down through it, not when the app starts inside it.
+    #[test]
+    fn the_top_of_orbital_cruise_is_learned_coming_down() {
+        let orbit = |lat: f64, alt: f64| {
+            let st = status(lat, 20.0, 180.0, 0);
+            Arc::new(Status { flags: flags::HAS_LAT_LONG | flags::SUPERCRUISE | flags::ALTITUDE_FROM_AVERAGE_RADIUS, altitude: Some(alt), ..(*st).clone() })
+        };
+        let guided = || {
+            let mut run = CompassRun::default();
+            run.apply(GuideRequest { body: "Alpha 1".into(), system_address: None, stop: Stop::at(Place { name: "Hill Base".into(), lat: -60.0, lon: 20.0, ..Place::default() }) });
+            run
+        };
+        let (mut run, mut gs) = (guided(), GameState::default());
+        feed(&mut run, &mut gs, orbit(10.0, 800e3), 1.0);
+        gs.location.orbital_cruise = Some(true);
+        feed(&mut run, &mut gs, orbit(9.0, 735e3), 2.0);
+        feed(&mut run, &mut gs, orbit(8.0, 600e3), 3.0);
+        assert_eq!(run.cruise_top.top_m(&body_key("Alpha 1")), Some(735e3));
+        // Faster the next time: the slower crossing stays.
+        gs.location.orbital_cruise = Some(false);
+        feed(&mut run, &mut gs, orbit(7.0, 900e3), 4.0);
+        gs.location.orbital_cruise = Some(true);
+        feed(&mut run, &mut gs, orbit(6.0, 650e3), 5.0);
+        assert_eq!(run.cruise_top.top_m(&body_key("Alpha 1")), Some(735e3));
+        let mut inside = guided();
+        feed(&mut inside, &mut gs, orbit(8.0, 600e3), 1.0);
+        feed(&mut inside, &mut gs, orbit(7.0, 500e3), 2.0);
+        assert_eq!(inside.cruise_top.top_m(&body_key("Alpha 1")), None);
     }
 
     /// After the third sample of the species guided to, the way back to the ship is added by itself and guided to.

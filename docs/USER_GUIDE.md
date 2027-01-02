@@ -221,7 +221,7 @@ What it shows depends on what you're doing:
   stays small (bio signals and gravity); while you map the body, its mapped value, then its genera.
 * **Surface compass**: while it guides you to a place on a body (a **Guide** button: a deposit on Mining's radar,
   the next sample on Exobiology, a place you added on Navigation › Surface), the island says the one thing to do now,
-  in words, with when: "Hold level, nose down in 0:10", "Steeper, aim 30° down", "Ease right 8°, 12.6 km", "Keep
+  in words, with when: "Hold course, nose down in 0:10", "Steeper, aim 30° down", "Ease right 8°, 12.6 km", "Keep
   going, 207 m to far enough". Doing nothing yet is a call too. Before the game gives a position (it does from
   orbital cruise on) it says the place is on this body. Open, it adds why ("Aim 30° down: at 21° it ends
   10.7 km past"), the bearing to match on the HUD's compass ("Bearing 139° · 0:41 at this speed"), what comes next, and a row of the steps down (Orbit, Descend, Glide, Fly in, Land, Go, Ship). It opens
@@ -229,9 +229,16 @@ What it shows depends on what you're doing:
   within 25 m; from the air, it says to land within 500 m. After your third sample of a species it turns to your ship
   by itself. The aim of a glide is held to the slopes a glide holds (about 15° to 60° down): a place that
   takes a steeper or shallower one gets the nearest of them, and the island says why. A glide ends kilometres above the
-  ground, so the aim is above the place, never at it, and the calls say how far may be left to fly after the glide.
+  ground, so the aim is above the place, never at it, and the calls say how far may be left to fly after the glide. Far off and
+  low it says to climb gently: orbital cruise is faster higher up, and ends at a height that
+  differs by world (about 740 km on one of 3,360 km radius); above it, with the place
+  behind the planet, it says to go lower. Up there the HUD shows no angle up or down, so fly the ones it gives by eye.
   Right and left are over the ground: with the planet above your head they are the other way round on your stick, which
-  the game doesn't tell the compass, so go by the bearing then. On the way down from orbital cruise it says when you drift off the aim ("Shallower": "Aim 41° down: you're at 43°"),
+  the game doesn't tell the compass, so go by the bearing then. It learns that height as you
+  come down through it, more closely the slower you do. On
+  the way to the point to nose down it says when to slow down, as late as there is still time to (too fast, that point is gone before the nose is down; level flight is the fastest there is in orbital cruise,
+  so nose about 5° down, or throttle back) and
+  to ease onto the bearing from 5° off. On the way down from orbital cruise it says when you drift off the aim ("Shallower": "Aim 41° down: you're at 43°"),
   unless the glide would end as near as that varies anyway, and names the turn still to make ("And ease right 3° to 090°"). The
   aim falls by a few degrees as you come down, by the planet's curve: follow it. The calls come from Status.json: when it stops changing while you're flying (3 seconds, or longer on a slow, straight
   flight, where the game writes only when you've moved a step; a menu, a stutter, the game paused), the calls stop, the island turns yellow ("No position for 7 s"), keeps the last call as a record

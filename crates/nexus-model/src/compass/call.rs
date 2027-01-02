@@ -3,7 +3,7 @@
 //! and every boundary between two calls has room on both sides (hysteresis), so a figure hovering at a threshold never
 //! makes the call flap.
 
-use super::{bearing_words, clock_words, descend_in_s, distance_words, glide_long_m, glide_spread_m, slope_at, slope_for_entry, wrap180, Freshness, Numbers, Phase, RuleView, DESCENT_DEG, GLIDE_ALT_M, GLIDE_SLOPE_DEG, GLIDE_SLOW_M, THERE_AIR_M, THERE_GROUND_M};
+use super::{approach_mps, bearing_words, clock_words, descend_in_s, distance_words, glide_long_m, glide_spread_m, slope_at, slope_for_entry, wrap180, Freshness, Numbers, Phase, RuleView, DESCENT_DEG, GLIDE_ALT_M, GLIDE_SLOPE_DEG, GLIDE_SLOW_M, THERE_AIR_M, THERE_GROUND_M};
 
 /// What the call says to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -12,7 +12,13 @@ pub enum Kind {
     OnBody,
     /// Orbital cruise, the place behind the planet, lined up: stay high.
     StayHigh,
-    /// Hold level: the moment to go down hasn't come.
+    /// Far off and low: orbital cruise is faster higher up.
+    Climb,
+    /// Above orbital cruise, with the place behind the planet.
+    Lower,
+    /// Too fast to nose down in time.
+    SlowDown,
+    /// Hold course: the moment to go down hasn't come.
     Hold,
     NoseDown,
     /// The slope, on the way down from orbital cruise and in the glide.
@@ -442,11 +448,97 @@ fn ease_too(n: &Numbers) -> Option<String> {
     (close || n.turn.abs() >= 4.0).then(|| format!("And {} to {}", steer_words(Kind::Ease, n.turn).to_lowercase(), bearing_words(n.bearing)))
 }
 
+/// How many times its height away a place is for the ship to be low for it. Recorded speeds while climbing go up about
+/// in step with the height (10 km/s at 60 to 120 km, 43 at 250 to 500, 114 at 800 to 1,200; January 2027, one world), so
+/// past this a climb should save more time than it takes. Worked out from those, not flown.
+const LOW_RATIO: f64 = 10.0;
+
+/// Seconds it takes to slow from `from` to `to` m/s in orbital cruise, and to start doing so. Recorded: 220 to 72 km/s in
+/// 8 s with the nose going down (January 2027, one flight; the throttle isn't recorded).
+fn slowing_s(from: f64, to: f64) -> f64 {
+    5.0 + 7.0 * (from / to).max(1.0).ln()
+}
+
 fn orbit(n: &Numbers, prev: Option<Kind>) -> Call {
     let d = distance_words(n.dist_m);
     let brg = bearing_words(n.bearing);
     let speed = n.ground_mps.filter(|v| *v > 1.0);
     let going = matches!(prev, Some(Kind::NoseDown | Kind::Steeper | Kind::Shallower | Kind::HoldSlope));
+    // Known to be above orbital cruise: the HUD has no angle up or down there, and level flight isn't faster than any.
+    let above = n.in_cruise == Some(false);
+    let lined_up = !going && n.turn.abs() < 20.0;
+    // Too fast for the point to nose down, with just the time it takes to slow: far out speed is what you want. Also from
+    // behind the planet, where "stay high" would say so too late. Said until it is a fifth slower than that.
+    let slowing = prev == Some(Kind::SlowDown);
+    if let (Some(v), Some(h), true) = (speed, n.alt_m, lined_up)
+        && let Some(most) = approach_mps(n.radius_m, h)
+        && let (limit, ahead_s) = (if slowing { 0.8 * most } else { most }, if slowing { 1.5 } else { 1.0 } * slowing_s(v, most * 0.8))
+        && v > limit
+        && (0.0..ahead_s).contains(&descend_in_s(n.radius_m, h, n.dist_m, v))
+    {
+        // Level, orbital cruise goes about twice as fast as a few degrees off it.
+        let how = if above { "Throttle back" } else { "Nose 5° down, or throttle back" };
+        let (v, under) = ((v / 1e3).round() as i64, (most * 0.8 / 1e3).round() as i64);
+        return Call {
+            kind: Kind::SlowDown,
+            lead: Lead::Warn,
+            verb: "Slow down".into(),
+            figure: Some(d.clone()),
+            why: format!("{v} km/s is too fast here: get under {under}"),
+            next: format!("{how} · bearing {brg}"),
+            step: Some(Step::Orbit),
+            short_verb: "Slow down".into(),
+            short: vec![value(format!("{v} km/s")), caption(brg)],
+            spoken: Speech::from("Slow down.").then(Speech::once(&format!("{}.", how.replace('°', "")))),
+            stale: false,
+        };
+    }
+    // Far off and low: height is speed there, and a few degrees up should keep most of what level flight gives. Only
+    // within orbital cruise.
+    let top = n.cruise_top_m;
+    // Known to some ten kilometres at best.
+    let about = |t: f64| format!("under about {}", distance_words((t / 1e4).round() * 1e4));
+    let (ratio, room, far_s) = if prev == Some(Kind::Climb) { (LOW_RATIO * 0.7, 0.95, 0.0) } else { (LOW_RATIO, 0.8, 60.0) };
+    if let (Some(h), Some(v), true) = (n.alt_m, speed, lined_up && !above)
+        && top.is_none_or(|t| h < t * room)
+        && n.dist_m > h * ratio
+        && n.dist_m / v > far_s
+    {
+        return Call {
+            kind: Kind::Climb,
+            lead: Lead::Arrow(0),
+            verb: "Climb gently".into(),
+            figure: Some(d.clone()),
+            why: format!("Low for {d}: faster higher up · bearing {brg}"),
+            next: match top {
+                Some(t) => format!("5° up at most, staying {}", about(t)),
+                None => "5° up at most, and stay in orbital cruise".into(),
+            },
+            step: Some(Step::Orbit),
+            short_verb: "Climb gently".into(),
+            short: vec![value(d), caption(brg)],
+            spoken: "Climb gently, 5 degrees up at most.".into(),
+            stale: false,
+        };
+    }
+    if n.behind && above && lined_up {
+        return Call {
+            kind: Kind::Lower,
+            lead: Lead::Arrow(180),
+            verb: "Go lower".into(),
+            figure: Some(d.clone()),
+            why: format!("Exact angles start lower down · bearing {brg}"),
+            next: match top {
+                Some(t) => format!("Level off {}", about(t)),
+                None => "Level off once you're in orbital cruise".into(),
+            },
+            step: Some(Step::Orbit),
+            short_verb: "Go lower".into(),
+            short: vec![value(d), caption(brg)],
+            spoken: "Go lower, into orbital cruise.".into(),
+            stale: false,
+        };
+    }
     if n.behind {
         let why = format!("Bearing {brg} · behind the planet, {d} round");
         let next = match speed {
@@ -454,7 +546,8 @@ fn orbit(n: &Numbers, prev: Option<Kind>) -> Call {
             None => "Then stay high: orbital cruise is faster higher up".to_string(),
         };
         let behind = Speech::once("It is behind the planet.");
-        let turning = steer(n.turn, if prev == Some(Kind::StayHigh) { Some(Kind::Straight) } else { prev }) != Kind::Straight;
+        // This far out a few degrees can wait for the count, which calls them from 5°.
+        let turning = n.turn.abs() >= if prev == Some(Kind::Turn) { 5.0 } else { 10.0 };
         if turning {
             return Call { figure: None, spoken: behind.then(say_turn(Kind::Turn, n)), ..turn_call(Kind::Turn, n, Step::Orbit, d, why, next) };
         }
@@ -474,7 +567,7 @@ fn orbit(n: &Numbers, prev: Option<Kind>) -> Call {
     }
     let turning = n.turn.abs() >= if prev == Some(Kind::Turn) { 15.0 } else { 20.0 };
     if turning {
-        return turn_call(Kind::Turn, n, Step::Orbit, d, format!("Bearing {brg}: line it up before you go down"), "Then hold level until the count".into());
+        return turn_call(Kind::Turn, n, Step::Orbit, d, format!("Bearing {brg}: line it up before you go down"), "Then hold course until the count".into());
     }
     let (Some(v), Some(h)) = (speed, n.alt_m) else {
         let at = n.alt_m.map_or(DESCENT_DEG, |h| slope_for_entry(n.radius_m, h, DESCENT_DEG));
@@ -482,14 +575,14 @@ fn orbit(n: &Numbers, prev: Option<Kind>) -> Call {
         return Call {
             kind: Kind::Hold,
             lead: Lead::Arrow(n.turn.round() as i16),
-            verb: "Hold level".into(),
+            verb: "Hold course".into(),
             figure: None,
             why: "No speed yet: the position must move two steps".into(),
             next: format!("Nose down at {}° below the horizon{now}", at.round() as i64),
             step: Some(Step::Descend),
-            short_verb: "Hold level".into(),
+            short_verb: "Hold course".into(),
             short: vec![value(d.clone())],
-            spoken: "Hold level.".into(),
+            spoken: "Hold course.".into(),
             stale: false,
         };
     };
@@ -514,7 +607,8 @@ fn orbit(n: &Numbers, prev: Option<Kind>) -> Call {
             let called = matches!(prev, Some(Kind::Steeper | Kind::Shallower));
             let (miss, spread) = glide_miss(n, h, slope);
             let near = steep <= GLIDE_SLOPE_DEG.1 && miss < if called { 0.5 * spread } else { spread };
-            let on = near || off.abs() < if called { 1.0 } else { 2.0 };
+            // Above orbital cruise the HUD shows no angle up or down: one flown by eye is good enough to some ten degrees.
+            let on = near || off.abs() < if above { 10.0 } else if called { 1.0 } else { 2.0 };
             let (kind, verb, lead) = match on {
                 true => (Kind::HoldSlope, "Hold this line", Lead::Check),
                 false if off > 0.0 => (Kind::Shallower, "Shallower", Lead::Arrow(0)),
@@ -548,7 +642,7 @@ fn orbit(n: &Numbers, prev: Option<Kind>) -> Call {
             why: if steep > GLIDE_SLOPE_DEG.1 {
                 format!("Too steep to glide: aim {aim} and come back")
             } else {
-                format!("Aim {aim} below the horizon · bearing {brg}")
+                format!("Aim {}{aim} below the horizon · bearing {brg}", if above { "about " } else { "" })
             },
             next,
             step: Some(Step::Descend),
@@ -560,17 +654,28 @@ fn orbit(n: &Numbers, prev: Option<Kind>) -> Call {
     }
     let count = clock_words(w);
     let next = format!("Then aim {}° down and follow the aim", slope_for_entry(n.radius_m, h, DESCENT_DEG).round() as i64);
+    // A few degrees off up here is tens of kilometres aside, and close in the place swings away: lined up before the count
+    // ends.
+    let easing = n.turn.abs() >= if prev == Some(Kind::Ease) { 2.0 } else { 5.0 };
+    if easing {
+        let why = format!("Bearing {brg} · nose down in {count}");
+        return turn_call(Kind::Ease, n, Step::Descend, count, why, next);
+    }
+    // Never "level off": level is where orbital cruise is fastest, and a few degrees down does no harm to the count.
+    // Above orbital cruise a dive is the way into it.
+    let early = !above && w > 10.0 && n.slope.is_some_and(|s| s >= 15.0);
+    let verb = if early { "Too steep yet" } else { "Hold course" };
     Call {
         kind: Kind::Hold,
         lead: Lead::Countdown { secs: w.round().clamp(0.0, 9999.0) as u16, of: 30 },
-        verb: "Hold level".into(),
+        verb: verb.into(),
         figure: Some(count.clone()),
-        why: format!("Nose down when the count ends · bearing {brg}"),
+        why: if early { format!("Ease up to 10° down for now · bearing {brg}") } else { format!("Nose down when the count ends · bearing {brg}") },
         next,
         step: Some(Step::Descend),
-        short_verb: "Hold level".into(),
+        short_verb: verb.into(),
         short: vec![caption("nose down in"), value(count)],
-        spoken: format!("Hold level. Nose down in {}.", w.round() as i64).into(),
+        spoken: format!("{verb}. Nose down in {}.", w.round() as i64).into(),
         stale: false,
     }
 }
@@ -914,7 +1019,7 @@ mod tests {
         assert_eq!(far.next, "Then stay high: about 3:28 at this speed");
 
         let drop = at(Phase::Orbit, kit(90e3, 131.0, 134.0, Some(133.0), 3_100.0, Some(-40.0), Some(46e3)));
-        assert_eq!((drop.kind, drop.verb.as_str(), drop.figure.as_deref()), (Kind::Hold, "Hold level", Some("0:10")));
+        assert_eq!((drop.kind, drop.verb.as_str(), drop.figure.as_deref()), (Kind::Hold, "Hold course", Some("0:10")));
         assert_eq!(drop.lead, Lead::Countdown { secs: 10, of: 30 });
         assert_eq!(drop.why, "Nose down when the count ends · bearing 131°");
 
@@ -1067,6 +1172,48 @@ mod tests {
         }
     }
 
+    /// Recorded (January 2027): round the planet at 183 km/s and 7° off, the nose-down point came and went in seconds.
+    #[test]
+    fn too_fast_or_off_line_is_said_before_the_count_ends() {
+        let mut caller = Caller::default();
+        let mut call = |d: f64, turn: f64, gs: f64| {
+            let n = Numbers::from_parts(d, 135.0 + turn, 135.0, Some(135.0), Some(gs), Some(-40.0), Some(662e3), WORLD_R);
+            caller.call(&Situation { phase: Phase::Orbit, goal: goal("A"), numbers: Some(n), heading: 135.0, fresh: Freshness::Live })
+        };
+        // Far out the speed is welcome; then in time to lose it, still behind the planet.
+        assert_eq!(call(8_500e3, 0.0, 183e3).kind, Kind::StayHigh);
+        assert_eq!(call(4_800e3, 0.0, 183e3).kind, Kind::StayHigh);
+        let fast = call(3_000e3, 0.0, 183e3);
+        assert_eq!((fast.kind, fast.why.as_str()), (Kind::SlowDown, "183 km/s is too fast here: get under 56"));
+        // Until it is a fifth slower than that; then the line, from 5° off to within 2°.
+        assert_eq!(call(1_150e3, 7.0, 60e3).kind, Kind::SlowDown);
+        let ease = call(1_140e3, 7.0, 30e3);
+        assert_eq!((ease.kind, ease.verb.as_str()), (Kind::Ease, "Ease right 7°"));
+        assert!(ease.why.starts_with("Bearing 142° · nose down in"), "{}", ease.why);
+        assert_eq!(ease.spoken.to_string(), "Ease right to 1 4 2.");
+        assert_eq!(call(1_120e3, 3.0, 30e3).kind, Kind::Ease);
+        assert_eq!(call(1_100e3, 1.0, 30e3).kind, Kind::Hold);
+        // Down: the heading still to mend comes under the aim.
+        let down = call(550e3, 7.0, 30e3);
+        assert_eq!((down.kind, down.next.as_str()), (Kind::NoseDown, "And ease right 7° to 142°"));
+    }
+
+    /// Level is where orbital cruise is fastest: nosed a little down on the count, nobody is told to level off.
+    #[test]
+    fn nobody_is_told_to_level_off() {
+        let at = |d: f64, vs: f64| {
+            let n = Numbers::from_parts(d, 135.0, 135.0, Some(135.0), Some(25e3), Some(vs), Some(662e3), WORLD_R);
+            at(Phase::Orbit, n)
+        };
+        for vs in [0.0, -2_600.0, -5_000.0] {
+            assert_eq!((at(1_400e3, vs).kind, at(1_400e3, vs).verb.as_str()), (Kind::Hold, "Hold course"));
+        }
+        // Diving long before the count ends: up again, but not to level. Just before it, nothing to undo.
+        assert_eq!(at(1_400e3, -20e3).verb, "Too steep yet");
+        assert!(at(1_400e3, -20e3).why.starts_with("Ease up to 10° down"));
+        assert_eq!(at(850e3, -20e3).verb, "Hold course");
+    }
+
     /// Recorded (January 2027): "Shallower" two seconds before the glide, for 2° that only swapped ending 1 km short for
     /// 1 km past; and 3° off to the side, which was most of the miss, went unsaid.
     #[test]
@@ -1082,6 +1229,45 @@ mod tests {
         // Well off is still called there, and further out 3° is kilometres.
         assert_eq!(at(22e3, 21.7e3, 48.0, 0.0).kind, Kind::Shallower);
         assert_eq!(at(150e3, 141e3, 47.5, 0.0).kind, Kind::Shallower);
+    }
+
+    /// Far and low it says to climb, until there is height enough; not near, and not to a ship already on its way down.
+    #[test]
+    fn far_and_low_it_says_to_climb() {
+        let mut caller = Caller::default();
+        let mut call = |d: f64, h: f64, turn: f64| {
+            let n = Numbers::from_parts(d, 135.0 + turn, 135.0, Some(135.0), Some(20e3), Some(0.0), Some(h), WORLD_R);
+            caller.call(&Situation { phase: Phase::Orbit, goal: goal("A"), numbers: Some(n), heading: 135.0, fresh: Freshness::Live })
+        };
+        assert_eq!(call(5_000e3, 100e3, 60.0).kind, Kind::Turn, "the way first");
+        let low = call(5_000e3, 100e3, 0.0);
+        assert_eq!((low.kind, low.why.as_str()), (Kind::Climb, "Low for 5,000 km: faster higher up · bearing 135°"));
+        assert_eq!(call(4_500e3, 500e3, 0.0).kind, Kind::Climb, "until there is some to spare");
+        assert_eq!(call(4_500e3, 700e3, 0.0).kind, Kind::StayHigh);
+        assert_eq!(call(4_500e3, 500e3, 0.0).kind, Kind::StayHigh);
+        assert_ne!(call(900e3, 100e3, 0.0).kind, Kind::Climb);
+        assert_ne!(call(1_100e3, 100e3, 0.0).kind, Kind::Climb, "there within a minute anyway");
+    }
+
+    /// Recorded (January 2027): on a world of 3,360 km orbital cruise goes up to about 735 km, and the position far above
+    /// it. Level flight was up to 247 km/s just under that height and 137 at 1,600 km.
+    #[test]
+    fn climbing_stops_under_the_top_of_orbital_cruise() {
+        let at = |d: f64, h: f64, cruise: Option<bool>, top: Option<f64>| {
+            let mut n = Numbers::from_parts(d, 135.0, 135.0, Some(135.0), Some(20e3), Some(0.0), Some(h), WORLD_R);
+            (n.in_cruise, n.cruise_top_m) = (cruise, top);
+            at(Phase::Orbit, n)
+        };
+        let low = at(8_000e3, 300e3, Some(true), Some(735e3));
+        assert_eq!((low.kind, low.next.as_str()), (Kind::Climb, "5° up at most, staying under about 740 km"));
+        assert_eq!(at(8_000e3, 650e3, Some(true), Some(735e3)).kind, Kind::StayHigh, "high enough here");
+        let above = at(9_000e3, 800e3, Some(false), Some(735e3));
+        assert_eq!((above.kind, above.next.as_str()), (Kind::Lower, "Level off under about 740 km"));
+        assert_eq!(at(9_000e3, 800e3, Some(false), None).kind, Kind::Lower);
+        // In sight, the way down is called up there too, its angle about right.
+        assert_eq!(at(1_700e3, 1_100e3, Some(false), None).kind, Kind::Hold);
+        let down = at(700e3, 1_100e3, Some(false), None);
+        assert_eq!((down.kind, down.why.starts_with("Aim about ")), (Kind::NoseDown, true), "{}", down.why);
     }
 
     /// A place a little steeper below than a glide holds is still reached: the same flight ended 350 m from it.
