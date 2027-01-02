@@ -253,6 +253,14 @@ const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
     ("stations", "carrier_access_updated", "INTEGER"),
 ];
 
+/// Columns an earlier version created under another name: (table, old name, name). 0.8.3 to 0.8.5 made `feed_cursors`
+/// with these; what else differs there (`last_entry_hash` is NOT NULL, the table has a rowid) makes no difference to
+/// `save_cursor`, which always writes a hash.
+const RENAMED_COLUMNS: &[(&str, &str, &str)] = &[
+    ("feed_cursors", "last_seq", "seq"),
+    ("feed_cursors", "last_entry_hash", "entry_hash"),
+];
+
 /// What earlier versions created and nothing reads any more: `market_goods`, a view whose rare goods queries read
 /// the whole market table.
 const RETIRED: &str = "DROP VIEW IF EXISTS market_goods;";
@@ -320,6 +328,7 @@ pub(crate) fn open_writer(path: &std::path::Path) -> Result<Connection> {
     if !has_price_index(&conn)? && !conn.prepare("SELECT 1 FROM market LIMIT 1")?.exists([])? {
         conn.execute_batch(PRICE_INDEX)?;
     }
+    rename_columns(&conn)?;
     add_missing_columns(&conn)?;
     run_fixes(&conn)?;
     conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))?;
@@ -369,13 +378,27 @@ fn run_fixes(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool> {
+    Ok(conn
+        .prepare(&format!("SELECT 1 FROM pragma_table_info('{table}') WHERE name = ?1"))?
+        .exists([column])?)
+}
+
+/// Gives the columns in `RENAMED_COLUMNS` their current names, keeping the rows. Does nothing once that's done.
+fn rename_columns(conn: &Connection) -> Result<()> {
+    for (table, old, new) in RENAMED_COLUMNS {
+        if has_column(conn, table, old)? && !has_column(conn, table, new)? {
+            tracing::info!(table, old, new, "renaming a column of the galaxy database");
+            conn.execute_batch(&format!("ALTER TABLE {table} RENAME COLUMN {old} TO {new}"))?;
+        }
+    }
+    Ok(())
+}
+
 /// `CREATE TABLE IF NOT EXISTS` leaves an existing table alone: add the columns it lacks.
 fn add_missing_columns(conn: &Connection) -> Result<()> {
     for (table, column, kind) in ADDED_COLUMNS {
-        let present: bool = conn
-            .prepare(&format!("SELECT 1 FROM pragma_table_info('{table}') WHERE name = ?1"))?
-            .exists([column])?;
-        if !present {
+        if !has_column(conn, table, column)? {
             tracing::info!(table, column, "adding a column to the galaxy database");
             conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"))?;
         }
