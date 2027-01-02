@@ -6,6 +6,12 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+### Fixed
+
+- **Surface compass: docking at the place reaches it (#93).** A settlement's pad can be several hundred metres from the
+  position the game gives the settlement, so after docking there the stop stayed open and its guidance came back
+  after take-off. Docking at the settlement guided to now completes the stop, and the plan moves on.
+
 ## [0.9.2] - 2026-12-27
 
 ### Added
