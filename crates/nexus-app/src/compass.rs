@@ -5,6 +5,7 @@
 use nexus_model::compass::call::{Call, Caller, Goal, Kind, Situation};
 use nexus_model::compass::plan::{body_key, Place, Plans, Rule, Stop};
 use nexus_model::compass::{sample_rule, Fix, Freshness, Numbers, Phase, Track};
+use nexus_model::location::surface_distance;
 use nexus_model::GameState;
 use std::path::{Path, PathBuf};
 
@@ -14,6 +15,11 @@ pub const FILE: &str = "surface-places.json";
 const THERE_HOLD_S: f64 = 6.0;
 /// At most one spoken call every this many seconds.
 const SPEAK_GAP_S: f64 = 2.5;
+
+/// A stop this close to where the game puts a settlement is that settlement, metres: pasted coordinates are rounded.
+const SAME_PLACE_M: f64 = 100.0;
+/// Status.json and the journal tell of a docking about a second apart: the second is waited for this long, seconds.
+const DOCKED_WAIT_S: f64 = 10.0;
 
 /// A "Guide" button's request: a page puts it here, the app takes it after the frame.
 #[derive(Debug, Clone, PartialEq)]
@@ -77,6 +83,10 @@ pub struct CompassRun {
     /// The body where the way back was added after a third sample.
     samples_done: Option<String>,
     there_since: Option<f64>,
+    /// Docked, as last seen; None before the first Status.json.
+    docked: Option<bool>,
+    /// When you docked, until the stop was checked against where.
+    docked_at: Option<f64>,
     spoken: Option<(Kind, f64)>,
     pub view: Option<CompassView>,
 }
@@ -147,7 +157,10 @@ impl CompassRun {
             }
         }
         self.follow_samples(gs);
-        let view = phase.and_then(|p| self.call(gs, st, p, now));
+        self.follow_docking(gs, st, now);
+        // Cleared to land on a pad, the way is the station's (or the docking computer's) to show: the island has the pad.
+        // Cancelled or run out, the calls are back.
+        let view = phase.filter(|_| gs.location.docking.is_none()).and_then(|p| self.call(gs, st, p, now));
         let mut say = None;
         if let Some(v) = &view {
             let kind = v.call.kind;
@@ -225,6 +238,39 @@ impl CompassRun {
             self.there_since = None;
         }
         Some(CompassView { call, phase, target, body })
+    }
+
+    /// Docking at the place guided to reaches it: the pad may be several hundred metres from the position the game gives
+    /// a settlement, and docked there are no calls that would say "there". Only a docking seen happening counts, so a
+    /// place picked while docked is still guided to.
+    fn follow_docking(&mut self, gs: &GameState, st: &nexus_journal::companion::Status, now: f64) {
+        let docked = st.has(nexus_journal::companion::flags::DOCKED);
+        let was = self.docked.replace(docked);
+        if !docked {
+            self.docked_at = None;
+            return;
+        }
+        if was == Some(false) {
+            self.docked_at = Some(now);
+        }
+        let Some(since) = self.docked_at else { return };
+        if now - since > DOCKED_WAIT_S {
+            self.docked_at = None;
+            return;
+        }
+        let Some(station) = gs.location.station.as_ref().filter(|_| gs.location.docked) else { return };
+        self.docked_at = None;
+        // In orbit there's no body under you: a station there is no place on one.
+        let Some(body) = body_here(gs) else { return };
+        let same = |name: &str| name.trim().eq_ignore_ascii_case(&station.name) || name.trim().eq_ignore_ascii_case(&station.journal_name);
+        let here = gs.visited.of(&body).and_then(|v| v.settlements.iter().find(|s| same(&s.0))).map(|s| (s.1, s.2));
+        let Some(plan) = self.plans.bodies.get_mut(&body_key(&body)).filter(|p| p.guiding) else { return };
+        let Some(stop) = plan.current().and_then(|i| plan.stops.get_mut(i)).filter(|s| s.rule.is_none() && !s.ship) else { return };
+        let at = || here.zip(st.planet_radius).is_some_and(|(p, r)| surface_distance(p, (stop.place.lat, stop.place.lon), r) <= SAME_PLACE_M);
+        if same(&stop.place.name) || at() {
+            stop.reached = Some(now as i64);
+            self.dirty = true;
+        }
     }
 
     /// A sampled species analysed (or given up) ends its "next sample" stop; after the third sample, the way back to
@@ -402,6 +448,63 @@ mod tests {
         feed(&mut run, &mut gs, status(10.0, 20.0, 0.0, 0), 3.0);
         assert!(run.view.is_none());
         assert_eq!(run.plans.get("Alpha 1").map(|p| p.stops.len()), Some(1), "its places are kept");
+    }
+
+    /// Docks at "Hill Base" on Alpha 1, its position at 10, 20 and the pad 650 m off, guided to `stop`; whether that
+    /// reached it.
+    fn docking_reaches(stop: Stop, docks_at: &str, picked_docked: bool) -> bool {
+        let mut run = CompassRun::default();
+        let mut gs = GameState::default();
+        gs.visited.settlement(nexus_journal::Timestamp(0), 7, "Alpha 1", "Hill Base", 10.0, 20.0);
+        let pad = nexus_model::compass::destination((10.0, 20.0), 90.0, 650.0, 1_412_000.0);
+        let st = |extra: u32| {
+            let mut s = (*status(pad.0, pad.1, 0.0, extra)).clone();
+            s.flags = (s.flags & !flags::IN_SRV) | flags::IN_MAIN_SHIP;
+            Arc::new(s)
+        };
+        let guide = |run: &mut CompassRun| run.apply(GuideRequest { body: "Alpha 1".into(), system_address: Some(7), stop: stop.clone() });
+        if !picked_docked {
+            guide(&mut run);
+        }
+        feed(&mut run, &mut gs, st(0), 1.0);
+        // Status.json says docked first, the journal where a second later.
+        feed(&mut run, &mut gs, st(flags::DOCKED), 2.0);
+        gs.location.on_docked(&nexus_journal::events::Docked { station_name: docks_at.into(), ..Default::default() });
+        feed(&mut run, &mut gs, st(flags::DOCKED), 3.0);
+        if picked_docked {
+            guide(&mut run);
+        }
+        feed(&mut run, &mut gs, st(flags::DOCKED), 4.0);
+        run.plans.get("Alpha 1").expect("plan").current().is_none()
+    }
+
+    #[test]
+    fn docking_at_the_place_reaches_it() {
+        let stop = |name: &str, lat: f64, lon: f64| Stop::at(Place { name: name.into(), lat, lon, ..Place::default() });
+        assert!(docking_reaches(stop("hill base", 10.0, 20.0), "Hill Base", false), "by its name");
+        assert!(docking_reaches(stop("Pasted", 10.0001, 20.0001), "Hill Base", false), "by its position, under another name");
+        // Somewhere else: the docking was on the way.
+        assert!(!docking_reaches(stop("Outcrop", 10.0, 20.025), "Hill Base", false), "600 m from the settlement, near the pad");
+        assert!(!docking_reaches(stop("Hill Base", 10.0, 20.0), "Dale Base", false), "another settlement");
+        assert!(!docking_reaches(Stop { ship: true, ..stop("Your ship", 10.0, 20.0) }, "Hill Base", false), "the way back to the ship");
+        assert!(!docking_reaches(stop("Hill Base", 10.0, 20.0), "Hill Base", true), "picked while docked there");
+    }
+
+    /// Test flight, 2027-01-02: calls to turn went on while the docking computer flew to the pad.
+    #[test]
+    fn no_calls_once_docking_is_granted() {
+        let mut run = CompassRun::default();
+        let mut gs = GameState::default();
+        run.apply(GuideRequest { body: "Alpha 1".into(), system_address: None, stop: Stop::at(Place { name: "Hill Base".into(), lat: 10.1, lon: 20.0, ..Place::default() }) });
+        feed(&mut run, &mut gs, status(10.0, 20.0, 90.0, 0), 1.0);
+        assert!(run.view.is_some());
+        gs.location.docking = Some(nexus_model::location::DockingGrant { station: "Hill Base".into(), pad: Some(8), ..Default::default() });
+        assert_eq!(feed(&mut run, &mut gs, status(10.0, 20.0, 200.0, 0), 10.0), None, "nothing said either");
+        assert!(run.view.is_none());
+        // Cancelled: still on the way there.
+        gs.location.docking = None;
+        feed(&mut run, &mut gs, status(10.0, 20.0, 90.0, 0), 20.0);
+        assert!(run.view.is_some());
     }
 
     /// After the third sample of the species guided to, the way back to the ship is added by itself and guided to.
