@@ -837,6 +837,82 @@ mod feed_cursor_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// 0.8.3 to 0.8.5 created `feed_cursors` with other column names (issue #94).
+    #[test]
+    fn feed_position_of_an_0_8_5_database_survives_the_update() {
+        const LOG: &str = "rb-live-v1";
+        let dir = std::env::temp_dir().join(format!("nexus-galaxy-cursor-085-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("g.db");
+        let save = |db: &GalaxyDb, seq: u64, hash: [u8; 32]| {
+            db.ingest_feed(Vec::new(), Arc::new(AtomicU64::new(0)), true, Some((LOG.into(), seq, hash)));
+            db.flush().unwrap();
+        };
+
+        // A new database: a position is saved and is still there at the next start.
+        let db = GalaxyDb::open(&path).expect("new");
+        db.ingest(Ingest::Market(MarketSnapshot {
+            market_id: 900_002,
+            station_name: "Daedalus".into(),
+            system_name: "Sol".into(),
+            station_type: Some("Orbis Starport".into()),
+            carrier_docking_access: None,
+            timestamp: 1_790_000_100,
+            prohibited: None,
+            economies: None,
+            source: Source::Eddn,
+            items: vec![MarketItem {
+                symbol: "gold".into(),
+                buy: 45_000,
+                sell: 48_000,
+                mean: 46_000,
+                stock: 1000,
+                stock_bracket: Some(2),
+                demand: 500,
+                demand_bracket: Some(1),
+            }],
+        }));
+        save(&db, 7, [0x07; 32]);
+        drop(db);
+        let db = GalaxyDb::open(&path).expect("new, again");
+        assert_eq!(db.feed_cursor(LOG).unwrap(), Some((7, [0x07; 32])));
+        drop(db);
+
+        // The table exactly as 0.8.5 created it, with a saved position.
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "DROP TABLE feed_cursors;
+             CREATE TABLE IF NOT EXISTS feed_cursors (
+                 log_id          TEXT PRIMARY KEY,
+                 last_seq        INTEGER NOT NULL,
+                 last_entry_hash BLOB NOT NULL,
+                 updated         INTEGER NOT NULL
+             );",
+        )
+        .unwrap();
+        conn.execute("INSERT INTO feed_cursors VALUES (?1, 42, ?2, 1790000100)", rusqlite::params![LOG, [0x11u8; 32].as_slice()]).unwrap();
+        drop(conn);
+
+        // The position and the market data survive, and newer positions replace it (an older one doesn't).
+        let db = GalaxyDb::open(&path).expect("update");
+        assert_eq!(db.feed_cursor(LOG).unwrap(), Some((42, [0x11; 32])));
+        assert_eq!(db.station_market(900_002).unwrap().expect("market kept").items.len(), 1);
+        save(&db, 43, [0x22; 32]);
+        save(&db, 10, [0x33; 32]);
+        assert_eq!(db.feed_cursor(LOG).unwrap(), Some((43, [0x22; 32])));
+        drop(db);
+
+        // The next start has nothing left to change.
+        let db = GalaxyDb::open(&path).expect("again");
+        assert_eq!(db.feed_cursor(LOG).unwrap(), Some((43, [0x22; 32])));
+        assert!(db.station_market(900_002).unwrap().is_some());
+        save(&db, 44, [0x44; 32]);
+        assert_eq!(db.feed_cursor(LOG).unwrap(), Some((44, [0x44; 32])));
+
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn spansh_faction_import_preserves_same_second_conflicts_and_adds_missing_systems() {
         let dir = std::env::temp_dir().join(format!("nexus-galaxy-spansh-faction-{}", std::process::id()));

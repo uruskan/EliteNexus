@@ -6,6 +6,15 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+### Fixed
+
+- **Live market feed: its place is saved again after updating from 0.8.3, 0.8.4 or 0.8.5 (#94).** Those versions named
+  two columns of the saved place differently, so 0.9 could neither read nor save it: **Catch up on missed prices at
+  start** fetched nothing, a brief connection drop could replay hours of messages, and `nexus.log` filled with
+  "feed cursor update failed". The place saved before the update is kept, and so is the market data. With catching up
+  on, the first start fetches what came in since that place, up to the seven days the relay keeps; that can take a
+  while.
+
 ## [0.9.2] - 2026-12-27
 
 ### Added
