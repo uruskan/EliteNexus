@@ -6,6 +6,24 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+### Fixed
+
+- **Surface compass: glides are aimed at where they really end (#89).** The calls took a glide to run down to the
+  ground, but it ends kilometres above it, so "Hold this slope" could leave you 3 km short. They now aim above the
+  place, where the glide should end over it; the count to nose down, the aim and the prediction follow the planet's
+  curve; and the island says how far may be left afterwards, as a range. On the way down it also says when you drift
+  off the aim, before the glide begins; and a glide no longer opens with a wrong "Steeper" or "Shallower" from the
+  game changing what it measures the altitude from. The figures come from seven recorded descents.
+  A Caspian Explorer with Mk II ablative armour glides faster than they allow for and still ends further on.
+- **Surface compass: calls to turn say the bearing too**, to match on the HUD's compass: "Ease right 8°" now comes with
+  "Bearing 139°", open and on the small island, and the voice says "Ease right to 1 3 9". It says what holds for a
+  while, such as "It is behind the planet", once per approach. Coming up to the point to nose down, it calls to ease
+  onto the bearing from 5° off (it was 20°), and to slow down when you're too fast to nose down in time. On the way down
+  and in the glide it names the turn still to make, and "Steeper" or "Shallower" comes only when it would move where the
+  glide ends by more than that varies anyway. Far off and low, it says to climb gently, as orbital cruise is faster
+  higher up, and above orbital cruise to go lower. The count says "Hold course", not "Hold level": level is where
+  orbital cruise is fastest.
+
 ## [0.9.2] - 2026-12-27
 
 ### Added

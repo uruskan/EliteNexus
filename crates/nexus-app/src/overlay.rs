@@ -1359,10 +1359,10 @@ fn lasting(c: &Context, moment: Moment) -> bool {
 }
 
 /// The compass's calls that keep the island open while they last: the glide (seconds long, the eyes on the ground),
-/// the count to going down and going down, and data that stopped.
+/// the count to going down and the way down, and data that stopped.
 fn call_lasts(v: &CompassView) -> bool {
     use nexus_model::compass::call::Kind;
-    v.phase == nexus_model::compass::Phase::Glide || matches!(v.call.kind, Kind::NoseDown | Kind::NoPosition) || (v.call.kind == Kind::Hold && matches!(v.call.lead, nexus_model::compass::call::Lead::Countdown { secs, .. } if secs <= 30))
+    v.phase == nexus_model::compass::Phase::Glide || matches!(v.call.kind, Kind::SlowDown | Kind::NoseDown | Kind::Steeper | Kind::Shallower | Kind::HoldSlope | Kind::NoPosition) || (v.call.kind == Kind::Hold && matches!(v.call.lead, nexus_model::compass::call::Lead::Countdown { secs, .. } if secs <= 30))
 }
 
 fn quiet(keep_minimal: bool) -> IslandView {
@@ -3241,7 +3241,7 @@ mod tests {
         prime(&mut r, &i);
         let v = r.view(&i, false, 0.0);
         assert_eq!((v.moment, v.size), (Some(Moment::Compass), Size::Expanded));
-        assert_eq!(compact_words(&v), ("Ease right 8°".into(), "12.6 km 0:41".into()));
+        assert_eq!(compact_words(&v), ("Ease right 8°".into(), "12.6 km 139°".into()));
         assert_eq!(r.view(&i, false, 6.0).size, Size::Compact, "settles after a few seconds");
         // The same call with another figure: stays small.
         let mut nearer = low.clone();
@@ -3307,7 +3307,7 @@ mod tests {
         assert_eq!(alert_lines("Nothing for 14 min. The game's servers may be down for maintenance, or EDDN itself stopped: Elite Nexus can't tell which.").1, None);
         assert!(!open_texts("route").iter().any(|r| r.contains("Neutron next")), "{:?}", open_texts("route"));
         assert!(open_texts("jump").iter().any(|r| r.contains("Neutron in 3")));
-        assert_eq!(open_texts("compass-drop")[0], "Hold level | ");
+        assert_eq!(open_texts("compass-drop")[0], "Hold course | ");
         assert_eq!(open_texts("compass-taxi")[0], "12.6 km | ");
         assert!(open_texts("compass-taxi")[1].ends_with("· 0:41 at this speed"), "{:?}", open_texts("compass-taxi"));
         assert!(open_texts("compass-foot")[1].starts_with("Then you are far enough"), "{:?}", open_texts("compass-foot"));

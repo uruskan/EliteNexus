@@ -2,9 +2,9 @@
 //! Navigation › Surface and voice alike. `App::logic` ticks it every frame; the maths and the words are
 //! `nexus_model::compass`'s.
 
-use nexus_model::compass::call::{Call, Caller, Goal, Kind, Situation};
+use nexus_model::compass::call::{Call, Caller, Goal, Kind, Phrase, Situation, Speech};
 use nexus_model::compass::plan::{body_key, Place, Plans, Rule, Stop};
-use nexus_model::compass::{sample_rule, Fix, Freshness, Numbers, Phase, Track};
+use nexus_model::compass::{sample_rule, wrap180, CruiseTop, Fix, Freshness, Numbers, Phase, Track};
 use nexus_model::GameState;
 use std::path::{Path, PathBuf};
 
@@ -14,6 +14,8 @@ pub const FILE: &str = "surface-places.json";
 const THERE_HOLD_S: f64 = 6.0;
 /// At most one spoken call every this many seconds.
 const SPEAK_GAP_S: f64 = 2.5;
+/// A turn is said again once the bearing said is this far out, degrees: close in the place swings away.
+const SAY_BEARING_DEG: f64 = 10.0;
 
 /// A "Guide" button's request: a page puts it here, the app takes it after the frame.
 #[derive(Debug, Clone, PartialEq)]
@@ -58,6 +60,15 @@ pub struct CompassView {
     pub body: String,
 }
 
+/// The call said last.
+#[derive(Debug)]
+struct Said {
+    kind: Kind,
+    /// When, seconds.
+    at: f64,
+    bearing: Option<i64>,
+}
+
 /// The compass's state.
 #[derive(Debug, Default)]
 pub struct CompassRun {
@@ -77,7 +88,10 @@ pub struct CompassRun {
     /// The body where the way back was added after a third sample.
     samples_done: Option<String>,
     there_since: Option<f64>,
-    spoken: Option<(Kind, f64)>,
+    cruise_top: CruiseTop,
+    /// The phrases to say once that were, on this approach.
+    told: Vec<String>,
+    spoken: Option<Said>,
     pub view: Option<CompassView>,
 }
 
@@ -151,16 +165,31 @@ impl CompassRun {
         let mut say = None;
         if let Some(v) = &view {
             let kind = v.call.kind;
-            let quiet = self.spoken.is_some_and(|(_, at)| now - at < SPEAK_GAP_S);
-            if self.spoken.is_none_or(|(k, _)| k != kind) && !v.call.spoken.is_empty() && !quiet {
-                self.spoken = Some((kind, now));
-                say = Some(v.call.spoken.clone());
+            let (words, last) = (&v.call.spoken, self.spoken.as_ref());
+            let quiet = last.is_some_and(|s| now - s.at < SPEAK_GAP_S);
+            let swung = last.and_then(|s| s.bearing).zip(words.bearing).is_some_and(|(a, b)| wrap180((a - b) as f64).abs() >= SAY_BEARING_DEG);
+            let due = swung || last.is_none_or(|s| s.kind != kind);
+            if due && !words.phrases.is_empty() && !quiet {
+                self.spoken = Some(Said { kind, at: now, bearing: words.bearing });
+                say = Some(self.news(words));
+            }
+            if kind == Kind::OnBody {
+                self.told.clear();
             }
         } else {
             self.spoken = None;
+            self.told.clear();
         }
         self.view = view;
         say
+    }
+
+    /// The words for a call, without what was said already on this approach.
+    fn news(&mut self, words: &Speech) -> String {
+        let fresh: Vec<&Phrase> = words.phrases.iter().filter(|p| !p.once || !self.told.contains(&p.text)).collect();
+        self.told.extend(fresh.iter().filter(|p| p.once).map(|p| p.text.clone()));
+        // Nothing new but that the turn is done.
+        if fresh.is_empty() { "On course.".into() } else { fresh.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join(" ") }
     }
 
     /// The call for the stop guided to on the body you're at, or heading for (supercruise with it targeted).
@@ -172,6 +201,7 @@ impl CompassRun {
         if self.goal.as_ref() != Some(&(key.clone(), idx)) {
             self.goal = Some((key.clone(), idx));
             self.caller.reset();
+            self.told.clear();
             self.there_since = None;
         }
         let stop = &plan.stops[idx];
@@ -196,8 +226,13 @@ impl CompassRun {
             }
             None => None,
         };
+        let in_cruise = gs.location.orbital_cruise;
+        if let Some(h) = fix.filter(|_| phase == Phase::Orbit).and_then(|f| f.alt) {
+            self.cruise_top.see(&key, in_cruise, h, motion.vertical_mps);
+        }
+        let cruise_top_m = self.cruise_top.top_m(&key);
         let numbers = match (&stop.rule, fix) {
-            (None, Some(f)) => Some(Numbers::of(&f, &motion, (stop.place.lat, stop.place.lon))),
+            (None, Some(f)) => Some(Numbers { in_cruise, cruise_top_m, ..Numbers::of(&f, &motion, (stop.place.lat, stop.place.lon)) }),
             _ => None,
         };
         let goal = Goal {
@@ -284,8 +319,8 @@ pub fn demo(name: &str) -> Option<CompassView> {
     let (phase, goal, numbers, heading, fresh) = match name {
         "compass-arrive" => (Phase::Away, goal("Crater rim"), None, 0.0, Freshness::Live),
         "compass-far" => (Phase::Orbit, goal("Crater rim"), kit(2_950e3, 132.0, 80.0, Some(80.0), 14_200.0, Some(0.0), Some(310e3)), 80.0, Freshness::Live),
-        "compass-drop" => (Phase::Orbit, goal("Crater rim"), kit(96e3, 131.0, 134.0, Some(133.0), 3_100.0, Some(-40.0), Some(46e3)), 134.0, Freshness::Live),
-        "compass-glide" => (Phase::Glide, goal("Crater rim"), kit(31_000.0, 136.0, 135.0, Some(135.0), 2_334.0, Some(-896.0), Some(17_200.0)), 135.0, Freshness::Live),
+        "compass-drop" => (Phase::Orbit, goal("Crater rim"), kit(90e3, 131.0, 134.0, Some(133.0), 3_100.0, Some(-40.0), Some(46e3)), 134.0, Freshness::Live),
+        "compass-glide" => (Phase::Glide, goal("Crater rim"), kit(23_000.0, 136.0, 135.0, Some(135.0), 2_334.0, Some(-896.0), Some(17_200.0)), 135.0, Freshness::Live),
         "compass-low" | "compass-stale" => (Phase::Flight, goal("Crater rim"), kit(12_600.0, 139.0, 131.0, Some(133.0), 310.0, Some(-12.0), Some(2_400.0)), 131.0, Freshness::Live),
         "compass-taxi" => (Phase::Passenger, goal("Crater rim"), kit(12_600.0, 139.0, 131.0, Some(133.0), 310.0, Some(-12.0), Some(2_400.0)), 131.0, Freshness::Live),
         "compass-landed" => (Phase::Landed, goal("Crater rim"), kit(1_800.0, 214.0, 20.0, None, 0.0, None, Some(0.0)), 20.0, Freshness::Live),
@@ -300,7 +335,7 @@ pub fn demo(name: &str) -> Option<CompassView> {
     let mut call = caller.call(&Situation { phase, goal: goal.clone(), numbers, heading, fresh });
     // The data stops 7 s after that call, while flying at 310 m/s.
     if name == "compass-stale" {
-        let moving = Motion { ground_mps: Some(310.0), vertical_mps: Some(-12.0), track: Some(133.0), moving: true, next_write_s: None };
+        let moving = Motion { ground_mps: Some(310.0), vertical_mps: Some(-12.0), track: Some(133.0), moving: true, ..Motion::default() };
         call = caller.call(&Situation { phase, goal: goal.clone(), numbers, heading, fresh: Freshness::of(17.0, 10.0, &moving) });
     }
     Some(CompassView { call, phase, target: goal.name.to_string(), body })
@@ -402,6 +437,71 @@ mod tests {
         feed(&mut run, &mut gs, status(10.0, 20.0, 0.0, 0), 3.0);
         assert!(run.view.is_none());
         assert_eq!(run.plans.get("Alpha 1").map(|p| p.stops.len()), Some(1), "its places are kept");
+    }
+
+    /// In the air a turn is said with its bearing, and again only once that is well out.
+    #[test]
+    fn a_turn_is_said_again_when_its_bearing_is_out() {
+        let mut run = CompassRun::default();
+        let mut gs = GameState::default();
+        let at = |deg: f64| nexus_model::compass::destination((10.0, 20.0), deg, 5_000.0, 1_412_000.0);
+        run.apply(GuideRequest { body: "Alpha 1".into(), system_address: None, stop: Stop::at(Place { name: "Rim".into(), lat: 10.0, lon: 20.0, ..Place::default() }) });
+        // Seen from `deg` of it, the place bears the other way; the nose is held 60 degrees left of that.
+        let st = |deg: f64| {
+            let (lat, lon) = at(deg);
+            let st = status(lat, lon, (deg + 120.0) % 360.0, 0);
+            Arc::new(Status { flags: flags::HAS_LAT_LONG | flags::IN_MAIN_SHIP, altitude: Some(3_000.0), ..(*st).clone() })
+        };
+        let first = feed(&mut run, &mut gs, st(270.0), 10.0).expect("said");
+        assert!(first.starts_with("Turn right to 0 9 0. "), "{first}");
+        assert_eq!(feed(&mut run, &mut gs, st(274.0), 20.0), None, "4 degrees on: still about right");
+        let again = feed(&mut run, &mut gs, st(285.0), 30.0).expect("said again");
+        assert!(again.starts_with("Turn right to 1 0 5. "), "{again}");
+    }
+
+    /// Test flight, 2027-01-02: "It is behind the planet" after every turn, eight times in a minute.
+    #[test]
+    fn what_holds_is_said_once() {
+        let mut run = CompassRun::default();
+        let mut gs = GameState::default();
+        run.apply(GuideRequest { body: "Alpha 1".into(), system_address: None, stop: Stop::at(Place { name: "Rim".into(), lat: -70.0, lon: 20.0, ..Place::default() }) });
+        let st = |heading: f64| Arc::new(Status { flags: flags::HAS_LAT_LONG | flags::IN_MAIN_SHIP | flags::SUPERCRUISE, altitude: Some(300e3), ..(*status(10.0, 20.0, heading, 0)).clone() });
+        let mut say = |heading: f64, t: f64| feed(&mut run, &mut gs, st(heading), t);
+        assert_eq!(say(120.0, 10.0).as_deref(), Some("It is behind the planet. Turn right to 1 8 0."));
+        assert_eq!(say(180.0, 20.0).as_deref(), Some("Stay high."));
+        assert_eq!(say(210.0, 30.0).as_deref(), Some("Turn left to 1 8 0."));
+        assert_eq!(say(180.0, 40.0).as_deref(), Some("On course."));
+        assert_eq!(say(173.0, 50.0), None, "7 degrees off can wait");
+    }
+
+    /// Where orbital cruise begins is learned on the way down through it, not when the app starts inside it.
+    #[test]
+    fn the_top_of_orbital_cruise_is_learned_coming_down() {
+        let orbit = |lat: f64, alt: f64| {
+            let st = status(lat, 20.0, 180.0, 0);
+            Arc::new(Status { flags: flags::HAS_LAT_LONG | flags::SUPERCRUISE | flags::ALTITUDE_FROM_AVERAGE_RADIUS, altitude: Some(alt), ..(*st).clone() })
+        };
+        let guided = || {
+            let mut run = CompassRun::default();
+            run.apply(GuideRequest { body: "Alpha 1".into(), system_address: None, stop: Stop::at(Place { name: "Hill Base".into(), lat: -60.0, lon: 20.0, ..Place::default() }) });
+            run
+        };
+        let (mut run, mut gs) = (guided(), GameState::default());
+        feed(&mut run, &mut gs, orbit(10.0, 800e3), 1.0);
+        gs.location.orbital_cruise = Some(true);
+        feed(&mut run, &mut gs, orbit(9.0, 735e3), 2.0);
+        feed(&mut run, &mut gs, orbit(8.0, 600e3), 3.0);
+        assert_eq!(run.cruise_top.top_m(&body_key("Alpha 1")), Some(735e3));
+        // Faster the next time: the slower crossing stays.
+        gs.location.orbital_cruise = Some(false);
+        feed(&mut run, &mut gs, orbit(7.0, 900e3), 4.0);
+        gs.location.orbital_cruise = Some(true);
+        feed(&mut run, &mut gs, orbit(6.0, 650e3), 5.0);
+        assert_eq!(run.cruise_top.top_m(&body_key("Alpha 1")), Some(735e3));
+        let mut inside = guided();
+        feed(&mut inside, &mut gs, orbit(8.0, 600e3), 1.0);
+        feed(&mut inside, &mut gs, orbit(7.0, 500e3), 2.0);
+        assert_eq!(inside.cruise_top.top_m(&body_key("Alpha 1")), None);
     }
 
     /// After the third sample of the species guided to, the way back to the ship is added by itself and guided to.

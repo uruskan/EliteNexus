@@ -144,6 +144,8 @@ pub struct Location {
     pub settlement: Option<String>,
     /// Where the settlement approached last is (`ApproachSettlement`), on the body the commander is at.
     pub settlement_pos: Option<(f64, f64)>,
+    /// In a body's orbital cruise or nearer (`ApproachBody`), or out of it (`LeaveBody`); None before either.
+    pub orbital_cruise: Option<bool>,
     pub docked: bool,
     pub landed: bool,
     pub on_foot: bool,
@@ -231,6 +233,8 @@ impl Location {
         }
         match kind {
             ArrivalKind::Jump => {
+                // Jumping out from near a body writes no LeaveBody.
+                self.orbital_cruise = Some(false);
                 self.docked = false;
                 self.landed = false;
                 self.station = None;
