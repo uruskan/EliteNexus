@@ -227,7 +227,8 @@ What it shows depends on what you're doing:
   13.8 km"), what comes next, and a row of the steps down (Orbit, Descend, Glide, Fly in, Land, Go, Ship). It opens
   when the call changes and stays open through the glide and the count before nose down. On the ground "there" means
   within 25 m; from the air, it says to land within 500 m.
-  Docking at the settlement guided to also counts as there. After your third sample of a species it turns to your ship
+  Docking at the settlement guided to also counts as there,
+  and once docking is granted the calls stop: the island shows your pad. After your third sample of a species it turns to your ship
   by itself. The aim of a glide is held to the slopes a glide holds (about 15° to 60° down): a place steeper or
   shallower below than that gets the nearest of them, and the island says why. The calls come from Status.json: when it stops changing while you're flying (3 seconds, or longer on a slow, straight
   flight, where the game writes only when you've moved a step; a menu, a stutter, the game paused), the calls stop, the island turns yellow ("No position for 7 s"), keeps the last call as a record

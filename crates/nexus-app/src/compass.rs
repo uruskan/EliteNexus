@@ -158,7 +158,9 @@ impl CompassRun {
         }
         self.follow_samples(gs);
         self.follow_docking(gs, st, now);
-        let view = phase.and_then(|p| self.call(gs, st, p, now));
+        // Cleared to land on a pad, the way is the station's (or the docking computer's) to show: the island has the pad.
+        // Cancelled or run out, the calls are back.
+        let view = phase.filter(|_| gs.location.docking.is_none()).and_then(|p| self.call(gs, st, p, now));
         let mut say = None;
         if let Some(v) = &view {
             let kind = v.call.kind;
@@ -486,6 +488,23 @@ mod tests {
         assert!(!docking_reaches(stop("Hill Base", 10.0, 20.0), "Dale Base", false), "another settlement");
         assert!(!docking_reaches(Stop { ship: true, ..stop("Your ship", 10.0, 20.0) }, "Hill Base", false), "the way back to the ship");
         assert!(!docking_reaches(stop("Hill Base", 10.0, 20.0), "Hill Base", true), "picked while docked there");
+    }
+
+    /// Test flight, 2027-01-02: calls to turn went on while the docking computer flew to the pad.
+    #[test]
+    fn no_calls_once_docking_is_granted() {
+        let mut run = CompassRun::default();
+        let mut gs = GameState::default();
+        run.apply(GuideRequest { body: "Alpha 1".into(), system_address: None, stop: Stop::at(Place { name: "Hill Base".into(), lat: 10.1, lon: 20.0, ..Place::default() }) });
+        feed(&mut run, &mut gs, status(10.0, 20.0, 90.0, 0), 1.0);
+        assert!(run.view.is_some());
+        gs.location.docking = Some(nexus_model::location::DockingGrant { station: "Hill Base".into(), pad: Some(8), ..Default::default() });
+        assert_eq!(feed(&mut run, &mut gs, status(10.0, 20.0, 200.0, 0), 10.0), None, "nothing said either");
+        assert!(run.view.is_none());
+        // Cancelled: still on the way there.
+        gs.location.docking = None;
+        feed(&mut run, &mut gs, status(10.0, 20.0, 90.0, 0), 20.0);
+        assert!(run.view.is_some());
     }
 
     /// After the third sample of the species guided to, the way back to the ship is added by itself and guided to.
