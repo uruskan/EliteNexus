@@ -1359,10 +1359,10 @@ fn lasting(c: &Context, moment: Moment) -> bool {
 }
 
 /// The compass's calls that keep the island open while they last: the glide (seconds long, the eyes on the ground),
-/// the count to going down and going down, and data that stopped.
+/// the count to going down and the way down, and data that stopped.
 fn call_lasts(v: &CompassView) -> bool {
     use nexus_model::compass::call::Kind;
-    v.phase == nexus_model::compass::Phase::Glide || matches!(v.call.kind, Kind::NoseDown | Kind::NoPosition) || (v.call.kind == Kind::Hold && matches!(v.call.lead, nexus_model::compass::call::Lead::Countdown { secs, .. } if secs <= 30))
+    v.phase == nexus_model::compass::Phase::Glide || matches!(v.call.kind, Kind::NoseDown | Kind::Steeper | Kind::Shallower | Kind::HoldSlope | Kind::NoPosition) || (v.call.kind == Kind::Hold && matches!(v.call.lead, nexus_model::compass::call::Lead::Countdown { secs, .. } if secs <= 30))
 }
 
 fn quiet(keep_minimal: bool) -> IslandView {

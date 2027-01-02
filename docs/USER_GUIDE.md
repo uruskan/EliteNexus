@@ -223,18 +223,24 @@ What it shows depends on what you're doing:
   the next sample on Exobiology, a place you added on Navigation › Surface), the island says the one thing to do now,
   in words, with when: "Hold level, nose down in 0:10", "Steeper, aim 30° down", "Ease right 8°, 12.6 km", "Keep
   going, 207 m to far enough". Doing nothing yet is a call too. Before the game gives a position (it does from
-  orbital cruise on) it says the place is on this body. Open, it adds why ("Aim 30° down: at 21° you pass it by
-  13.8 km"), what comes next, and a row of the steps down (Orbit, Descend, Glide, Fly in, Land, Go, Ship). It opens
-  when the call changes and stays open through the glide and the count before nose down. On the ground "there" means
+  orbital cruise on) it says the place is on this body. Open, it adds why ("Aim 30° down: at 21° it ends
+  10.7 km past"), what comes next, and a row of the steps down (Orbit, Descend, Glide, Fly in, Land, Go, Ship). It opens
+  when the call changes and stays open through the count before nose down, the way down and the glide. On the ground "there" means
   within 25 m; from the air, it says to land within 500 m. After your third sample of a species it turns to your ship
-  by itself. The aim of a glide is held to the slopes a glide holds (about 15° to 60° down): a place steeper or
-  shallower below than that gets the nearest of them, and the island says why. The calls come from Status.json: when it stops changing while you're flying (3 seconds, or longer on a slow, straight
+  by itself. The aim of a glide is held to the slopes a glide holds (about 15° to 60° down): a place that
+  takes a steeper or shallower one gets the nearest of them, and the island says why. A glide ends kilometres above the
+  ground, so the aim is above the place, never at it, and the calls say how far may be left to fly after the glide. On
+  the way down from orbital cruise it says when you drift off the aim ("Shallower": "Aim 41° down: you're at 43°"),
+  unless the glide would end as near as that varies anyway. The
+  aim falls by a few degrees as you come down, by the planet's curve: follow it. The calls come from Status.json: when it stops changing while you're flying (3 seconds, or longer on a slow, straight
   flight, where the game writes only when you've moved a step; a menu, a stutter, the game paused), the calls stop, the island turns yellow ("No position for 7 s"), keeps the last call as a record
   and says how far off you may be by now; after 15 seconds it says the position is lost. On the ground (landed, in
   the SRV, on foot) the game writes nothing while you keep still, so there the last call stands. In a taxi or as crew there
-  are no calls, only distance and arrival. The glide's height and speed come from what commanders report, and how
-  often the game writes Status.json from its documentation; until a descent has been recorded here, the timings are
-  approximate.
+  are no calls, only distance and arrival. The glide's figures come from seven recorded descents: its speed (2.5 km/s along the path)
+  holds to about 6 km above the ground, then it slows for about 3 seconds. Where it ends varies by up to about 2 km
+  in height, partly with the hills below, so what is left is given as a range. A Caspian Explorer with Mk II ablative
+  armour glided faster (3.5 km/s), which the calls don't allow for yet: it ends further on than they say. How often the
+  game writes Status.json comes from its documentation.
 * **Sampling**: "2 of 3 samples" and whether you're far enough from your earlier samples for the next one to count:
   "Far enough" in green, or "48 m to go" in yellow. It opens for three seconds when you take a sample and when you get
   far enough, with a radar of your earlier samples and their colony ranges, turned so that up is the way you're

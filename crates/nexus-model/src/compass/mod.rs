@@ -5,8 +5,12 @@
 //! The figures follow the design's maths (`playtest/compass-design/_src/kit.js`): R is the body's radius, h the
 //! altitude, d the distance along the surface and θ = d / R.
 //!
-//! Several figures are not measured yet: no recording of a real descent exists. Each such constant says so; a
-//! recording made with `--record-status` (Settings' data folder, `status-recording.jsonl`) is what measures them.
+//! A ship flies a straight line down, so the angle below its horizon falls by θ on the way (recorded: 13.7° of it over
+//! 13.7° of planet, the direction steady within 0.1°). And a glide ends kilometres above the ground, so the calls aim
+//! at the point above the place where it should end ([`glide_end_m`]), never at the place itself.
+//!
+//! The glide's figures come from seven descents recorded in January 2027 (issue #89). Some others are not measured yet
+//! and say so; a recording made with `--record-status` (Settings' data folder, `status-recording.jsonl`) measures them.
 
 pub mod call;
 pub mod parse;
@@ -30,6 +34,9 @@ pub const STEP_FOOT_DEG: f64 = 0.0005;
 pub const TRACK_STEPS: f64 = 2.0;
 /// Fixes older than this aren't used for the track and speed, seconds.
 pub const TRACK_WINDOW_S: f64 = 20.0;
+/// Seconds between the two fixes a slope is worked out from while the altitude is above the ground below: over hills,
+/// one second's worth swung by up to 15° in a recorded glide, this by about 3°.
+pub const SLOPE_OVER_GROUND_S: f64 = 2.5;
 /// The shortest gap between two writes of Status.json while you move, seconds. The game writes it when something
 /// changes, not on a clock: the position by a step, the altitude by about [`ALT_STEP_FRACTION`], the heading by about
 /// 10°, a flag. Moving, writes come about every 1 to 2 s. UNMEASURED: reported in one place only (checked 2026-12).
@@ -45,17 +52,28 @@ pub const STALE_AFTER_S: f64 = 3.0;
 pub const STALE_GAPS: f64 = 2.5;
 /// Stale for this much longer: only the last distance is kept. UNMEASURED placeholder.
 pub const LOST_AFTER_S: f64 = 15.0;
-/// Where the glide begins, metres above the surface: near 25 km (24 km in one report). Checked 2026-12 in two places, not
-/// yet measured here. Where it ends is reported anywhere from 3 to 10 km, so no figure is used for it.
+/// Where the glide begins, metres above the surface: the HUD's drop mark, and ships are down to the glide's speed by
+/// then. Status.json's glide flag comes on late, between 23 and 15 km up (seven recorded descents).
 pub const GLIDE_ALT_M: f64 = 25_000.0;
-/// How fast the glide goes over the ground, m/s: held at about 2.5 km/s whatever the pitch. Checked 2026-12 in two
-/// places, not yet measured here.
+/// How fast the glide goes along its path (not over the ground), m/s. Measured at 2.5 km/s in six recorded
+/// descents; the seventh, a Caspian Explorer with Mk II ablative armour, did 3.5 km/s, which isn't allowed for yet: such a
+/// glide ends further on than worked out here.
 pub const GLIDE_SPEED_MPS: f64 = 2_500.0;
+/// Where the glide's full speed ends, metres above the ground: 5.4 to 7.3 km in seven recorded descents, with no clear
+/// link to the body, the slope or the ship. The glide flag goes off about 3 s later.
+pub const GLIDE_SLOW_M: f64 = 6_200.0;
+/// How much higher or lower a glide may end than worked out, metres: enough for each recorded descent, predicted from
+/// orbital cruise. Part of it is likely the ground's own relief: up there the altitude is from the average radius, and
+/// lower down Status.json gives the ground only right below the ship.
+pub const GLIDE_SLOW_SPREAD_M: f64 = 1_800.0;
+/// The way covered along the path while slowing down, as seconds at the glide's full speed (1.5 to 1.8 recorded; the
+/// slowing itself takes about 3 s).
+pub const GLIDE_SLOWING_S: f64 = 1.7;
 /// The slopes a glide holds, degrees below the horizon: shallower than about 12° to 15° it aborts, steeper than about
 /// 60° too. UNMEASURED: the shallow end is reported twice, the steep end in one place only (checked 2026-12).
 pub const GLIDE_SLOPE_DEG: (f64, f64) = (15.0, 60.0);
-/// When to start down from orbital cruise: the moment the place is this far below the horizon. A choice inside the
-/// 30° to 45° that descents into a glide are reported to take (checked 2026-12), not measured; to be tried in flight.
+/// How steep to be when the glide begins: the count to nose down ends where a straight line to the glide's end has this
+/// slope at [`GLIDE_ALT_M`]. A choice inside the 30° to 45° that descents into a glide are reported to take.
 pub const DESCENT_DEG: f64 = 35.0;
 /// Within this on the ground (landed, SRV, on foot) you are there: the SRV's position steps make any closer promise
 /// false.
@@ -117,10 +135,49 @@ pub fn depression_deg(radius_m: f64, alt_m: f64, dist_m: f64) -> f64 {
     ((radius_m + alt_m) - radius_m * th.cos()).atan2(radius_m * th.sin()).to_degrees()
 }
 
-/// Seconds until the place is [`DESCENT_DEG`] below the horizon when flying level at `ground_mps`: `(d − h / tan 35°)
-/// / speed`. Negative: it already is.
-pub fn descend_in_s(alt_m: f64, dist_m: f64, ground_mps: f64) -> f64 {
-    (dist_m - alt_m / DESCENT_DEG.to_radians().tan()) / ground_mps
+/// The slope a straight line has at `to_alt_m`, degrees below the horizon there, when it is `slope` at `alt_m`: along a
+/// straight line `(R + h) · cos(slope)` stays the same. None: the line never gets down that far, it passes over.
+pub fn slope_at(radius_m: f64, alt_m: f64, slope: f64, to_alt_m: f64) -> Option<f64> {
+    let c = (radius_m + alt_m) * slope.to_radians().cos() / (radius_m + to_alt_m);
+    (slope > 0.0 && c <= 1.0).then(|| c.acos().to_degrees())
+}
+
+/// How high above the ground a glide of `slope` degrees down has slowed to normal flight.
+pub fn glide_end_m(slope: f64) -> f64 {
+    (GLIDE_SLOW_M - GLIDE_SLOWING_S * GLIDE_SPEED_MPS * slope.to_radians().sin()).max(500.0)
+}
+
+/// How far along the surface a glide that is `slope` degrees down at `alt_m` ends. None: it passes over and never ends.
+pub fn glide_reach_m(radius_m: f64, alt_m: f64, slope: f64) -> Option<f64> {
+    // The end's height depends on the slope there, which the planet's curve makes a little less than here.
+    let mut end = slope_at(radius_m, alt_m, slope, glide_end_m(slope))?;
+    end = slope_at(radius_m, alt_m, slope, glide_end_m(end))?;
+    Some(radius_m * (slope - end).to_radians())
+}
+
+/// How far below the horizon to aim so the glide ends over a place `dist_m` away, degrees.
+pub fn glide_aim_deg(radius_m: f64, alt_m: f64, dist_m: f64) -> f64 {
+    let th = dist_m / radius_m;
+    let to = |end_m: f64| ((radius_m + alt_m) - (radius_m + end_m) * th.cos()).atan2((radius_m + end_m) * th.sin()).to_degrees();
+    // The steeper the glide, the lower it ends: halfway each time, so it settles close in too.
+    let mut aim = to(GLIDE_SLOW_M);
+    for _ in 0..12 {
+        aim = (aim + to(glide_end_m(aim - th.to_degrees()))) / 2.0;
+    }
+    aim
+}
+
+/// How far below the horizon a straight line is at `alt_m` that is `entry` degrees down when the glide begins: more, the
+/// higher up, by the planet's curve. Below the glide's start: `entry` itself.
+pub fn slope_for_entry(radius_m: f64, alt_m: f64, entry: f64) -> f64 {
+    if alt_m <= GLIDE_ALT_M { entry } else { slope_at(radius_m, GLIDE_ALT_M, entry, alt_m).unwrap_or(entry) }
+}
+
+/// Seconds until it is time to nose down when flying level at `ground_mps`: to the point where a straight line down is
+/// [`DESCENT_DEG`] as the glide begins and the glide ends over the place. Negative: it is past.
+pub fn descend_in_s(radius_m: f64, alt_m: f64, dist_m: f64, ground_mps: f64) -> f64 {
+    let reach = glide_reach_m(radius_m, alt_m, slope_for_entry(radius_m, alt_m, DESCENT_DEG)).unwrap_or(0.0);
+    (dist_m - reach) / ground_mps
 }
 
 /// The slope flown, degrees down (positive while descending), from the ground and vertical speeds.
@@ -128,10 +185,15 @@ pub fn slope_deg(ground_mps: f64, vertical_mps: f64) -> f64 {
     (-vertical_mps).atan2(ground_mps).to_degrees()
 }
 
-/// Where a slope of `slope` degrees down from `alt_m` meets the ground, against a place `dist_m` ahead: positive, that
-/// many metres past it (long); negative, short of it.
-pub fn glide_long_m(alt_m: f64, slope: f64, dist_m: f64) -> f64 {
-    alt_m / slope.to_radians().tan() - dist_m
+/// Where a glide of `slope` degrees down from `alt_m` ends, against a place `dist_m` ahead: positive, that many metres
+/// past it (long; infinite when it passes over and never ends); negative, short of it.
+pub fn glide_long_m(radius_m: f64, alt_m: f64, slope: f64, dist_m: f64) -> f64 {
+    glide_reach_m(radius_m, alt_m, slope).map_or(f64::INFINITY, |r| r - dist_m)
+}
+
+/// How far off along the surface a glide's end may be, either way, for the spread of [`GLIDE_SLOW_M`].
+pub fn glide_spread_m(slope: f64) -> f64 {
+    GLIDE_SLOW_SPREAD_M / slope.clamp(5.0, 85.0).to_radians().tan()
 }
 
 /// How far from the place the course passes (positive: it is on your right), the course being `off` degrees left of
@@ -158,6 +220,8 @@ pub struct Fix {
     pub lon: f64,
     /// Above the ground, or above the body's average radius in orbital cruise; None on foot.
     pub alt: Option<f64>,
+    /// `alt` is above the average radius, not the ground below: the two don't compare.
+    pub from_average: bool,
     /// Where the nose (or you) points, degrees.
     pub heading: f64,
     pub radius: f64,
@@ -169,7 +233,7 @@ impl Fix {
         let (lat, lon) = st.lat_lon()?;
         let radius = st.planet_radius.filter(|r| r.is_finite() && *r > 0.0)?;
         let alt = st.altitude.filter(|a| a.is_finite() && !st.on_foot());
-        Some(Fix { t, lat, lon, alt, heading: st.heading.filter(|h| h.is_finite()).unwrap_or(0.0), radius })
+        Some(Fix { t, lat, lon, alt, from_average: st.has(flags::ALTITUDE_FROM_AVERAGE_RADIUS), heading: st.heading.filter(|h| h.is_finite()).unwrap_or(0.0), radius })
     }
 
     pub fn pos(&self) -> (f64, f64) {
@@ -186,6 +250,9 @@ pub struct Motion {
     pub ground_mps: Option<f64>,
     /// Up (positive) or down, m/s, from the altitude.
     pub vertical_mps: Option<f64>,
+    /// How steep the way down is, degrees below the horizon (negative: climbing), from two fixes a second apart or, where
+    /// the altitude is from the ground and hills disturb it, [`SLOPE_OVER_GROUND_S`]. None while there aren't two.
+    pub slope: Option<f64>,
     /// The last fixes showed movement: silence now means stale data, not standing still.
     pub moving: bool,
     /// When the next write is due at this motion, seconds: the sooner of the next position step and the next
@@ -246,13 +313,29 @@ impl Track {
                 m.ground_mps = Some(if now - last.t > span { d / since } else { d / span });
             }
         }
-        // The altitude isn't stepped: the newest write against one at least half a second older, within three.
+        // The altitude isn't stepped: the newest write against one at least half a second older, within three, measured
+        // from the same surface (as a glide begins it changes from the average radius to the ground below, and a hill
+        // would look like a dive).
         if let Some(h) = newest.alt
-            && let Some(old) = self.fixes.iter().rev().find(|f| newest.t - f.t >= 0.5 && f.alt.is_some())
+            && let Some(old) = self.fixes.iter().rev().find(|f| newest.t - f.t >= 0.5 && f.alt.is_some() && f.from_average == newest.from_average)
             && newest.t - old.t <= 3.0
             && let Some(h0) = old.alt
         {
             m.vertical_mps = Some((h - h0) / (newest.t - old.t));
+        }
+        // Position and altitude of the same two fixes: speeds from different moments would bend it.
+        let apart = if newest.from_average { 0.8 } else { SLOPE_OVER_GROUND_S };
+        if let Some(h) = newest.alt
+            && let Some(old) = self.fixes.iter().rev().find(|f| newest.t - f.t >= apart && f.alt.is_some() && f.from_average == newest.from_average)
+            && newest.t - old.t <= apart + 2.5
+            && let Some(h0) = old.alt
+        {
+            let d = surface_distance(old.pos(), newest.pos(), newest.radius);
+            if d > 50.0 {
+                // Between the two it is halfway's slope; the planet has curved on since.
+                let halfway = slope_deg(d * (newest.radius + (h + h0) / 2.0) / newest.radius, h - h0);
+                m.slope = Some(halfway - (d / newest.radius / 2.0).to_degrees());
+            }
         }
         m.moving = m.ground_mps.is_some_and(|v| v > 0.5) || m.vertical_mps.is_some_and(|v| v.abs() > 1.0);
         let by_step = m.ground_mps.filter(|v| *v > 0.5).map(|v| self.step_m / v);
@@ -317,8 +400,13 @@ pub struct Numbers {
     /// How far from the place the course passes (positive: on your right).
     pub miss_m: f64,
     pub alt_m: Option<f64>,
+    /// The body's radius, m.
+    pub radius_m: f64,
     /// The place below your horizon, degrees.
     pub depression: Option<f64>,
+    /// Where to aim below your horizon so the glide ends over the place, degrees: above the place itself. Not held to
+    /// the slopes a glide holds.
+    pub aim: Option<f64>,
     /// Your horizon along the surface, m.
     pub horizon_m: Option<f64>,
     /// The place is beyond your horizon: behind the planet.
@@ -327,7 +415,7 @@ pub struct Numbers {
     pub vertical_mps: Option<f64>,
     /// The slope flown, degrees down, while descending.
     pub slope: Option<f64>,
-    /// Where that slope meets the ground against the place: positive long, negative short.
+    /// Where a glide on that slope ends against the place: positive long (infinite: it passes over), negative short.
     pub long_m: Option<f64>,
     /// Seconds to arrive, while closing in.
     pub arrive_s: Option<f64>,
@@ -338,7 +426,11 @@ impl Numbers {
     pub fn of(here: &Fix, motion: &Motion, place: (f64, f64)) -> Numbers {
         let d = surface_distance(here.pos(), place, here.radius);
         let b = surface_bearing(here.pos(), place);
-        Numbers::from_parts(d, b, here.heading, motion.track, motion.ground_mps, motion.vertical_mps, here.alt, here.radius)
+        let mut n = Numbers::from_parts(d, b, here.heading, motion.track, motion.ground_mps, motion.vertical_mps, here.alt, here.radius);
+        // The slope from two fixes is truer than the one from the two speeds.
+        n.slope = motion.slope;
+        n.long_m = motion.slope.zip(here.alt).map(|(s, h)| glide_long_m(here.radius, h, s, d));
+        n
     }
 
     /// From the figures themselves (the design's sample flight gives these).
@@ -355,12 +447,14 @@ impl Numbers {
             off,
             miss_m: closest_pass_m(dist_m, off, radius_m),
             alt_m,
+            radius_m,
             ground_mps,
             vertical_mps,
             ..Numbers::default()
         };
         if let Some(h) = alt_m {
             n.depression = Some(depression_deg(radius_m, h, dist_m));
+            n.aim = Some(glide_aim_deg(radius_m, h, dist_m));
             let hor = horizon_m(radius_m, h);
             n.horizon_m = Some(hor);
             n.behind = dist_m > hor;
@@ -369,9 +463,10 @@ impl Numbers {
             && vs < 0.0
             && gs > 0.0
         {
-            let s = slope_deg(gs, vs);
+            // The ground speed is the track's along the surface: up here the ship covers more than that.
+            let s = slope_deg(gs * (radius_m + h) / radius_m, vs);
             n.slope = Some(s);
-            n.long_m = Some(glide_long_m(h, s, dist_m));
+            n.long_m = Some(glide_long_m(radius_m, h, s, dist_m));
         }
         n.arrive_s = arrive_in_s(dist_m, ground_mps.unwrap_or(0.0), off);
         n
@@ -583,23 +678,99 @@ mod tests {
     /// 2 · When to start down: about ten seconds of level flight left.
     #[test]
     fn drop_nose_down_in_ten_seconds() {
-        let n = kit(96e3, 131.0, 134.0, Some(133.0), 3_100.0, Some(-40.0), Some(46e3));
+        let n = kit(90e3, 131.0, 134.0, Some(133.0), 3_100.0, Some(-40.0), Some(46e3));
         assert!(!n.behind);
-        let w = descend_in_s(46e3, 96e3, 3_100.0);
-        assert!(near(w, 9.78, 0.02), "{w}");
+        let w = descend_in_s(R, 46e3, 90e3, 3_100.0);
+        assert!(near(w, 9.9, 0.1), "{w}");
         assert_eq!(clock_words(w), "0:10");
         assert_eq!(n.turn.round(), -3.0);
     }
 
-    /// 3 · Glide: aim 30° down; at 21° you pass it by 13.8 km, in 0:13.
+    /// 3 · Glide: aim 30° down, above the place (37° down); at 21° the glide ends 10.7 km past it.
     #[test]
-    fn glide_is_long_by_thirteen_point_eight() {
-        let n = kit(31_000.0, 136.0, 135.0, Some(135.0), 2_334.0, Some(-896.0), Some(17_200.0));
-        assert_eq!(n.depression.map(f64::round), Some(30.0));
+    fn glide_is_long_at_twenty_one_degrees() {
+        let n = kit(23_000.0, 136.0, 135.0, Some(135.0), 2_334.0, Some(-896.0), Some(17_200.0));
+        assert_eq!(n.depression.map(f64::round), Some(37.0));
+        assert_eq!(n.aim.map(f64::round), Some(30.0));
         assert_eq!(n.slope.map(f64::round), Some(21.0));
-        assert_eq!(n.long_m.map(distance_words).as_deref(), Some("13.8 km"));
-        assert_eq!(n.arrive_s.map(clock_words).as_deref(), Some("0:13"));
+        assert_eq!(n.long_m.map(distance_words).as_deref(), Some("10.7 km"));
+        assert_eq!(n.arrive_s.map(clock_words).as_deref(), Some("0:10"));
         assert_eq!(n.turn.round(), 1.0);
+    }
+
+    /// Six recorded glides at 2.5 km/s (January 2027), from the last write in orbital cruise: the body's radius,
+    /// the altitude, the slope there, and how far along the surface the ship then went until the glide flag went off.
+    const RECORDED: [(f64, f64, f64, f64); 6] = [
+        (849_438.0, 20_029.0, 40.99, 19_916.0),
+        (8_079_398.0, 20_610.0, 46.10, 15_128.0),
+        (3_359_783.0, 21_184.0, 34.40, 26_058.0),
+        (3_359_783.0, 22_671.0, 19.45, 53_747.0),
+        (3_359_783.0, 19_554.0, 54.26, 12_241.0),
+        // Flown after the figures were set: not used for them.
+        (3_359_783.0, 20_494.0, 46.86, 16_365.0),
+    ];
+
+    /// Each ended within the spread the calls give, and nearer than a straight line to the ground said.
+    #[test]
+    fn recorded_glides_end_where_worked_out() {
+        for (r, h, slope, went) in RECORDED {
+            let reach = glide_reach_m(r, h, slope).expect("it ends");
+            let off = (reach - went).abs();
+            assert!(off <= glide_spread_m(slope), "{slope}° on {r}: {reach} for {went}");
+            assert!(off < (h / slope.to_radians().tan() - went).abs(), "{slope}° on {r}");
+        }
+    }
+
+    /// Flying exactly the aim ends the glide over the place, on a body of any size: the aim, the prediction and the
+    /// count to nose down are one geometry.
+    #[test]
+    fn the_aim_ends_over_the_place() {
+        for r in [300e3, 600e3, 1_412e3, 3_000e3, 8_000e3] {
+            for entry in [20.0, 25.0, 35.0, 45.0, 60.0] {
+                for h in [12e3, 25e3, 46e3, 200e3, 800e3] {
+                    let slope = slope_for_entry(r, h, entry);
+                    let Some(d) = glide_reach_m(r, h, slope) else { continue };
+                    let aim = glide_aim_deg(r, h, d);
+                    assert!(near(aim, slope, 0.5), "R {r} h {h} entry {entry}: aim {aim}, slope {slope}");
+                }
+            }
+            for h in [30e3, 46e3, 200e3, 800e3] {
+                let d = glide_reach_m(r, h, slope_for_entry(r, h, DESCENT_DEG)).expect("reach");
+                assert!(near(descend_in_s(r, h, d, 3_000.0), 0.0, 0.01));
+                let began = slope_at(r, h, glide_aim_deg(r, h, d), GLIDE_ALT_M).expect("gets down");
+                assert!(near(began, DESCENT_DEG, 0.5), "R {r} h {h}: {began}° when the glide begins");
+            }
+        }
+        // Shallower than the horizon's edge, a line passes over and never comes down.
+        assert_eq!(slope_at(300e3, 25e3, 15.0, 0.0), None);
+        assert_eq!(glide_long_m(300e3, 25e3, 15.0, 90e3), f64::INFINITY);
+    }
+
+    /// As a glide begins the altitude changes from the average radius to the ground below: that jump is no dive.
+    #[test]
+    fn a_change_of_surface_is_no_dive() {
+        let mut t = Track::default();
+        let fix = |ts: f64, alt: f64, from_average: bool| Fix { t: ts, lat: 0.0, lon: 0.1 * ts, alt: Some(alt), from_average, heading: 90.0, radius: R };
+        t.push(fix(0.0, 22_000.0, true), STEP_SHIP_DEG);
+        t.push(fix(1.0, 20_500.0, true), STEP_SHIP_DEG);
+        assert_eq!(t.motion(1.0).vertical_mps, Some(-1_500.0));
+        t.push(fix(2.0, 17_800.0, false), STEP_SHIP_DEG);
+        assert_eq!((t.motion(2.0).vertical_mps, t.motion(2.0).slope), (None, None));
+        t.push(fix(3.0, 16_300.0, false), STEP_SHIP_DEG);
+        assert_eq!(t.motion(3.0).vertical_mps, Some(-1_500.0));
+        // Over the ground the slope waits for fixes far enough apart: 1,500 m down for every 2,464 along.
+        assert_eq!(t.motion(3.0).slope, None);
+        t.push(fix(4.0, 14_800.0, false), STEP_SHIP_DEG);
+        t.push(fix(5.0, 13_300.0, false), STEP_SHIP_DEG);
+        let s = t.motion(5.0).slope.expect("two fixes");
+        assert!(near(s, 30.9, 0.3), "{s}");
+    }
+
+    /// The angle below the horizon falls by itself on a straight line, as recorded: 59.8° at 3,073 km, 46° at 25 km.
+    #[test]
+    fn the_angle_falls_with_the_planets_curve() {
+        let at = slope_at(8_079_398.0, 3_073e3, 59.8, GLIDE_ALT_M).expect("gets down");
+        assert!(near(at, 46.1, 0.4), "{at}");
     }
 
     /// 4 · Flying low: 8° right of the nose, 12.6 km, 0:41 at this speed.
@@ -683,7 +854,7 @@ mod tests {
         for i in 0..40 {
             let ts = f64::from(i) * 0.5;
             let p = destination(start, 133.0, 310.0 * ts, R);
-            t.push(Fix { t: ts, lat: q(p.0), lon: q(p.1), alt: Some(2_400.0 - 12.0 * ts), heading: 131.0, radius: R }, STEP_SHIP_DEG);
+            t.push(Fix { t: ts, lat: q(p.0), lon: q(p.1), alt: Some(2_400.0 - 12.0 * ts), from_average: false, heading: 131.0, radius: R }, STEP_SHIP_DEG);
         }
         let m = t.motion(19.5);
         let gs = m.ground_mps.expect("speed");
@@ -694,8 +865,8 @@ mod tests {
         assert!(m.moving);
         // Two writes alone, one step apart: not enough for a track; the nose is used instead.
         let mut short = Track::default();
-        short.push(Fix { t: 0.0, lat: 0.0, lon: 0.0, alt: Some(100.0), heading: 90.0, radius: R }, STEP_SHIP_DEG);
-        short.push(Fix { t: 1.0, lat: 0.0, lon: STEP_SHIP_DEG, alt: Some(100.0), heading: 90.0, radius: R }, STEP_SHIP_DEG);
+        short.push(Fix { t: 0.0, lat: 0.0, lon: 0.0, alt: Some(100.0), from_average: false, heading: 90.0, radius: R }, STEP_SHIP_DEG);
+        short.push(Fix { t: 1.0, lat: 0.0, lon: STEP_SHIP_DEG, alt: Some(100.0), from_average: false, heading: 90.0, radius: R }, STEP_SHIP_DEG);
         assert_eq!(short.motion(1.0).track, None);
         let n = Numbers::of(short.last().expect("fix"), &short.motion(1.0), (0.0, 1.0));
         assert!(!n.track_known && n.course == 90.0);
@@ -704,7 +875,7 @@ mod tests {
     /// Silence alone isn't stale: standing still, the game writes nothing.
     #[test]
     fn stale_only_after_movement() {
-        let moving = Motion { ground_mps: Some(310.0), vertical_mps: Some(-12.0), moving: true, track: Some(133.0), next_write_s: Some(1.6) };
+        let moving = Motion { ground_mps: Some(310.0), vertical_mps: Some(-12.0), moving: true, track: Some(133.0), next_write_s: Some(1.6), ..Motion::default() };
         assert_eq!(Freshness::of(12.0, 10.0, &moving), Freshness::Live);
         match Freshness::of(17.0, 10.0, &moving) {
             Freshness::Stale { secs, drift_m } => {
@@ -718,7 +889,7 @@ mod tests {
         assert_eq!(Freshness::of(300.0, 10.0, &Motion::default()), Freshness::Live, "still: silence is normal");
         // Slow and level: the game writes only at the next position step, about 9.9 s at 50 m/s, so 7 s of silence is
         // normal and 30 s is not.
-        let slow = Motion { ground_mps: Some(50.0), vertical_mps: None, moving: true, track: Some(133.0), next_write_s: Some(493.0 / 50.0) };
+        let slow = Motion { ground_mps: Some(50.0), vertical_mps: None, moving: true, track: Some(133.0), next_write_s: Some(493.0 / 50.0), ..Motion::default() };
         assert_eq!(Freshness::of(17.0, 10.0, &slow), Freshness::Live);
         assert!(matches!(Freshness::of(40.0, 10.0, &slow), Freshness::Stale { .. }));
     }
@@ -731,7 +902,7 @@ mod tests {
             let ts = f64::from(i);
             let p = destination((0.0, 0.0), 90.0, 100.0 * ts, R);
             let q = |v: f64| (v / STEP_SHIP_DEG).round() * STEP_SHIP_DEG;
-            t.push(Fix { t: ts, lat: q(p.0), lon: q(p.1), alt: Some(3_000.0), heading: 90.0, radius: R }, STEP_SHIP_DEG);
+            t.push(Fix { t: ts, lat: q(p.0), lon: q(p.1), alt: Some(3_000.0), from_average: false, heading: 90.0, radius: R }, STEP_SHIP_DEG);
         }
         let due = t.motion(19.0).next_write_s.expect("due");
         assert!((3.0..8.0).contains(&due), "{due} s at about 100 m/s, 493 m steps");

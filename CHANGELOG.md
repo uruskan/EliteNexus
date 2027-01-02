@@ -6,6 +6,18 @@ the summary it opens with (the lines before its first group), with a link to the
 
 ## Unreleased
 
+### Fixed
+
+- **Surface compass: glides are aimed at where they really end (#89).** The calls took a glide to run down to the
+  ground, but it ends kilometres above it, so "Hold this slope" could leave you 3 km short. They now aim above the
+  place, where the glide should end over it; the count to nose down, the aim and the prediction follow the planet's
+  curve; and the island says how far may be left afterwards, as a range. On the way down it also says when you drift
+  off the aim, before the glide begins; and a glide no longer opens with a wrong "Steeper" or "Shallower" from the
+  game changing what it measures the altitude from. The figures come from seven recorded descents.
+  A Caspian Explorer with Mk II ablative armour glides faster than they allow for and still ends further on.
+- **Surface compass: "Steeper" or "Shallower" comes only when it would move where the glide ends** by more than that
+  varies anyway.
+
 ## [0.9.2] - 2026-12-27
 
 ### Added

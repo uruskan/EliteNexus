@@ -284,8 +284,8 @@ pub fn demo(name: &str) -> Option<CompassView> {
     let (phase, goal, numbers, heading, fresh) = match name {
         "compass-arrive" => (Phase::Away, goal("Crater rim"), None, 0.0, Freshness::Live),
         "compass-far" => (Phase::Orbit, goal("Crater rim"), kit(2_950e3, 132.0, 80.0, Some(80.0), 14_200.0, Some(0.0), Some(310e3)), 80.0, Freshness::Live),
-        "compass-drop" => (Phase::Orbit, goal("Crater rim"), kit(96e3, 131.0, 134.0, Some(133.0), 3_100.0, Some(-40.0), Some(46e3)), 134.0, Freshness::Live),
-        "compass-glide" => (Phase::Glide, goal("Crater rim"), kit(31_000.0, 136.0, 135.0, Some(135.0), 2_334.0, Some(-896.0), Some(17_200.0)), 135.0, Freshness::Live),
+        "compass-drop" => (Phase::Orbit, goal("Crater rim"), kit(90e3, 131.0, 134.0, Some(133.0), 3_100.0, Some(-40.0), Some(46e3)), 134.0, Freshness::Live),
+        "compass-glide" => (Phase::Glide, goal("Crater rim"), kit(23_000.0, 136.0, 135.0, Some(135.0), 2_334.0, Some(-896.0), Some(17_200.0)), 135.0, Freshness::Live),
         "compass-low" | "compass-stale" => (Phase::Flight, goal("Crater rim"), kit(12_600.0, 139.0, 131.0, Some(133.0), 310.0, Some(-12.0), Some(2_400.0)), 131.0, Freshness::Live),
         "compass-taxi" => (Phase::Passenger, goal("Crater rim"), kit(12_600.0, 139.0, 131.0, Some(133.0), 310.0, Some(-12.0), Some(2_400.0)), 131.0, Freshness::Live),
         "compass-landed" => (Phase::Landed, goal("Crater rim"), kit(1_800.0, 214.0, 20.0, None, 0.0, None, Some(0.0)), 20.0, Freshness::Live),
@@ -300,7 +300,7 @@ pub fn demo(name: &str) -> Option<CompassView> {
     let mut call = caller.call(&Situation { phase, goal: goal.clone(), numbers, heading, fresh });
     // The data stops 7 s after that call, while flying at 310 m/s.
     if name == "compass-stale" {
-        let moving = Motion { ground_mps: Some(310.0), vertical_mps: Some(-12.0), track: Some(133.0), moving: true, next_write_s: None };
+        let moving = Motion { ground_mps: Some(310.0), vertical_mps: Some(-12.0), track: Some(133.0), moving: true, ..Motion::default() };
         call = caller.call(&Situation { phase, goal: goal.clone(), numbers, heading, fresh: Freshness::of(17.0, 10.0, &moving) });
     }
     Some(CompassView { call, phase, target: goal.name.to_string(), body })
