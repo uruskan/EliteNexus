@@ -224,14 +224,15 @@ What it shows depends on what you're doing:
   in words, with when: "Hold level, nose down in 0:10", "Steeper, aim 30° down", "Ease right 8°, 12.6 km", "Keep
   going, 207 m to far enough". Doing nothing yet is a call too. Before the game gives a position (it does from
   orbital cruise on) it says the place is on this body. Open, it adds why ("Aim 30° down: at 21° it ends
-  10.7 km past"), what comes next, and a row of the steps down (Orbit, Descend, Glide, Fly in, Land, Go, Ship). It opens
+  10.7 km past"), the bearing to match on the HUD's compass ("Bearing 139° · 0:41 at this speed"), what comes next, and a row of the steps down (Orbit, Descend, Glide, Fly in, Land, Go, Ship). It opens
   when the call changes and stays open through the count before nose down, the way down and the glide. On the ground "there" means
   within 25 m; from the air, it says to land within 500 m. After your third sample of a species it turns to your ship
   by itself. The aim of a glide is held to the slopes a glide holds (about 15° to 60° down): a place that
   takes a steeper or shallower one gets the nearest of them, and the island says why. A glide ends kilometres above the
-  ground, so the aim is above the place, never at it, and the calls say how far may be left to fly after the glide. On
-  the way down from orbital cruise it says when you drift off the aim ("Shallower": "Aim 41° down: you're at 43°"),
-  unless the glide would end as near as that varies anyway. The
+  ground, so the aim is above the place, never at it, and the calls say how far may be left to fly after the glide.
+  Right and left are over the ground: with the planet above your head they are the other way round on your stick, which
+  the game doesn't tell the compass, so go by the bearing then. On the way down from orbital cruise it says when you drift off the aim ("Shallower": "Aim 41° down: you're at 43°"),
+  unless the glide would end as near as that varies anyway, and names the turn still to make ("And ease right 3° to 090°"). The
   aim falls by a few degrees as you come down, by the planet's curve: follow it. The calls come from Status.json: when it stops changing while you're flying (3 seconds, or longer on a slow, straight
   flight, where the game writes only when you've moved a step; a menu, a stutter, the game paused), the calls stop, the island turns yellow ("No position for 7 s"), keeps the last call as a record
   and says how far off you may be by now; after 15 seconds it says the position is lost. On the ground (landed, in
@@ -356,7 +357,8 @@ announces and an example of what is said, and its priority. An alert is spoken w
 least as important as Speak from priority; a row below that priority says it's silent. Every row starts on, so
 nothing changes until you switch one off, but one: Navigation's **Surface compass calls** (each new call while the
 compass guides you, at Normal priority) starts off, as it talks a lot; **Say the calls aloud** on Navigation › Surface
-is the same switch. The calls are spoken but not kept in the alert history. Exploration has three rows for scans: **Earth-like, water and ammonia
+is the same switch. In the air a turn is spoken with the bearing to match on the HUD ("Ease right to 1 3 9") and
+repeated once that is 10° out; what holds for a while ("It is behind the planet") is said once per approach. The calls are spoken but not kept in the alert history. Exploration has three rows for scans: **Earth-like, water and ammonia
 worlds, terraformables** (announced for their kind, whatever they're worth), **Gas giants with life** (most are worth
 little), and **Bodies over High-value body** (any body worth at least Settings › Exploration › High-value body when
 mapped, a high metal content world too when the setting is low enough). A world that is both, an Earth-like world

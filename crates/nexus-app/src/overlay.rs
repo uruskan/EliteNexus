@@ -3241,7 +3241,7 @@ mod tests {
         prime(&mut r, &i);
         let v = r.view(&i, false, 0.0);
         assert_eq!((v.moment, v.size), (Some(Moment::Compass), Size::Expanded));
-        assert_eq!(compact_words(&v), ("Ease right 8°".into(), "12.6 km 0:41".into()));
+        assert_eq!(compact_words(&v), ("Ease right 8°".into(), "12.6 km 139°".into()));
         assert_eq!(r.view(&i, false, 6.0).size, Size::Compact, "settles after a few seconds");
         // The same call with another figure: stays small.
         let mut nearer = low.clone();
